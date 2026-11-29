@@ -72,7 +72,7 @@ jobs:
       - name: Package Windows Installer & Portable executables
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win --config.directories.output=release
+        run: npx electron-builder --win --publish never --config.directories.output=release
 
       - name: Verify PE executables & generate SHA256SUMS.txt
         shell: pwsh
