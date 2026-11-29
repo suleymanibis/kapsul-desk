@@ -1,0 +1,283 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type {
+  CustomFolderRule,
+  FolderAnalyzeOptions,
+  FolderStats,
+  OrganizePlan,
+  PlannedMove,
+} from '../../shared/types';
+import { categorizeFileExtension, FILE_DOMAIN_COLORS, type FileDomainCategory } from './categorizer';
+
+const IGNORED_FILES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
+const IGNORED_DIRS = new Set(['.git', 'node_modules', '.vscode', '.idea', '__pycache__', '.venv']);
+
+interface ScannedFile {
+  name: string;
+  fullPath: string;
+  extension: string;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+async function scanFilesInFolder(rootDir: string, includeSubfolders: boolean, maxDepth = 4): Promise<{
+  files: ScannedFile[];
+  folderCount: number;
+}> {
+  const files: ScannedFile[] = [];
+  let folderCount = 0;
+
+  async function walk(currentDir: string, depth: number): Promise<void> {
+    let entries;
+    try {
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      const lower = entry.name.toLowerCase();
+      if (entry.name.startsWith('.') || IGNORED_FILES.has(lower)) continue;
+      const fullPath = path.join(currentDir, entry.name);
+
+      if (entry.isDirectory()) {
+        if (IGNORED_DIRS.has(lower)) continue;
+        folderCount++;
+        if (includeSubfolders && depth < maxDepth) {
+          await walk(fullPath, depth + 1);
+        }
+        continue;
+      }
+
+      if (!entry.isFile()) continue;
+
+      try {
+        const stat = await fs.stat(fullPath);
+        const ext = path.extname(entry.name).toLowerCase().replace(/^\./, '');
+        files.push({
+          name: entry.name,
+          fullPath,
+          extension: ext,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtime.toISOString(),
+        });
+      } catch {
+        // skip unreadable
+      }
+    }
+  }
+
+  await walk(rootDir, 0);
+  return { files, folderCount };
+}
+
+export async function analyzeFolderStats(folderPath: string, includeSubfolders = false): Promise<FolderStats> {
+  const { files, folderCount } = await scanFilesInFolder(folderPath, includeSubfolders);
+  const byDomain = new Map<FileDomainCategory, { count: number; sizeBytes: number }>();
+
+  let totalSizeBytes = 0;
+  for (const f of files) {
+    totalSizeBytes += f.sizeBytes;
+    const domain = categorizeFileExtension(f.extension);
+    const cur = byDomain.get(domain) ?? { count: 0, sizeBytes: 0 };
+    cur.count++;
+    cur.sizeBytes += f.sizeBytes;
+    byDomain.set(domain, cur);
+  }
+
+  const breakdown = Array.from(byDomain.entries())
+    .map(([label, stats]) => ({
+      label,
+      count: stats.count,
+      sizeBytes: stats.sizeBytes,
+      color: FILE_DOMAIN_COLORS[label],
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  return {
+    folderPath,
+    totalFiles: files.length,
+    totalFolders: folderCount,
+    totalSizeBytes,
+    breakdown,
+  };
+}
+
+function classifyBySize(sizeBytes: number): { bucket: string; order: number; reason: string } {
+  const MB = 1024 * 1024;
+  if (sizeBytes >= 100 * MB) {
+    return { bucket: 'Buyuk_Dosyalar_100MB_Ustu', order: 1, reason: 'Boyut >= 100 MB' };
+  }
+  if (sizeBytes >= 10 * MB) {
+    return { bucket: 'Orta_Dosyalar_10_100MB', order: 2, reason: 'Boyut 10–100 MB' };
+  }
+  if (sizeBytes >= 1 * MB) {
+    return { bucket: 'Standart_Dosyalar_1_10MB', order: 3, reason: 'Boyut 1–10 MB' };
+  }
+  return { bucket: 'Kucuk_Dosyalar_1MB_Alti', order: 4, reason: 'Boyut < 1 MB' };
+}
+
+function classifyByCustomRules(
+  ext: string,
+  rules: CustomFolderRule[]
+): { bucket: string; order: number; reason: string } {
+  const cleanExt = ext.toLowerCase().replace(/^\./, '');
+  let idx = 1;
+  for (const rule of rules) {
+    if (!rule.enabled) continue;
+    const normalizedExts = rule.extensions.map((e) => e.toLowerCase().replace(/^\./, '').trim());
+    if (normalizedExts.includes(cleanExt)) {
+      return {
+        bucket: rule.folderName.trim() || `Kural_${idx}`,
+        order: idx,
+        reason: `Özel kural (.${cleanExt})`,
+      };
+    }
+    idx++;
+  }
+  return { bucket: 'Diger', order: 99, reason: 'Özel kural eşleşmedi' };
+}
+
+const DOMAIN_ORDER: Record<FileDomainCategory, number> = {
+  Belgeler: 1,
+  Gorseller: 2,
+  Tasarim_ve_3D: 3,
+  Videolar: 4,
+  Ses: 5,
+  Kod_ve_Veri: 6,
+  Arsivler: 7,
+  Kurulumlar: 8,
+  E_Kitaplar: 9,
+  Kisayollar: 10,
+  Diger: 11,
+};
+
+export async function buildFolderPlan(
+  folderPath: string,
+  options: FolderAnalyzeOptions
+): Promise<OrganizePlan> {
+  const { files } = await scanFilesInFolder(folderPath, options.includeSubfolders);
+
+  // Pre-count extensions if grouping rare extensions
+  const extCounts = new Map<string, number>();
+  if (options.mode === 'by-extension') {
+    for (const f of files) {
+      const k = f.extension || '_uzantisiz';
+      extCounts.set(k, (extCounts.get(k) ?? 0) + 1);
+    }
+  }
+
+  const moves: PlannedMove[] = [];
+  const skipped: Array<{ name: string; fullPath: string; reason: string }> = [];
+  const bucketMap = new Map<string, { count: number; totalSizeBytes: number; items: string[] }>();
+
+  for (const file of files) {
+    let bucket = 'Diger';
+    let order = 11;
+    let reason = '';
+
+    switch (options.mode) {
+      case 'by-extension': {
+        const key = file.extension || '_uzantisiz';
+        const count = extCounts.get(key) ?? 0;
+        if (options.groupRareExtensions && count < 2) {
+          bucket = 'Diger_Uzantilar';
+          order = 99;
+          reason = `Tekil uzantı (.${file.extension || 'yok'})`;
+        } else {
+          bucket = file.extension ? file.extension.toUpperCase() : 'Uzantisiz';
+          order = 1;
+          reason = `Uzantı grubu (.${file.extension || 'yok'})`;
+        }
+        break;
+      }
+      case 'by-date': {
+        const d = new Date(file.modifiedAt);
+        const ym = Number.isNaN(d.getTime())
+          ? 'Bilinmeyen_Tarih'
+          : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        bucket = ym;
+        order = 1;
+        reason = `Tarih: ${ym}`;
+        break;
+      }
+      case 'by-size': {
+        const s = classifyBySize(file.sizeBytes);
+        bucket = s.bucket;
+        order = s.order;
+        reason = s.reason;
+        break;
+      }
+      case 'custom-rules': {
+        const r = classifyByCustomRules(file.extension, options.customRules ?? []);
+        bucket = r.bucket;
+        order = r.order;
+        reason = r.reason;
+        break;
+      }
+      case 'smart-category':
+      default: {
+        const domain = categorizeFileExtension(file.extension);
+        bucket = domain;
+        order = DOMAIN_ORDER[domain];
+        reason = `Akıllı kategori (.${file.extension || 'yok'})`;
+        break;
+      }
+    }
+
+    const usePrefix =
+      options.prefixNumbers && (options.mode === 'smart-category' || options.mode === 'by-size');
+    const finalBucket = usePrefix ? `${String(order).padStart(2, '0')}_${bucket}` : bucket;
+
+    const targetDir = path.join(folderPath, finalBucket);
+    const targetPath = path.join(targetDir, file.name);
+
+    // Skip if file is already inside exact target directory
+    if (path.dirname(file.fullPath).toLowerCase() === targetDir.toLowerCase()) {
+      skipped.push({ name: file.name, fullPath: file.fullPath, reason: 'Zaten hedef klasörde' });
+      continue;
+    }
+
+    moves.push({
+      id: `fmv-${moves.length + 1}`,
+      sourcePath: file.fullPath,
+      targetDir,
+      targetPath,
+      fileName: file.name,
+      bucket: finalBucket,
+      sizeBytes: file.sizeBytes,
+      isDirectory: false,
+      reason,
+      enabled: true,
+    });
+
+    const b = bucketMap.get(finalBucket) ?? { count: 0, totalSizeBytes: 0, items: [] };
+    b.count++;
+    b.totalSizeBytes += file.sizeBytes;
+    b.items.push(file.name);
+    bucketMap.set(finalBucket, b);
+  }
+
+  const buckets = Array.from(bucketMap.entries())
+    .map(([name, info]) => ({ name, ...info }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+
+  const modeNames: Record<FolderAnalyzeOptions['mode'], string> = {
+    'smart-category': 'Akıllı Kategori',
+    'by-extension': 'Uzantıya Göre',
+    'by-date': 'Tarihe Göre',
+    'by-size': 'Boyuta Göre',
+    'custom-rules': 'Özel Kurallar',
+  };
+
+  return {
+    rootPath: folderPath,
+    patternId: options.mode,
+    patternName: modeNames[options.mode],
+    moves,
+    skipped,
+    buckets,
+    totalFiles: moves.length,
+    totalSizeBytes: moves.reduce((sum, m) => sum + m.sizeBytes, 0),
+  };
+}

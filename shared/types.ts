@@ -1,0 +1,421 @@
+export type AppCategoryId =
+  | 'dev'
+  | 'browsers'
+  | 'games'
+  | 'creative'
+  | 'communication'
+  | 'productivity'
+  | 'security'
+  | 'utilities'
+  | 'other';
+
+export interface AppCategoryMeta {
+  id: AppCategoryId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  accent: string;
+  order: number;
+}
+
+export type AppSource =
+  | 'steam'
+  | 'epic'
+  | 'riot'
+  | 'startmenu'
+  | 'registry'
+  | 'uwp'
+  | 'desktop';
+
+export interface InstalledApp {
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  category: AppCategoryId;
+  categoryAuto: AppCategoryId;
+  categoryOverridden: boolean;
+  sources: AppSource[];
+  launchTarget: string;
+  launchType: 'exe' | 'lnk' | 'uri' | 'uwp';
+  installLocation?: string;
+  iconPath?: string;
+  iconDataUrl?: string;
+  sizeBytes?: number;
+  isGame: boolean;
+  isFavorite?: boolean;
+  platformBadge?: string;
+}
+
+export interface AppScanResult {
+  apps: InstalledApp[];
+  scannedAt: string;
+  durationMs: number;
+  stats: {
+    total: number;
+    games: number;
+    byCategory: Record<AppCategoryId, number>;
+  };
+}
+
+// Desktop Organizer Types
+export type DesktopPatternId =
+  | 'smart-categories'
+  | 'developer-studio'
+  | 'gamer-cockpit'
+  | 'minimalist-zen'
+  | 'by-file-type'
+  | 'chronological';
+
+export interface DesktopPatternMeta {
+  id: DesktopPatternId;
+  name: string;
+  tagline: string;
+  description: string;
+  buckets: string[];
+  accent: string;
+  recommended?: boolean;
+}
+
+export interface DesktopItem {
+  name: string;
+  fullPath: string;
+  isDirectory: boolean;
+  isShortcut: boolean;
+  isPublicDesktop: boolean;
+  extension: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  shortcutTarget?: string;
+  detectedAppCategory?: AppCategoryId;
+}
+
+export interface DesktopAnalyzeResult {
+  desktopPath: string;
+  publicDesktopPath: string;
+  items: DesktopItem[];
+  totalSizeBytes: number;
+  userItemCount: number;
+  publicItemCount: number;
+}
+
+export interface OrganizePlanOptions {
+  keepShortcutsLoose: boolean;
+  includeExistingFolders: boolean;
+  prefixNumbers: boolean;
+}
+
+export interface PlannedMove {
+  id: string;
+  sourcePath: string;
+  targetDir: string;
+  targetPath: string;
+  fileName: string;
+  bucket: string;
+  sizeBytes: number;
+  isDirectory: boolean;
+  reason: string;
+  enabled: boolean;
+}
+
+export interface OrganizePlan {
+  rootPath: string;
+  patternId: string;
+  patternName: string;
+  moves: PlannedMove[];
+  skipped: Array<{ name: string; fullPath: string; reason: string }>;
+  buckets: Array<{ name: string; count: number; totalSizeBytes: number; items: string[] }>;
+  totalFiles: number;
+  totalSizeBytes: number;
+}
+
+export interface ApplyPlanResult {
+  transactionId: string;
+  movedCount: number;
+  failedCount: number;
+  errors: Array<{ path: string; message: string }>;
+}
+
+// Folder Categorizer Types
+export type FolderMode =
+  | 'smart-category'
+  | 'by-extension'
+  | 'by-date'
+  | 'by-size'
+  | 'custom-rules';
+
+export interface CustomFolderRule {
+  id: string;
+  folderName: string;
+  extensions: string[]; // lowercase without dot e.g. ['psd', 'fig']
+  enabled: boolean;
+}
+
+export interface FolderAnalyzeOptions {
+  mode: FolderMode;
+  includeSubfolders: boolean;
+  groupRareExtensions: boolean;
+  prefixNumbers: boolean;
+  customRules?: CustomFolderRule[];
+}
+
+export interface FolderStats {
+  folderPath: string;
+  totalFiles: number;
+  totalFolders: number;
+  totalSizeBytes: number;
+  breakdown: Array<{ label: string; count: number; sizeBytes: number; color: string }>;
+}
+
+// Undo History Types
+export interface HistoryTransaction {
+  id: string;
+  kind: 'desktop' | 'folder';
+  label: string;
+  rootPath: string;
+  createdAt: string;
+  undone: boolean;
+  moves: Array<{ from: string; to: string }>;
+  createdDirs: string[];
+}
+
+export interface UndoResult {
+  transactionId: string;
+  restoredCount: number;
+  failedCount: number;
+  removedDirs: number;
+  errors: Array<{ path: string; message: string }>;
+}
+
+// Junk Cleaner Types
+export type JunkCategoryId =
+  | 'user-temp'
+  | 'windows-temp'
+  | 'recycle-bin'
+  | 'browser-cache'
+  | 'thumbnail-cache'
+  | 'crash-dumps'
+  | 'old-installers'
+  | 'empty-folders';
+
+export interface JunkFileEntry {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  isDirectory?: boolean;
+}
+
+export interface JunkCategoryScan {
+  id: JunkCategoryId;
+  title: string;
+  description: string;
+  risk: 'safe' | 'review';
+  defaultSelected: boolean;
+  fileCount: number;
+  totalSizeBytes: number;
+  sampleFiles: JunkFileEntry[];
+  allPaths: string[];
+  accessNote?: string;
+}
+
+export interface JunkScanResult {
+  categories: JunkCategoryScan[];
+  totalReclaimableBytes: number;
+  totalFiles: number;
+  scannedAt: string;
+  durationMs: number;
+}
+
+export interface JunkCleanResult {
+  cleanedFiles: number;
+  skippedFiles: number;
+  freedBytes: number;
+  mode: 'trash' | 'permanent';
+  errors: Array<{ path: string; message: string }>;
+}
+
+export interface SystemTelemetry {
+  hostname: string;
+  username: string;
+  osVersion: string;
+  totalMemBytes: number;
+  freeMemBytes: number;
+  diskFreeBytes: number;
+  diskTotalBytes: number;
+  quickPaths: {
+    desktop: string;
+    downloads: string;
+    documents: string;
+    pictures: string;
+  };
+}
+
+// Visual Desktop Zones (Wallpaper Overlay + Native Icon Placement)
+export type ZonePatternId =
+  | 'command-quad'
+  | 'dev-workbench'
+  | 'gamer-arena'
+  | 'edge-minimal'
+  | 'six-deck';
+
+export type ZoneWallpaperTheme =
+  | 'current-wallpaper'
+  | 'obsidian-grid'
+  | 'midnight-slate'
+  | 'amber-studio'
+  | 'custom-image';
+
+export type SemanticDesktopGroup =
+  | AppCategoryId
+  | 'folders'
+  | 'documents'
+  | 'media'
+  | 'system'
+  | 'misc';
+
+export interface DesktopZoneDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  accent: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  matchGroups: SemanticDesktopGroup[];
+  isFallback?: boolean;
+}
+
+export interface ZonePatternMeta {
+  id: ZonePatternId;
+  name: string;
+  tagline: string;
+  description: string;
+  recommended?: boolean;
+  zones: DesktopZoneDef[];
+}
+
+export interface LiveDesktopIcon {
+  index: number;
+  name: string;
+  parsingPath: string;
+  x: number;
+  y: number;
+  isSystemIcon: boolean;
+  isDirectory: boolean;
+  isShortcut: boolean;
+  semanticGroup: SemanticDesktopGroup;
+}
+
+export interface LiveDesktopState {
+  screenWidth: number;
+  screenHeight: number;
+  workArea: { x: number; y: number; width: number; height: number };
+  dpi: number;
+  spacing: { x: number; y: number };
+  folderFlags: number;
+  autoArrange: boolean;
+  snapToGrid: boolean;
+  currentWallpaperPath: string;
+  wallpaperPreviewDataUrl: string | null;
+  icons: LiveDesktopIcon[];
+}
+
+export interface ZoneVisualStyle {
+  theme: ZoneWallpaperTheme;
+  customImagePath?: string;
+  panelOpacity: number; // 0.35..0.92
+  showSubtitles: boolean;
+  showGridOverlay: boolean;
+  applyWallpaper: boolean;
+  applyIconPositions: boolean;
+}
+
+export interface ZoneIconPlacement {
+  name: string;
+  parsingPath: string;
+  zoneId: string;
+  x: number;
+  y: number;
+  overflow: boolean;
+}
+
+export interface ZoneLayoutPlan {
+  zones: Array<
+    DesktopZoneDef & {
+      pxRect: { x: number; y: number; width: number; height: number };
+      capacity: number;
+      icons: ZoneIconPlacement[];
+    }
+  >;
+  placements: ZoneIconPlacement[];
+  overflowCount: number;
+}
+
+export interface DesktopZoneSnapshot {
+  id: string;
+  createdAt: string;
+  label: string;
+  originalWallpaperPath: string;
+  originalWallpaperStyle: string;
+  originalTileWallpaper: string;
+  originalFolderFlags: number;
+  icons: Array<{ name: string; parsingPath: string; x: number; y: number }>;
+  restored: boolean;
+}
+
+export interface ApplyZoneLayoutResult {
+  snapshotId: string;
+  positionedCount: number;
+  totalIcons: number;
+  wallpaperPath: string | null;
+}
+
+// Subfolder Management & Organization Types
+export type SubfolderCategoryGroup =
+  | 'Projeler_ve_Kod'
+  | 'Medya_ve_Tasarim'
+  | 'Belgeler'
+  | 'Oyun_ve_Uygulama'
+  | 'Arsiv_ve_Yedek'
+  | 'Bos_Klasorler'
+  | 'Diger';
+
+export interface SubfolderEntry {
+  name: string;
+  fullPath: string;
+  fileCount: number;
+  subfolderCount: number;
+  totalSizeBytes: number;
+  modifiedAt: string;
+  dominantGroup: SubfolderCategoryGroup;
+}
+
+export type BulkRenameCaseMode = 'keep' | 'lower' | 'upper' | 'title' | 'slug';
+
+export interface BulkRenameOptions {
+  prefix: string;
+  suffix: string;
+  findText: string;
+  replaceText: string;
+  caseMode: BulkRenameCaseMode;
+  addNumbering: boolean;
+}
+
+export interface BulkRenamePreviewItem {
+  fullPath: string;
+  oldName: string;
+  newName: string;
+  changed: boolean;
+  conflict: boolean;
+}
+
+export interface BulkRenameResult {
+  transactionId: string;
+  renamedCount: number;
+  failedCount: number;
+  errors: Array<{ path: string; message: string }>;
+}
+
+

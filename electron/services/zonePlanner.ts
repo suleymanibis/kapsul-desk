@@ -1,0 +1,193 @@
+import path from 'node:path';
+import type {
+  DesktopZoneDef,
+  LiveDesktopIcon,
+  LiveDesktopState,
+  SemanticDesktopGroup,
+  ZoneIconPlacement,
+  ZoneLayoutPlan,
+} from '../../shared/types';
+import { categorizeApp, categorizeFileExtension } from './categorizer';
+
+export function classifyDesktopIcon(params: {
+  name: string;
+  parsingPath: string;
+  isDirectory: boolean;
+  shortcutTarget?: string;
+}): SemanticDesktopGroup {
+  const { name, parsingPath, isDirectory, shortcutTarget } = params;
+
+  // Windows Shell GUID icons (This PC, Recycle Bin, Control Panel, Network, User Files)
+  if (parsingPath.startsWith('::')) {
+    return 'system';
+  }
+
+  const lowerName = name.toLocaleLowerCase('tr-TR');
+
+  // Folders on desktop: map obvious category-named folders cleanly, else 'folders'
+  if (isDirectory) {
+    if (/(oyun|game|steam|epic)/i.test(lowerName)) return 'games';
+    if (/(geliştir|gelistir|kod|code|ide|dev\b|programlama)/i.test(lowerName)) return 'dev';
+    if (/(sosyal|iletişim|iletisim|sohbet|discord)/i.test(lowerName)) return 'communication';
+    if (/(medya|video|foto|müzik|muzik|tasarım|tasarim)/i.test(lowerName)) return 'media';
+    if (/(ofis|office|belge|doküman|dokuman)/i.test(lowerName)) return 'documents';
+    return 'folders';
+  }
+
+  const ext = path.extname(parsingPath || name).toLowerCase().replace(/^\./, '');
+  const isShortcut = ext === 'lnk' || ext === 'url' || ext === 'appref-ms';
+
+  if (isShortcut) {
+    const cleanName = path.parse(name).name;
+    const targetLower = (shortcutTarget || '').toLowerCase();
+    const sources = targetLower.startsWith('steam://')
+      ? (['steam'] as const)
+      : targetLower.startsWith('com.epicgames.launcher://')
+        ? (['epic'] as const)
+        : (['desktop'] as const);
+    const cat = categorizeApp({
+      name: cleanName,
+      launchTarget: shortcutTarget || parsingPath,
+      sources: [...sources],
+    });
+    return cat.category;
+  }
+
+  const domain = categorizeFileExtension(ext);
+  switch (domain) {
+    case 'Kod_ve_Veri':
+      return 'dev';
+    case 'Belgeler':
+    case 'E_Kitaplar':
+      return 'documents';
+    case 'Gorseller':
+    case 'Videolar':
+    case 'Ses':
+    case 'Tasarim_ve_3D':
+      return 'media';
+    default:
+      return 'misc';
+  }
+}
+
+export function pickZoneForIcon(
+  icon: LiveDesktopIcon,
+  zones: DesktopZoneDef[],
+  manualOverrides: Record<string, string>
+): DesktopZoneDef {
+  const overrideId = manualOverrides[icon.parsingPath] ?? manualOverrides[icon.name];
+  if (overrideId) {
+    const found = zones.find((z) => z.id === overrideId);
+    if (found) return found;
+  }
+
+  for (const zone of zones) {
+    if (zone.matchGroups.includes(icon.semanticGroup)) {
+      return zone;
+    }
+  }
+
+  return zones.find((z) => z.isFallback) ?? zones[zones.length - 1];
+}
+
+export function computeZoneLayoutPlan(
+  state: Pick<LiveDesktopState, 'workArea' | 'dpi' | 'spacing' | 'icons'>,
+  zones: DesktopZoneDef[],
+  manualOverrides: Record<string, string> = {}
+): ZoneLayoutPlan {
+  const scale = Math.max(1, (state.dpi || 96) / 96);
+  const headerH = Math.round(52 * scale);
+  const padX = Math.round(16 * scale);
+  const padTop = Math.round(12 * scale);
+  const padBottom = Math.round(12 * scale);
+
+  // Use Windows actual desktop spacing with comfortable minimum so icon text doesn't collide
+  const cellW = Math.max(state.spacing.x || 76, Math.round(86 * scale));
+  const cellH = Math.max(state.spacing.y || 100, Math.round(102 * scale));
+
+  const zoneBuckets = new Map<string, LiveDesktopIcon[]>();
+  for (const z of zones) {
+    zoneBuckets.set(z.id, []);
+  }
+
+  for (const icon of state.icons) {
+    const targetZone = pickZoneForIcon(icon, zones, manualOverrides);
+    const list = zoneBuckets.get(targetZone.id) ?? [];
+    list.push(icon);
+    zoneBuckets.set(targetZone.id, list);
+  }
+
+  const placements: ZoneIconPlacement[] = [];
+  let overflowCount = 0;
+
+  const computedZones = zones.map((zone) => {
+    const pxRect = {
+      x: Math.round(state.workArea.x + (zone.xPct / 100) * state.workArea.width),
+      y: Math.round(state.workArea.y + (zone.yPct / 100) * state.workArea.height),
+      width: Math.round((zone.wPct / 100) * state.workArea.width),
+      height: Math.round((zone.hPct / 100) * state.workArea.height),
+    };
+
+    const innerX = pxRect.x + padX;
+    const innerY = pxRect.y + headerH + padTop;
+    const innerW = Math.max(cellW, pxRect.width - padX * 2);
+    const innerH = Math.max(cellH, pxRect.height - headerH - padTop - padBottom);
+
+    const cols = Math.max(1, Math.floor(innerW / cellW));
+    const rows = Math.max(1, Math.floor(innerH / cellH));
+    const capacity = cols * rows;
+
+    // Sort icons inside each zone cleanly: system/folders first, then alphabetical
+    const zoneIcons = [...(zoneBuckets.get(zone.id) ?? [])].sort((a, b) => {
+      if (a.isSystemIcon !== b.isSystemIcon) return a.isSystemIcon ? -1 : 1;
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.localeCompare(b.name, 'tr');
+    });
+
+    const zonePlacements: ZoneIconPlacement[] = zoneIcons.map((icon, idx) => {
+      const overflow = idx >= capacity;
+      if (overflow) overflowCount++;
+
+      let x: number;
+      let y: number;
+
+      if (!overflow) {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        x = innerX + col * cellW;
+        y = innerY + row * cellH;
+      } else {
+        // Compress overflow gracefully along bottom row inside zone bounds
+        const extraIdx = idx - capacity;
+        const maxX = Math.max(innerX, pxRect.x + pxRect.width - cellW);
+        const stepX = Math.round(28 * scale);
+        x = Math.min(maxX, innerX + (extraIdx % Math.max(1, cols * 2)) * stepX);
+        y = Math.max(innerY, pxRect.y + pxRect.height - cellH - Math.round(6 * scale));
+      }
+
+      const placement: ZoneIconPlacement = {
+        name: icon.name,
+        parsingPath: icon.parsingPath,
+        zoneId: zone.id,
+        x,
+        y,
+        overflow,
+      };
+      placements.push(placement);
+      return placement;
+    });
+
+    return {
+      ...zone,
+      pxRect,
+      capacity,
+      icons: zonePlacements,
+    };
+  });
+
+  return {
+    zones: computedZones,
+    placements,
+    overflowCount,
+  };
+}

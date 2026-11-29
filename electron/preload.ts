@@ -1,0 +1,142 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AppCategoryId,
+  AppScanResult,
+  ApplyPlanResult,
+  ApplyZoneLayoutResult,
+  BulkRenameOptions,
+  BulkRenamePreviewItem,
+  BulkRenameResult,
+  CustomFolderRule,
+  DesktopAnalyzeResult,
+  DesktopItem,
+  DesktopPatternId,
+  DesktopZoneDef,
+  DesktopZoneSnapshot,
+  FolderAnalyzeOptions,
+  FolderStats,
+  HistoryTransaction,
+  InstalledApp,
+  JunkCategoryId,
+  JunkCleanResult,
+  JunkScanResult,
+  LiveDesktopState,
+  OrganizePlan,
+  OrganizePlanOptions,
+  PlannedMove,
+  SubfolderEntry,
+  SystemTelemetry,
+  UndoResult,
+  ZoneLayoutPlan,
+  ZoneVisualStyle,
+} from '../shared/types';
+
+const kapsulApi = {
+  window: {
+    minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
+    maximize: (): Promise<boolean> => ipcRenderer.invoke('window:maximize'),
+    close: (): Promise<void> => ipcRenderer.invoke('window:close'),
+    isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:isMaximized'),
+    onMaximizedChange: (cb: (isMax: boolean) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: boolean) => cb(value);
+      ipcRenderer.on('window:maximized-changed', listener);
+      return () => ipcRenderer.removeListener('window:maximized-changed', listener);
+    },
+  },
+  system: {
+    getTelemetry: (): Promise<SystemTelemetry> => ipcRenderer.invoke('system:getTelemetry'),
+  },
+  apps: {
+    scan: (): Promise<AppScanResult> => ipcRenderer.invoke('apps:scan'),
+    getIcons: (items: Array<{ id: string; iconPath?: string }>): Promise<Record<string, string>> =>
+      ipcRenderer.invoke('apps:getIcons', items),
+    launch: (target: Pick<InstalledApp, 'launchTarget' | 'launchType'>): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('apps:launch', target),
+    openFolder: (targetPath: string): Promise<void> => ipcRenderer.invoke('apps:openFolder', targetPath),
+    setCategory: (appId: string, category: AppCategoryId | null): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke('apps:setCategory', appId, category),
+    toggleFavorite: (appId: string): Promise<{ favorites: string[] }> =>
+      ipcRenderer.invoke('apps:toggleFavorite', appId),
+  },
+  desktop: {
+    analyze: (): Promise<DesktopAnalyzeResult> => ipcRenderer.invoke('desktop:analyze'),
+    plan: (payload: {
+      items: DesktopItem[];
+      rootPath: string;
+      patternId: DesktopPatternId;
+      options: OrganizePlanOptions;
+    }): Promise<OrganizePlan> => ipcRenderer.invoke('desktop:plan', payload),
+    apply: (payload: { label: string; rootPath: string; moves: PlannedMove[] }): Promise<ApplyPlanResult> =>
+      ipcRenderer.invoke('desktop:apply', payload),
+  },
+  zones: {
+    readState: (): Promise<LiveDesktopState> => ipcRenderer.invoke('zones:readState'),
+    plan: (payload: {
+      state: Pick<LiveDesktopState, 'workArea' | 'dpi' | 'spacing' | 'icons'>;
+      zones: DesktopZoneDef[];
+      manualOverrides: Record<string, string>;
+    }): Promise<ZoneLayoutPlan> => ipcRenderer.invoke('zones:plan', payload),
+    apply: (payload: {
+      label: string;
+      zones: DesktopZoneDef[];
+      style: ZoneVisualStyle;
+      manualOverrides: Record<string, string>;
+    }): Promise<ApplyZoneLayoutResult> => ipcRenderer.invoke('zones:apply', payload),
+    snapshots: (): Promise<DesktopZoneSnapshot[]> => ipcRenderer.invoke('zones:snapshots'),
+    restore: (snapshotId: string): Promise<{ restoredIcons: number; restoredWallpaper: boolean }> =>
+      ipcRenderer.invoke('zones:restore', snapshotId),
+    pickImage: (): Promise<{ path: string; previewDataUrl: string | null } | null> =>
+      ipcRenderer.invoke('zones:pickImage'),
+  },
+  folder: {
+    pick: (): Promise<string | null> => ipcRenderer.invoke('folder:pick'),
+    stats: (folderPath: string, includeSubfolders: boolean): Promise<FolderStats> =>
+      ipcRenderer.invoke('folder:stats', folderPath, includeSubfolders),
+    plan: (folderPath: string, options: FolderAnalyzeOptions): Promise<OrganizePlan> =>
+      ipcRenderer.invoke('folder:plan', folderPath, options),
+    apply: (payload: { label: string; rootPath: string; moves: PlannedMove[] }): Promise<ApplyPlanResult> =>
+      ipcRenderer.invoke('folder:apply', payload),
+    getRules: (): Promise<CustomFolderRule[]> => ipcRenderer.invoke('folder:getRules'),
+    saveRules: (rules: CustomFolderRule[]): Promise<CustomFolderRule[]> =>
+      ipcRenderer.invoke('folder:saveRules', rules),
+    openPath: (targetPath: string): Promise<void> => ipcRenderer.invoke('folder:openPath', targetPath),
+  },
+  subfolder: {
+    list: (parentDir: string): Promise<SubfolderEntry[]> => ipcRenderer.invoke('subfolder:list', parentDir),
+    previewBulkRename: (
+      folders: Array<{ fullPath: string; name: string }>,
+      options: BulkRenameOptions
+    ): Promise<BulkRenamePreviewItem[]> => ipcRenderer.invoke('subfolder:previewBulkRename', folders, options),
+    renameBatch: (payload: {
+      parentDir: string;
+      items: Array<{ fullPath: string; newName: string }>;
+      label?: string;
+    }): Promise<BulkRenameResult> => ipcRenderer.invoke('subfolder:renameBatch', payload),
+    create: (parentDir: string, folderName: string): Promise<{ path: string }> =>
+      ipcRenderer.invoke('subfolder:create', parentDir, folderName),
+    move: (payload: {
+      parentDir: string;
+      sourcePaths: string[];
+      destinationDir: string;
+      label?: string;
+    }): Promise<ApplyPlanResult> => ipcRenderer.invoke('subfolder:move', payload),
+    autoGroupPlan: (
+      parentDir: string,
+      subfolders: SubfolderEntry[],
+      prefixNumbers: boolean
+    ): Promise<OrganizePlan> => ipcRenderer.invoke('subfolder:autoGroupPlan', parentDir, subfolders, prefixNumbers),
+  },
+  history: {
+    list: (): Promise<HistoryTransaction[]> => ipcRenderer.invoke('history:list'),
+    undo: (transactionId: string): Promise<UndoResult> => ipcRenderer.invoke('history:undo', transactionId),
+  },
+  junk: {
+    scan: (): Promise<JunkScanResult> => ipcRenderer.invoke('junk:scan'),
+    clean: (payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }): Promise<JunkCleanResult> =>
+      ipcRenderer.invoke('junk:clean', payload),
+  },
+};
+
+export type KapsulApi = typeof kapsulApi;
+
+contextBridge.exposeInMainWorld('kapsul', kapsulApi);

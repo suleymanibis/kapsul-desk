@@ -1,0 +1,501 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { categorizeApp, categorizeFileExtension } from '../electron/services/categorizer';
+import { buildDesktopPlan } from '../electron/services/desktopOrganizer';
+import { analyzeFolderStats, buildFolderPlan } from '../electron/services/folderOrganizer';
+import { applyPlannedMoves, undoHistoryTransaction } from '../electron/services/moveExecutor';
+import { setDataDir } from '../electron/services/storageService';
+import { isProtectedPath } from '../electron/services/junkCleaner';
+import { classifyDesktopIcon, computeZoneLayoutPlan } from '../electron/services/zonePlanner';
+import {
+  buildSubfolderAutoGroupPlan,
+  createSubfolder,
+  listSubfolders,
+  moveSubfoldersToDestination,
+  previewBulkRename,
+  renameSubfoldersBatch,
+} from '../electron/services/subfolderManager';
+import { ZONE_PATTERNS } from '../shared/zonePatterns';
+import type { DesktopItem, LiveDesktopIcon } from '../shared/types';
+
+describe('Smart App Categorizer', () => {
+  it('groups VS Code and IntelliJ together under dev, strictly separate from Chrome under browsers', () => {
+    const vscode = categorizeApp({ name: 'Visual Studio Code', publisher: 'Microsoft Corporation' });
+    const intellij = categorizeApp({ name: 'IntelliJ IDEA Community Edition 2025.1', publisher: 'JetBrains s.r.o.' });
+    const pycharm = categorizeApp({ name: 'PyCharm Professional', publisher: 'JetBrains' });
+    const chrome = categorizeApp({ name: 'Google Chrome', publisher: 'Google LLC' });
+    const edge = categorizeApp({ name: 'Microsoft Edge', publisher: 'Microsoft Corporation' });
+    const firefox = categorizeApp({ name: 'Mozilla Firefox', publisher: 'Mozilla' });
+
+    expect(vscode.category).toBe('dev');
+    expect(intellij.category).toBe('dev');
+    expect(pycharm.category).toBe('dev');
+    expect(vscode.category).toBe(intellij.category);
+
+    expect(chrome.category).toBe('browsers');
+    expect(edge.category).toBe('browsers');
+    expect(firefox.category).toBe('browsers');
+    expect(vscode.category).not.toBe(chrome.category);
+  });
+
+  it('classifies Steam/Epic/Riot games as games while keeping Steam utilities out of games', () => {
+    const cs2 = categorizeApp({ name: 'Counter-Strike 2', sources: ['steam'] });
+    const valorant = categorizeApp({ name: 'VALORANT', sources: ['riot'] });
+    const fortnite = categorizeApp({ name: 'Fortnite', sources: ['epic'] });
+    const wallpaper = categorizeApp({ name: 'Wallpaper Engine', sources: ['steam'] });
+
+    expect(cs2.category).toBe('games');
+    expect(cs2.isGame).toBe(true);
+    expect(valorant.category).toBe('games');
+    expect(fortnite.category).toBe('games');
+    expect(wallpaper.category).toBe('utilities');
+    expect(wallpaper.isGame).toBe(false);
+  });
+
+  it('categorizes creative, communication, productivity, security, and utilities accurately', () => {
+    expect(categorizeApp({ name: 'Adobe Photoshop 2025' }).category).toBe('creative');
+    expect(categorizeApp({ name: 'Spotify' }).category).toBe('creative');
+    expect(categorizeApp({ name: 'Discord' }).category).toBe('communication');
+    expect(categorizeApp({ name: 'Slack' }).category).toBe('communication');
+    expect(categorizeApp({ name: 'Obsidian' }).category).toBe('productivity');
+    expect(categorizeApp({ name: 'Bitwarden' }).category).toBe('security');
+    expect(categorizeApp({ name: '7-Zip 24.08 (x64)' }).category).toBe('utilities');
+    expect(categorizeApp({ name: 'Docker Desktop' }).category).toBe('dev');
+  });
+
+  it('maps file extensions to domain categories cleanly', () => {
+    expect(categorizeFileExtension('.pdf')).toBe('Belgeler');
+    expect(categorizeFileExtension('png')).toBe('Gorseller');
+    expect(categorizeFileExtension('ts')).toBe('Kod_ve_Veri');
+    expect(categorizeFileExtension('zip')).toBe('Arsivler');
+    expect(categorizeFileExtension('psd')).toBe('Tasarim_ve_3D');
+    expect(categorizeFileExtension('mp4')).toBe('Videolar');
+  });
+});
+
+describe('Desktop Organizer Patterns', () => {
+  const sampleItems: DesktopItem[] = [
+    {
+      name: 'Visual Studio Code.lnk',
+      fullPath: 'C:\\Users\\Test\\Desktop\\Visual Studio Code.lnk',
+      isDirectory: false,
+      isShortcut: true,
+      isPublicDesktop: false,
+      extension: 'lnk',
+      sizeBytes: 2048,
+      modifiedAt: '2026-11-20T10:00:00.000Z',
+      detectedAppCategory: 'dev',
+    },
+    {
+      name: 'Google Chrome.lnk',
+      fullPath: 'C:\\Users\\Test\\Desktop\\Google Chrome.lnk',
+      isDirectory: false,
+      isShortcut: true,
+      isPublicDesktop: false,
+      extension: 'lnk',
+      sizeBytes: 2048,
+      modifiedAt: '2026-11-20T10:00:00.000Z',
+      detectedAppCategory: 'browsers',
+    },
+    {
+      name: 'Counter-Strike 2.url',
+      fullPath: 'C:\\Users\\Test\\Desktop\\Counter-Strike 2.url',
+      isDirectory: false,
+      isShortcut: true,
+      isPublicDesktop: false,
+      extension: 'url',
+      sizeBytes: 256,
+      modifiedAt: '2026-11-20T10:00:00.000Z',
+      detectedAppCategory: 'games',
+    },
+    {
+      name: 'rapor.pdf',
+      fullPath: 'C:\\Users\\Test\\Desktop\\rapor.pdf',
+      isDirectory: false,
+      isShortcut: false,
+      isPublicDesktop: false,
+      extension: 'pdf',
+      sizeBytes: 50000,
+      modifiedAt: '2026-10-15T10:00:00.000Z',
+    },
+    {
+      name: 'SystemTool.lnk',
+      fullPath: 'C:\\Users\\Public\\Desktop\\SystemTool.lnk',
+      isDirectory: false,
+      isShortcut: true,
+      isPublicDesktop: true,
+      extension: 'lnk',
+      sizeBytes: 1024,
+      modifiedAt: '2026-11-01T10:00:00.000Z',
+      detectedAppCategory: 'utilities',
+    },
+  ];
+
+  it('builds smart-categories plan separating dev, browsers, games, and documents while skipping public desktop', () => {
+    const plan = buildDesktopPlan(sampleItems, 'C:\\Users\\Test\\Desktop', 'smart-categories', {
+      keepShortcutsLoose: false,
+      includeExistingFolders: false,
+      prefixNumbers: true,
+    });
+
+    expect(plan.skipped.some((s) => s.name === 'SystemTool.lnk')).toBe(true);
+    const moveMap = new Map(plan.moves.map((m) => [m.fileName, m.bucket]));
+    expect(moveMap.get('Visual Studio Code.lnk')).toBe('01_Gelistirme');
+    expect(moveMap.get('Google Chrome.lnk')).toBe('02_Tarayici_ve_Iletisim');
+    expect(moveMap.get('Counter-Strike 2.url')).toBe('03_Oyunlar');
+    expect(moveMap.get('rapor.pdf')).toBe('04_Belgeler');
+  });
+
+  it('respects keepShortcutsLoose option', () => {
+    const plan = buildDesktopPlan(sampleItems, 'C:\\Users\\Test\\Desktop', 'minimalist-zen', {
+      keepShortcutsLoose: true,
+      includeExistingFolders: false,
+      prefixNumbers: false,
+    });
+
+    expect(plan.moves.length).toBe(1);
+    expect(plan.moves[0].fileName).toBe('rapor.pdf');
+    expect(plan.moves[0].bucket).toMatch(/^Masaustu_Arsivi_\d{4}-\d{2}\/Belgeler$/);
+  });
+
+  it('supports chronological pattern using modification dates', () => {
+    const plan = buildDesktopPlan(sampleItems, 'C:\\Users\\Test\\Desktop', 'chronological', {
+      keepShortcutsLoose: true,
+      includeExistingFolders: false,
+      prefixNumbers: false,
+    });
+
+    expect(plan.moves[0].bucket).toBe('Arsiv_2026-10');
+  });
+});
+
+describe('Folder Categorizer + Move Executor + Undo Rollback', () => {
+  let tempRoot: string;
+  let stateDir: string;
+
+  beforeEach(async () => {
+    tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-test-folder-'));
+    stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-test-state-'));
+    setDataDir(stateDir);
+
+    await fs.writeFile(path.join(tempRoot, 'notlar.pdf'), 'pdf-content');
+    await fs.writeFile(path.join(tempRoot, 'ekran.png'), 'png-content');
+    await fs.writeFile(path.join(tempRoot, 'app.ts'), 'export const x = 1;');
+    await fs.writeFile(path.join(tempRoot, 'arsiv.zip'), 'zip-content');
+  });
+
+  afterEach(async () => {
+    await fs.rm(tempRoot, { recursive: true, force: true });
+    await fs.rm(stateDir, { recursive: true, force: true });
+  });
+
+  it('categorizes files into subfolders and fully restores them on undo', async () => {
+    const stats = await analyzeFolderStats(tempRoot, false);
+    expect(stats.totalFiles).toBe(4);
+
+    const plan = await buildFolderPlan(tempRoot, {
+      mode: 'smart-category',
+      includeSubfolders: false,
+      groupRareExtensions: true,
+      prefixNumbers: false,
+    });
+    expect(plan.moves.length).toBe(4);
+
+    const applied = await applyPlannedMoves({
+      kind: 'folder',
+      label: 'Test Categorize',
+      rootPath: tempRoot,
+      moves: plan.moves,
+    });
+    expect(applied.movedCount).toBe(4);
+    expect(applied.failedCount).toBe(0);
+
+    // Verify new locations exist
+    await expect(fs.access(path.join(tempRoot, 'Belgeler', 'notlar.pdf'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tempRoot, 'Gorseller', 'ekran.png'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tempRoot, 'Kod_ve_Veri', 'app.ts'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tempRoot, 'Arsivler', 'arsiv.zip'))).resolves.toBeUndefined();
+
+    // Undo and verify full restoration + empty folder cleanup
+    const undone = await undoHistoryTransaction(applied.transactionId);
+    expect(undone.restoredCount).toBe(4);
+    expect(undone.failedCount).toBe(0);
+    expect(undone.removedDirs).toBe(4);
+
+    await expect(fs.access(path.join(tempRoot, 'notlar.pdf'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tempRoot, 'ekran.png'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(tempRoot, 'Belgeler'))).rejects.toThrow();
+  });
+
+  it('applies custom folder rules properly', async () => {
+    await fs.writeFile(path.join(tempRoot, 'taslak.fig'), 'figma-data');
+    const plan = await buildFolderPlan(tempRoot, {
+      mode: 'custom-rules',
+      includeSubfolders: false,
+      groupRareExtensions: false,
+      prefixNumbers: false,
+      customRules: [
+        { id: 'r1', folderName: 'UI_Tasarim', extensions: ['fig', 'png'], enabled: true },
+      ],
+    });
+
+    const moveMap = new Map(plan.moves.map((m) => [m.fileName, m.bucket]));
+    expect(moveMap.get('taslak.fig')).toBe('UI_Tasarim');
+    expect(moveMap.get('ekran.png')).toBe('UI_Tasarim');
+    expect(moveMap.get('notlar.pdf')).toBe('Diger');
+  });
+});
+
+describe('Junk Cleaner Safety Guardrails', () => {
+  it('blocks protected system directories and git metadata', () => {
+    expect(isProtectedPath('C:\\Windows\\System32\\kernel32.dll')).toBe(true);
+    expect(isProtectedPath('C:\\Program Files\\NodeJS\\node.exe')).toBe(true);
+    expect(isProtectedPath('C:\\')).toBe(true);
+    expect(isProtectedPath(os.homedir())).toBe(true);
+    expect(isProtectedPath('C:\\Projects\\repo\\.git\\HEAD')).toBe(true);
+
+    // Safe temp path should NOT be blocked
+    expect(isProtectedPath(path.join(os.tmpdir(), 'old-cache-file.tmp'))).toBe(false);
+  });
+});
+
+describe('Visual Desktop Zones Planner', () => {
+  it('classifies system icons, folders, IDE shortcuts, browsers, and games accurately', () => {
+    expect(
+      classifyDesktopIcon({
+        name: 'Bu bilgisayar',
+        parsingPath: '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}',
+        isDirectory: false,
+      })
+    ).toBe('system');
+
+    expect(
+      classifyDesktopIcon({
+        name: 'IntelliJ IDEA 2026.3',
+        parsingPath: 'C:\\Users\\Public\\Desktop\\IntelliJ IDEA 2026.3.lnk',
+        isDirectory: false,
+        shortcutTarget: 'C:\\Program Files\\JetBrains\\IntelliJ IDEA\\bin\\idea64.exe',
+      })
+    ).toBe('dev');
+
+    expect(
+      classifyDesktopIcon({
+        name: 'Google Chrome',
+        parsingPath: 'C:\\Users\\Public\\Desktop\\Google Chrome.lnk',
+        isDirectory: false,
+      })
+    ).toBe('browsers');
+
+    expect(
+      classifyDesktopIcon({
+        name: 'Oyunlar',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\Oyunlar',
+        isDirectory: true,
+      })
+    ).toBe('games');
+
+    expect(
+      classifyDesktopIcon({
+        name: 'GDRE',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\GDRE',
+        isDirectory: true,
+      })
+    ).toBe('folders');
+  });
+
+  it('places all icons strictly inside their zone bounds below headers and above taskbar', () => {
+    const quad = ZONE_PATTERNS.find((p) => p.id === 'command-quad')!;
+    const icons: LiveDesktopIcon[] = [
+      {
+        index: 0,
+        name: 'Visual Studio Code',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\Visual Studio Code.lnk',
+        x: 0,
+        y: 0,
+        isSystemIcon: false,
+        isDirectory: false,
+        isShortcut: true,
+        semanticGroup: 'dev',
+      },
+      {
+        index: 1,
+        name: 'IntelliJ IDEA',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\IntelliJ IDEA.lnk',
+        x: 0,
+        y: 100,
+        isSystemIcon: false,
+        isDirectory: false,
+        isShortcut: true,
+        semanticGroup: 'dev',
+      },
+      {
+        index: 2,
+        name: 'Google Chrome',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\Google Chrome.lnk',
+        x: 0,
+        y: 200,
+        isSystemIcon: false,
+        isDirectory: false,
+        isShortcut: true,
+        semanticGroup: 'browsers',
+      },
+      {
+        index: 3,
+        name: 'Steam',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\Steam.lnk',
+        x: 0,
+        y: 300,
+        isSystemIcon: false,
+        isDirectory: false,
+        isShortcut: true,
+        semanticGroup: 'games',
+      },
+      {
+        index: 4,
+        name: 'Bu bilgisayar',
+        parsingPath: '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}',
+        x: 0,
+        y: 400,
+        isSystemIcon: true,
+        isDirectory: false,
+        isShortcut: false,
+        semanticGroup: 'system',
+      },
+    ];
+
+    const plan = computeZoneLayoutPlan(
+      {
+        workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+        dpi: 96,
+        spacing: { x: 76, y: 100 },
+        icons,
+      },
+      quad.zones
+    );
+
+    expect(plan.overflowCount).toBe(0);
+    expect(plan.placements.length).toBe(5);
+
+    const byName = new Map(plan.placements.map((p) => [p.name, p]));
+    expect(byName.get('Visual Studio Code')?.zoneId).toBe('dev');
+    expect(byName.get('IntelliJ IDEA')?.zoneId).toBe('dev');
+    expect(byName.get('Google Chrome')?.zoneId).toBe('web-comm');
+    expect(byName.get('Steam')?.zoneId).toBe('games');
+    expect(byName.get('Bu bilgisayar')?.zoneId).toBe('files-sys');
+
+    // Every placement sits strictly within its zone rect and below header (> y + 52) and above taskbar (< 1032)
+    for (const z of plan.zones) {
+      for (const p of z.icons) {
+        expect(p.x).toBeGreaterThanOrEqual(z.pxRect.x);
+        expect(p.x).toBeLessThan(z.pxRect.x + z.pxRect.width);
+        expect(p.y).toBeGreaterThanOrEqual(z.pxRect.y + 52);
+        expect(p.y).toBeLessThan(1032);
+      }
+    }
+
+    // Manual override moves Chrome into 'dev' if user chooses
+    const overridden = computeZoneLayoutPlan(
+      {
+        workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+        dpi: 96,
+        spacing: { x: 76, y: 100 },
+        icons,
+      },
+      quad.zones,
+      { 'C:\\Users\\Test\\Desktop\\Google Chrome.lnk': 'dev' }
+    );
+    expect(overridden.placements.find((p) => p.name === 'Google Chrome')?.zoneId).toBe('dev');
+  });
+});
+
+describe('Subfolder Manager (Rename, Bulk Rename, Move, Auto-Group, Undo)', () => {
+  let rootDir: string;
+  let stateDir: string;
+
+  beforeEach(async () => {
+    rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-sub-test-'));
+    stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-sub-state-'));
+    setDataDir(stateDir);
+
+    await fs.mkdir(path.join(rootDir, 'Web Projesi'));
+    await fs.writeFile(path.join(rootDir, 'Web Projesi', 'package.json'), '{}');
+
+    await fs.mkdir(path.join(rootDir, 'Tatil Fotolari'));
+    await fs.writeFile(path.join(rootDir, 'Tatil Fotolari', 'deniz.jpg'), 'img');
+
+    await fs.mkdir(path.join(rootDir, 'Bos Alan'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(rootDir, { recursive: true, force: true });
+    await fs.rm(stateDir, { recursive: true, force: true });
+  });
+
+  it('inspects subfolders, classifies by content, bulk renames, and undoes cleanly', async () => {
+    const list = await listSubfolders(rootDir);
+    expect(list.length).toBe(3);
+    const byName = new Map(list.map((s) => [s.name, s.dominantGroup]));
+    expect(byName.get('Web Projesi')).toBe('Projeler_ve_Kod');
+    expect(byName.get('Tatil Fotolari')).toBe('Medya_ve_Tasarim');
+    expect(byName.get('Bos Alan')).toBe('Bos_Klasorler');
+
+    const preview = previewBulkRename(list, {
+      prefix: '',
+      suffix: '',
+      findText: '',
+      replaceText: '',
+      caseMode: 'slug',
+      addNumbering: true,
+    });
+    expect(preview.every((p) => p.changed && !p.conflict)).toBe(true);
+
+    const renamed = await renameSubfoldersBatch({
+      parentDir: rootDir,
+      items: preview.map((p) => ({ fullPath: p.fullPath, newName: p.newName })),
+    });
+    expect(renamed.renamedCount).toBe(3);
+    expect(renamed.failedCount).toBe(0);
+
+    // Undo restores all original folder names
+    const undone = await undoHistoryTransaction(renamed.transactionId);
+    expect(undone.restoredCount).toBe(3);
+    await expect(fs.access(path.join(rootDir, 'Web Projesi'))).resolves.toBeUndefined();
+  });
+
+  it('creates new group folder, moves subfolders into it, blocks self-move, and undoes', async () => {
+    const created = await createSubfolder(rootDir, 'Grup_Arsiv');
+    const moved = await moveSubfoldersToDestination({
+      parentDir: rootDir,
+      sourcePaths: [path.join(rootDir, 'Tatil Fotolari'), path.join(rootDir, 'Bos Alan')],
+      destinationDir: created.path,
+    });
+    expect(moved.movedCount).toBe(2);
+    await expect(fs.access(path.join(created.path, 'Tatil Fotolari', 'deniz.jpg'))).resolves.toBeUndefined();
+
+    // Moving a folder into itself must throw
+    await expect(
+      moveSubfoldersToDestination({
+        parentDir: rootDir,
+        sourcePaths: [created.path],
+        destinationDir: path.join(created.path, 'Tatil Fotolari'),
+      })
+    ).rejects.toThrow();
+
+    // Undo restores moved subfolders back to rootDir
+    const undone = await undoHistoryTransaction(moved.transactionId);
+    expect(undone.restoredCount).toBe(2);
+    await expect(fs.access(path.join(rootDir, 'Tatil Fotolari'))).resolves.toBeUndefined();
+  });
+
+  it('builds auto-group plan for scattered subfolders', async () => {
+    const list = await listSubfolders(rootDir);
+    const plan = buildSubfolderAutoGroupPlan(rootDir, list, true);
+    expect(plan.moves.length).toBe(3);
+    const map = new Map(plan.moves.map((m) => [m.fileName, m.bucket]));
+    expect(map.get('Web Projesi')).toBe('01_Projeler_ve_Kod');
+    expect(map.get('Tatil Fotolari')).toBe('02_Medya_ve_Tasarim');
+    expect(map.get('Bos Alan')).toBe('06_Bos_Klasorler');
+  });
+});

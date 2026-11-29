@@ -1,0 +1,371 @@
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import type {
+  AppCategoryId,
+  BulkRenameOptions,
+  CustomFolderRule,
+  DesktopItem,
+  DesktopPatternId,
+  DesktopZoneDef,
+  FolderAnalyzeOptions,
+  InstalledApp,
+  JunkCategoryId,
+  LiveDesktopState,
+  OrganizePlanOptions,
+  PlannedMove,
+  SubfolderEntry,
+  ZoneVisualStyle,
+} from '../shared/types';
+import { scanInstalledApps } from './services/appScanner';
+import { getFileIconsBatch } from './services/iconService';
+import { analyzeDesktop, buildDesktopPlan } from './services/desktopOrganizer';
+import {
+  applyDesktopZoneLayout,
+  getImagePreviewDataUrl,
+  readLiveDesktopState,
+  restoreDesktopZoneSnapshot,
+} from './services/desktopZoneEngine';
+import { computeZoneLayoutPlan } from './services/zonePlanner';
+import { analyzeFolderStats, buildFolderPlan } from './services/folderOrganizer';
+import {
+  buildSubfolderAutoGroupPlan,
+  createSubfolder,
+  listSubfolders,
+  moveSubfoldersToDestination,
+  previewBulkRename,
+  renameSubfoldersBatch,
+} from './services/subfolderManager';
+import { applyPlannedMoves, undoHistoryTransaction } from './services/moveExecutor';
+import { cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
+import {
+  loadUserData,
+  saveCustomFolderRules,
+  setAppCategoryOverride,
+  setDataDir,
+  toggleAppFavorite,
+} from './services/storageService';
+import { getSystemTelemetry } from './services/systemInfo';
+
+let mainWindow: BrowserWindow | null = null;
+
+function createWindow(): void {
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.png')
+    : path.join(__dirname, '..', '..', 'build', 'icon.png');
+
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 1080,
+    minHeight: 700,
+    backgroundColor: '#0c0d10',
+    icon: iconPath,
+    frame: false,
+    titleBarStyle: 'hidden',
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (process.env.KAPSUL_SMOKE_TEST !== '1') {
+      mainWindow?.show();
+    }
+  });
+
+  if (process.env.KAPSUL_SMOKE_TEST === '1') {
+    mainWindow.webContents.once('did-finish-load', async () => {
+      try {
+        const info = await mainWindow?.webContents.executeJavaScript(`({
+          hasApi: typeof window.kapsul === 'object' && typeof window.kapsul.apps?.scan === 'function',
+          title: document.title,
+          rootChildren: document.getElementById('root')?.children.length ?? 0
+        })`);
+        console.log('ELECTRON_SMOKE_OK:', JSON.stringify(info));
+        app.exit(info?.hasApi && info?.rootChildren > 0 ? 0 : 1);
+      } catch (err) {
+        console.error('ELECTRON_SMOKE_ERR:', err);
+        app.exit(1);
+      }
+    });
+  }
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window:maximized-changed', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window:maximized-changed', false);
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void mainWindow.loadURL(devUrl);
+  } else {
+    // Compiled main.js lives in dist-electron/electron/main.js -> ../../dist/index.html
+    void mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
+  }
+}
+
+function registerIpcHandlers(): void {
+  // Window controls
+  ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+  ipcMain.handle('window:maximize', () => {
+    if (!mainWindow) return false;
+    if (mainWindow.isMaximized()) {
+      mainWindow.unmaximize();
+      return false;
+    }
+    mainWindow.maximize();
+    return true;
+  });
+  ipcMain.handle('window:close', () => mainWindow?.close());
+  ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
+
+  // System telemetry
+  ipcMain.handle('system:getTelemetry', async () => getSystemTelemetry());
+
+  // Installed apps
+  ipcMain.handle('apps:scan', async () => scanInstalledApps());
+  ipcMain.handle('apps:getIcons', async (_event, items: Array<{ id: string; iconPath?: string }>) =>
+    getFileIconsBatch(items)
+  );
+  ipcMain.handle('apps:launch', async (_event, target: Pick<InstalledApp, 'launchTarget' | 'launchType'>) => {
+    if (!target.launchTarget) {
+      return { ok: false, error: 'Bu uygulama için başlatma yolu bulunamadı.' };
+    }
+    try {
+      if (target.launchType === 'uri') {
+        await shell.openExternal(target.launchTarget);
+        return { ok: true };
+      }
+      if (target.launchType === 'uwp') {
+        const child = spawn('explorer.exe', [`shell:AppsFolder\\${target.launchTarget}`], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+        return { ok: true };
+      }
+      const errMsg = await shell.openPath(target.launchTarget);
+      if (errMsg) return { ok: false, error: errMsg };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle('apps:openFolder', async (_event, targetPath: string) => {
+    if (!targetPath) return;
+    shell.showItemInFolder(targetPath);
+  });
+  ipcMain.handle('apps:setCategory', async (_event, appId: string, category: AppCategoryId | null) => {
+    await setAppCategoryOverride(appId, category);
+    return { ok: true };
+  });
+  ipcMain.handle('apps:toggleFavorite', async (_event, appId: string) => {
+    const data = await toggleAppFavorite(appId);
+    return { favorites: data.favorites };
+  });
+
+  // Desktop Organizer
+  ipcMain.handle('desktop:analyze', async () => analyzeDesktop());
+  ipcMain.handle(
+    'desktop:plan',
+    async (
+      _event,
+      payload: {
+        items: DesktopItem[];
+        rootPath: string;
+        patternId: DesktopPatternId;
+        options: OrganizePlanOptions;
+      }
+    ) => buildDesktopPlan(payload.items, payload.rootPath, payload.patternId, payload.options)
+  );
+  ipcMain.handle(
+    'desktop:apply',
+    async (
+      _event,
+      payload: {
+        label: string;
+        rootPath: string;
+        moves: PlannedMove[];
+      }
+    ) =>
+      applyPlannedMoves({
+        kind: 'desktop',
+        label: payload.label,
+        rootPath: payload.rootPath,
+        moves: payload.moves,
+      })
+  );
+
+  // Visual Desktop Zones (Wallpaper + Native Icon Positioning)
+  ipcMain.handle('zones:readState', async () => readLiveDesktopState());
+  ipcMain.handle(
+    'zones:plan',
+    async (
+      _event,
+      payload: {
+        state: Pick<LiveDesktopState, 'workArea' | 'dpi' | 'spacing' | 'icons'>;
+        zones: DesktopZoneDef[];
+        manualOverrides: Record<string, string>;
+      }
+    ) => computeZoneLayoutPlan(payload.state, payload.zones, payload.manualOverrides)
+  );
+  ipcMain.handle(
+    'zones:apply',
+    async (
+      _event,
+      payload: {
+        label: string;
+        zones: DesktopZoneDef[];
+        style: ZoneVisualStyle;
+        manualOverrides: Record<string, string>;
+      }
+    ) => applyDesktopZoneLayout(payload)
+  );
+  ipcMain.handle('zones:snapshots', async () => {
+    const data = await loadUserData();
+    return data.zoneSnapshots;
+  });
+  ipcMain.handle('zones:restore', async (_event, snapshotId: string) =>
+    restoreDesktopZoneSnapshot(snapshotId)
+  );
+  ipcMain.handle('zones:pickImage', async () => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Masaüstü Arkaplan Görseli Seç',
+      properties: ['openFile'],
+      filters: [{ name: 'Görseller', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const imagePath = res.filePaths[0];
+    const previewDataUrl = await getImagePreviewDataUrl(imagePath);
+    return { path: imagePath, previewDataUrl };
+  });
+
+  // Folder Organizer
+  ipcMain.handle('folder:pick', async () => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Kategorilendirilecek Klasörü Seç',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
+  });
+  ipcMain.handle('folder:stats', async (_event, folderPath: string, includeSubfolders: boolean) =>
+    analyzeFolderStats(folderPath, includeSubfolders)
+  );
+  ipcMain.handle('folder:plan', async (_event, folderPath: string, options: FolderAnalyzeOptions) =>
+    buildFolderPlan(folderPath, options)
+  );
+  ipcMain.handle(
+    'folder:apply',
+    async (
+      _event,
+      payload: {
+        label: string;
+        rootPath: string;
+        moves: PlannedMove[];
+      }
+    ) =>
+      applyPlannedMoves({
+        kind: 'folder',
+        label: payload.label,
+        rootPath: payload.rootPath,
+        moves: payload.moves,
+      })
+  );
+  ipcMain.handle('folder:getRules', async () => {
+    const data = await loadUserData();
+    return data.customFolderRules;
+  });
+  ipcMain.handle('folder:saveRules', async (_event, rules: CustomFolderRule[]) => {
+    const data = await saveCustomFolderRules(rules);
+    return data.customFolderRules;
+  });
+  ipcMain.handle('folder:openPath', async (_event, targetPath: string) => {
+    if (!targetPath) return;
+    await shell.openPath(targetPath);
+  });
+
+  // Subfolder Management (Rename, Move, Create, Auto-Group)
+  ipcMain.handle('subfolder:list', async (_event, parentDir: string) => listSubfolders(parentDir));
+  ipcMain.handle(
+    'subfolder:previewBulkRename',
+    async (_event, folders: Array<{ fullPath: string; name: string }>, options: BulkRenameOptions) =>
+      previewBulkRename(folders, options)
+  );
+  ipcMain.handle(
+    'subfolder:renameBatch',
+    async (
+      _event,
+      payload: {
+        parentDir: string;
+        items: Array<{ fullPath: string; newName: string }>;
+        label?: string;
+      }
+    ) => renameSubfoldersBatch(payload)
+  );
+  ipcMain.handle(
+    'subfolder:create',
+    async (_event, parentDir: string, folderName: string) => createSubfolder(parentDir, folderName)
+  );
+  ipcMain.handle(
+    'subfolder:move',
+    async (
+      _event,
+      payload: {
+        parentDir: string;
+        sourcePaths: string[];
+        destinationDir: string;
+        label?: string;
+      }
+    ) => moveSubfoldersToDestination(payload)
+  );
+  ipcMain.handle(
+    'subfolder:autoGroupPlan',
+    async (_event, parentDir: string, subfolders: SubfolderEntry[], prefixNumbers: boolean) =>
+      buildSubfolderAutoGroupPlan(parentDir, subfolders, prefixNumbers)
+  );
+
+  // History / Undo
+  ipcMain.handle('history:list', async () => {
+    const data = await loadUserData();
+    return data.history;
+  });
+  ipcMain.handle('history:undo', async (_event, transactionId: string) => undoHistoryTransaction(transactionId));
+
+  // Junk Cleaner
+  ipcMain.handle('junk:scan', async () => scanJunkFiles());
+  ipcMain.handle(
+    'junk:clean',
+    async (_event, payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }) =>
+      cleanSelectedJunk({
+        categoryIds: payload.categoryIds,
+        mode: payload.mode,
+        trashItemFn: (targetPath) => shell.trashItem(targetPath),
+      })
+  );
+}
+
+app.whenReady().then(() => {
+  setDataDir(path.join(app.getPath('userData'), 'kapsul-state'));
+  registerIpcHandlers();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
