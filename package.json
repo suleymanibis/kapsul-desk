@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
   "main": "dist-electron/electron/main.js",
@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.electron.json && vite build",
     "start": "npm run build && electron .",
     "dist:exe": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win",
+    "dist:msix": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win appx --x64 --publish never",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
@@ -54,6 +55,20 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "appx": {
+      "applicationId": "Kapsul",
+      "identityName": "SuleymanIbis.Kapsl",
+      "publisher": "CN=05ADAFF0-D3E1-4A6B-8530-E6143C840426",
+      "publisherDisplayName": "Suleyman Ibis",
+      "displayName": "Kapsül",
+      "backgroundColor": "#0B0D14",
+      "languages": [
+        "tr-TR",
+        "en-US"
+      ],
+      "showNameOnTiles": false,
+      "artifactName": "Kapsul-${version}-Store.appx"
     }
   },
   "dependencies": {

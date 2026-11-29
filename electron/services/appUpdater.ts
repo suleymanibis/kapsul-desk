@@ -247,7 +247,7 @@ export class AppUpdaterService {
     this.portableExePath = detected.portableExePath;
     this.state = {
       status: 'idle',
-      currentVersion: '1.5.1',
+      currentVersion: '1.5.2',
       installMode: detected.mode,
       release: null,
       skippedVersion: null,
@@ -306,7 +306,20 @@ export class AppUpdaterService {
     return this.emit({ skippedVersion: normalized });
   }
 
+  private isMicrosoftStoreBuild(): boolean {
+    return Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
+  }
+
   async checkForUpdates(opts?: { silent?: boolean; apiUrl?: string }): Promise<UpdateState> {
+    if (this.isMicrosoftStoreBuild()) {
+      return this.emit({
+        status: 'up-to-date',
+        release: null,
+        lastCheckedAt: new Date().toISOString(),
+        errorMessage: null,
+      });
+    }
+
     if (
       this.state.status === 'checking' ||
       this.state.status === 'downloading' ||
@@ -644,9 +657,26 @@ export class AppUpdaterService {
     // Write UTF-8 with BOM so Windows PowerShell 5.1 handles Turkish/Unicode paths reliably
     await fs.writeFile(scriptPath, `\uFEFF${scriptContent}`, 'utf-8');
 
+    // On Windows, spawning powershell.exe directly with detached:true fails to execute
+    // once the parent Electron process exits; launching via `cmd.exe /d /c start "" /min`
+    // cleanly detaches PowerShell into its own session and works with spaces/Unicode paths.
     const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+      'cmd.exe',
+      [
+        '/d',
+        '/c',
+        'start',
+        '""',
+        '/min',
+        'powershell.exe',
+        '-NoProfile',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+      ],
       {
         detached: true,
         stdio: 'ignore',
@@ -660,7 +690,7 @@ export class AppUpdaterService {
     if (this.onQuitForInstall) {
       setTimeout(() => {
         this.onQuitForInstall?.();
-      }, 250);
+      }, 400);
     }
 
     return { ok: true };
