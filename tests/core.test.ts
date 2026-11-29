@@ -20,7 +20,7 @@ import {
   selectReleaseAsset,
   verifyWindowsExecutable,
 } from '../electron/services/appUpdater';
-import { classifyDesktopIcon, computeZoneLayoutPlan, findFreeSlotInZone } from '../electron/services/zonePlanner';
+import { classifyDesktopIcon, computeZoneLayoutPlan, findFreeSlotInZone, isIconInsideZone } from '../electron/services/zonePlanner';
 import {
   buildSubfolderAutoGroupPlan,
   createSubfolder,
@@ -834,5 +834,22 @@ describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', ()
   it('classifies .ts strictly as Kod_ve_Veri and .m2ts as Videolar without overlap', () => {
     expect(categorizeFileExtension('.ts')).toBe('Kod_ve_Veri');
     expect(categorizeFileExtension('.m2ts')).toBe('Videolar');
+  });
+
+  it('detects whether a desktop icon lies inside or outside its assigned zone bounds', () => {
+    const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+    const devZone = ZONE_PATTERNS[0].zones[0]; // top-left quadrant (2%..49%, 3%..48%)
+    const slot = findFreeSlotInZone({
+      workArea,
+      dpi: 96,
+      spacing: { x: 76, y: 100 },
+      zone: devZone,
+      existingIcons: [],
+    });
+    expect(isIconInsideZone({ x: slot.x, y: slot.y, workArea, dpi: 96, zone: devZone })).toBe(true);
+    // Top-right quadrant icon is outside top-left devZone
+    expect(isIconInsideZone({ x: 1400, y: 200, workArea, dpi: 96, zone: devZone })).toBe(false);
+    // Above zone header bar is outside usable content region
+    expect(isIconInsideZone({ x: slot.x, y: 5, workArea, dpi: 96, zone: devZone })).toBe(false);
   });
 });

@@ -252,3 +252,31 @@ export function findFreeSlotInZone(params: {
   };
 }
 
+/**
+ * Checks whether an icon's current desktop (x, y) coordinates already lie inside
+ * its target zone's usable content region (below the zone header and within bounds).
+ */
+export function isIconInsideZone(params: {
+  x: number;
+  y: number;
+  workArea: { x: number; y: number; width: number; height: number };
+  dpi: number;
+  zone: DesktopZoneDef;
+}): boolean {
+  const scale = Math.max(1, (params.dpi || 96) / 96);
+  const headerH = Math.round(52 * scale);
+  const padTol = Math.round(12 * scale);
+
+  const pxX = Math.round(params.workArea.x + (params.zone.xPct / 100) * params.workArea.width);
+  const pxY = Math.round(params.workArea.y + (params.zone.yPct / 100) * params.workArea.height);
+  const pxW = Math.round((params.zone.wPct / 100) * params.workArea.width);
+  const pxH = Math.round((params.zone.hPct / 100) * params.workArea.height);
+
+  const minX = pxX - padTol;
+  const maxX = pxX + pxW - padTol;
+  const minY = pxY + headerH - padTol;
+  const maxY = pxY + pxH - padTol;
+
+  return params.x >= minX && params.x <= maxX && params.y >= minY && params.y <= maxY;
+}
+
