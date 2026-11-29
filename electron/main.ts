@@ -47,6 +47,7 @@ import { applyPlannedMoves, undoHistoryTransaction } from './services/moveExecut
 import { cancelJunkClean, cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
 import { addStartupApp, listStartupApps, removeStartupApp, toggleStartupApp } from './services/startupManager';
 import { usageTracker } from './services/usageTracker';
+import { appUpdater } from './services/appUpdater';
 import {
   clearHistoryLog,
   getDataDir,
@@ -555,6 +556,16 @@ function registerIpcHandlers(): void {
     dataDir: getDataDir(),
   }));
 
+  // Optional Auto-Updater (GitHub Releases, user-controlled)
+  ipcMain.handle('updater:getState', async () => appUpdater.getState());
+  ipcMain.handle('updater:check', async () => appUpdater.checkForUpdates({ silent: false }));
+  ipcMain.handle('updater:download', async () => appUpdater.downloadUpdate());
+  ipcMain.handle('updater:cancel', async () => appUpdater.cancelDownload());
+  ipcMain.handle('updater:install', async () => appUpdater.installUpdate());
+  ipcMain.handle('updater:skip', async (_event, version: string | null) =>
+    appUpdater.skipVersion(version)
+  );
+
   ipcMain.handle('system:openExternal', async (_event, url: string) => {
     if (!/^https?:\/\//i.test(url)) return;
     await shell.openExternal(url);
@@ -566,6 +577,21 @@ app.whenReady().then(async () => {
   const data = await loadUserData();
   currentLanguage = data.settings.language;
   currentMinimizeToTray = data.settings.minimizeToTray;
+
+  appUpdater.init({
+    currentVersion: app.getVersion(),
+    skippedVersion: data.settings.skippedUpdateVersion,
+    onQuitForInstall: () => {
+      isQuitting = true;
+      desktopAutoWatcher.stop();
+      usageTracker.stop();
+      destroyTray();
+      app.quit();
+    },
+  });
+  appUpdater.onStateChange((updateState) => {
+    mainWindow?.webContents.send('updater:state', updateState);
+  });
 
   desktopAutoWatcher.onEvent((ev) => {
     mainWindow?.webContents.send('autowatch:event', ev);
@@ -585,6 +611,12 @@ app.whenReady().then(async () => {
   registerIpcHandlers();
   createWindow();
 
+  if (data.settings.autoCheckUpdates && process.env.KAPSUL_SMOKE_TEST !== '1') {
+    setTimeout(() => {
+      void appUpdater.checkForUpdates({ silent: true });
+    }, 4000);
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -592,6 +624,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  appUpdater.cancelDownload();
   desktopAutoWatcher.stop();
   usageTracker.stop();
 });

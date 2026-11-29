@@ -29,6 +29,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
+  autoCheckUpdates: true,
+  skippedUpdateVersion: null,
 };
 
 const DEFAULT_CUSTOM_RULES: CustomFolderRule[] = [

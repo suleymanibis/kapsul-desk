@@ -1,16 +1,33 @@
 import { useEffect, useState } from 'react';
 import {
+  Download,
   ExternalLink,
   FolderTree,
   Globe,
   LayoutGrid,
   MonitorCog,
+  RefreshCw,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
-import type { RuntimeAboutInfo } from '@shared/types';
+import type { RuntimeAboutInfo, UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
 
-export function AboutView() {
+interface AboutViewProps {
+  updateState: UpdateState | null;
+  onCheckUpdates: () => Promise<void>;
+  onDownloadUpdate: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
+  onOpenUpdateModal: () => void;
+}
+
+export function AboutView({
+  updateState,
+  onCheckUpdates,
+  onDownloadUpdate,
+  onInstallUpdate,
+  onOpenUpdateModal,
+}: AboutViewProps) {
   const { lang, t } = useI18n();
   const [info, setInfo] = useState<RuntimeAboutInfo | null>(null);
 
@@ -42,14 +59,56 @@ export function AboutView() {
               <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24 }}>
                 KAPSÜL
               </h2>
-              <span className="pattern-tag">v{info?.appVersion || '1.4.0'}</span>
+              <span className="pattern-tag">v{info?.appVersion || '1.5.0'}</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
               {lang === 'en' ? 'Windows Desktop Command Center' : 'Windows Masaüstü Komuta Merkezi'}
             </div>
+            {updateState && (
+              <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
+                {updateState.status === 'checking'
+                  ? t('updateCheckingBtn')
+                  : updateState.status === 'available' && updateState.release
+                    ? `${t('updateStatusAvailable')} (v${updateState.release.version})`
+                    : updateState.status === 'downloading'
+                      ? `${t('updateStatusDownloading')} ${updateState.percent}%`
+                      : updateState.status === 'downloaded' && updateState.release
+                        ? `${t('updateStatusDownloaded')} (v${updateState.release.version})`
+                        : updateState.status === 'up-to-date'
+                          ? t('updateStatusUpToDate')
+                          : updateState.status === 'error'
+                            ? `${t('updateStatusError')}${updateState.errorMessage ? `: ${updateState.errorMessage}` : ''}`
+                            : ''}
+              </div>
+            )}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {updateState?.status === 'available' && updateState.release ? (
+            <>
+              <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
+                <Download size={13} />
+                {t('updateNowBtn')} (v{updateState.release.version})
+              </button>
+              <button className="btn btn-sm" onClick={onOpenUpdateModal}>
+                {t('updateDetailsBtn')}
+              </button>
+            </>
+          ) : updateState?.status === 'downloaded' && updateState.release ? (
+            <button className="btn btn-sm btn-primary" onClick={() => void onInstallUpdate()}>
+              <RotateCcw size={13} />
+              {t('updateInstallRestartBtn')} (v{updateState.release.version})
+            </button>
+          ) : (
+            <button
+              className="btn btn-sm"
+              disabled={updateState?.status === 'checking' || updateState?.status === 'downloading'}
+              onClick={() => void onCheckUpdates()}
+            >
+              <RefreshCw size={13} className={updateState?.status === 'checking' ? 'spin' : ''} />
+              {updateState?.status === 'checking' ? t('updateCheckingBtn') : t('updateCheckBtn')}
+            </button>
+          )}
           <button
             className="btn btn-sm btn-primary"
             onClick={() => openUrl('https://suleymanibis.dev/apps/kapsul')}

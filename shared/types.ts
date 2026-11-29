@@ -518,6 +518,49 @@ export interface AppSettings {
   minimizeToTray: boolean;
   launchAtStartup: boolean;
   defaultCleanMode: 'trash' | 'permanent';
+  autoCheckUpdates: boolean;
+  skippedUpdateVersion: string | null;
+}
+
+// Auto-Updater Types (Optional, User-Controlled)
+export type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up-to-date'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'error';
+
+export type UpdateInstallMode = 'installer' | 'portable';
+
+export interface UpdateReleaseInfo {
+  version: string;
+  tagName: string;
+  name: string;
+  notes: string;
+  publishedAt: string;
+  releaseUrl: string;
+  assetName: string | null;
+  downloadUrl: string | null;
+  assetSize: number;
+  installMode: UpdateInstallMode;
+}
+
+export interface UpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  installMode: UpdateInstallMode;
+  release: UpdateReleaseInfo | null;
+  skippedVersion: string | null;
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  bytesPerSec: number;
+  downloadedPath: string | null;
+  lastCheckedAt: string | null;
+  errorMessage: string | null;
 }
 
 export interface ActiveZoneProfile {

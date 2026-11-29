@@ -11,6 +11,15 @@ import { isProtectedPath } from '../electron/services/junkCleaner';
 import { classifySystemCriticality, parseUninstallCommand } from '../electron/services/appUninstaller';
 import { estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
 import { normalizeAppProcessKey } from '../electron/services/usageTracker';
+import {
+  AppUpdaterService,
+  buildUpdaterPowerShellScript,
+  compareSemver,
+  detectInstallMode,
+  isTrustedDownloadUrl,
+  selectReleaseAsset,
+  verifyWindowsExecutable,
+} from '../electron/services/appUpdater';
 import { classifyDesktopIcon, computeZoneLayoutPlan, findFreeSlotInZone } from '../electron/services/zonePlanner';
 import {
   buildSubfolderAutoGroupPlan,
@@ -607,5 +616,109 @@ describe('App Uninstaller Criticality, Startup Manager & Usage Telemetry Helpers
     expect(normalizeAppProcessKey('chrome').displayName).toBe('Google Chrome');
     expect(normalizeAppProcessKey('steamwebhelper').displayName).toBe('Steam');
     expect(normalizeAppProcessKey('idea64').displayName).toBe('IntelliJ IDEA');
+  });
+});
+
+describe('Optional GitHub Releases Auto-Updater', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-updater-test-'));
+    setDataDir(tmpDir);
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('compares semantic versions accurately including v-prefix and prereleases', () => {
+    expect(compareSemver('1.5.0', '1.4.0')).toBe(1);
+    expect(compareSemver('v1.10.0', 'v1.9.9')).toBe(1);
+    expect(compareSemver('v1.4.0', '1.4.0')).toBe(0);
+    expect(compareSemver('1.5.0', '1.5.0-beta.1')).toBe(1);
+    expect(compareSemver('1.3.9', '1.4.0')).toBe(-1);
+  });
+
+  it('detects portable vs installer mode and selects matching trusted GitHub asset', () => {
+    expect(detectInstallMode({}).mode).toBe('installer');
+    expect(
+      detectInstallMode({ PORTABLE_EXECUTABLE_FILE: 'D:\\Apps\\Kapsul-1.4.0-Portable.exe' })
+    ).toEqual({
+      mode: 'portable',
+      portableExePath: 'D:\\Apps\\Kapsul-1.4.0-Portable.exe',
+    });
+
+    const assets = [
+      {
+        name: 'Kapsul-Setup-1.5.0.exe.blockmap',
+        browser_download_url: 'https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.0/Kapsul-Setup-1.5.0.exe.blockmap',
+        size: 12000,
+      },
+      {
+        name: 'Kapsul-Setup-1.5.0.exe',
+        browser_download_url: 'https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.0/Kapsul-Setup-1.5.0.exe',
+        size: 85000000,
+      },
+      {
+        name: 'Kapsul-1.5.0-Portable.exe',
+        browser_download_url: 'https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.0/Kapsul-1.5.0-Portable.exe',
+        size: 84000000,
+      },
+      {
+        name: 'Kapsul-Fake.exe',
+        browser_download_url: 'https://evil.example.com/Kapsul-Fake.exe',
+        size: 84000000,
+      },
+    ];
+
+    expect(selectReleaseAsset(assets, 'installer')?.name).toBe('Kapsul-Setup-1.5.0.exe');
+    expect(selectReleaseAsset(assets, 'portable')?.name).toBe('Kapsul-1.5.0-Portable.exe');
+    expect(isTrustedDownloadUrl('https://objects.githubusercontent.com/file.exe')).toBe(true);
+    expect(isTrustedDownloadUrl('http://github.com/file.exe')).toBe(false);
+    expect(isTrustedDownloadUrl('https://evil.example.com/file.exe')).toBe(false);
+  });
+
+  it('verifies Windows MZ executable header and size, and rejects invalid binaries', async () => {
+    const validExe = path.join(tmpDir, 'valid.exe');
+    const buf = Buffer.alloc(1024, 0);
+    buf[0] = 0x4d; // 'M'
+    buf[1] = 0x5a; // 'Z'
+    await fs.writeFile(validExe, buf);
+
+    expect((await verifyWindowsExecutable(validExe, 1024, 100)).ok).toBe(true);
+    expect((await verifyWindowsExecutable(validExe, 2048, 100)).ok).toBe(false);
+
+    const htmlFile = path.join(tmpDir, 'error.exe');
+    await fs.writeFile(htmlFile, '<html>404 Not Found</html>'.repeat(20));
+    expect((await verifyWindowsExecutable(htmlFile, undefined, 100)).ok).toBe(false);
+  });
+
+  it('builds safe PowerShell updater script for portable swap and installer launch, and persists skipped version', async () => {
+    const portableScript = buildUpdaterPowerShellScript({
+      pid: 4321,
+      mode: 'portable',
+      downloadedPath: "C:\\Temp\\Kapsul-1.5.0-Portable.exe",
+      portableExePath: "C:\\Users\\O'Connor\\Apps\\Kapsul.exe",
+      scriptPath: 'C:\\Temp\\apply.ps1',
+    });
+    expect(portableScript).toContain('$parentPid = 4321');
+    expect(portableScript).toContain('Wait-Process -Id $parentPid');
+    expect(portableScript).toContain("C:\\Users\\O''Connor\\Apps\\Kapsul.exe");
+    expect(portableScript).toContain('Copy-Item -LiteralPath $downloaded -Destination $targetPortable -Force');
+
+    const installerScript = buildUpdaterPowerShellScript({
+      pid: 9876,
+      mode: 'installer',
+      downloadedPath: 'C:\\Temp\\Kapsul-Setup-1.5.0.exe',
+      scriptPath: 'C:\\Temp\\apply.ps1',
+    });
+    expect(installerScript).toContain('Start-Process -FilePath $downloaded');
+
+    const svc = new AppUpdaterService();
+    svc.init({ currentVersion: '1.4.0', skippedVersion: null, onQuitForInstall: () => {} });
+    await svc.skipVersion('v1.5.0');
+    expect(svc.getState().skippedVersion).toBe('1.5.0');
+    const saved = await loadUserData();
+    expect(saved.settings.skippedUpdateVersion).toBe('1.5.0');
   });
 });

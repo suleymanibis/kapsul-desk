@@ -34,6 +34,7 @@ import type {
   SubfolderEntry,
   SystemTelemetry,
   UndoResult,
+  UpdateState,
   UsageRange,
   UsageSnapshot,
   ZoneLayoutPlan,
@@ -196,6 +197,19 @@ const kapsulApi = {
   },
   about: {
     getInfo: (): Promise<RuntimeAboutInfo> => ipcRenderer.invoke('about:getInfo'),
+  },
+  updater: {
+    getState: (): Promise<UpdateState> => ipcRenderer.invoke('updater:getState'),
+    check: (): Promise<UpdateState> => ipcRenderer.invoke('updater:check'),
+    download: (): Promise<UpdateState> => ipcRenderer.invoke('updater:download'),
+    cancel: (): Promise<UpdateState> => ipcRenderer.invoke('updater:cancel'),
+    install: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('updater:install'),
+    skip: (version: string | null): Promise<UpdateState> => ipcRenderer.invoke('updater:skip', version),
+    onStateChange: (cb: (state: UpdateState) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, s: UpdateState) => cb(s);
+      ipcRenderer.on('updater:state', listener);
+      return () => ipcRenderer.removeListener('updater:state', listener);
+    },
   },
 };
 

@@ -12,6 +12,7 @@ import type {
   JunkCleanResult,
   JunkScanResult,
   SystemTelemetry,
+  UpdateState,
 } from '@shared/types';
 import { APP_CATEGORIES } from '@shared/categories';
 import { I18nProvider } from './i18n';
@@ -25,6 +26,7 @@ import { StartupView } from './components/StartupView';
 import { UsageView } from './components/UsageView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
+import { UpdateBanner, UpdateModal } from './components/UpdateBanner';
 import { formatBytes } from './utils/format';
 
 interface ToastState {
@@ -39,6 +41,8 @@ const INITIAL_SETTINGS: AppSettings = {
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
+  autoCheckUpdates: true,
+  skippedUpdateVersion: null,
 };
 
 export function App() {
@@ -60,6 +64,10 @@ export function App() {
 
   const [history, setHistory] = useState<HistoryTransaction[]>([]);
   const [toast, setToast] = useState<ToastState | null>(null);
+
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
   const lang = settings.language;
 
@@ -157,6 +165,7 @@ export function App() {
     void loadHistory();
     void scanApps();
     void analyzeDesktop();
+    window.kapsul.updater.getState().then(setUpdateState).catch(() => {});
 
     const unsubWatch = window.kapsul.autowatch.onEvent((ev) => {
       void loadSettingsAndWatch();
@@ -167,10 +176,14 @@ export function App() {
     const unsubSettings = window.kapsul.settings.onChanged(() => {
       void loadSettingsAndWatch();
     });
+    const unsubUpdater = window.kapsul.updater.onStateChange((next) => {
+      setUpdateState(next);
+    });
 
     return () => {
       unsubWatch();
       unsubSettings();
+      unsubUpdater();
     };
   }, [loadSettingsAndWatch, loadTelemetry, loadHistory, scanApps, analyzeDesktop, showToast]);
 
@@ -339,6 +352,82 @@ export function App() {
     showToast(lang === 'en' ? 'History log cleared.' : 'İşlem geçmişi temizlendi.');
   };
 
+  const handleCheckUpdates = async () => {
+    const next = await window.kapsul.updater.check();
+    setUpdateState(next);
+    if (next.status === 'available' && next.release) {
+      setUpdateBannerDismissed(false);
+      showToast(
+        lang === 'en'
+          ? `New version available: v${next.release.version} (optional).`
+          : `Yeni sürüm mevcut: v${next.release.version} (isteğe bağlı).`
+      );
+    } else if (next.status === 'downloaded' && next.release) {
+      setUpdateBannerDismissed(false);
+      showToast(
+        lang === 'en'
+          ? `v${next.release.version} is already downloaded and ready to install.`
+          : `v${next.release.version} indirildi ve kuruluma hazır.`
+      );
+    } else if (next.status === 'up-to-date') {
+      showToast(
+        lang === 'en'
+          ? `You are on the latest version (v${next.currentVersion}).`
+          : `En güncel sürümü kullanıyorsun (v${next.currentVersion}).`
+      );
+    } else if (next.status === 'error') {
+      showToast(
+        next.errorMessage || (lang === 'en' ? 'Update check failed.' : 'Güncelleme kontrolü başarısız.'),
+        'error'
+      );
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    setUpdateBannerDismissed(false);
+    const next = await window.kapsul.updater.download();
+    setUpdateState(next);
+    if (next.status === 'downloaded' && next.release) {
+      showToast(
+        lang === 'en'
+          ? `v${next.release.version} downloaded. Click Restart & Install whenever ready.`
+          : `v${next.release.version} indirildi. Hazır olunca Yeniden Başlat ve Kur'a tıkla.`
+      );
+    } else if (next.status === 'error') {
+      showToast(
+        next.errorMessage || (lang === 'en' ? 'Download failed.' : 'İndirme başarısız.'),
+        'error'
+      );
+    }
+  };
+
+  const handleCancelDownload = async () => {
+    const next = await window.kapsul.updater.cancel();
+    setUpdateState(next);
+    showToast(lang === 'en' ? 'Update download cancelled.' : 'Güncelleme indirmesi iptal edildi.');
+  };
+
+  const handleInstallUpdate = async () => {
+    const res = await window.kapsul.updater.install();
+    if (!res.ok) {
+      showToast(
+        res.error || (lang === 'en' ? 'Could not start update installer.' : 'Güncelleme başlatılamadı.'),
+        'error'
+      );
+    }
+  };
+
+  const handleSkipUpdateVersion = async (version: string) => {
+    const next = await window.kapsul.updater.skip(version);
+    setUpdateState(next);
+    setSettings((prev) => ({ ...prev, skippedUpdateVersion: version }));
+    showToast(
+      lang === 'en'
+        ? `Skipped v${version}. You can keep using your current version.`
+        : `v${version} atlandı. Mevcut sürümü kullanmaya devam edebilirsin.`
+    );
+  };
+
   return (
     <I18nProvider lang={settings.language} setLang={handleSetLang}>
       <div className="app-shell">
@@ -346,6 +435,8 @@ export function App() {
           activeTab={activeTab}
           globalQuery={globalQuery}
           onGlobalQueryChange={handleGlobalSearch}
+          updateState={updateState}
+          onOpenUpdateModal={() => setUpdateModalOpen(true)}
         />
 
         <div className="workspace-body">
@@ -360,6 +451,18 @@ export function App() {
           />
 
           <main className="stage">
+            {updateState && (
+              <UpdateBanner
+                state={updateState}
+                dismissed={updateBannerDismissed}
+                onDismiss={() => setUpdateBannerDismissed(true)}
+                onDownload={() => void handleDownloadUpdate()}
+                onCancelDownload={() => void handleCancelDownload()}
+                onInstall={() => void handleInstallUpdate()}
+                onOpenModal={() => setUpdateModalOpen(true)}
+              />
+            )}
+
             {activeTab === 'apps' && (
               <AppsView
                 scanResult={appScan}
@@ -434,15 +537,41 @@ export function App() {
               <SettingsView
                 settings={settings}
                 watchStatus={watchStatus}
+                updateState={updateState}
                 onUpdateSettings={handleUpdateSettings}
                 onResetOverrides={handleResetOverrides}
                 onClearHistory={handleClearHistory}
+                onCheckUpdates={handleCheckUpdates}
+                onDownloadUpdate={handleDownloadUpdate}
+                onInstallUpdate={handleInstallUpdate}
+                onOpenUpdateModal={() => setUpdateModalOpen(true)}
               />
             )}
 
-            {activeTab === 'about' && <AboutView />}
+            {activeTab === 'about' && (
+              <AboutView
+                updateState={updateState}
+                onCheckUpdates={handleCheckUpdates}
+                onDownloadUpdate={handleDownloadUpdate}
+                onInstallUpdate={handleInstallUpdate}
+                onOpenUpdateModal={() => setUpdateModalOpen(true)}
+              />
+            )}
           </main>
         </div>
+
+        {updateState && (
+          <UpdateModal
+            open={updateModalOpen}
+            state={updateState}
+            onClose={() => setUpdateModalOpen(false)}
+            onCheck={() => void handleCheckUpdates()}
+            onDownload={() => void handleDownloadUpdate()}
+            onCancelDownload={() => void handleCancelDownload()}
+            onInstall={() => void handleInstallUpdate()}
+            onSkipVersion={(v) => void handleSkipUpdateVersion(v)}
+          />
+        )}
 
         {toast && (
           <div className={`toast ${toast.kind}`} role="status">

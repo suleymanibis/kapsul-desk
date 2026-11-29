@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Minus, Search, Square, Copy, X } from 'lucide-react';
+import { ArrowUpCircle, CheckCircle2, Minus, RefreshCw, Search, Square, Copy, X } from 'lucide-react';
+import type { UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
 
 export type ActiveTab =
@@ -17,9 +18,18 @@ interface TitleBarProps {
   globalQuery: string;
   onGlobalQueryChange: (q: string) => void;
   onFocusSearch?: () => void;
+  updateState?: UpdateState | null;
+  onOpenUpdateModal?: () => void;
 }
 
-export function TitleBar({ activeTab, globalQuery, onGlobalQueryChange, onFocusSearch }: TitleBarProps) {
+export function TitleBar({
+  activeTab,
+  globalQuery,
+  onGlobalQueryChange,
+  onFocusSearch,
+  updateState,
+  onOpenUpdateModal,
+}: TitleBarProps) {
   const { lang, setLang, t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -76,6 +86,34 @@ export function TitleBar({ activeTab, globalQuery, onGlobalQueryChange, onFocusS
       </div>
 
       <div className="titlebar-right">
+        {updateState?.release &&
+          (updateState.status === 'downloading' ||
+            updateState.status === 'downloaded' ||
+            updateState.status === 'installing' ||
+            (updateState.status === 'available' &&
+              updateState.skippedVersion !== updateState.release.version)) && (
+            <button
+              className={`update-title-pill ${updateState.status === 'downloaded' ? 'ready' : ''}`}
+              onClick={onOpenUpdateModal}
+              title={t('updateBannerTitle')}
+            >
+              {updateState.status === 'downloaded' ? (
+                <CheckCircle2 size={13} />
+              ) : updateState.status === 'downloading' || updateState.status === 'installing' ? (
+                <RefreshCw size={12} className="spin" />
+              ) : (
+                <ArrowUpCircle size={13} />
+              )}
+              <span>
+                {updateState.status === 'downloading'
+                  ? `${t('updateDownloadingPill')} ${updateState.percent}%`
+                  : updateState.status === 'downloaded'
+                    ? `${t('updateReadyPill')} v${updateState.release.version}`
+                    : `${t('updateAvailablePill')} v${updateState.release.version}`}
+              </span>
+            </button>
+          )}
+
         <div className="lang-pill" title={t('secLanguage')}>
           <button
             className={lang === 'tr' ? 'active' : ''}

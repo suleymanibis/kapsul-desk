@@ -1,30 +1,43 @@
 import {
+  Download,
   FolderOpen,
   Globe,
   Power,
   Radar,
+  RefreshCw,
   RotateCcw,
   Shield,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { AppLanguage, AppSettings, AutoWatchStatus } from '@shared/types';
+import type { AppLanguage, AppSettings, AutoWatchStatus, UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
 import { formatRelativeTime } from '../utils/format';
 
 interface SettingsViewProps {
   settings: AppSettings;
   watchStatus: AutoWatchStatus | null;
+  updateState: UpdateState | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onResetOverrides: () => Promise<void>;
   onClearHistory: () => Promise<void>;
+  onCheckUpdates: () => Promise<void>;
+  onDownloadUpdate: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
+  onOpenUpdateModal: () => void;
 }
 
 export function SettingsView({
   settings,
   watchStatus,
+  updateState,
   onUpdateSettings,
   onResetOverrides,
   onClearHistory,
+  onCheckUpdates,
+  onDownloadUpdate,
+  onInstallUpdate,
+  onOpenUpdateModal,
 }: SettingsViewProps) {
   const { lang, t } = useI18n();
 
@@ -154,6 +167,92 @@ export function SettingsView({
             />
             {t('toggleStartup')}
           </label>
+        </div>
+      </div>
+
+      {/* Optional App Updates */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Sparkles size={16} color="var(--accent-amber)" />
+            <h3>{t('secUpdates')}</h3>
+          </div>
+          <span
+            className={`risk-pill ${
+              updateState?.status === 'downloaded' || updateState?.status === 'up-to-date'
+                ? 'safe'
+                : updateState?.status === 'error'
+                  ? 'danger'
+                  : 'review'
+            }`}
+          >
+            {updateState?.status === 'checking'
+              ? t('updateCheckingBtn')
+              : updateState?.status === 'available' && updateState.release
+                ? `v${updateState.release.version}`
+                : updateState?.status === 'downloading'
+                  ? `${updateState.percent}%`
+                  : updateState?.status === 'downloaded'
+                    ? t('updateReadyPill')
+                    : updateState?.status === 'up-to-date'
+                      ? `v${updateState.currentVersion}`
+                      : updateState?.status === 'error'
+                        ? t('updateStatusError')
+                        : `v${updateState?.currentVersion || '1.5.0'}`}
+          </span>
+        </div>
+
+        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {t('secUpdatesDesc')}
+        </p>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <label className="toggle-label">
+            <input
+              type="checkbox"
+              checked={settings.autoCheckUpdates}
+              onChange={(e) => void onUpdateSettings({ autoCheckUpdates: e.target.checked })}
+            />
+            {t('toggleAutoCheckUpdates')}
+          </label>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-sm"
+              disabled={updateState?.status === 'checking' || updateState?.status === 'downloading'}
+              onClick={() => void onCheckUpdates()}
+            >
+              <RefreshCw size={13} className={updateState?.status === 'checking' ? 'spin' : ''} />
+              {updateState?.status === 'checking' ? t('updateCheckingBtn') : t('updateCheckBtn')}
+            </button>
+
+            {updateState?.status === 'available' && updateState.release && (
+              <>
+                <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
+                  <Download size={13} />
+                  {t('updateNowBtn')} (v{updateState.release.version})
+                </button>
+                <button className="btn btn-sm" onClick={onOpenUpdateModal}>
+                  {t('updateDetailsBtn')}
+                </button>
+              </>
+            )}
+
+            {updateState?.status === 'downloaded' && updateState.release && (
+              <button className="btn btn-sm btn-primary" onClick={() => void onInstallUpdate()}>
+                <RotateCcw size={13} />
+                {t('updateInstallRestartBtn')} (v{updateState.release.version})
+              </button>
+            )}
+          </div>
+
+          {updateState?.lastCheckedAt && (
+            <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+              {t('updateLastChecked')}: {formatRelativeTime(updateState.lastCheckedAt, lang)}
+              {updateState.status === 'up-to-date' ? ` · ${t('updateStatusUpToDate')}` : ''}
+              {updateState.status === 'error' && updateState.errorMessage ? ` · ${updateState.errorMessage}` : ''}
+            </div>
+          )}
         </div>
       </div>
 

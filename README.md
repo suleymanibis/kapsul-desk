@@ -6,12 +6,13 @@
 
 **Windows 10 / 11 için yerel Masaüstü Komuta Merkezi — All-in-One Open-Source Windows Desktop Command Center**
 
+[![CI](https://img.shields.io/github/actions/workflow/status/suleymanibis/kapsul-desk/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/suleymanibis/kapsul-desk?style=for-the-badge&color=f59e0b&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-38bdf8?style=for-the-badge&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![Languages](https://img.shields.io/badge/Languages-TR%20%7C%20EN-34d399?style=for-the-badge&labelColor=12141a)](#-features--özellikler)
 [![License](https://img.shields.io/badge/License-MIT-a3a8b8?style=for-the-badge&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk)
 
-[**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-Setup-1.4.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-1.4.0-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.0/Kapsul-Setup-1.5.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.0/Kapsul-1.5.0-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
@@ -54,16 +55,18 @@ Manage Windows boot items (synced with Task Manager's `StartupApproved` registry
 - **Visual Desktop Zones (5 Patterns) + Live Auto-Watch:** *Command Quad*, *Developer Workbench*, *Minimalist Edge Rails*, *Gamer Arena*, *6-Zone Full Split* — plus classic *Organize Into Folders* (6 patterns), 1-click snapshot restore, and live desktop watcher.
 - **Folder & Subfolder Organizer:** File categorization (5 modes + custom extension rules) plus subfolder inline/bulk renaming, moving, creation, and content-based auto-grouping — 100% reversible via Undo.
 - **Fast Parallel Junk Cleaner:** Real-time progress deck (%, speed, freed MB, cancel), 48-way concurrent permanent delete, batched Win32 Recycle Bin mover, strict system directory blocklist.
+- **Optional In-App Auto-Updater:** Quietly checks GitHub Releases on launch; shows a non-blocking update pill & banner with release notes, live download progress, SHA/MZ binary verification, and 1-click **Restart & Install** for both **Setup** and **Portable** builds. Users can click **Later**, **Skip This Version**, or keep using an older release indefinitely.
 - **Full EN / TR Localization, System Tray & About:** Instant bilingual toggle, minimize to tray, launch on Windows startup.
+- **Automated CI/CD Pipeline (GitHub Actions):** Every push/PR runs Windows `typecheck`, `vitest`, and production `build` (`.github/workflows/ci.yml`), while version tags (`v*.*.*`) automatically build, verify, hash (`SHA256SUMS.txt`), and publish Windows Setup + Portable releases (`.github/workflows/release.yml`).
 
 ---
 
-## Download / İndirme (v1.4.0)
+## Download / İndirme (v1.5.0)
 
 | Package | Description | Download |
 | :--- | :--- | :--- |
-| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.4.0.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-Setup-1.4.0.exe) |
-| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.4.0-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-1.4.0-Portable.exe) |
+| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.5.0.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.0/Kapsul-Setup-1.5.0.exe) |
+| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.5.0-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.0/Kapsul-1.5.0-Portable.exe) |
 
 > Project showcase & release notes: **[suleymanibis.dev/apps/kapsul](https://suleymanibis.dev/apps/kapsul)**
 
@@ -74,7 +77,7 @@ Manage Windows boot items (synced with Task Manager's `StartupApproved` registry
 - **Desktop Runtime:** Electron 35 + Node.js
 - **Frontend:** React 19 + TypeScript + Vite 6 + Lucide Icons
 - **Windows Integration:** Native Win32 Shell `IFolderView2` / `IShellWindows` COM interop, `SHFileOperationW` batched Recycle Bin, `StartupApproved` Registry API, Windows WDDM GPU & Process counters, GDI+ wallpaper compositor
-- **Tests:** Vitest (21 unit & integration tests covering categorizer, uninstaller criticality, startup parser, usage normalization, zone layout/free-slot math, folder/subfolder undo, and safety guardrails)
+- **Tests & CI/CD:** Vitest (25 unit & integration tests covering categorizer, uninstaller criticality, startup parser, usage normalization, auto-updater semver/security/scripts, zone layout/free-slot math, folder/subfolder undo, and safety guardrails) + GitHub Actions CI & automated Windows Release pipeline
 
 ---
 
