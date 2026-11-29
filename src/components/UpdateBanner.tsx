@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -170,6 +171,16 @@ export function UpdateModal({
   onSkipVersion,
 }: UpdateModalProps) {
   const { t } = useI18n();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const release = state.release;
@@ -177,7 +188,7 @@ export function UpdateModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-box" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <Sparkles size={18} color="var(--accent-amber)" />

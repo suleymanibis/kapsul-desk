@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
   AppWindow,
@@ -45,6 +45,10 @@ export function DesktopZonesStudio({
   const { lang, t } = useI18n();
   const localizedPatterns = useMemo(() => getLocalizedZonePatterns(lang), [lang]);
   const semText = SEMANTIC_GROUP_I18N[lang];
+  const onToastRef = useRef(onToast);
+  const langRef = useRef(lang);
+  onToastRef.current = onToast;
+  langRef.current = lang;
 
   const [liveState, setLiveState] = useState<LiveDesktopState | null>(null);
   const [iconImages, setIconImages] = useState<Record<string, string>>({});
@@ -106,14 +110,18 @@ export function DesktopZonesStudio({
         setIconImages(imgs);
       }
     } catch (err) {
-      onToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Failed to read live desktop state.' : 'Canlı masaüstü durumu okunamadı.',
+      onToastRef.current(
+        err instanceof Error
+          ? err.message
+          : langRef.current === 'en'
+            ? 'Failed to read live desktop state.'
+            : 'Canlı masaüstü durumu okunamadı.',
         true
       );
     } finally {
       setLoading(false);
     }
-  }, [onToast, lang]);
+  }, []);
 
   useEffect(() => {
     void loadDesktopAndSnapshots();
@@ -121,6 +129,7 @@ export function DesktopZonesStudio({
 
   useEffect(() => {
     if (!liveState) return;
+    let cancelled = false;
     window.kapsul.zones
       .plan({
         state: {
@@ -132,8 +141,13 @@ export function DesktopZonesStudio({
         zones,
         manualOverrides,
       })
-      .then(setPlan)
+      .then((next) => {
+        if (!cancelled) setPlan(next);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [liveState, zones, manualOverrides]);
 
   const handleSelectPattern = (id: ZonePatternId) => {
@@ -159,6 +173,7 @@ export function DesktopZonesStudio({
   );
 
   const updateSelectedZone = (patch: Partial<DesktopZoneDef>) => {
+    if (!selectedZone) return;
     setZones((prev) => prev.map((z) => (z.id === selectedZone.id ? { ...z, ...patch } : z)));
   };
 

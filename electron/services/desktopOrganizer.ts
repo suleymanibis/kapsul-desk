@@ -14,6 +14,7 @@ import type {
 } from '../../shared/types';
 import { DESKTOP_PATTERNS } from '../../shared/categories';
 import { categorizeApp, categorizeFileExtension } from './categorizer';
+import { getKnownWindowsPaths } from './windowsPaths';
 
 const execFileAsync = promisify(execFile);
 
@@ -52,7 +53,7 @@ function stripNumberPrefix(folderName: string): string {
 }
 
 export function getDesktopPaths(): { userDesktop: string; publicDesktop: string } {
-  const userDesktop = path.join(os.homedir(), 'Desktop');
+  const userDesktop = getKnownWindowsPaths().desktop || path.join(os.homedir(), 'Desktop');
   const publicDesktop = path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop');
   return { userDesktop, publicDesktop };
 }
@@ -76,7 +77,7 @@ $out | ConvertTo-Json -Compress
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { maxBuffer: 5 * 1024 * 1024, timeout: 12000 }
+      { maxBuffer: 5 * 1024 * 1024, timeout: 12000, windowsHide: true }
     );
     const trimmed = stdout.trim();
     if (!trimmed) return {};

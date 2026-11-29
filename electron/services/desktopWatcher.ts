@@ -8,6 +8,7 @@ import { ZONE_PATTERNS } from '../../shared/zonePatterns';
 import { positionSpecificIcons, readLiveDesktopState } from './desktopZoneEngine';
 import { findFreeSlotInZone, pickZoneForIcon } from './zonePlanner';
 import { appendAutoWatchEvent, loadUserData } from './storageService';
+import { getKnownWindowsPaths } from './windowsPaths';
 
 const IGNORED_TEMP_RE = /(\.tmp|\.crdownload|\.part|\.download|~$)|^(desktop\.ini|thumbs\.db)$/i;
 
@@ -43,7 +44,7 @@ class DesktopAutoWatcher {
 
   public async start(): Promise<void> {
     if (this.watcher) return;
-    this.desktopDir = path.join(os.homedir(), 'Desktop');
+    this.desktopDir = getKnownWindowsPaths().desktop || path.join(os.homedir(), 'Desktop');
 
     // Snapshot currently existing items so we only auto-place NEW additions
     this.knownEntries.clear();
@@ -62,7 +63,14 @@ class DesktopAutoWatcher {
         const name = String(filename);
         const lower = name.toLowerCase();
         if (IGNORED_TEMP_RE.test(name)) return;
-        if (this.knownEntries.has(lower)) return;
+
+        // If a known file was deleted/renamed away, forget it so future re-creation is detected
+        if (this.knownEntries.has(lower)) {
+          void fsp.access(path.join(this.desktopDir, name)).catch(() => {
+            this.knownEntries.delete(lower);
+          });
+          return;
+        }
 
         this.pendingNames.add(name);
         void this.scheduleProcess();

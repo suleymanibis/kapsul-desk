@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, Cpu, HardDrive, MemoryStick, RefreshCw, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, AlertTriangle, Cpu, HardDrive, MemoryStick, RefreshCw, RotateCcw } from 'lucide-react';
 import type { UsageRange, UsageSnapshot } from '@shared/types';
 import { CATEGORY_MAP } from '@shared/categories';
 import { CATEGORY_I18N, useI18n } from '../i18n';
@@ -21,17 +21,24 @@ export function UsageView({ onToast }: UsageViewProps) {
   const [snapshot, setSnapshot] = useState<UsageSnapshot | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const reqIdRef = useRef(0);
+  const iconsRef = useRef<Record<string, string>>({});
+  iconsRef.current = icons;
 
   const loadSnapshot = useCallback(async (r: UsageRange) => {
+    const reqId = ++reqIdRef.current;
     try {
       const snap = await window.kapsul.usage.snapshot(r);
+      if (reqId !== reqIdRef.current) return;
       setSnapshot(snap);
       const req = snap.items
-        .filter((i) => i.iconPath)
+        .filter((i) => i.iconPath && !iconsRef.current[i.key])
         .slice(0, 40)
         .map((i) => ({ id: i.key, iconPath: i.iconPath }));
       if (req.length > 0) {
         const iconMap = await window.kapsul.apps.getIcons(req);
+        if (reqId !== reqIdRef.current) return;
         setIcons((prev) => ({ ...prev, ...iconMap }));
       }
     } catch {
@@ -59,6 +66,7 @@ export function UsageView({ onToast }: UsageViewProps) {
   };
 
   const handleReset = async () => {
+    setConfirmResetOpen(false);
     await window.kapsul.usage.reset();
     await loadSnapshot(range);
     onToast(lang === 'en' ? 'Usage telemetry reset.' : 'Kullanım verileri sıfırlandı.');
@@ -113,7 +121,7 @@ export function UsageView({ onToast }: UsageViewProps) {
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
             {t('usageRefreshBtn')}
           </button>
-          <button className="btn" onClick={handleReset}>
+          <button className="btn" onClick={() => setConfirmResetOpen(true)}>
             <RotateCcw size={14} />
             {t('usageResetBtn')}
           </button>
@@ -338,6 +346,31 @@ export function UsageView({ onToast }: UsageViewProps) {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {confirmResetOpen && (
+        <div className="modal-backdrop" onClick={() => setConfirmResetOpen(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 8 }}>
+              <AlertTriangle size={18} color="var(--accent-amber)" />
+              <h3 style={{ margin: 0 }}>{t('usageResetBtn')}</h3>
+            </div>
+            <p>
+              {lang === 'en'
+                ? 'All recorded app usage durations and RAM/CPU/GPU averages will be cleared permanently.'
+                : 'Kaydedilmiş tüm uygulama kullanım süreleri ile RAM/CPU/GPU ortalamaları kalıcı olarak sıfırlanacak.'}
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={() => setConfirmResetOpen(false)}>
+                {t('cancelBtn')}
+              </button>
+              <button className="btn btn-danger" onClick={() => void handleReset()}>
+                <RotateCcw size={13} />
+                {t('usageResetBtn')}
+              </button>
+            </div>
           </div>
         </div>
       )}

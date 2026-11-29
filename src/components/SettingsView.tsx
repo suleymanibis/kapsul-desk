@@ -198,7 +198,7 @@ export function SettingsView({
                       ? `v${updateState.currentVersion}`
                       : updateState?.status === 'error'
                         ? t('updateStatusError')
-                        : `v${updateState?.currentVersion || '1.5.0'}`}
+                        : `v${updateState?.currentVersion || '1.5.1'}`}
           </span>
         </div>
 

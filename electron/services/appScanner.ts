@@ -120,7 +120,7 @@ async function runPowerShellJson<T>(script: string): Promise<T[]> {
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', wrapped],
-      { maxBuffer: 25 * 1024 * 1024, timeout: 25000 }
+      { maxBuffer: 25 * 1024 * 1024, timeout: 25000, windowsHide: true }
     );
     const trimmed = stdout.trim();
     if (!trimmed) return [];
@@ -284,7 +284,7 @@ async function getSteamInstallPath(): Promise<string | null> {
         '-Command',
         "(Get-ItemProperty -Path 'HKCU:\\Software\\Valve\\Steam' -ErrorAction SilentlyContinue).SteamPath",
       ],
-      { timeout: 5000 }
+      { timeout: 5000, windowsHide: true }
     );
     const regPath = stdout.trim().replace(/\//g, '\\');
     if (regPath) candidates.unshift(regPath);
@@ -550,6 +550,12 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
       }
       if (!existing.steamAppId && raw.steamAppId) existing.steamAppId = raw.steamAppId;
 
+      // Upgrade launch target if new source has a better direct launcher
+      if (launchPriority(raw.launchType, raw.launchTarget) > launchPriority(existing.launchType, existing.launchTarget)) {
+        existing.launchTarget = raw.launchTarget;
+        existing.launchType = raw.launchType;
+      }
+
       const reCrit = classifySystemCriticality({
         name: existing.name,
         publisher: existing.publisher,
@@ -557,12 +563,6 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
       });
       existing.systemCriticalLevel = reCrit.level;
       existing.systemCriticalReasonKey = reCrit.reasonKey;
-
-      // Upgrade launch target if new source has a better direct launcher
-      if (launchPriority(raw.launchType, raw.launchTarget) > launchPriority(existing.launchType, existing.launchTarget)) {
-        existing.launchTarget = raw.launchTarget;
-        existing.launchType = raw.launchType;
-      }
       // Prefer real exe/lnk icon path
       if (!existing.iconPath && raw.iconPath) {
         existing.iconPath = raw.iconPath;

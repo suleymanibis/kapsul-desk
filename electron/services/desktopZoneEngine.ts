@@ -415,7 +415,9 @@ public static class KapsulDesktopBridge {
             using (var subFont = new Font("Segoe UI", 11f * scale, FontStyle.Regular, GraphicsUnit.Pixel))
             using (var titleBrush = new SolidBrush(Color.FromArgb(245, 242, 239, 233)))
             using (var subBrush = new SolidBrush(Color.FromArgb(165, 175, 185, 200)))
-            using (var dividerPen = new Pen(Color.FromArgb(42, 255, 255, 255), 1f)) {
+            using (var dividerPen = new Pen(Color.FromArgb(42, 255, 255, 255), 1f))
+            using (var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            using (var sfRight = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap }) {
                 for (int i = 0; i < zoneTitles.Length; i++) {
                     var rect = new Rectangle(rx[i], ry[i], rw[i], rh[i]);
                     if (rect.Width < 40 || rect.Height < 40) continue;
@@ -465,11 +467,9 @@ public static class KapsulDesktopBridge {
                         }
 
                         var titleRect = new RectangleF(dotX + dotSz + (10 * scale), rect.Y + (3 * scale), rect.Width - (40 * scale), headerH - (3 * scale));
-                        var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
                         g.DrawString(zoneTitles[i], titleFont, titleBrush, titleRect, sfLeft);
 
                         if (showSubtitles && !string.IsNullOrEmpty(zoneSubtitles[i]) && rect.Width >= (340 * scale)) {
-                            var sfRight = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
                             var subRect = new RectangleF(rect.X + (rect.Width * 0.45f), rect.Y + (3 * scale), (rect.Width * 0.55f) - (16 * scale), headerH - (3 * scale));
                             g.DrawString(zoneSubtitles[i], subFont, subBrush, subRect, sfRight);
                         }
@@ -496,8 +496,11 @@ function getWallpapersDir(): string {
 }
 
 async function runBridgeScript<T>(bodyPs: string, envVars: Record<string, string> = {}): Promise<T> {
-  const scriptPath = path.join(getDataDir(), 'kapsul-desktop-bridge.ps1');
   await fs.mkdir(getDataDir(), { recursive: true });
+  const scriptPath = path.join(
+    getDataDir(),
+    `kapsul-bridge-${crypto.randomBytes(4).toString('hex')}.ps1`
+  );
 
   const fullScript = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -511,20 +514,25 @@ if (-not ('KapsulDesktopBridge' -as [type])) {
 }
 ${bodyPs}
 `;
-  await fs.writeFile(scriptPath, fullScript, 'utf-8');
+  await fs.writeFile(scriptPath, `\uFEFF${fullScript}`, 'utf-8');
 
-  const { stdout } = await execFileAsync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-    {
-      maxBuffer: 25 * 1024 * 1024,
-      timeout: 30000,
-      env: { ...process.env, ...envVars },
-    }
-  );
-  const trimmed = stdout.trim();
-  if (!trimmed) return {} as T;
-  return JSON.parse(trimmed) as T;
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+      {
+        maxBuffer: 25 * 1024 * 1024,
+        timeout: 30000,
+        windowsHide: true,
+        env: { ...process.env, ...envVars },
+      }
+    );
+    const trimmed = stdout.trim();
+    if (!trimmed) return {} as T;
+    return JSON.parse(trimmed) as T;
+  } finally {
+    await fs.rm(scriptPath, { force: true }).catch(() => {});
+  }
 }
 
 async function resolveShortcutTargetsMap(lnkPaths: string[]): Promise<Record<string, string>> {
@@ -543,7 +551,7 @@ $map | ConvertTo-Json -Compress
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
-      { timeout: 10000 }
+      { timeout: 10000, windowsHide: true }
     );
     return JSON.parse(stdout.trim() || '{}') as Record<string, string>;
   } catch {
@@ -601,7 +609,7 @@ export async function readLiveDesktopState(): Promise<LiveDesktopState> {
 $st = [KapsulDesktopBridge]::ReadState()
 $preview = ""
 try {
-  if ($st.wallpaperPath -and (Test-Path $st.wallpaperPath)) {
+  if ($st.wallpaperPath -and (Test-Path -LiteralPath $st.wallpaperPath)) {
     $preview = [KapsulDesktopBridge]::MakePreviewBase64($st.wallpaperPath, 640)
   }
 } catch {}
@@ -767,7 +775,7 @@ $st = [KapsulDesktopBridge]::ReadState()
   await appendZoneSnapshot(snapshot);
 
   let generatedWallpaperPath: string | null = null;
-  const payloadFile = path.join(getDataDir(), 'zone-apply-payload.json');
+  const payloadFile = path.join(getDataDir(), `zone-apply-${crypto.randomBytes(4).toString('hex')}.json`);
 
   if (params.style.applyWallpaper) {
     await fs.mkdir(getWallpapersDir(), { recursive: true });
@@ -808,11 +816,13 @@ $st = [KapsulDesktopBridge]::ReadState()
     })),
   };
 
-  await fs.writeFile(payloadFile, JSON.stringify(payload), 'utf-8');
+  await fs.writeFile(payloadFile, `\uFEFF${JSON.stringify(payload)}`, 'utf-8');
 
-  const execRes = await runBridgeScript<{ positioned: number; wallpaperOk: boolean }>(
-    `
-$p = Get-Content -Path $env:KAPSUL_PAYLOAD -Raw -Encoding UTF8 | ConvertFrom-Json
+  let execRes: { positioned: number; wallpaperOk: boolean };
+  try {
+    execRes = await runBridgeScript<{ positioned: number; wallpaperOk: boolean }>(
+      `
+$p = Get-Content -LiteralPath $env:KAPSUL_PAYLOAD -Raw -Encoding UTF8 | ConvertFrom-Json
 $wpOk = $false
 if ($p.applyWallpaper -and $p.outWallpaperPath) {
   $titles = [string[]]@($p.zones | ForEach-Object { [string]$_.title })
@@ -834,7 +844,7 @@ if ($p.applyWallpaper -and $p.outWallpaperPath) {
 }
 
 $positioned = 0
-if ($p.applyIconPositions -and $p.placements.Count -gt 0) {
+if ($p.applyIconPositions -and @($p.placements).Count -gt 0) {
   $paths = [string[]]@($p.placements | ForEach-Object { [string]$_.parsingPath })
   $names = [string[]]@($p.placements | ForEach-Object { [string]$_.name })
   $xs    = [int[]]@($p.placements | ForEach-Object { [int]$_.x })
@@ -844,8 +854,11 @@ if ($p.applyIconPositions -and $p.placements.Count -gt 0) {
 
 [PSCustomObject]@{ positioned = $positioned; wallpaperOk = $wpOk } | ConvertTo-Json -Compress
 `,
-    { KAPSUL_PAYLOAD: payloadFile }
-  );
+      { KAPSUL_PAYLOAD: payloadFile }
+    );
+  } finally {
+    await fs.rm(payloadFile, { force: true }).catch(() => {});
+  }
 
   await saveActiveZoneProfile({
     patternId: params.patternId ?? 'command-quad',
@@ -866,13 +879,14 @@ export async function positionSpecificIcons(
   placements: Array<{ parsingPath: string; name: string; x: number; y: number }>
 ): Promise<number> {
   if (placements.length === 0) return 0;
-  const payloadFile = path.join(getDataDir(), 'zone-position-specific.json');
+  const payloadFile = path.join(getDataDir(), `zone-pos-${crypto.randomBytes(4).toString('hex')}.json`);
   await fs.mkdir(getDataDir(), { recursive: true });
-  await fs.writeFile(payloadFile, JSON.stringify({ placements }), 'utf-8');
+  await fs.writeFile(payloadFile, `\uFEFF${JSON.stringify({ placements })}`, 'utf-8');
 
-  const res = await runBridgeScript<{ positioned: number }>(
-    `
-$p = Get-Content -Path $env:KAPSUL_POS -Raw -Encoding UTF8 | ConvertFrom-Json
+  try {
+    const res = await runBridgeScript<{ positioned: number }>(
+      `
+$p = Get-Content -LiteralPath $env:KAPSUL_POS -Raw -Encoding UTF8 | ConvertFrom-Json
 $paths = [string[]]@($p.placements | ForEach-Object { [string]$_.parsingPath })
 $names = [string[]]@($p.placements | ForEach-Object { [string]$_.name })
 $xs    = [int[]]@($p.placements | ForEach-Object { [int]$_.x })
@@ -880,9 +894,12 @@ $ys    = [int[]]@($p.placements | ForEach-Object { [int]$_.y })
 $cnt = [KapsulDesktopBridge]::PositionIcons($paths, $names, $xs, $ys, $true, $false, 0)
 [PSCustomObject]@{ positioned = $cnt } | ConvertTo-Json -Compress
 `,
-    { KAPSUL_POS: payloadFile }
-  );
-  return res.positioned || 0;
+      { KAPSUL_POS: payloadFile }
+    );
+    return res.positioned || 0;
+  } finally {
+    await fs.rm(payloadFile, { force: true }).catch(() => {});
+  }
 }
 
 export async function restoreDesktopZoneSnapshot(snapshotId: string): Promise<{
@@ -895,14 +912,16 @@ export async function restoreDesktopZoneSnapshot(snapshotId: string): Promise<{
     throw new Error('Geri yüklenecek masaüstü kaydı bulunamadı.');
   }
 
-  const payloadFile = path.join(getDataDir(), 'zone-restore-payload.json');
-  await fs.writeFile(payloadFile, JSON.stringify(snap), 'utf-8');
+  const payloadFile = path.join(getDataDir(), `zone-restore-${crypto.randomBytes(4).toString('hex')}.json`);
+  await fs.writeFile(payloadFile, `\uFEFF${JSON.stringify(snap)}`, 'utf-8');
 
-  const res = await runBridgeScript<{ restoredIcons: number; restoredWallpaper: boolean }>(
-    `
-$s = Get-Content -Path $env:KAPSUL_RESTORE -Raw -Encoding UTF8 | ConvertFrom-Json
+  let res: { restoredIcons: number; restoredWallpaper: boolean };
+  try {
+    res = await runBridgeScript<{ restoredIcons: number; restoredWallpaper: boolean }>(
+      `
+$s = Get-Content -LiteralPath $env:KAPSUL_RESTORE -Raw -Encoding UTF8 | ConvertFrom-Json
 $wpOk = $false
-if ($s.originalWallpaperPath -and (Test-Path $s.originalWallpaperPath)) {
+if ($s.originalWallpaperPath -and (Test-Path -LiteralPath $s.originalWallpaperPath)) {
   if ($s.originalWallpaperStyle) {
     Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value ([string]$s.originalWallpaperStyle) -ErrorAction SilentlyContinue
   }
@@ -913,7 +932,7 @@ if ($s.originalWallpaperPath -and (Test-Path $s.originalWallpaperPath)) {
 }
 
 $restored = 0
-if ($s.icons.Count -gt 0) {
+if (@($s.icons).Count -gt 0) {
   $paths = [string[]]@($s.icons | ForEach-Object { [string]$_.parsingPath })
   $names = [string[]]@($s.icons | ForEach-Object { [string]$_.name })
   $xs    = [int[]]@($s.icons | ForEach-Object { [int]$_.x })
@@ -922,8 +941,11 @@ if ($s.icons.Count -gt 0) {
 }
 [PSCustomObject]@{ restoredIcons = $restored; restoredWallpaper = $wpOk } | ConvertTo-Json -Compress
 `,
-    { KAPSUL_RESTORE: payloadFile }
-  );
+      { KAPSUL_RESTORE: payloadFile }
+    );
+  } finally {
+    await fs.rm(payloadFile, { force: true }).catch(() => {});
+  }
 
   await markZoneSnapshotRestored(snapshotId);
   return {

@@ -143,7 +143,6 @@ const CATEGORY_RULES: RuleSet[] = [
       /\bsql shell\b/i,
       /\bmysql\b/i,
       /\bjava \d/i,
-      /\.net sdk\b/i,
       /\bweb deploy\b/i,
       /\bapplication stack builder\b/i,
       /\bvirtualbox\b/i,
@@ -589,6 +588,7 @@ const CATEGORY_RULES: RuleSet[] = [
       /\bfile explorer\b/i,
       /\bdosya gezgini\b/i,
       /\bmicrosoft store\b/i,
+      /\bkaps[uü]l\b/i,
     ],
     publisherPatterns: [/nvidia/i, /amd/i, /logitech/i, /razer/i, /corsair/i, /realtek/i, /voidtools/i],
   },
@@ -659,7 +659,7 @@ const EXT_GROUPS: Array<{ domain: FileDomainCategory; extensions: string[] }> = 
   },
   {
     domain: 'Videolar',
-    extensions: ['mp4', 'mkv', 'mov', 'avi', 'wmv', 'webm', 'flv', 'm4v', 'mpeg', 'mpg', 'ts'],
+    extensions: ['mp4', 'mkv', 'mov', 'avi', 'wmv', 'webm', 'flv', 'm4v', 'mpeg', 'mpg', 'm2ts'],
   },
   {
     domain: 'Ses',

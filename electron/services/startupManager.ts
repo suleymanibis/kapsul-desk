@@ -43,18 +43,25 @@ interface RawStartupRow {
   Publisher: string;
 }
 
+interface RawStartupPayload {
+  isElevated?: boolean;
+  rows?: RawStartupRow[];
+}
+
 export async function listStartupApps(): Promise<StartupAppEntry[]> {
   const psScript = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
 $rows = [System.Collections.Generic.List[object]]::new()
+$isElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 function Get-ApprovedState([string]$approvedPath, [string]$itemName) {
   try {
-    $val = (Get-ItemProperty -Path $approvedPath -Name $itemName -ErrorAction Stop).$itemName
-    if ($val -is [byte[]] -and $val.Length -ge 1) {
+    $props = Get-ItemProperty -LiteralPath $approvedPath -ErrorAction Stop
+    $prop = $props.PSObject.Properties[$itemName]
+    if ($prop -and $prop.Value -is [byte[]] -and $prop.Value.Length -ge 1) {
       # Odd first byte (e.g. 0x03, 0x07) means disabled in Windows Task Manager
-      return (($val[0] % 2) -eq 0)
+      return (($prop.Value[0] % 2) -eq 0)
     }
   } catch {}
   return $true
@@ -62,8 +69,8 @@ function Get-ApprovedState([string]$approvedPath, [string]$itemName) {
 
 function Get-FilePublisher([string]$filePath) {
   try {
-    if ($filePath -and (Test-Path $filePath -PathType Leaf)) {
-      $vi = (Get-Item $filePath).VersionInfo
+    if ($filePath -and (Test-Path -LiteralPath $filePath -PathType Leaf)) {
+      $vi = (Get-Item -LiteralPath $filePath).VersionInfo
       if ($vi.CompanyName) { return [string]$vi.CompanyName }
     }
   } catch {}
@@ -88,7 +95,7 @@ $regSources = @(
 )
 
 foreach ($src in $regSources) {
-  $item = Get-ItemProperty -Path $src.Path -ErrorAction SilentlyContinue
+  $item = Get-ItemProperty -LiteralPath $src.Path -ErrorAction SilentlyContinue
   if ($item) {
     foreach ($prop in $item.PSObject.Properties) {
       if ($prop.Name -match '^PS(Path|ParentPath|ChildName|Drive|Provider)$') { continue }
@@ -115,8 +122,8 @@ $folderSources = @(
 )
 
 foreach ($fsrc in $folderSources) {
-  if (Test-Path $fsrc.Dir) {
-    Get-ChildItem -Path $fsrc.Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
+  if (Test-Path -LiteralPath $fsrc.Dir) {
+    Get-ChildItem -LiteralPath $fsrc.Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' } | ForEach-Object {
       $target = $_.FullName
       if ($_.Extension -ieq '.lnk') {
         try {
@@ -137,19 +144,24 @@ foreach ($fsrc in $folderSources) {
   }
 }
 
-$rows | ConvertTo-Json -Depth 3 -Compress
+[PSCustomObject]@{ isElevated = $isElevated; rows = $rows } | ConvertTo-Json -Depth 4 -Compress
 `;
 
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { maxBuffer: 10 * 1024 * 1024, timeout: 15000 }
+      { maxBuffer: 10 * 1024 * 1024, timeout: 15000, windowsHide: true }
     );
     const trimmed = stdout.trim();
     if (!trimmed) return [];
-    const parsed = JSON.parse(trimmed);
-    const list: RawStartupRow[] = Array.isArray(parsed) ? parsed : [parsed];
+    const parsed = JSON.parse(trimmed) as RawStartupPayload;
+    const isElevated = Boolean(parsed.isElevated);
+    const list: RawStartupRow[] = Array.isArray(parsed.rows)
+      ? parsed.rows
+      : parsed.rows
+        ? [parsed.rows as unknown as RawStartupRow]
+        : [];
 
     return list
       .map((r) => {
@@ -162,8 +174,8 @@ $rows | ConvertTo-Json -Depth 3 -Compress
           targetPath,
           scope: r.Scope,
           enabled: Boolean(r.Enabled),
-          canToggle: isUserScope,
-          canDelete: isUserScope,
+          canToggle: isUserScope || isElevated,
+          canDelete: isUserScope || isElevated,
           publisher: r.Publisher || '',
           iconPath: targetPath || undefined,
           impact: estimateStartupImpact(r.Name, targetPath),
@@ -204,11 +216,11 @@ export async function toggleStartupApp(
   const psScript = `
 $ErrorActionPreference = 'Stop'
 $regPath = '${approvedPath}'
-if (-not (Test-Path $regPath)) {
+if (-not (Test-Path -LiteralPath $regPath)) {
   New-Item -Path $regPath -Force | Out-Null
 }
 $bytes = [byte[]]@(${flagByte}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-Set-ItemProperty -Path $regPath -Name '${safeName}' -Value $bytes -Type Binary
+Set-ItemProperty -LiteralPath $regPath -Name '${safeName}' -Value $bytes -Type Binary
 Write-Output 'OK'
 `;
 
@@ -216,7 +228,7 @@ Write-Output 'OK'
     await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { timeout: 10000 }
+      { timeout: 10000, windowsHide: true }
     );
     return { ok: true };
   } catch (err) {
@@ -233,20 +245,22 @@ Write-Output 'OK'
 }
 
 export async function addStartupApp(input: AddStartupAppInput): Promise<{ ok: boolean; error?: string }> {
-  const cleanName = input.name.trim().replace(/[\\/:*?"<>|]/g, '');
-  const cleanPath = input.targetPath.trim();
+  const cleanName = input.name.trim().replace(/[\\/:*?"<>|\r\n]/g, '');
+  const cleanPath = input.targetPath.trim().replace(/[\r\n]/g, '');
+  const cleanArgs = (input.args ?? '').trim().replace(/[\r\n]/g, '');
   if (!cleanName) return { ok: false, error: 'Uygulama adı boş olamaz.' };
   if (!cleanPath) return { ok: false, error: 'Çalıştırılabilir dosya yolu seçilmelidir.' };
 
   try {
-    await fs.access(cleanPath);
+    const stat = await fs.stat(cleanPath);
+    if (!stat.isFile()) {
+      return { ok: false, error: 'Klasör yerine çalıştırılabilir bir dosya (.exe / .lnk) seçilmelidir.' };
+    }
   } catch {
     return { ok: false, error: 'Seçilen dosya yolu bulunamadı.' };
   }
 
-  const command = input.args?.trim()
-    ? `"${cleanPath}" ${input.args.trim()}`
-    : `"${cleanPath}"`;
+  const command = cleanArgs ? `"${cleanPath}" ${cleanArgs}` : `"${cleanPath}"`;
 
   const safeName = cleanName.replace(/'/g, "''");
   const safeCmd = command.replace(/'/g, "''");
@@ -255,11 +269,11 @@ export async function addStartupApp(input: AddStartupAppInput): Promise<{ ok: bo
 $ErrorActionPreference = 'Stop'
 $runPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 $appPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'
-if (-not (Test-Path $runPath)) { New-Item -Path $runPath -Force | Out-Null }
-if (-not (Test-Path $appPath)) { New-Item -Path $appPath -Force | Out-Null }
-Set-ItemProperty -Path $runPath -Name '${safeName}' -Value '${safeCmd}' -Type String
+if (-not (Test-Path -LiteralPath $runPath)) { New-Item -Path $runPath -Force | Out-Null }
+if (-not (Test-Path -LiteralPath $appPath)) { New-Item -Path $appPath -Force | Out-Null }
+Set-ItemProperty -LiteralPath $runPath -Name '${safeName}' -Value '${safeCmd}' -Type String
 $bytes = [byte[]]@(0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-Set-ItemProperty -Path $appPath -Name '${safeName}' -Value $bytes -Type Binary
+Set-ItemProperty -LiteralPath $appPath -Name '${safeName}' -Value $bytes -Type Binary
 Write-Output 'OK'
 `;
 
@@ -267,7 +281,7 @@ Write-Output 'OK'
     await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { timeout: 10000 }
+      { timeout: 10000, windowsHide: true }
     );
     return { ok: true };
   } catch (err) {
@@ -278,27 +292,50 @@ Write-Output 'OK'
 export async function removeStartupApp(
   entry: Pick<StartupAppEntry, 'name' | 'scope' | 'command'>
 ): Promise<{ ok: boolean; error?: string }> {
-  if (entry.scope === 'user-folder') {
+  if (entry.scope === 'user-folder' || entry.scope === 'common-folder') {
+    const allowedDir =
+      entry.scope === 'user-folder'
+        ? path.resolve(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+        : path.resolve(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+    const resolvedTarget = path.resolve(entry.command || '');
+    if (!resolvedTarget.toLowerCase().startsWith(allowedDir.toLowerCase() + path.sep)) {
+      return { ok: false, error: 'Geçersiz başlangıç klasörü yolu.' };
+    }
     try {
-      await fs.unlink(entry.command);
+      await fs.unlink(resolvedTarget);
+      const safeName = entry.name.replace(/'/g, "''");
+      const approved = getApprovedRegPath(entry.scope);
+      await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          `Remove-ItemProperty -LiteralPath '${approved}' -Name '${safeName}' -ErrorAction SilentlyContinue`,
+        ],
+        { timeout: 8000, windowsHide: true }
+      ).catch(() => {});
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
-  if (entry.scope !== 'hkcu-run') {
-    return {
-      ok: false,
-      error: 'Sistem geneli başlangıç kayıtları yalnızca yönetici yetkisiyle silinebilir.',
-    };
-  }
+  const regRunPath =
+    entry.scope === 'hkcu-run'
+      ? 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+      : entry.scope === 'hklm-run'
+        ? 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+        : 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run';
+  const approvedPath = getApprovedRegPath(entry.scope);
 
   const safeName = entry.name.replace(/'/g, "''");
   const psScript = `
 $ErrorActionPreference = 'Stop'
-Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '${safeName}' -ErrorAction Stop
-Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run' -Name '${safeName}' -ErrorAction SilentlyContinue
+Remove-ItemProperty -LiteralPath '${regRunPath}' -Name '${safeName}' -ErrorAction Stop
+Remove-ItemProperty -LiteralPath '${approvedPath}' -Name '${safeName}' -ErrorAction SilentlyContinue
 Write-Output 'OK'
 `;
 
@@ -306,10 +343,18 @@ Write-Output 'OK'
     await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { timeout: 10000 }
+      { timeout: 10000, windowsHide: true }
     );
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return {
+      ok: false,
+      error:
+        entry.scope.startsWith('hklm')
+          ? 'Sistem geneli başlangıç kayıtları yalnızca yönetici yetkisiyle silinebilir.'
+          : err instanceof Error
+            ? err.message
+            : String(err),
+    };
   }
 }

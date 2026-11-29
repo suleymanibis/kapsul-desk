@@ -122,8 +122,10 @@ const kapsulApi = {
     list: (parentDir: string): Promise<SubfolderEntry[]> => ipcRenderer.invoke('subfolder:list', parentDir),
     previewBulkRename: (
       folders: Array<{ fullPath: string; name: string }>,
-      options: BulkRenameOptions
-    ): Promise<BulkRenamePreviewItem[]> => ipcRenderer.invoke('subfolder:previewBulkRename', folders, options),
+      options: BulkRenameOptions,
+      allSiblingNames?: string[]
+    ): Promise<BulkRenamePreviewItem[]> =>
+      ipcRenderer.invoke('subfolder:previewBulkRename', folders, options, allSiblingNames),
     renameBatch: (payload: {
       parentDir: string;
       items: Array<{ fullPath: string; newName: string }>;

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import type {
   ActiveZoneProfile,
   AppCategoryId,
@@ -72,6 +73,16 @@ const DEFAULT_DATA: PersistedUserData = {
 };
 
 let customDataDir: string | null = null;
+let stateWriteChain: Promise<unknown> = Promise.resolve();
+
+function withStateLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = stateWriteChain.then(task, task);
+  stateWriteChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
 
 export function setDataDir(dir: string): void {
   customDataDir = dir;
@@ -124,103 +135,120 @@ export async function saveUserData(data: PersistedUserData): Promise<void> {
   const dir = getDataDir();
   await fs.mkdir(dir, { recursive: true });
   const filePath = getDataFilePath();
-  await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+  const tempPath = path.join(dir, `state.${crypto.randomBytes(4).toString('hex')}.tmp`);
+  const payload = JSON.stringify(data, null, 2);
+  try {
+    await fs.writeFile(tempPath, payload, 'utf-8');
+    await fs.rename(tempPath, filePath);
+  } catch (err) {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+async function mutateUserData<T>(fn: (data: PersistedUserData) => T | Promise<T>): Promise<T> {
+  return withStateLock(async () => {
+    const data = await loadUserData();
+    const result = await fn(data);
+    await saveUserData(data);
+    return result;
+  });
 }
 
 export async function setAppCategoryOverride(appId: string, category: AppCategoryId | null): Promise<PersistedUserData> {
-  const data = await loadUserData();
-  if (category === null) {
-    delete data.categoryOverrides[appId];
-  } else {
-    data.categoryOverrides[appId] = category;
-  }
-  await saveUserData(data);
-  return data;
+  return mutateUserData((data) => {
+    if (category === null) {
+      delete data.categoryOverrides[appId];
+    } else {
+      data.categoryOverrides[appId] = category;
+    }
+    return data;
+  });
 }
 
 export async function toggleAppFavorite(appId: string): Promise<PersistedUserData> {
-  const data = await loadUserData();
-  const idx = data.favorites.indexOf(appId);
-  if (idx >= 0) {
-    data.favorites.splice(idx, 1);
-  } else {
-    data.favorites.push(appId);
-  }
-  await saveUserData(data);
-  return data;
+  return mutateUserData((data) => {
+    const idx = data.favorites.indexOf(appId);
+    if (idx >= 0) {
+      data.favorites.splice(idx, 1);
+    } else {
+      data.favorites.push(appId);
+    }
+    return data;
+  });
 }
 
 export async function saveCustomFolderRules(rules: CustomFolderRule[]): Promise<PersistedUserData> {
-  const data = await loadUserData();
-  data.customFolderRules = rules;
-  await saveUserData(data);
-  return data;
+  return mutateUserData((data) => {
+    data.customFolderRules = rules;
+    return data;
+  });
 }
 
 export async function appendHistoryTransaction(tx: HistoryTransaction): Promise<PersistedUserData> {
-  const data = await loadUserData();
-  data.history = [tx, ...data.history].slice(0, 50);
-  await saveUserData(data);
-  return data;
+  return mutateUserData((data) => {
+    data.history = [tx, ...data.history].slice(0, 50);
+    return data;
+  });
 }
 
 export async function markHistoryUndone(transactionId: string): Promise<PersistedUserData> {
-  const data = await loadUserData();
-  const target = data.history.find((t) => t.id === transactionId);
-  if (target) {
-    target.undone = true;
-  }
-  await saveUserData(data);
-  return data;
+  return mutateUserData((data) => {
+    const target = data.history.find((t) => t.id === transactionId);
+    if (target) {
+      target.undone = true;
+    }
+    return data;
+  });
 }
 
 export async function appendZoneSnapshot(snapshot: DesktopZoneSnapshot): Promise<PersistedUserData> {
-  const data = await loadUserData();
-  data.zoneSnapshots = [snapshot, ...data.zoneSnapshots].slice(0, 20);
-  await saveUserData(data);
-  return data;
+  return mutateUserData((data) => {
+    data.zoneSnapshots = [snapshot, ...data.zoneSnapshots].slice(0, 20);
+    return data;
+  });
 }
 
 export async function markZoneSnapshotRestored(snapshotId: string): Promise<PersistedUserData> {
-  const data = await loadUserData();
-  const target = data.zoneSnapshots.find((s) => s.id === snapshotId);
-  if (target) {
-    target.restored = true;
-  }
-  await saveUserData(data);
-  return data;
+  return mutateUserData((data) => {
+    const target = data.zoneSnapshots.find((s) => s.id === snapshotId);
+    if (target) {
+      target.restored = true;
+    }
+    return data;
+  });
 }
 
 export async function updateAppSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
-  const data = await loadUserData();
-  data.settings = { ...data.settings, ...patch };
-  await saveUserData(data);
-  return data.settings;
+  return mutateUserData((data) => {
+    data.settings = { ...data.settings, ...patch };
+    return data.settings;
+  });
 }
 
 export async function saveActiveZoneProfile(profile: ActiveZoneProfile): Promise<void> {
-  const data = await loadUserData();
-  data.activeZoneProfile = profile;
-  await saveUserData(data);
+  await mutateUserData((data) => {
+    data.activeZoneProfile = profile;
+  });
 }
 
 export async function appendAutoWatchEvent(ev: AutoWatchEvent): Promise<AutoWatchEvent[]> {
-  const data = await loadUserData();
-  data.autoWatchEvents = [ev, ...data.autoWatchEvents].slice(0, 30);
-  await saveUserData(data);
-  return data.autoWatchEvents;
+  return mutateUserData((data) => {
+    data.autoWatchEvents = [ev, ...data.autoWatchEvents].slice(0, 30);
+    return data.autoWatchEvents;
+  });
 }
 
 export async function resetCategoryOverrides(): Promise<void> {
-  const data = await loadUserData();
-  data.categoryOverrides = {};
-  await saveUserData(data);
+  await mutateUserData((data) => {
+    data.categoryOverrides = {};
+  });
 }
 
 export async function clearHistoryLog(): Promise<void> {
-  const data = await loadUserData();
-  data.history = [];
-  await saveUserData(data);
+  await mutateUserData((data) => {
+    data.history = [];
+  });
 }
 
 

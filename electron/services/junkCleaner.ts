@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type {
@@ -12,6 +13,7 @@ import type {
   JunkScanResult,
 } from '../../shared/types';
 import { getDataDir } from './storageService';
+import { getKnownWindowsPaths } from './windowsPaths';
 
 const execFileAsync = promisify(execFile);
 
@@ -123,7 +125,7 @@ foreach ($item in $bin.Items()) {
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { timeout: 10000 }
+      { timeout: 10000, windowsHide: true }
     );
     const parsed = JSON.parse(stdout.trim() || '{}') as {
       Count?: number;
@@ -149,14 +151,29 @@ foreach ($item in $bin.Items()) {
 async function scanBrowserCaches(): Promise<JunkFileEntry[]> {
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const cacheDirs: string[] = [
-    path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Cache', 'Cache_Data'),
-    path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Code Cache'),
-    path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Cache', 'Cache_Data'),
-    path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Code Cache'),
-    path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Cache', 'Cache_Data'),
     path.join(localAppData, 'Opera Software', 'Opera Stable', 'Cache', 'Cache_Data'),
     path.join(localAppData, 'Opera Software', 'Opera GX Stable', 'Cache', 'Cache_Data'),
   ];
+
+  // Scan Default + Profile N across Chromium browsers (cache only; never cookies/logins)
+  const chromiumUserDataDirs = [
+    path.join(localAppData, 'Google', 'Chrome', 'User Data'),
+    path.join(localAppData, 'Microsoft', 'Edge', 'User Data'),
+    path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data'),
+  ];
+  for (const ud of chromiumUserDataDirs) {
+    try {
+      const entries = await fs.readdir(ud, { withFileTypes: true });
+      for (const e of entries) {
+        if (e.isDirectory() && (e.name === 'Default' || /^Profile \d+$/i.test(e.name))) {
+          cacheDirs.push(path.join(ud, e.name, 'Cache', 'Cache_Data'));
+          cacheDirs.push(path.join(ud, e.name, 'Code Cache'));
+        }
+      }
+    } catch {
+      // Browser not installed
+    }
+  }
 
   const ffProfilesDir = path.join(localAppData, 'Mozilla', 'Firefox', 'Profiles');
   try {
@@ -236,6 +253,7 @@ function summarizeCategory(
 
 let lastScanMap = new Map<JunkCategoryId, InternalCategoryRecord>();
 let cancelRequested = false;
+let isCleaningActive = false;
 
 export function cancelJunkClean(): void {
   cancelRequested = true;
@@ -244,14 +262,15 @@ export function cancelJunkClean(): void {
 export async function scanJunkFiles(): Promise<JunkScanResult> {
   const started = Date.now();
   const home = os.homedir();
+  const known = getKnownWindowsPaths();
   const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   const userTemp = process.env.TEMP || path.join(localAppData, 'Temp');
   const winTemp = 'C:\\Windows\\Temp';
   const explorerDir = path.join(localAppData, 'Microsoft', 'Windows', 'Explorer');
   const crashDumpsDir = path.join(localAppData, 'CrashDumps');
   const d3dCacheDir = path.join(localAppData, 'D3DSCache');
-  const downloadsDir = path.join(home, 'Downloads');
-  const desktopDir = path.join(home, 'Desktop');
+  const downloadsDir = known.downloads;
+  const desktopDir = known.desktop;
 
   const [
     userTempRes,
@@ -390,10 +409,11 @@ async function batchTrashPathsWin32(paths: string[]): Promise<boolean> {
   if (paths.length === 0) return true;
   const dir = getDataDir();
   await fs.mkdir(dir, { recursive: true });
-  const listFile = path.join(dir, 'kapsul-trash-batch.txt');
-  const scriptFile = path.join(dir, 'kapsul-trash-batch.ps1');
+  const runId = crypto.randomBytes(4).toString('hex');
+  const listFile = path.join(dir, `kapsul-trash-${runId}.txt`);
+  const scriptFile = path.join(dir, `kapsul-trash-${runId}.ps1`);
 
-  await fs.writeFile(listFile, paths.join('\n'), 'utf-8');
+  await fs.writeFile(listFile, `\uFEFF${paths.join('\r\n')}`, 'utf-8');
 
   const psScript = `
 $ErrorActionPreference = 'Stop'
@@ -439,21 +459,24 @@ public static class KapsulBatchTrash {
 if (-not ('KapsulBatchTrash' -as [type])) {
   Add-Type -TypeDefinition $cs -Language CSharp
 }
-$lines = Get-Content -Path $env:KAPSUL_TRASH_LIST -Encoding UTF8
+$lines = [string[]]@(Get-Content -LiteralPath $env:KAPSUL_TRASH_LIST -Encoding UTF8)
 $rc = [KapsulBatchTrash]::TrashList($lines)
 Write-Output $rc
 `;
 
-  await fs.writeFile(scriptFile, psScript, 'utf-8');
+  await fs.writeFile(scriptFile, `\uFEFF${psScript}`, 'utf-8');
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptFile],
-      { timeout: 30000, env: { ...process.env, KAPSUL_TRASH_LIST: listFile } }
+      { timeout: 30000, windowsHide: true, env: { ...process.env, KAPSUL_TRASH_LIST: listFile } }
     );
     return stdout.trim() === '0';
   } catch {
     return false;
+  } finally {
+    await fs.rm(listFile, { force: true }).catch(() => {});
+    await fs.rm(scriptFile, { force: true }).catch(() => {});
   }
 }
 
@@ -463,9 +486,14 @@ export async function cleanSelectedJunk(params: {
   trashItemFn: (targetPath: string) => Promise<void>;
   onProgress?: (progress: JunkCleanProgress) => void;
 }): Promise<JunkCleanResult> {
+  if (isCleaningActive) {
+    throw new Error('Temizlik işlemi zaten devam ediyor.');
+  }
+  isCleaningActive = true;
   cancelRequested = false;
   const startedAt = Date.now();
 
+  try {
   let totalFiles = 0;
   for (const catId of params.categoryIds) {
     const rec = lastScanMap.get(catId);
@@ -513,7 +541,7 @@ export async function cleanSelectedJunk(params: {
           await execFileAsync(
             'powershell.exe',
             ['-NoProfile', '-NonInteractive', '-Command', 'Clear-RecycleBin -Force -ErrorAction SilentlyContinue'],
-            { timeout: 20000 }
+            { timeout: 20000, windowsHide: true }
           );
           cleanedFiles += rec.scan.fileCount;
           freedBytes += rec.scan.totalSizeBytes;
@@ -627,4 +655,7 @@ export async function cleanSelectedJunk(params: {
     durationMs: Date.now() - startedAt,
     errors,
   };
+  } finally {
+    isCleaningActive = false;
+  }
 }

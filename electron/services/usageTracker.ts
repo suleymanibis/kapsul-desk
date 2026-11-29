@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import type {
   AppCategoryId,
   AppUsageSummary,
@@ -124,6 +125,7 @@ interface DailyBucket {
   ramSumBytes: number;
   peakRamBytes: number;
   cpuPctSum: number;
+  cpuSampleCount?: number;
   gpuPctSum: number;
   sampleCount: number;
 }
@@ -206,7 +208,7 @@ class UsageTrackerService {
   private running = false;
   private records: Record<string, PersistedAppRecord> = {};
   private liveMap = new Map<string, LiveMetricState>();
-  private prevPidCpuMs = new Map<number, number>();
+  private prevPidCpuMs = new Map<string, number>();
   private prevSampleTsMs = 0;
   private lastSampledAt: string | null = null;
   private installedSizeIndex = new Map<string, number>();
@@ -214,6 +216,7 @@ class UsageTrackerService {
   private dirty = false;
   private lastSaveMs = 0;
   private loaded = false;
+  private samplerScriptWrittenPath: string | null = null;
 
   private getStorePath(): string {
     return path.join(getDataDir(), 'usage-stats.json');
@@ -240,9 +243,12 @@ class UsageTrackerService {
     this.lastSaveMs = now;
     this.dirty = false;
     try {
-      await fs.mkdir(getDataDir(), { recursive: true });
+      const dir = getDataDir();
+      await fs.mkdir(dir, { recursive: true });
       const payload: PersistedUsageFile = { version: 1, records: this.records };
-      await fs.writeFile(this.getStorePath(), JSON.stringify(payload), 'utf-8');
+      const tmp = path.join(dir, `usage-stats.${crypto.randomBytes(4).toString('hex')}.tmp`);
+      await fs.writeFile(tmp, JSON.stringify(payload), 'utf-8');
+      await fs.rename(tmp, this.getStorePath());
     } catch {
       // ignore write errors
     }
@@ -361,9 +367,10 @@ class UsageTrackerService {
 
     try {
       const scriptPath = path.join(getDataDir(), 'kapsul-usage-sampler.ps1');
-      await fs.mkdir(getDataDir(), { recursive: true });
+      if (this.samplerScriptWrittenPath !== scriptPath) {
+        await fs.mkdir(getDataDir(), { recursive: true });
 
-      const psScript = `
+        const psScript = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
 $cs = @'
@@ -419,7 +426,9 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
       cpuMs = [Math]::Round($cpuMs, 1)
       hasWindow = $hasWin
     })
-  } catch {}
+  } catch {} finally {
+    try { $p.Dispose() } catch {}
+  }
 }
 
 [PSCustomObject]@{
@@ -430,20 +439,24 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
   gpuByPid = $gpuMap
 } | ConvertTo-Json -Depth 4 -Compress
 `;
-      await fs.writeFile(scriptPath, psScript, 'utf-8');
+        await fs.writeFile(scriptPath, `\uFEFF${psScript}`, 'utf-8');
+        this.samplerScriptWrittenPath = scriptPath;
+      }
 
       const { stdout } = await execFileAsync(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-        { maxBuffer: 15 * 1024 * 1024, timeout: 15000 }
+        { maxBuffer: 15 * 1024 * 1024, timeout: 15000, windowsHide: true }
       );
       const trimmed = stdout.trim();
       if (!trimmed) return;
       const sample = JSON.parse(trimmed) as RawSamplePayload;
       const procs = Array.isArray(sample.procs) ? sample.procs : [];
       const cpuCount = Math.max(1, sample.cpuCount || os.cpus().length || 1);
+      const rawDeltaMs = this.prevSampleTsMs > 0 ? sample.tsMs - this.prevSampleTsMs : 0;
+      const resumedFromSleep = rawDeltaMs > 30000;
       const deltaWallMs =
-        this.prevSampleTsMs > 0 ? Math.max(1000, Math.min(60000, sample.tsMs - this.prevSampleTsMs)) : 8000;
+        this.prevSampleTsMs > 0 && !resumedFromSleep ? Math.max(1000, rawDeltaMs) : 8000;
       const deltaSec = Math.round(deltaWallMs / 1000);
 
       // Aggregate per normalized app key
@@ -455,23 +468,27 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
           executablePath: string;
           ramBytes: number;
           cpuPct: number;
+          hasCpuDelta: boolean;
           gpuPct: number;
           isForeground: boolean;
           hasWindow: boolean;
         }
       >();
 
-      const nextPidCpu = new Map<number, number>();
+      const nextPidCpu = new Map<string, number>();
 
       for (const proc of procs) {
-        nextPidCpu.set(proc.pid, proc.cpuMs);
         const lower = (proc.name || '').toLowerCase();
+        const pidKey = `${proc.pid}:${lower}`;
+        nextPidCpu.set(pidKey, proc.cpuMs);
         if (!lower || IGNORED_PROCESSES.has(lower)) continue;
 
-        const prevCpu = this.prevPidCpuMs.get(proc.pid);
+        const prevCpu = this.prevPidCpuMs.get(pidKey);
         let cpuPct = 0;
-        if (prevCpu !== undefined && proc.cpuMs >= prevCpu && this.prevSampleTsMs > 0) {
+        let gotCpuDelta = false;
+        if (!resumedFromSleep && prevCpu !== undefined && proc.cpuMs >= prevCpu && this.prevSampleTsMs > 0) {
           cpuPct = Math.min(100, ((proc.cpuMs - prevCpu) / (deltaWallMs * cpuCount)) * 100);
+          gotCpuDelta = true;
         }
 
         const gpuPct = Number(sample.gpuByPid?.[String(proc.pid)] || 0);
@@ -483,12 +500,14 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
           executablePath: proc.path || '',
           ramBytes: 0,
           cpuPct: 0,
+          hasCpuDelta: false,
           gpuPct: 0,
           isForeground: false,
           hasWindow: false,
         };
         cur.ramBytes += proc.ram || 0;
         cur.cpuPct = Math.min(100, cur.cpuPct + cpuPct);
+        if (gotCpuDelta) cur.hasCpuDelta = true;
         cur.gpuPct = Math.min(100, cur.gpuPct + gpuPct);
         if (proc.pid === sample.fgPid) cur.isForeground = true;
         if (proc.hasWindow) cur.hasWindow = true;
@@ -547,6 +566,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
           ramSumBytes: 0,
           peakRamBytes: 0,
           cpuPctSum: 0,
+          cpuSampleCount: 0,
           gpuPctSum: 0,
           sampleCount: 0,
         };
@@ -557,7 +577,10 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
         }
         bucket.ramSumBytes += item.ramBytes;
         if (item.ramBytes > bucket.peakRamBytes) bucket.peakRamBytes = item.ramBytes;
-        bucket.cpuPctSum += item.cpuPct;
+        if (item.hasCpuDelta) {
+          bucket.cpuPctSum += item.cpuPct;
+          bucket.cpuSampleCount = (bucket.cpuSampleCount ?? bucket.sampleCount) + 1;
+        }
         bucket.gpuPctSum += item.gpuPct;
         bucket.sampleCount += 1;
         rec.daily[today] = bucket;
@@ -592,6 +615,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
       let ramSumBytes = 0;
       let peakRamBytes = 0;
       let cpuPctSum = 0;
+      let cpuSampleCount = 0;
       let gpuPctSum = 0;
       let sampleCount = 0;
 
@@ -603,6 +627,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
         ramSumBytes += bucket.ramSumBytes;
         if (bucket.peakRamBytes > peakRamBytes) peakRamBytes = bucket.peakRamBytes;
         cpuPctSum += bucket.cpuPctSum;
+        cpuSampleCount += bucket.cpuSampleCount ?? bucket.sampleCount;
         gpuPctSum += bucket.gpuPctSum;
         sampleCount += bucket.sampleCount;
       }
@@ -611,7 +636,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
       if (sampleCount === 0 && !live) continue;
 
       const avgRamBytes = sampleCount > 0 ? Math.round(ramSumBytes / sampleCount) : live?.liveRamBytes || 0;
-      const avgCpuPct = sampleCount > 0 ? Number((cpuPctSum / sampleCount).toFixed(1)) : live?.liveCpuPct || 0;
+      const avgCpuPct = cpuSampleCount > 0 ? Number((cpuPctSum / cpuSampleCount).toFixed(1)) : live?.liveCpuPct || 0;
       const avgGpuPct = sampleCount > 0 ? Number((gpuPctSum / sampleCount).toFixed(1)) : live?.liveGpuPct || 0;
 
       items.push({
@@ -665,6 +690,10 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
 
   public async resetStats(): Promise<void> {
     this.records = {};
+    this.liveMap.clear();
+    this.prevPidCpuMs.clear();
+    this.prevSampleTsMs = 0;
+    this.lastSampledAt = null;
     this.dirty = true;
     await this.flushSave(true);
   }

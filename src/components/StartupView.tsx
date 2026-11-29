@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FolderOpen,
   Plus,
@@ -34,6 +34,8 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
   const [newPath, setNewPath] = useState('');
   const [newArgs, setNewArgs] = useState('');
   const [adding, setAdding] = useState(false);
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
 
   const loadStartup = useCallback(async () => {
     setLoading(true);
@@ -48,11 +50,11 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
         setIcons(map);
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to load startup apps.', true);
+      onToastRef.current(err instanceof Error ? err.message : 'Failed to load startup apps.', true);
     } finally {
       setLoading(false);
     }
-  }, [onToast]);
+  }, []);
 
   useEffect(() => {
     void loadStartup();
@@ -131,12 +133,14 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
   };
 
   const handleSubmitAdd = async () => {
-    if (!newName.trim() || !newPath.trim()) return;
+    const addedName = newName.trim();
+    const addedPath = newPath.trim();
+    if (!addedName || !addedPath) return;
     setAdding(true);
     try {
       const res = await window.kapsul.startup.add({
-        name: newName.trim(),
-        targetPath: newPath.trim(),
+        name: addedName,
+        targetPath: addedPath,
         args: newArgs.trim() || undefined,
       });
       if (res.ok) {
@@ -147,8 +151,8 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
         await loadStartup();
         onToast(
           lang === 'en'
-            ? `Added "${newName.trim()}" to Windows startup.`
-            : `"${newName.trim()}" Windows başlangıcına eklendi.`
+            ? `Added "${addedName}" to Windows startup.`
+            : `"${addedName}" Windows başlangıcına eklendi.`
         );
       } else {
         onToast(res.error || 'Error', true);
@@ -161,7 +165,12 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
   const addableInstalledApps = useMemo(() => {
     const q = appSearch.trim().toLowerCase();
     return installedApps
-      .filter((a) => (a.launchType === 'exe' || a.launchType === 'lnk') && a.launchTarget)
+      .filter(
+        (a) =>
+          (a.launchType === 'exe' || a.launchType === 'lnk') &&
+          a.launchTarget &&
+          /\.(exe|lnk|bat|cmd)$/i.test(a.launchTarget)
+      )
       .filter((a) => !q || a.name.toLowerCase().includes(q) || a.publisher.toLowerCase().includes(q))
       .slice(0, 40);
   }, [installedApps, appSearch]);

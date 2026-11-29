@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -50,6 +50,11 @@ export function SubfolderManagerPanel({
 }: SubfolderManagerPanelProps) {
   const { lang, t } = useI18n();
   const groupText = SUBFOLDER_GROUP_I18N[lang];
+  const onChangedRef = useRef(onChanged);
+  const langRef = useRef(lang);
+  onChangedRef.current = onChanged;
+  langRef.current = lang;
+  const loadReqRef = useRef(0);
 
   const [subfolders, setSubfolders] = useState<SubfolderEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -82,21 +87,30 @@ export function SubfolderManagerPanel({
 
   const loadSubfolders = useCallback(async () => {
     if (!folderPath) return;
+    const reqId = ++loadReqRef.current;
     setLoading(true);
     try {
       const list = await window.kapsul.subfolder.list(folderPath);
+      if (reqId !== loadReqRef.current) return;
       setSubfolders(list);
       setSelectedPaths(new Set());
       setEditingPath(null);
     } catch (err) {
-      await onChanged(
-        err instanceof Error ? err.message : lang === 'en' ? 'Failed to read subfolders.' : 'Alt klasörler okunamadı.',
+      if (reqId !== loadReqRef.current) return;
+      await onChangedRef.current(
+        err instanceof Error
+          ? err.message
+          : langRef.current === 'en'
+            ? 'Failed to read subfolders.'
+            : 'Alt klasörler okunamadı.',
         true
       );
     } finally {
-      setLoading(false);
+      if (reqId === loadReqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [folderPath, onChanged, lang]);
+  }, [folderPath]);
 
   useEffect(() => {
     void loadSubfolders();
@@ -124,14 +138,21 @@ export function SubfolderManagerPanel({
       setRenamePreview([]);
       return;
     }
+    let cancelled = false;
     window.kapsul.subfolder
       .previewBulkRename(
         targetFoldersForBulk.map((f) => ({ fullPath: f.fullPath, name: f.name })),
-        renameOpts
+        renameOpts,
+        subfolders.map((s) => s.name)
       )
-      .then(setRenamePreview)
+      .then((res) => {
+        if (!cancelled) setRenamePreview(res);
+      })
       .catch(() => {});
-  }, [drawer, targetFoldersForBulk, renameOpts]);
+    return () => {
+      cancelled = true;
+    };
+  }, [drawer, targetFoldersForBulk, renameOpts, subfolders]);
 
   useEffect(() => {
     if (drawer !== 'auto-group' || !folderPath || subfolders.length === 0) {
@@ -242,6 +263,15 @@ export function SubfolderManagerPanel({
       const clean = newGroupTarget.trim();
       if (!clean) {
         await onChanged(lang === 'en' ? 'Enter a target folder name.' : 'Yeni hedef klasör adını gir.', true);
+        return;
+      }
+      if (clean === '.' || clean === '..' || /[<>:"/\\|?*\x00-\x1f]/.test(clean)) {
+        await onChanged(
+          lang === 'en'
+            ? 'Invalid folder name (cannot contain / \\ : * ? " < > | or ..).'
+            : 'Geçersiz klasör adı (/ \\ : * ? " < > | veya .. kullanılamaz).',
+          true
+        );
         return;
       }
       destinationDir = `${folderPath}\\${clean}`;

@@ -27,6 +27,7 @@ import { UsageView } from './components/UsageView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { UpdateBanner, UpdateModal } from './components/UpdateBanner';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { formatBytes } from './utils/format';
 
 interface ToastState {
@@ -180,7 +181,12 @@ export function App() {
       setUpdateState(next);
     });
 
+    const telemetryInterval = setInterval(() => {
+      void loadTelemetry();
+    }, 15000);
+
     return () => {
+      clearInterval(telemetryInterval);
       unsubWatch();
       unsubSettings();
       unsubUpdater();
@@ -329,14 +335,50 @@ export function App() {
     }
   };
 
-  const handleCleaned = (res: JunkCleanResult) => {
-    void loadTelemetry();
-    showToast(
-      lang === 'en'
-        ? `Cleaned ${res.cleanedFiles} items (${formatBytes(res.freedBytes)} freed).`
-        : `${res.cleanedFiles} öğe temizlendi (${formatBytes(res.freedBytes)} alan açıldı).`
-    );
-  };
+  const handleCleaned = useCallback(
+    (res: JunkCleanResult) => {
+      void loadTelemetry();
+      if (res.cancelled) {
+        showToast(
+          lang === 'en'
+            ? `Cleanup stopped: ${res.cleanedFiles} items cleaned (${formatBytes(res.freedBytes)} freed).`
+            : `Temizlik durduruldu: ${res.cleanedFiles} öğe temizlendi (${formatBytes(res.freedBytes)} alan açıldı).`
+        );
+      } else {
+        showToast(
+          lang === 'en'
+            ? `Cleaned ${res.cleanedFiles} items (${formatBytes(res.freedBytes)} freed).`
+            : `${res.cleanedFiles} öğe temizlendi (${formatBytes(res.freedBytes)} alan açıldı).`
+        );
+      }
+    },
+    [lang, loadTelemetry, showToast]
+  );
+
+  const handleApplyToast = useCallback(
+    (msg: string, isError?: boolean) => {
+      void loadHistory();
+      showToast(msg, isError ? 'error' : 'success');
+    },
+    [loadHistory, showToast]
+  );
+
+  const handleSimpleToast = useCallback(
+    (msg: string, isError?: boolean) => {
+      showToast(msg, isError ? 'error' : 'success');
+    },
+    [showToast]
+  );
+
+  const handleDesktopRefresh = useCallback(async () => {
+    await Promise.all([analyzeDesktop(), loadHistory()]);
+  }, [analyzeDesktop, loadHistory]);
+
+  const handleOpenAppFolder = useCallback((p: string) => {
+    void window.kapsul.apps.openFolder(p);
+  }, []);
+
+  const handleCleanerError = useCallback((msg: string) => showToast(msg, 'error'), [showToast]);
 
   const handleResetOverrides = async () => {
     await window.kapsul.settings.resetOverrides();
@@ -463,6 +505,7 @@ export function App() {
               />
             )}
 
+            <ErrorBoundary key={activeTab} lang={lang}>
             {activeTab === 'apps' && (
               <AppsView
                 scanResult={appScan}
@@ -472,7 +515,7 @@ export function App() {
                 onRescan={scanApps}
                 onLaunch={handleLaunchApp}
                 onUninstall={handleUninstallApp}
-                onOpenFolder={(p) => window.kapsul.apps.openFolder(p)}
+                onOpenFolder={handleOpenAppFolder}
                 onChangeCategory={handleChangeCategory}
                 onToggleFavorite={handleToggleFavorite}
               />
@@ -485,14 +528,9 @@ export function App() {
                 settings={settings}
                 watchStatus={watchStatus}
                 loading={desktopLoading}
-                onRefresh={async () => {
-                  await Promise.all([analyzeDesktop(), loadHistory()]);
-                }}
+                onRefresh={handleDesktopRefresh}
                 onUpdateSettings={handleUpdateSettings}
-                onApplyComplete={(msg, isError) => {
-                  void loadHistory();
-                  showToast(msg, isError ? 'error' : 'success');
-                }}
+                onApplyComplete={handleApplyToast}
                 onUndo={handleUndo}
               />
             )}
@@ -501,10 +539,7 @@ export function App() {
               <FolderOrganizerView
                 telemetry={telemetry}
                 history={history}
-                onApplyComplete={(msg, isError) => {
-                  void loadHistory();
-                  showToast(msg, isError ? 'error' : 'success');
-                }}
+                onApplyComplete={handleApplyToast}
                 onUndo={handleUndo}
               />
             )}
@@ -516,20 +551,20 @@ export function App() {
                 loading={junkLoading}
                 onScan={scanJunk}
                 onCleaned={handleCleaned}
-                onError={(msg) => showToast(msg, 'error')}
+                onError={handleCleanerError}
               />
             )}
 
             {activeTab === 'startup' && (
               <StartupView
                 installedApps={appScan?.apps ?? []}
-                onToast={(msg, isError) => showToast(msg, isError ? 'error' : 'success')}
+                onToast={handleSimpleToast}
               />
             )}
 
             {activeTab === 'usage' && (
               <UsageView
-                onToast={(msg, isError) => showToast(msg, isError ? 'error' : 'success')}
+                onToast={handleSimpleToast}
               />
             )}
 
@@ -557,6 +592,7 @@ export function App() {
                 onOpenUpdateModal={() => setUpdateModalOpen(true)}
               />
             )}
+            </ErrorBoundary>
           </main>
         </div>
 

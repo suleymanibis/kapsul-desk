@@ -6,10 +6,10 @@ import { categorizeApp, categorizeFileExtension } from '../electron/services/cat
 import { buildDesktopPlan } from '../electron/services/desktopOrganizer';
 import { analyzeFolderStats, buildFolderPlan } from '../electron/services/folderOrganizer';
 import { applyPlannedMoves, undoHistoryTransaction } from '../electron/services/moveExecutor';
-import { setDataDir, loadUserData, updateAppSettings, appendAutoWatchEvent, saveActiveZoneProfile } from '../electron/services/storageService';
+import { setDataDir, loadUserData, updateAppSettings, appendAutoWatchEvent, saveActiveZoneProfile, toggleAppFavorite } from '../electron/services/storageService';
 import { isProtectedPath } from '../electron/services/junkCleaner';
 import { classifySystemCriticality, parseUninstallCommand } from '../electron/services/appUninstaller';
-import { estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
+import { addStartupApp, estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
 import { normalizeAppProcessKey } from '../electron/services/usageTracker';
 import {
   AppUpdaterService,
@@ -720,5 +720,119 @@ describe('Optional GitHub Releases Auto-Updater', () => {
     expect(svc.getState().skippedVersion).toBe('1.5.0');
     const saved = await loadUserData();
     expect(saved.settings.skippedUpdateVersion).toBe('1.5.0');
+  });
+});
+
+describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', () => {
+  let tmpDir: string;
+  let stateDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-reg-dir-'));
+    stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-reg-state-'));
+    setDataDir(stateDir);
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+    await fs.rm(stateDir, { recursive: true, force: true });
+  });
+
+  it('handles case-only folder rename and exact case-preserving undo on Windows NTFS', async () => {
+    const origDir = path.join(tmpDir, 'my_project');
+    await fs.mkdir(origDir);
+
+    const renamed = await renameSubfoldersBatch({
+      parentDir: tmpDir,
+      items: [{ fullPath: origDir, newName: 'MY_PROJECT' }],
+    });
+    expect(renamed.renamedCount).toBe(1);
+    expect(renamed.failedCount).toBe(0);
+
+    const afterRename = await fs.readdir(tmpDir);
+    expect(afterRename).toEqual(['MY_PROJECT']);
+
+    const undone = await undoHistoryTransaction(renamed.transactionId);
+    expect(undone.restoredCount).toBe(1);
+    expect(undone.failedCount).toBe(0);
+
+    const afterUndo = await fs.readdir(tmpDir);
+    expect(afterUndo).toEqual(['my_project']);
+  });
+
+  it('supports chained/overlapping batch subfolder renames (01->02, 02->03) and flags unselected sibling conflicts', async () => {
+    const f1 = path.join(tmpDir, '01_Alpha');
+    const f2 = path.join(tmpDir, '02_Alpha');
+    const f3 = path.join(tmpDir, 'ExistingSibling');
+    await fs.mkdir(f1);
+    await fs.mkdir(f2);
+    await fs.mkdir(f3);
+
+    const previewWithSibling = previewBulkRename(
+      [{ fullPath: f1, name: '01_Alpha' }],
+      { prefix: '', suffix: '', findText: '01_Alpha', replaceText: 'ExistingSibling', caseMode: 'keep', addNumbering: false },
+      ['01_Alpha', '02_Alpha', 'ExistingSibling']
+    );
+    expect(previewWithSibling[0].conflict).toBe(true);
+
+    const chained = await renameSubfoldersBatch({
+      parentDir: tmpDir,
+      items: [
+        { fullPath: f1, newName: '02_Alpha' },
+        { fullPath: f2, newName: '03_Alpha' },
+      ],
+    });
+    expect(chained.renamedCount).toBe(2);
+    expect(chained.failedCount).toBe(0);
+
+    const names = (await fs.readdir(tmpDir)).sort();
+    expect(names).toEqual(['02_Alpha', '03_Alpha', 'ExistingSibling']);
+  });
+
+  it('prevents lost updates during concurrent atomic state.json writes', async () => {
+    await Promise.all([
+      toggleAppFavorite('app-1'),
+      toggleAppFavorite('app-2'),
+      toggleAppFavorite('app-3'),
+      toggleAppFavorite('app-4'),
+      updateAppSettings({ language: 'en' }),
+      updateAppSettings({ minimizeToTray: true }),
+    ]);
+
+    const finalData = await loadUserData();
+    expect(finalData.favorites.sort()).toEqual(['app-1', 'app-2', 'app-3', 'app-4']);
+    expect(finalData.settings.language).toBe('en');
+    expect(finalData.settings.minimizeToTray).toBe(true);
+  });
+
+  it('sanitizes custom folder rules against path traversal and Windows reserved names', async () => {
+    await fs.writeFile(path.join(tmpDir, 'doc.xyz'), 'payload');
+    const plan = await buildFolderPlan(tmpDir, {
+      mode: 'custom-rules',
+      includeSubfolders: false,
+      groupRareExtensions: false,
+      prefixNumbers: false,
+      customRules: [
+        { id: 'r-evil', folderName: '../../Outside', extensions: ['xyz'], enabled: true },
+      ],
+    });
+    expect(plan.moves.length).toBe(1);
+    expect(path.resolve(plan.moves[0].targetDir).startsWith(path.resolve(tmpDir) + path.sep)).toBe(true);
+    expect(plan.moves[0].bucket).not.toContain('..');
+  });
+
+  it('parses spaced MsiExec /I {GUID} commands and blocks directories in startupManager.addStartupApp', async () => {
+    expect(parseUninstallCommand('MsiExec.exe /I {9999-AAAA-BBBB}')).toEqual({
+      file: 'msiexec.exe',
+      args: '/X{9999-AAAA-BBBB}',
+    });
+
+    const dirAddRes = await addStartupApp({ name: 'BadDirEntry', targetPath: tmpDir });
+    expect(dirAddRes.ok).toBe(false);
+  });
+
+  it('classifies .ts strictly as Kod_ve_Veri and .m2ts as Videolar without overlap', () => {
+    expect(categorizeFileExtension('.ts')).toBe('Kod_ve_Veri');
+    expect(categorizeFileExtension('.m2ts')).toBe('Videolar');
   });
 });

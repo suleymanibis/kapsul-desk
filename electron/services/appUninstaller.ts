@@ -129,9 +129,9 @@ export function parseUninstallCommand(raw: string): { file: string; args: string
   const trimmed = (raw || '').trim();
   if (!trimmed) return null;
 
-  // Handle MsiExec /I{GUID} -> convert /I to /X for uninstall
+  // Handle MsiExec /I{GUID} or /I {GUID} -> convert /I to /X for uninstall
   if (/^msiexec(\.exe)?\s+/i.test(trimmed)) {
-    const rest = trimmed.replace(/^msiexec(\.exe)?\s+/i, '').replace(/\/I(\{[^}]+\})/i, '/X$1');
+    const rest = trimmed.replace(/^msiexec(\.exe)?\s+/i, '').replace(/\/I\s*(\{[^}]+\})/i, '/X$1');
     return { file: 'msiexec.exe', args: rest };
   }
 
@@ -158,13 +158,23 @@ export function parseUninstallCommand(raw: string): { file: string; args: string
   return { file: trimmed, args: '' };
 }
 
+function tokenizeWinArgs(argStr: string): string[] {
+  const args: string[] = [];
+  const regex = /"([^"]*)"|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(argStr)) !== null) {
+    args.push(match[1] ?? match[2]);
+  }
+  return args;
+}
+
 export async function uninstallApplication(app: Pick<
   InstalledApp,
   'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'
 >): Promise<{ ok: boolean; method: 'registry' | 'steam' | 'uwp' | 'settings'; message?: string }> {
-  // 1. Steam native uninstall URI
-  if (app.steamAppId) {
-    await shell.openExternal(`steam://uninstall/${app.steamAppId}`);
+  // 1. Steam native uninstall URI (strictly numeric app ID)
+  if (app.steamAppId && /^\d+$/.test(app.steamAppId.trim())) {
+    await shell.openExternal(`steam://uninstall/${app.steamAppId.trim()}`);
     return { ok: true, method: 'steam' };
   }
 
@@ -182,16 +192,16 @@ export async function uninstallApplication(app: Pick<
         await execFileAsync(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
-          { timeout: 15000 }
+          { timeout: 15000, windowsHide: true }
         );
         return { ok: true, method: 'registry' };
       } catch (err) {
-        // Fallback direct spawn if Start-Process fails
+        // Safe direct spawn without shell splitting on spaces in file path
         try {
-          const child = spawn(parsed.file, parsed.args ? [parsed.args] : [], {
+          const child = spawn(parsed.file, parsed.args ? tokenizeWinArgs(parsed.args) : [], {
             detached: true,
             stdio: 'ignore',
-            shell: true,
+            shell: false,
           });
           child.unref();
           return { ok: true, method: 'registry' };
@@ -226,7 +236,7 @@ Write-Output 'REMOVED'
       const { stdout } = await execFileAsync(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-        { timeout: 30000 }
+        { timeout: 30000, windowsHide: true }
       );
       const out = stdout.trim();
       if (out === 'REMOVED') return { ok: true, method: 'uwp' };

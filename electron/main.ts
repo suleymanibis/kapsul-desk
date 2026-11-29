@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type {
@@ -67,6 +68,28 @@ let isQuitting = false;
 let currentMinimizeToTray = false;
 let currentLanguage: 'tr' | 'en' = 'tr';
 
+function safeSend(channel: string, ...args: unknown[]): void {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send(channel, ...args);
+  }
+}
+
+// Enforce single instance (restores minimized-to-tray window on relaunch)
+const hasSingleInstanceLock =
+  process.env.KAPSUL_SMOKE_TEST === '1' ? true : app.requestSingleInstanceLock();
+
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
 function getAppIconPath(): string {
   return app.isPackaged
     ? path.join(process.resourcesPath, 'icon.png')
@@ -95,7 +118,7 @@ function updateTrayMenu(): void {
         if (next) await desktopAutoWatcher.start();
         else desktopAutoWatcher.stop();
         updateTrayMenu();
-        mainWindow?.webContents.send('settings:changed');
+        safeSend('settings:changed');
       },
     },
     { type: 'separator' },
@@ -176,7 +199,7 @@ function createWindow(): void {
     mainWindow.webContents.once('did-finish-load', async () => {
       try {
         const info = await mainWindow?.webContents.executeJavaScript(`({
-          hasApi: typeof window.kapsul === 'object' && typeof window.kapsul.apps?.scan === 'function',
+          hasApi: typeof window.kapsul === 'object' && typeof window.kapsul.apps?.scan === 'function' && typeof window.kapsul.updater?.check === 'function',
           title: document.title,
           rootChildren: document.getElementById('root')?.children.length ?? 0
         })`);
@@ -190,10 +213,10 @@ function createWindow(): void {
   }
 
   mainWindow.on('maximize', () => {
-    mainWindow?.webContents.send('window:maximized-changed', true);
+    safeSend('window:maximized-changed', true);
   });
   mainWindow.on('unmaximize', () => {
-    mainWindow?.webContents.send('window:maximized-changed', false);
+    safeSend('window:maximized-changed', false);
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -265,6 +288,15 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('apps:openFolder', async (_event, targetPath: string) => {
     if (!targetPath) return;
+    try {
+      const st = await fs.stat(targetPath);
+      if (st.isDirectory()) {
+        await shell.openPath(targetPath);
+        return;
+      }
+    } catch {
+      // fall through to showItemInFolder
+    }
     shell.showItemInFolder(targetPath);
   });
   ipcMain.handle('apps:setCategory', async (_event, appId: string, category: AppCategoryId | null) => {
@@ -404,8 +436,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('subfolder:list', async (_event, parentDir: string) => listSubfolders(parentDir));
   ipcMain.handle(
     'subfolder:previewBulkRename',
-    async (_event, folders: Array<{ fullPath: string; name: string }>, options: BulkRenameOptions) =>
-      previewBulkRename(folders, options)
+    async (
+      _event,
+      folders: Array<{ fullPath: string; name: string }>,
+      options: BulkRenameOptions,
+      allSiblingNames?: string[]
+    ) => previewBulkRename(folders, options, allSiblingNames)
   );
   ipcMain.handle(
     'subfolder:renameBatch',
@@ -461,7 +497,7 @@ function registerIpcHandlers(): void {
         mode: payload.mode,
         trashItemFn: (targetPath) => shell.trashItem(targetPath),
         onProgress: (progress) => {
-          mainWindow?.webContents.send('junk:progress', progress);
+          safeSend('junk:progress', progress);
         },
       })
   );
@@ -590,11 +626,11 @@ app.whenReady().then(async () => {
     },
   });
   appUpdater.onStateChange((updateState) => {
-    mainWindow?.webContents.send('updater:state', updateState);
+    safeSend('updater:state', updateState);
   });
 
   desktopAutoWatcher.onEvent((ev) => {
-    mainWindow?.webContents.send('autowatch:event', ev);
+    safeSend('autowatch:event', ev);
   });
 
   if (data.settings.autoWatchDesktop && process.env.KAPSUL_SMOKE_TEST !== '1') {

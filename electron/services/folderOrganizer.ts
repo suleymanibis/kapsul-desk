@@ -117,6 +117,19 @@ function classifyBySize(sizeBytes: number): { bucket: string; order: number; rea
   return { bucket: 'Kucuk_Dosyalar_1MB_Alti', order: 4, reason: 'Boyut < 1 MB' };
 }
 
+function sanitizeRuleBucketName(raw: string, fallback: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/\.{2,}/g, '_')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/^[._]+|[._]+$/g, '')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..' || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
+}
+
 function classifyByCustomRules(
   ext: string,
   rules: CustomFolderRule[]
@@ -128,7 +141,7 @@ function classifyByCustomRules(
     const normalizedExts = rule.extensions.map((e) => e.toLowerCase().replace(/^\./, '').trim());
     if (normalizedExts.includes(cleanExt)) {
       return {
-        bucket: rule.folderName.trim() || `Kural_${idx}`,
+        bucket: sanitizeRuleBucketName(rule.folderName, `Kural_${idx}`),
         order: idx,
         reason: `Özel kural (.${cleanExt})`,
       };

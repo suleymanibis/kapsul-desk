@@ -244,8 +244,16 @@ function applyCaseTransform(input: string, mode: BulkRenameOptions['caseMode']):
 
 export function previewBulkRename(
   folders: Array<{ fullPath: string; name: string }>,
-  options: BulkRenameOptions
+  options: BulkRenameOptions,
+  allSiblingNames?: string[]
 ): BulkRenamePreviewItem[] {
+  const batchOldLower = new Set(folders.map((f) => f.name.toLowerCase()));
+  const unselectedSiblingLower = new Set(
+    (allSiblingNames ?? [])
+      .map((n) => n.toLowerCase())
+      .filter((n) => !batchOldLower.has(n))
+  );
+
   const seenLower = new Set<string>();
   const rawResults = folders.map((f, idx) => {
     let next = f.name;
@@ -269,7 +277,7 @@ export function previewBulkRename(
     };
   });
 
-  // Detect duplicate target names within the batch
+  // Detect duplicate target names within the batch AND collisions with unselected siblings
   const countMap = new Map<string, number>();
   for (const item of rawResults) {
     const k = item.newName.toLowerCase();
@@ -277,7 +285,11 @@ export function previewBulkRename(
   }
   for (const item of rawResults) {
     const k = item.newName.toLowerCase();
-    if ((countMap.get(k) ?? 0) > 1 || seenLower.has(k)) {
+    if (
+      (countMap.get(k) ?? 0) > 1 ||
+      seenLower.has(k) ||
+      (item.changed && unselectedSiblingLower.has(k))
+    ) {
       item.conflict = true;
     }
     seenLower.add(k);
@@ -304,41 +316,89 @@ export async function renameSubfoldersBatch(params: {
   const executed: Array<{ from: string; to: string }> = [];
   const errors: Array<{ path: string; message: string }> = [];
 
+  interface PendingRename {
+    from: string;
+    to: string;
+    dir: string;
+    newName: string;
+    tempPath?: string;
+  }
+
+  const pending: PendingRename[] = [];
+  const pendingSourceLower = new Set<string>();
+  const pendingTargetLower = new Set<string>();
+
   for (const item of params.items) {
     const errMsg = validateNewFolderName(item.newName);
     if (errMsg) {
       errors.push({ path: item.fullPath, message: errMsg });
       continue;
     }
-
     const dir = path.dirname(item.fullPath);
-    const targetPath = path.join(dir, item.newName.trim());
+    const trimmed = item.newName.trim();
+    const targetPath = path.join(dir, trimmed);
     if (targetPath === item.fullPath) continue;
+    pending.push({ from: item.fullPath, to: targetPath, dir, newName: trimmed });
+    pendingSourceLower.add(item.fullPath.toLowerCase());
+    pendingTargetLower.add(targetPath.toLowerCase());
+  }
 
-    const isCaseOnlyRename = targetPath.toLowerCase() === item.fullPath.toLowerCase();
+  // Phase 1: Stage any case-only or chained/cyclic renames (e.g. 01->02, 02->03 or A<->B) to unique temp paths
+  const staged: PendingRename[] = [];
+  for (const op of pending) {
+    const fromLower = op.from.toLowerCase();
+    const targetLower = op.to.toLowerCase();
+    const isCaseOnly = targetLower === fromLower;
+    const isChained = pendingSourceLower.has(targetLower) || pendingTargetLower.has(fromLower);
 
-    try {
-      if (!isCaseOnlyRename && (await pathExists(targetPath))) {
+    if (!isCaseOnly && !pendingSourceLower.has(targetLower) && (await pathExists(op.to))) {
+      errors.push({
+        path: op.from,
+        message: `"${op.newName}" adında bir öğe zaten mevcut.`,
+      });
+      continue;
+    }
+
+    if (isCaseOnly || isChained) {
+      const tempPath = path.join(op.dir, `.kapsul-tmp-${crypto.randomBytes(4).toString('hex')}`);
+      try {
+        await fs.rename(op.from, tempPath);
+        op.tempPath = tempPath;
+        staged.push(op);
+      } catch (err) {
         errors.push({
-          path: item.fullPath,
-          message: `"${item.newName}" adında bir öğe zaten mevcut.`,
+          path: op.from,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    } else {
+      staged.push(op);
+    }
+  }
+
+  // Phase 2: Move each item to its final target path
+  for (const op of staged) {
+    const sourceNow = op.tempPath || op.from;
+    try {
+      if (await pathExists(op.to)) {
+        // Restore temp hop if final slot unexpectedly exists
+        if (op.tempPath) {
+          await fs.rename(op.tempPath, op.from).catch(() => {});
+        }
+        errors.push({
+          path: op.from,
+          message: `"${op.newName}" adında bir öğe zaten mevcut.`,
         });
         continue;
       }
-
-      if (isCaseOnlyRename) {
-        // Windows case-only rename requires temporary intermediate hop
-        const tempPath = path.join(dir, `.kapsul-tmp-${crypto.randomBytes(4).toString('hex')}`);
-        await fs.rename(item.fullPath, tempPath);
-        await fs.rename(tempPath, targetPath);
-      } else {
-        await fs.rename(item.fullPath, targetPath);
-      }
-
-      executed.push({ from: item.fullPath, to: targetPath });
+      await fs.rename(sourceNow, op.to);
+      executed.push({ from: op.from, to: op.to });
     } catch (err) {
+      if (op.tempPath) {
+        await fs.rename(op.tempPath, op.from).catch(() => {});
+      }
       errors.push({
-        path: item.fullPath,
+        path: op.from,
         message: err instanceof Error ? err.message : String(err),
       });
     }

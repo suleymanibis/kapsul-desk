@@ -63,6 +63,7 @@ export function DesktopView({
 
   useEffect(() => {
     if (!desktopData) return;
+    let cancelled = false;
     window.kapsul.desktop
       .plan({
         items: desktopData.items,
@@ -70,8 +71,13 @@ export function DesktopView({
         patternId,
         options,
       })
-      .then(setPlan)
+      .then((next) => {
+        if (!cancelled) setPlan(next);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [desktopData, patternId, options]);
 
   const activeMoves = plan?.moves.filter((m) => m.enabled) ?? [];
@@ -273,8 +279,8 @@ export function DesktopView({
                       <span className="nav-badge">{bucket.count}</span>
                     </div>
                     <div className="blueprint-zone-items">
-                      {bucket.items.slice(0, 5).map((name) => (
-                        <div className="blueprint-file-chip" key={name} title={name}>
+                      {bucket.items.slice(0, 5).map((name, idx) => (
+                        <div className="blueprint-file-chip" key={`${name}-${idx}`} title={name}>
                           {name}
                         </div>
                       ))}

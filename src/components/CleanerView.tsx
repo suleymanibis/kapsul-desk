@@ -43,6 +43,15 @@ export function CleanerView({
   const [lastResult, setLastResult] = useState<JunkCleanResult | null>(null);
 
   useEffect(() => {
+    if (!confirmOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmOpen]);
+
+  useEffect(() => {
     const unsub = window.kapsul.junk.onProgress((p) => {
       setProgress(p);
     });
@@ -338,6 +347,13 @@ export function CleanerView({
                       </span>
                     </div>
                     <div className="junk-desc">{localized.description}</div>
+                    {cat.accessNote && (
+                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--accent-amber)', marginTop: 3 }}>
+                        {lang === 'en'
+                          ? 'Some system files may require administrator privileges.'
+                          : cat.accessNote}
+                      </div>
+                    )}
                   </div>
                   <div className="junk-metrics">
                     <div className="junk-size">{formatBytes(cat.totalSizeBytes)}</div>

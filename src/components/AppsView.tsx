@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   FolderOpen,
@@ -54,6 +54,15 @@ export function AppsView({
   const [riskAck, setRiskAck] = useState(false);
   const [uninstalling, setUninstalling] = useState(false);
 
+  useEffect(() => {
+    if (!uninstallTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !uninstalling) setUninstallTarget(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [uninstallTarget, uninstalling]);
+
   const reasonText = (key?: SystemCriticalReasonKey): string => {
     switch (key) {
       case 'driver-hardware':
@@ -86,17 +95,18 @@ export function AppsView({
   const apps = scanResult?.apps ?? [];
 
   const filteredApps = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const norm = (s: string) => s.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
+    const q = norm(searchQuery.trim());
     return apps.filter((app) => {
       if (filterMode === 'games' && app.category !== 'games') return false;
       if (filterMode === 'favorites' && !app.isFavorite) return false;
       if (selectedCategory !== 'all' && app.category !== selectedCategory) return false;
       if (!q) return true;
       return (
-        app.name.toLowerCase().includes(q) ||
-        app.publisher.toLowerCase().includes(q) ||
-        catText[app.category].label.toLowerCase().includes(q) ||
-        (app.platformBadge || '').toLowerCase().includes(q)
+        norm(app.name).includes(q) ||
+        norm(app.publisher).includes(q) ||
+        norm(catText[app.category].label).includes(q) ||
+        norm(app.platformBadge || '').includes(q)
       );
     });
   }, [apps, filterMode, selectedCategory, searchQuery, catText]);
@@ -400,7 +410,9 @@ export function AppsView({
               {uninstallTarget.name}
             </div>
             <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
-              {uninstallTarget.publisher}
+              {uninstallTarget.publisher === 'Bilinmeyen Yayıncı' && lang === 'en'
+                ? 'Unknown Publisher'
+                : uninstallTarget.publisher}
               {uninstallTarget.version ? ` · v${uninstallTarget.version}` : ''}
               {uninstallTarget.sizeBytes ? ` · ${formatBytes(uninstallTarget.sizeBytes)}` : ''}
             </div>

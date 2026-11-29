@@ -1,27 +1,50 @@
 import { app } from 'electron';
 import fs from 'node:fs/promises';
 
-const iconCache = new Map<string, string | null>();
+interface IconCacheEntry {
+  dataUrl: string | null;
+  cachedAt: number;
+}
+
+const MAX_ICON_CACHE = 600;
+const NEGATIVE_TTL_MS = 60_000;
+const iconCache = new Map<string, IconCacheEntry>();
+
+function setCacheEntry(key: string, dataUrl: string | null): void {
+  if (iconCache.size >= MAX_ICON_CACHE && !iconCache.has(key)) {
+    const oldestKey = iconCache.keys().next().value;
+    if (oldestKey !== undefined) iconCache.delete(oldestKey);
+  }
+  iconCache.set(key, { dataUrl, cachedAt: Date.now() });
+}
+
+export function clearIconCache(): void {
+  iconCache.clear();
+}
 
 export async function getFileIconDataUrl(targetPath: string): Promise<string | null> {
   if (!targetPath) return null;
   const normalized = targetPath.trim();
-  if (iconCache.has(normalized)) {
-    return iconCache.get(normalized) ?? null;
+  const cached = iconCache.get(normalized);
+  if (cached) {
+    if (cached.dataUrl !== null || Date.now() - cached.cachedAt < NEGATIVE_TTL_MS) {
+      return cached.dataUrl;
+    }
+    iconCache.delete(normalized);
   }
 
   try {
     await fs.access(normalized);
     const nativeImg = await app.getFileIcon(normalized, { size: 'normal' });
     if (nativeImg.isEmpty()) {
-      iconCache.set(normalized, null);
+      setCacheEntry(normalized, null);
       return null;
     }
     const dataUrl = nativeImg.toDataURL();
-    iconCache.set(normalized, dataUrl);
+    setCacheEntry(normalized, dataUrl);
     return dataUrl;
   } catch {
-    iconCache.set(normalized, null);
+    setCacheEntry(normalized, null);
     return null;
   }
 }

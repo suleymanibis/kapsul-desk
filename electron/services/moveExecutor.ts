@@ -132,11 +132,20 @@ export async function undoHistoryTransaction(transactionId: string): Promise<Und
       const origDir = path.dirname(item.from);
       await fs.mkdir(origDir, { recursive: true });
       const origName = path.basename(item.from);
-      const restoreTarget = (await pathExists(item.from))
-        ? await resolveCollisionPath(origDir, origName)
-        : item.from;
+      const isCaseOnlyRestore = item.from.toLowerCase() === item.to.toLowerCase();
 
-      await safeMove(item.to, restoreTarget);
+      if (isCaseOnlyRestore) {
+        if (item.from !== item.to) {
+          const tempHop = path.join(origDir, `.kapsul-undo-${crypto.randomBytes(4).toString('hex')}`);
+          await fs.rename(item.to, tempHop);
+          await fs.rename(tempHop, item.from);
+        }
+      } else {
+        const restoreTarget = (await pathExists(item.from))
+          ? await resolveCollisionPath(origDir, origName)
+          : item.from;
+        await safeMove(item.to, restoreTarget);
+      }
       restoredCount++;
     } catch (err) {
       errors.push({

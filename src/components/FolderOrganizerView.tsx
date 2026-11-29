@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   FileStack,
@@ -47,11 +47,13 @@ export function FolderOrganizerView({
   const [groupRareExtensions, setGroupRareExtensions] = useState(true);
   const [prefixNumbers, setPrefixNumbers] = useState(false);
   const [customRules, setCustomRules] = useState<CustomFolderRule[]>([]);
+  const [rawExtInputs, setRawExtInputs] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<FolderStats | null>(null);
   const [plan, setPlan] = useState<OrganizePlan | null>(null);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const analyzeReqRef = useRef(0);
 
   const modes: Array<{ id: FolderMode; label: string }> = [
     { id: 'smart-category', label: t('modeSmartCat') },
@@ -62,41 +64,54 @@ export function FolderOrganizerView({
   ];
 
   useEffect(() => {
-    window.kapsul.folder.getRules().then(setCustomRules).catch(() => {});
+    window.kapsul.folder
+      .getRules()
+      .then((loaded) => {
+        setCustomRules(loaded);
+        setRawExtInputs(Object.fromEntries(loaded.map((r) => [r.id, r.extensions.join(', ')])));
+      })
+      .catch(() => {});
   }, []);
 
-  const analyzeTarget = async (target: string) => {
-    if (!target) return;
-    setLoading(true);
-    try {
-      const [s, p] = await Promise.all([
-        window.kapsul.folder.stats(target, includeSubfolders),
-        window.kapsul.folder.plan(target, {
-          mode,
-          includeSubfolders,
-          groupRareExtensions,
-          prefixNumbers,
-          customRules,
-        }),
-      ]);
-      setStats(s);
-      setPlan(p);
-    } catch (err) {
-      onApplyComplete(
-        err instanceof Error ? err.message : lang === 'en' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
-        true
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const analyzeTarget = useCallback(
+    async (target: string) => {
+      if (!target) return;
+      const reqId = ++analyzeReqRef.current;
+      setLoading(true);
+      try {
+        const [s, p] = await Promise.all([
+          window.kapsul.folder.stats(target, includeSubfolders),
+          window.kapsul.folder.plan(target, {
+            mode,
+            includeSubfolders,
+            groupRareExtensions,
+            prefixNumbers,
+            customRules,
+          }),
+        ]);
+        if (reqId !== analyzeReqRef.current) return;
+        setStats(s);
+        setPlan(p);
+      } catch (err) {
+        if (reqId !== analyzeReqRef.current) return;
+        onApplyComplete(
+          err instanceof Error ? err.message : lang === 'en' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
+          true
+        );
+      } finally {
+        if (reqId === analyzeReqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [includeSubfolders, mode, groupRareExtensions, prefixNumbers, customRules, onApplyComplete, lang]
+  );
 
   useEffect(() => {
     if (folderPath) {
       void analyzeTarget(folderPath);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folderPath, mode, includeSubfolders, groupRareExtensions, prefixNumbers, customRules]);
+  }, [folderPath, analyzeTarget]);
 
   const handlePickFolder = async () => {
     const picked = await window.kapsul.folder.pick();
@@ -146,18 +161,21 @@ export function FolderOrganizerView({
   };
 
   const handleAddRule = () => {
+    const id = `rule-${Date.now()}`;
     const next: CustomFolderRule = {
-      id: `rule-${Date.now()}`,
+      id,
       folderName: lang === 'en' ? 'New_Category' : 'Yeni_Kategori',
       extensions: ['pdf', 'txt'],
       enabled: true,
     };
     setCustomRules([...customRules, next]);
+    setRawExtInputs((prev) => ({ ...prev, [id]: 'pdf, txt' }));
   };
 
   const handleSaveRules = async () => {
     const saved = await window.kapsul.folder.saveRules(customRules);
     setCustomRules(saved);
+    setRawExtInputs(Object.fromEntries(saved.map((r) => [r.id, r.extensions.join(', ')])));
     onApplyComplete(lang === 'en' ? 'Custom folder rules saved.' : 'Özel klasör kuralları kaydedildi.');
   };
 
@@ -426,27 +444,30 @@ export function FolderOrganizerView({
                     />
                     <input
                       className="text-input mono"
-                      value={rule.extensions.join(', ')}
+                      value={rawExtInputs[rule.id] ?? rule.extensions.join(', ')}
                       placeholder="psd, fig, svg"
-                      onChange={(e) =>
-                        setCustomRules(
-                          customRules.map((r) =>
-                            r.id === rule.id
-                              ? {
-                                  ...r,
-                                  extensions: e.target.value
-                                    .split(',')
-                                    .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
-                                    .filter(Boolean),
-                                }
-                              : r
-                          )
-                        )
-                      }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setRawExtInputs((prev) => ({ ...prev, [rule.id]: raw }));
+                        const parsed = raw
+                          .split(',')
+                          .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
+                          .filter(Boolean);
+                        setCustomRules((prev) =>
+                          prev.map((r) => (r.id === rule.id ? { ...r, extensions: parsed } : r))
+                        );
+                      }}
                     />
                     <button
                       className="icon-btn"
-                      onClick={() => setCustomRules(customRules.filter((r) => r.id !== rule.id))}
+                      onClick={() => {
+                        setCustomRules((prev) => prev.filter((r) => r.id !== rule.id));
+                        setRawExtInputs((prev) => {
+                          const next = { ...prev };
+                          delete next[rule.id];
+                          return next;
+                        });
+                      }}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -483,8 +504,8 @@ export function FolderOrganizerView({
                         <span className="nav-badge">{bucket.count}</span>
                       </div>
                       <div className="blueprint-zone-items">
-                        {bucket.items.slice(0, 4).map((name) => (
-                          <div className="blueprint-file-chip" key={name} title={name}>
+                        {bucket.items.slice(0, 4).map((name, idx) => (
+                          <div className="blueprint-file-chip" key={`${name}-${idx}`} title={name}>
                             {name}
                           </div>
                         ))}

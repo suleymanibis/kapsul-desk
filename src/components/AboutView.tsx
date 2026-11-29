@@ -59,7 +59,7 @@ export function AboutView({
               <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24 }}>
                 KAPSÜL
               </h2>
-              <span className="pattern-tag">v{info?.appVersion || '1.5.0'}</span>
+              <span className="pattern-tag">v{info?.appVersion || '1.5.1'}</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
               {lang === 'en' ? 'Windows Desktop Command Center' : 'Windows Masaüstü Komuta Merkezi'}

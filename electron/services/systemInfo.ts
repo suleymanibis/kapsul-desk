@@ -2,9 +2,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { SystemTelemetry } from '../../shared/types';
+import { getKnownWindowsPaths } from './windowsPaths';
 
 export async function getSystemTelemetry(): Promise<SystemTelemetry> {
   const home = os.homedir();
+  const quickPaths = getKnownWindowsPaths();
   let diskFreeBytes = 0;
   let diskTotalBytes = 0;
 
@@ -25,11 +27,6 @@ export async function getSystemTelemetry(): Promise<SystemTelemetry> {
     freeMemBytes: os.freemem(),
     diskFreeBytes,
     diskTotalBytes,
-    quickPaths: {
-      desktop: path.join(home, 'Desktop'),
-      downloads: path.join(home, 'Downloads'),
-      documents: path.join(home, 'Documents'),
-      pictures: path.join(home, 'Pictures'),
-    },
+    quickPaths,
   };
 }
