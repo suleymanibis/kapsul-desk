@@ -6,9 +6,10 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
 } from 'lucide-react';
-import type { JunkCategoryId, JunkCleanResult, JunkScanResult } from '@shared/types';
+import type { JunkCategoryId, JunkCleanProgress, JunkCleanResult, JunkScanResult } from '@shared/types';
 import { JUNK_CATEGORY_I18N, useI18n } from '../i18n';
 import { formatBytes } from '../utils/format';
 
@@ -36,8 +37,17 @@ export function CleanerView({
   const [expandedIds, setExpandedIds] = useState<Set<JunkCategoryId>>(new Set());
   const [mode, setMode] = useState<'trash' | 'permanent'>(defaultMode);
   const [cleaning, setCleaning] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [progress, setProgress] = useState<JunkCleanProgress | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [lastResult, setLastResult] = useState<JunkCleanResult | null>(null);
+
+  useEffect(() => {
+    const unsub = window.kapsul.junk.onProgress((p) => {
+      setProgress(p);
+    });
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     setMode(defaultMode);
@@ -77,6 +87,19 @@ export function CleanerView({
     if (selectedIds.size === 0) return;
     setConfirmOpen(false);
     setCleaning(true);
+    setCancelling(false);
+    setProgress({
+      activeCategoryId: Array.from(selectedIds)[0],
+      processedFiles: 0,
+      totalFiles: selectedFileCount,
+      percent: 0,
+      cleanedFiles: 0,
+      skippedFiles: 0,
+      freedBytes: 0,
+      currentFile: '',
+      elapsedMs: 0,
+      rateFilesPerSec: 0,
+    });
     try {
       const res = await window.kapsul.junk.clean({
         categoryIds: Array.from(selectedIds),
@@ -91,7 +114,14 @@ export function CleanerView({
       );
     } finally {
       setCleaning(false);
+      setCancelling(false);
+      setProgress(null);
     }
+  };
+
+  const handleCancelClean = async () => {
+    setCancelling(true);
+    await window.kapsul.junk.cancel();
   };
 
   return (
@@ -167,25 +197,101 @@ export function CleanerView({
       </div>
 
       <div className="options-bar" style={{ justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <ShieldCheck size={16} color="var(--status-safe)" />
-          <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{t('safetyBanner')}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ShieldCheck size={16} color="var(--status-safe)" />
+            <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{t('safetyBanner')}</span>
+          </div>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', paddingLeft: 24 }}>
+            {t('cleanFastTip')}
+          </span>
         </div>
         <div className="segmented">
           <button
             className={mode === 'trash' ? 'active' : ''}
+            disabled={cleaning}
             onClick={() => setMode('trash')}
           >
             {t('modeTrashBtn')}
           </button>
           <button
             className={mode === 'permanent' ? 'active' : ''}
+            disabled={cleaning}
             onClick={() => setMode('permanent')}
           >
             {t('modePermBtn')}
           </button>
         </div>
       </div>
+
+      {/* Live Cleanup Progress Deck */}
+      {cleaning && progress && (
+        <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
+          <div className="panel-head" style={{ marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+              <RefreshCw size={15} className="spin" color="var(--accent-amber)" />
+              <h3>
+                {t('cleanProgressTitle')} — {progress.percent}%
+              </h3>
+              <span className="nav-badge">{catText[progress.activeCategoryId]?.title}</span>
+            </div>
+            <button className="btn btn-sm btn-danger" disabled={cancelling} onClick={handleCancelClean}>
+              <Square size={11} fill="currentColor" />
+              {cancelling ? t('cancellingCleanBtn') : t('cancelCleanBtn')}
+            </button>
+          </div>
+
+          <div className="meter-track" style={{ height: 10, marginBottom: 10 }}>
+            <div
+              className="meter-fill"
+              style={{
+                width: `${Math.max(2, progress.percent)}%`,
+                transition: 'width 0.15s linear',
+              }}
+            />
+          </div>
+
+          <div
+            className="mono"
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              fontSize: 11.5,
+              color: 'var(--ink-secondary)',
+            }}
+          >
+            <span>
+              {progress.processedFiles.toLocaleString()} / {progress.totalFiles.toLocaleString()}{' '}
+              {t('cleanProcessedLabel')} ·{' '}
+              <strong style={{ color: 'var(--status-safe)' }}>
+                {formatBytes(progress.freedBytes)} {t('cleanFreedSoFar')}
+              </strong>
+            </span>
+            <span>
+              {progress.rateFilesPerSec.toLocaleString()} {t('cleanSpeedUnit')} ·{' '}
+              {(progress.elapsedMs / 1000).toFixed(1)}s
+            </span>
+          </div>
+
+          {progress.currentFile && (
+            <div
+              className="mono"
+              style={{
+                marginTop: 6,
+                fontSize: 11,
+                color: 'var(--ink-muted)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {progress.currentFile}
+            </div>
+          )}
+        </div>
+      )}
 
       {!scanResult && !loading ? (
         <div className="empty-state">

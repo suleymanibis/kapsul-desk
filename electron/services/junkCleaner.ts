@@ -6,10 +6,12 @@ import { promisify } from 'node:util';
 import type {
   JunkCategoryId,
   JunkCategoryScan,
+  JunkCleanProgress,
   JunkCleanResult,
   JunkFileEntry,
   JunkScanResult,
 } from '../../shared/types';
+import { getDataDir } from './storageService';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,7 +30,6 @@ const PROTECTED_PREFIXES = [
 
 export function isProtectedPath(targetPath: string): boolean {
   const normalized = path.resolve(targetPath).toLowerCase();
-  // Never delete root drives or user root
   if (/^[a-z]:\\?$/.test(normalized)) return true;
   if (normalized === os.homedir().toLowerCase()) return true;
   if (normalized.includes('\\.git\\') || normalized.endsWith('\\.git')) return true;
@@ -157,7 +158,6 @@ async function scanBrowserCaches(): Promise<JunkFileEntry[]> {
     path.join(localAppData, 'Opera Software', 'Opera GX Stable', 'Cache', 'Cache_Data'),
   ];
 
-  // Add Firefox profiles cache2/entries dynamically
   const ffProfilesDir = path.join(localAppData, 'Mozilla', 'Firefox', 'Profiles');
   try {
     const profiles = await fs.readdir(ffProfilesDir, { withFileTypes: true });
@@ -210,23 +210,36 @@ async function findEmptySubfolders(dirs: string[]): Promise<JunkFileEntry[]> {
   return empty;
 }
 
+interface InternalCategoryRecord {
+  scan: JunkCategoryScan;
+  entries: JunkFileEntry[];
+}
+
 function summarizeCategory(
   meta: Omit<JunkCategoryScan, 'fileCount' | 'totalSizeBytes' | 'sampleFiles' | 'allPaths'>,
   entries: JunkFileEntry[],
   accessNote?: string
-): JunkCategoryScan {
+): InternalCategoryRecord {
   const sorted = [...entries].sort((a, b) => b.sizeBytes - a.sizeBytes);
   return {
-    ...meta,
-    fileCount: entries.length,
-    totalSizeBytes: entries.reduce((sum, e) => sum + e.sizeBytes, 0),
-    sampleFiles: sorted.slice(0, 15),
-    allPaths: entries.map((e) => e.path),
-    accessNote,
+    scan: {
+      ...meta,
+      fileCount: entries.length,
+      totalSizeBytes: entries.reduce((sum, e) => sum + e.sizeBytes, 0),
+      sampleFiles: sorted.slice(0, 15),
+      allPaths: entries.map((e) => e.path),
+      accessNote,
+    },
+    entries,
   };
 }
 
-let lastScanMap = new Map<JunkCategoryId, JunkCategoryScan>();
+let lastScanMap = new Map<JunkCategoryId, InternalCategoryRecord>();
+let cancelRequested = false;
+
+export function cancelJunkClean(): void {
+  cancelRequested = true;
+}
 
 export async function scanJunkFiles(): Promise<JunkScanResult> {
   const started = Date.now();
@@ -269,7 +282,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     findEmptySubfolders([downloadsDir, desktopDir]),
   ]);
 
-  const categories: JunkCategoryScan[] = [
+  const records: InternalCategoryRecord[] = [
     summarizeCategory(
       {
         id: 'user-temp',
@@ -291,15 +304,18 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
       browserEntries
     ),
     {
-      id: 'recycle-bin',
-      title: 'Geri Dönüşüm Kutusu',
-      description: 'Silinmiş ve Geri Dönüşüm Kutusunda bekleyen tüm öğeler.',
-      risk: 'safe',
-      defaultSelected: false,
-      fileCount: recycleRes.count,
-      totalSizeBytes: recycleRes.totalSizeBytes,
-      sampleFiles: recycleRes.samples,
-      allPaths: [],
+      scan: {
+        id: 'recycle-bin',
+        title: 'Geri Dönüşüm Kutusu',
+        description: 'Silinmiş ve Geri Dönüşüm Kutusunda bekleyen tüm öğeler.',
+        risk: 'safe',
+        defaultSelected: false,
+        fileCount: recycleRes.count,
+        totalSizeBytes: recycleRes.totalSizeBytes,
+        sampleFiles: recycleRes.samples,
+        allPaths: [],
+      },
+      entries: [],
     },
     summarizeCategory(
       {
@@ -354,79 +370,250 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     ),
   ];
 
-  lastScanMap = new Map(categories.map((c) => [c.id, c]));
-
-  const totalReclaimableBytes = categories.reduce((sum, c) => sum + c.totalSizeBytes, 0);
-  const totalFiles = categories.reduce((sum, c) => sum + c.fileCount, 0);
+  lastScanMap = new Map(records.map((r) => [r.scan.id, r]));
+  const categories = records.map((r) => r.scan);
 
   return {
     categories,
-    totalReclaimableBytes,
-    totalFiles,
+    totalReclaimableBytes: categories.reduce((sum, c) => sum + c.totalSizeBytes, 0),
+    totalFiles: categories.reduce((sum, c) => sum + c.fileCount, 0),
     scannedAt: new Date().toISOString(),
     durationMs: Date.now() - started,
   };
+}
+
+/**
+ * Fast batched Win32 SHFileOperationW Recycle Bin mover (~250 files per single Win32 call).
+ * Orders of magnitude faster than calling shell.trashItem() sequentially 16,000 times.
+ */
+async function batchTrashPathsWin32(paths: string[]): Promise<boolean> {
+  if (paths.length === 0) return true;
+  const dir = getDataDir();
+  await fs.mkdir(dir, { recursive: true });
+  const listFile = path.join(dir, 'kapsul-trash-batch.txt');
+  const scriptFile = path.join(dir, 'kapsul-trash-batch.ps1');
+
+  await fs.writeFile(listFile, paths.join('\n'), 'utf-8');
+
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+$cs = @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class KapsulBatchTrash {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEOPSTRUCT {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string pTo;
+        public ushort fFlags;
+        public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHFileOperation(ref SHFILEOPSTRUCT FileOp);
+
+    public static int TrashList(string[] files) {
+        var existing = new System.Collections.Generic.List<string>();
+        foreach (var f in files) {
+            if (!string.IsNullOrEmpty(f) && (File.Exists(f) || Directory.Exists(f))) {
+                existing.Add(f);
+            }
+        }
+        if (existing.Count == 0) return 0;
+        string doubleNull = string.Join("\\0", existing) + "\\0\\0";
+        var op = new SHFILEOPSTRUCT {
+            wFunc = 0x0003, // FO_DELETE
+            pFrom = doubleNull,
+            fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400 // ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI
+        };
+        return SHFileOperation(ref op);
+    }
+}
+'@
+if (-not ('KapsulBatchTrash' -as [type])) {
+  Add-Type -TypeDefinition $cs -Language CSharp
+}
+$lines = Get-Content -Path $env:KAPSUL_TRASH_LIST -Encoding UTF8
+$rc = [KapsulBatchTrash]::TrashList($lines)
+Write-Output $rc
+`;
+
+  await fs.writeFile(scriptFile, psScript, 'utf-8');
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptFile],
+      { timeout: 30000, env: { ...process.env, KAPSUL_TRASH_LIST: listFile } }
+    );
+    return stdout.trim() === '0';
+  } catch {
+    return false;
+  }
 }
 
 export async function cleanSelectedJunk(params: {
   categoryIds: JunkCategoryId[];
   mode: 'trash' | 'permanent';
   trashItemFn: (targetPath: string) => Promise<void>;
+  onProgress?: (progress: JunkCleanProgress) => void;
 }): Promise<JunkCleanResult> {
+  cancelRequested = false;
+  const startedAt = Date.now();
+
+  let totalFiles = 0;
+  for (const catId of params.categoryIds) {
+    const rec = lastScanMap.get(catId);
+    if (!rec) continue;
+    totalFiles += catId === 'recycle-bin' ? rec.scan.fileCount : rec.entries.length;
+  }
+
+  let processedFiles = 0;
   let cleanedFiles = 0;
   let skippedFiles = 0;
   let freedBytes = 0;
   const errors: Array<{ path: string; message: string }> = [];
+  let lastEmitAt = 0;
+
+  const emitProgress = (activeCategoryId: JunkCategoryId, currentFile: string, force = false) => {
+    if (!params.onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastEmitAt < 90) return;
+    lastEmitAt = now;
+    const elapsedMs = Math.max(1, now - startedAt);
+    const percent = totalFiles > 0 ? Math.min(100, Math.round((processedFiles / totalFiles) * 100)) : 100;
+    params.onProgress({
+      activeCategoryId,
+      processedFiles,
+      totalFiles,
+      percent,
+      cleanedFiles,
+      skippedFiles,
+      freedBytes,
+      currentFile,
+      elapsedMs,
+      rateFilesPerSec: Math.round((processedFiles / elapsedMs) * 1000),
+    });
+  };
 
   for (const catId of params.categoryIds) {
-    const scanned = lastScanMap.get(catId);
-    if (!scanned) continue;
+    if (cancelRequested) break;
+    const rec = lastScanMap.get(catId);
+    if (!rec) continue;
 
     if (catId === 'recycle-bin') {
-      if (scanned.fileCount > 0) {
+      emitProgress(catId, 'Recycle Bin', true);
+      if (rec.scan.fileCount > 0) {
         try {
           await execFileAsync(
             'powershell.exe',
             ['-NoProfile', '-NonInteractive', '-Command', 'Clear-RecycleBin -Force -ErrorAction SilentlyContinue'],
-            { timeout: 15000 }
+            { timeout: 20000 }
           );
-          cleanedFiles += scanned.fileCount;
-          freedBytes += scanned.totalSizeBytes;
+          cleanedFiles += rec.scan.fileCount;
+          freedBytes += rec.scan.totalSizeBytes;
         } catch (err) {
           errors.push({
             path: 'Geri Dönüşüm Kutusu',
             message: err instanceof Error ? err.message : String(err),
           });
         }
+        processedFiles += rec.scan.fileCount;
+        emitProgress(catId, 'Recycle Bin', true);
       }
       continue;
     }
 
-    for (const targetPath of scanned.allPaths) {
-      if (isProtectedPath(targetPath)) {
+    const safeEntries: JunkFileEntry[] = [];
+    for (const entry of rec.entries) {
+      if (isProtectedPath(entry.path)) {
         skippedFiles++;
-        errors.push({ path: targetPath, message: 'Korumalı sistem yolu atlandı.' });
-        continue;
+        processedFiles++;
+        errors.push({ path: entry.path, message: 'Korumalı sistem yolu atlandı.' });
+      } else {
+        safeEntries.push(entry);
       }
+    }
 
-      try {
-        const stat = await fs.stat(targetPath);
-        const size = stat.isDirectory() ? 0 : stat.size;
+    if (safeEntries.length === 0) continue;
 
-        if (params.mode === 'trash') {
-          await params.trashItemFn(targetPath);
-        } else {
-          if (stat.isDirectory()) {
-            await fs.rmdir(targetPath);
-          } else {
-            await fs.unlink(targetPath);
+    if (params.mode === 'permanent') {
+      // High-throughput 48-way concurrent deletion using cached scan sizes (zero redundant fs.stat)
+      const CONCURRENCY = 48;
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < safeEntries.length && !cancelRequested) {
+          const item = safeEntries[cursor++];
+          try {
+            if (item.isDirectory) {
+              await fs.rmdir(item.path);
+            } else {
+              await fs.unlink(item.path);
+            }
+            cleanedFiles++;
+            freedBytes += item.sizeBytes;
+          } catch {
+            skippedFiles++;
           }
+          processedFiles++;
+          emitProgress(catId, item.name);
         }
-        cleanedFiles++;
-        freedBytes += size;
-      } catch {
-        // Locked by running process or permission denied -> skip safely
-        skippedFiles++;
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(CONCURRENCY, safeEntries.length) }, () => worker())
+      );
+      emitProgress(catId, safeEntries[safeEntries.length - 1]?.name || '', true);
+    } else {
+      // Fast batched Recycle Bin deletion (200 files per SHFileOperationW call!)
+      const BATCH_SIZE = 200;
+      for (let i = 0; i < safeEntries.length && !cancelRequested; i += BATCH_SIZE) {
+        const chunk = safeEntries.slice(i, i + BATCH_SIZE);
+        emitProgress(catId, chunk[0].name, true);
+
+        const batchOk = await batchTrashPathsWin32(chunk.map((c) => c.path));
+
+        if (batchOk) {
+          // Verify quickly in parallel which paths were actually moved vs locked
+          await Promise.all(
+            chunk.map(async (item) => {
+              try {
+                await fs.access(item.path);
+                skippedFiles++;
+              } catch {
+                cleanedFiles++;
+                freedBytes += item.sizeBytes;
+              }
+              processedFiles++;
+            })
+          );
+        } else {
+          // Fallback to Electron shell.trashItem concurrently (8-way) if a locked file aborted the Win32 batch
+          let idx = 0;
+          const fallbackWorker = async () => {
+            while (idx < chunk.length && !cancelRequested) {
+              const item = chunk[idx++];
+              try {
+                await params.trashItemFn(item.path);
+                cleanedFiles++;
+                freedBytes += item.sizeBytes;
+              } catch {
+                skippedFiles++;
+              }
+              processedFiles++;
+              emitProgress(catId, item.name);
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(8, chunk.length) }, () => fallbackWorker()));
+        }
+
+        emitProgress(catId, chunk[chunk.length - 1]?.name || '', true);
       }
     }
   }
@@ -436,6 +623,8 @@ export async function cleanSelectedJunk(params: {
     skippedFiles,
     freedBytes,
     mode: params.mode,
+    cancelled: cancelRequested,
+    durationMs: Date.now() - startedAt,
     errors,
   };
 }

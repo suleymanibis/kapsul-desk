@@ -27,6 +27,15 @@ export type AppSource =
   | 'uwp'
   | 'desktop';
 
+export type SystemCriticalLevel = 'none' | 'warning' | 'critical';
+
+export type SystemCriticalReasonKey =
+  | 'driver-hardware'
+  | 'windows-core'
+  | 'security-av'
+  | 'runtime-dev'
+  | 'oem-vendor';
+
 export interface InstalledApp {
   id: string;
   name: string;
@@ -45,6 +54,11 @@ export interface InstalledApp {
   isGame: boolean;
   isFavorite?: boolean;
   platformBadge?: string;
+  uninstallString?: string;
+  quietUninstallString?: string;
+  steamAppId?: string;
+  systemCriticalLevel: SystemCriticalLevel;
+  systemCriticalReasonKey?: SystemCriticalReasonKey;
 }
 
 export interface AppScanResult {
@@ -232,7 +246,83 @@ export interface JunkCleanResult {
   skippedFiles: number;
   freedBytes: number;
   mode: 'trash' | 'permanent';
+  cancelled?: boolean;
+  durationMs: number;
   errors: Array<{ path: string; message: string }>;
+}
+
+export interface JunkCleanProgress {
+  activeCategoryId: JunkCategoryId;
+  processedFiles: number;
+  totalFiles: number;
+  percent: number;
+  cleanedFiles: number;
+  skippedFiles: number;
+  freedBytes: number;
+  currentFile: string;
+  elapsedMs: number;
+  rateFilesPerSec: number;
+}
+
+// Startup Apps Manager Types
+export type StartupScope = 'hkcu-run' | 'hklm-run' | 'hklm-run32' | 'user-folder' | 'common-folder';
+
+export interface StartupAppEntry {
+  id: string;
+  name: string;
+  command: string;
+  targetPath: string;
+  scope: StartupScope;
+  enabled: boolean;
+  canToggle: boolean;
+  canDelete: boolean;
+  publisher: string;
+  iconPath?: string;
+  impact: 'low' | 'medium' | 'high';
+}
+
+export interface AddStartupAppInput {
+  name: string;
+  targetPath: string;
+  args?: string;
+}
+
+// App Usage & Resource Telemetry Types
+export type UsageRange = 'today' | '7d' | 'all';
+
+export interface AppUsageSummary {
+  key: string;
+  displayName: string;
+  processName: string;
+  executablePath: string;
+  iconPath?: string;
+  category: AppCategoryId;
+  isRunningNow: boolean;
+  isForegroundNow: boolean;
+  activeSeconds: number;
+  runningSeconds: number;
+  avgRamBytes: number;
+  peakRamBytes: number;
+  liveRamBytes: number;
+  avgCpuPct: number;
+  liveCpuPct: number;
+  avgGpuPct: number;
+  liveGpuPct: number;
+  storageBytes: number;
+  sampleCount: number;
+  lastSeenAt: string;
+}
+
+export interface UsageSnapshot {
+  range: UsageRange;
+  items: AppUsageSummary[];
+  totalActiveSeconds: number;
+  totalRunningSeconds: number;
+  liveTotalRamBytes: number;
+  liveTotalCpuPct: number;
+  liveTotalGpuPct: number;
+  lastSampledAt: string | null;
+  trackingActive: boolean;
 }
 
 export interface SystemTelemetry {

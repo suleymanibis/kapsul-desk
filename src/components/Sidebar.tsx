@@ -1,4 +1,13 @@
-import { FolderTree, Info, LayoutGrid, MonitorCog, Settings, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  FolderTree,
+  Info,
+  LayoutGrid,
+  MonitorCog,
+  Rocket,
+  Settings,
+  Trash2,
+} from 'lucide-react';
 import type { SystemTelemetry } from '@shared/types';
 import type { ActiveTab } from './TitleBar';
 import { formatBytes } from '../utils/format';
@@ -82,6 +91,28 @@ export function Sidebar({
             {reclaimableBytes !== null && reclaimableBytes > 0 && (
               <span className="nav-badge">{formatBytes(reclaimableBytes)}</span>
             )}
+          </button>
+
+          <button
+            className={`nav-item ${activeTab === 'startup' ? 'active' : ''}`}
+            onClick={() => onSelectTab('startup')}
+          >
+            <Rocket size={17} />
+            <div className="nav-item-text">
+              <span className="nav-item-title">{t('tabStartup')}</span>
+              <span className="nav-item-sub">{t('tabStartupSub')}</span>
+            </div>
+          </button>
+
+          <button
+            className={`nav-item ${activeTab === 'usage' ? 'active' : ''}`}
+            onClick={() => onSelectTab('usage')}
+          >
+            <Activity size={17} />
+            <div className="nav-item-text">
+              <span className="nav-item-title">{t('tabUsage')}</span>
+              <span className="nav-item-sub">{t('tabUsageSub')}</span>
+            </div>
           </button>
         </nav>
 

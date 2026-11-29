@@ -8,6 +8,9 @@ import { analyzeFolderStats, buildFolderPlan } from '../electron/services/folder
 import { applyPlannedMoves, undoHistoryTransaction } from '../electron/services/moveExecutor';
 import { setDataDir, loadUserData, updateAppSettings, appendAutoWatchEvent, saveActiveZoneProfile } from '../electron/services/storageService';
 import { isProtectedPath } from '../electron/services/junkCleaner';
+import { classifySystemCriticality, parseUninstallCommand } from '../electron/services/appUninstaller';
+import { estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
+import { normalizeAppProcessKey } from '../electron/services/usageTracker';
 import { classifyDesktopIcon, computeZoneLayoutPlan, findFreeSlotInZone } from '../electron/services/zonePlanner';
 import {
   buildSubfolderAutoGroupPlan,
@@ -567,5 +570,42 @@ describe('Live Desktop Auto-Watch Slot Finding & Settings Persistence', () => {
     expect(loaded.settings.minimizeToTray).toBe(true);
     expect(loaded.activeZoneProfile?.patternId).toBe('command-quad');
     expect(loaded.autoWatchEvents[0].iconName).toBe('notes.pdf');
+  });
+});
+
+describe('App Uninstaller Criticality, Startup Manager & Usage Telemetry Helpers', () => {
+  it('flags drivers, Windows core, and security apps as critical; runtimes as warning; normal apps as none', () => {
+    expect(classifySystemCriticality({ name: 'NVIDIA Graphics Driver 566.14' }).level).toBe('critical');
+    expect(classifySystemCriticality({ name: 'Realtek Audio Driver' }).level).toBe('critical');
+    expect(classifySystemCriticality({ name: 'Windows Defender Firewall' }).level).toBe('critical');
+    expect(classifySystemCriticality({ name: 'Bitwarden' }).level).toBe('critical');
+    expect(classifySystemCriticality({ name: 'Python 3.15' }).level).toBe('warning');
+    expect(classifySystemCriticality({ name: 'Spotify', publisher: 'Spotify AB' }).level).toBe('none');
+  });
+
+  it('parses MSI and quoted Win32 uninstall commands accurately', () => {
+    expect(parseUninstallCommand('MsiExec.exe /I{1234-ABCD}')).toEqual({
+      file: 'msiexec.exe',
+      args: '/X{1234-ABCD}',
+    });
+    expect(parseUninstallCommand('"C:\\Program Files\\App\\unins000.exe" /SILENT')).toEqual({
+      file: 'C:\\Program Files\\App\\unins000.exe',
+      args: '/SILENT',
+    });
+  });
+
+  it('extracts startup executable path and estimates boot impact', () => {
+    expect(extractExecutableFromCommand('"C:\\Program Files\\Discord\\Update.exe" --processStart Discord.exe')).toBe(
+      'C:\\Program Files\\Discord\\Update.exe'
+    );
+    expect(estimateStartupImpact('Docker Desktop', 'C:\\Program Files\\Docker\\Docker.exe')).toBe('high');
+    expect(estimateStartupImpact('TinyHelper', 'C:\\Tools\\tiny.exe')).toBe('low');
+  });
+
+  it('normalizes multi-process app names into unified display entries', () => {
+    expect(normalizeAppProcessKey('Code').displayName).toBe('Visual Studio Code');
+    expect(normalizeAppProcessKey('chrome').displayName).toBe('Google Chrome');
+    expect(normalizeAppProcessKey('steamwebhelper').displayName).toBe('Steam');
+    expect(normalizeAppProcessKey('idea64').displayName).toBe('IntelliJ IDEA');
   });
 });

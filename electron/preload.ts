@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AddStartupAppInput,
   AppCategoryId,
   AppScanResult,
   AppSettings,
@@ -21,6 +22,7 @@ import type {
   HistoryTransaction,
   InstalledApp,
   JunkCategoryId,
+  JunkCleanProgress,
   JunkCleanResult,
   JunkScanResult,
   LiveDesktopState,
@@ -28,9 +30,12 @@ import type {
   OrganizePlanOptions,
   PlannedMove,
   RuntimeAboutInfo,
+  StartupAppEntry,
   SubfolderEntry,
   SystemTelemetry,
   UndoResult,
+  UsageRange,
+  UsageSnapshot,
   ZoneLayoutPlan,
   ZonePatternId,
   ZoneVisualStyle,
@@ -63,6 +68,10 @@ const kapsulApi = {
       ipcRenderer.invoke('apps:setCategory', appId, category),
     toggleFavorite: (appId: string): Promise<{ favorites: string[] }> =>
       ipcRenderer.invoke('apps:toggleFavorite', appId),
+    uninstall: (
+      target: Pick<InstalledApp, 'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'>
+    ): Promise<{ ok: boolean; method: 'registry' | 'steam' | 'uwp' | 'settings'; message?: string }> =>
+      ipcRenderer.invoke('apps:uninstall', target),
   },
   desktop: {
     analyze: (): Promise<DesktopAnalyzeResult> => ipcRenderer.invoke('desktop:analyze'),
@@ -139,8 +148,31 @@ const kapsulApi = {
   },
   junk: {
     scan: (): Promise<JunkScanResult> => ipcRenderer.invoke('junk:scan'),
+    cancel: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('junk:cancel'),
     clean: (payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }): Promise<JunkCleanResult> =>
       ipcRenderer.invoke('junk:clean', payload),
+    onProgress: (cb: (progress: JunkCleanProgress) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, p: JunkCleanProgress) => cb(p);
+      ipcRenderer.on('junk:progress', listener);
+      return () => ipcRenderer.removeListener('junk:progress', listener);
+    },
+  },
+  startup: {
+    list: (): Promise<StartupAppEntry[]> => ipcRenderer.invoke('startup:list'),
+    toggle: (
+      entry: Pick<StartupAppEntry, 'name' | 'scope'>,
+      enabled: boolean
+    ): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('startup:toggle', entry, enabled),
+    add: (input: AddStartupAppInput): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('startup:add', input),
+    remove: (entry: Pick<StartupAppEntry, 'name' | 'scope' | 'command'>): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('startup:remove', entry),
+    pickExe: (): Promise<string | null> => ipcRenderer.invoke('startup:pickExe'),
+  },
+  usage: {
+    snapshot: (range: UsageRange): Promise<UsageSnapshot> => ipcRenderer.invoke('usage:snapshot', range),
+    sampleNow: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('usage:sampleNow'),
+    reset: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('usage:reset'),
   },
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),

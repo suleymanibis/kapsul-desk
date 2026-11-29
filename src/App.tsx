@@ -21,6 +21,8 @@ import { AppsView } from './components/AppsView';
 import { DesktopView } from './components/DesktopView';
 import { FolderOrganizerView } from './components/FolderOrganizerView';
 import { CleanerView } from './components/CleanerView';
+import { StartupView } from './components/StartupView';
+import { UsageView } from './components/UsageView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { formatBytes } from './utils/format';
@@ -218,6 +220,39 @@ export function App() {
     }
   };
 
+  const handleUninstallApp = async (app: InstalledApp) => {
+    const res = await window.kapsul.apps.uninstall({
+      name: app.name,
+      launchType: app.launchType,
+      launchTarget: app.launchTarget,
+      uninstallString: app.uninstallString,
+      steamAppId: app.steamAppId,
+    });
+    if (res.ok) {
+      if (res.method === 'uwp') {
+        await scanApps();
+        showToast(lang === 'en' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
+      } else if (res.method === 'settings') {
+        showToast(
+          lang === 'en'
+            ? 'Opened Windows Installed Apps settings.'
+            : 'Windows Yüklü Uygulamalar ekranı açıldı.'
+        );
+      } else {
+        showToast(
+          lang === 'en'
+            ? `Uninstaller launched for ${app.name}. Rescan after completion.`
+            : `${app.name} kaldırıcısı başlatıldı. Tamamlanınca Yeniden Tara yapabilirsin.`
+        );
+      }
+    } else {
+      showToast(
+        res.message || (lang === 'en' ? `Could not uninstall ${app.name}.` : `${app.name} kaldırılamadı.`),
+        'error'
+      );
+    }
+  };
+
   const handleChangeCategory = async (appId: string, category: AppCategoryId | null) => {
     await window.kapsul.apps.setCategory(appId, category);
     setAppScan((prev) => {
@@ -333,6 +368,7 @@ export function App() {
                 searchQuery={globalQuery}
                 onRescan={scanApps}
                 onLaunch={handleLaunchApp}
+                onUninstall={handleUninstallApp}
                 onOpenFolder={(p) => window.kapsul.apps.openFolder(p)}
                 onChangeCategory={handleChangeCategory}
                 onToggleFavorite={handleToggleFavorite}
@@ -378,6 +414,19 @@ export function App() {
                 onScan={scanJunk}
                 onCleaned={handleCleaned}
                 onError={(msg) => showToast(msg, 'error')}
+              />
+            )}
+
+            {activeTab === 'startup' && (
+              <StartupView
+                installedApps={appScan?.apps ?? []}
+                onToast={(msg, isError) => showToast(msg, isError ? 'error' : 'success')}
+              />
+            )}
+
+            {activeTab === 'usage' && (
+              <UsageView
+                onToast={(msg, isError) => showToast(msg, isError ? 'error' : 'success')}
               />
             )}
 

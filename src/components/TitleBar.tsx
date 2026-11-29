@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Minus, Search, Square, Copy, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 
-export type ActiveTab = 'apps' | 'desktop' | 'folder' | 'cleaner' | 'settings' | 'about';
+export type ActiveTab =
+  | 'apps'
+  | 'desktop'
+  | 'folder'
+  | 'cleaner'
+  | 'startup'
+  | 'usage'
+  | 'settings'
+  | 'about';
 
 interface TitleBarProps {
   activeTab: ActiveTab;
@@ -21,6 +29,8 @@ export function TitleBar({ activeTab, globalQuery, onGlobalQueryChange, onFocusS
     desktop: t('titleDesktop'),
     folder: t('titleFolder'),
     cleaner: t('titleCleaner'),
+    startup: t('titleStartup'),
+    usage: t('titleUsage'),
     settings: t('titleSettings'),
     about: t('titleAbout'),
   };

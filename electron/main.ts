@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } f
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type {
+  AddStartupAppInput,
   AppCategoryId,
   AppSettings,
   BulkRenameOptions,
@@ -15,11 +16,14 @@ import type {
   LiveDesktopState,
   OrganizePlanOptions,
   PlannedMove,
+  StartupAppEntry,
   SubfolderEntry,
+  UsageRange,
   ZonePatternId,
   ZoneVisualStyle,
 } from '../shared/types';
 import { scanInstalledApps } from './services/appScanner';
+import { uninstallApplication } from './services/appUninstaller';
 import { getFileIconsBatch } from './services/iconService';
 import { analyzeDesktop, buildDesktopPlan } from './services/desktopOrganizer';
 import {
@@ -40,7 +44,9 @@ import {
   renameSubfoldersBatch,
 } from './services/subfolderManager';
 import { applyPlannedMoves, undoHistoryTransaction } from './services/moveExecutor';
-import { cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
+import { cancelJunkClean, cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
+import { addStartupApp, listStartupApps, removeStartupApp, toggleStartupApp } from './services/startupManager';
+import { usageTracker } from './services/usageTracker';
 import {
   clearHistoryLog,
   getDataDir,
@@ -217,7 +223,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle('system:getTelemetry', async () => getSystemTelemetry());
 
   // Installed apps
-  ipcMain.handle('apps:scan', async () => scanInstalledApps());
+  ipcMain.handle('apps:scan', async () => {
+    const res = await scanInstalledApps();
+    usageTracker.seedInstalledApps(res.apps);
+    return res;
+  });
+  ipcMain.handle(
+    'apps:uninstall',
+    async (
+      _event,
+      target: Pick<InstalledApp, 'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'>
+    ) => uninstallApplication(target)
+  );
   ipcMain.handle('apps:getIcons', async (_event, items: Array<{ id: string; iconPath?: string }>) =>
     getFileIconsBatch(items)
   );
@@ -429,8 +446,12 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('history:undo', async (_event, transactionId: string) => undoHistoryTransaction(transactionId));
 
-  // Junk Cleaner
+  // Junk Cleaner (Fast Parallel + Live Progress + Cancel)
   ipcMain.handle('junk:scan', async () => scanJunkFiles());
+  ipcMain.handle('junk:cancel', async () => {
+    cancelJunkClean();
+    return { ok: true };
+  });
   ipcMain.handle(
     'junk:clean',
     async (_event, payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }) =>
@@ -438,8 +459,46 @@ function registerIpcHandlers(): void {
         categoryIds: payload.categoryIds,
         mode: payload.mode,
         trashItemFn: (targetPath) => shell.trashItem(targetPath),
+        onProgress: (progress) => {
+          mainWindow?.webContents.send('junk:progress', progress);
+        },
       })
   );
+
+  // Startup Apps Manager
+  ipcMain.handle('startup:list', async () => listStartupApps());
+  ipcMain.handle(
+    'startup:toggle',
+    async (_event, entry: Pick<StartupAppEntry, 'name' | 'scope'>, enabled: boolean) =>
+      toggleStartupApp(entry, enabled)
+  );
+  ipcMain.handle('startup:add', async (_event, input: AddStartupAppInput) => addStartupApp(input));
+  ipcMain.handle(
+    'startup:remove',
+    async (_event, entry: Pick<StartupAppEntry, 'name' | 'scope' | 'command'>) =>
+      removeStartupApp(entry)
+  );
+  ipcMain.handle('startup:pickExe', async () => {
+    if (!mainWindow) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Başlangıç Uygulaması Seç',
+      properties: ['openFile'],
+      filters: [{ name: 'Uygulamalar', extensions: ['exe', 'lnk', 'bat', 'cmd'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
+  });
+
+  // App Usage & Resource Telemetry
+  ipcMain.handle('usage:snapshot', async (_event, range: UsageRange) => usageTracker.getSnapshot(range));
+  ipcMain.handle('usage:sampleNow', async () => {
+    await usageTracker.sampleOnce();
+    return { ok: true };
+  });
+  ipcMain.handle('usage:reset', async () => {
+    await usageTracker.resetStats();
+    return { ok: true };
+  });
 
   // Settings, Auto-Watch & About
   ipcMain.handle('settings:get', async () => {
@@ -519,6 +578,10 @@ app.whenReady().then(async () => {
     ensureTray();
   }
 
+  if (process.env.KAPSUL_SMOKE_TEST !== '1') {
+    usageTracker.start();
+  }
+
   registerIpcHandlers();
   createWindow();
 
@@ -530,6 +593,7 @@ app.whenReady().then(async () => {
 app.on('before-quit', () => {
   isQuitting = true;
   desktopAutoWatcher.stop();
+  usageTracker.stop();
 });
 
 app.on('window-all-closed', () => {

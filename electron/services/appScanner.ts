@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import type { AppCategoryId, AppScanResult, AppSource, InstalledApp } from '../../shared/types';
 import { APP_CATEGORIES } from '../../shared/categories';
 import { categorizeApp } from './categorizer';
+import { classifySystemCriticality } from './appUninstaller';
 import { loadUserData } from './storageService';
 
 const execFileAsync = promisify(execFile);
@@ -21,6 +22,9 @@ interface RawAppEntry {
   sizeBytes?: number;
   source: AppSource;
   platformBadge?: string;
+  uninstallString?: string;
+  quietUninstallString?: string;
+  steamAppId?: string;
 }
 
 const NOISE_NAME_PATTERNS: RegExp[] = [
@@ -148,6 +152,8 @@ foreach ($rp in $regPaths) {
         InstallLocation = [string]$_.InstallLocation
         LaunchTarget = ''
         IconPath = [string]$_.DisplayIcon
+        UninstallString = [string]$_.UninstallString
+        QuietUninstallString = [string]$_.QuietUninstallString
         SizeKB = if ($_.EstimatedSize) { [int64]$_.EstimatedSize } else { 0 }
       })
     }
@@ -212,6 +218,8 @@ $results | ConvertTo-Json -Depth 3 -Compress
     InstallLocation: string;
     LaunchTarget: string;
     IconPath: string;
+    UninstallString?: string;
+    QuietUninstallString?: string;
     SizeKB: number;
   }
 
@@ -250,6 +258,8 @@ $results | ConvertTo-Json -Depth 3 -Compress
       sizeBytes: row.SizeKB > 0 ? row.SizeKB * 1024 : undefined,
       source: row.Source,
       platformBadge: row.Source === 'uwp' ? 'Store' : undefined,
+      uninstallString: (row.UninstallString || '').trim() || undefined,
+      quietUninstallString: (row.QuietUninstallString || '').trim() || undefined,
     });
   }
 
@@ -357,6 +367,7 @@ async function scanSteamGames(): Promise<RawAppEntry[]> {
           sizeBytes: sizeOnDisk,
           source: 'steam',
           platformBadge: 'Steam',
+          steamAppId: appId,
         });
       } catch {
         // skip unreadable manifest
@@ -493,6 +504,11 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
       });
       const override = userData.categoryOverrides[id];
       const finalCategory = override ?? auto.category;
+      const crit = classifySystemCriticality({
+        name: raw.name,
+        publisher: raw.publisher,
+        launchType: raw.launchType,
+      });
 
       merged.set(id, {
         id,
@@ -511,6 +527,11 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
         isGame: finalCategory === 'games' || auto.isGame,
         isFavorite: userData.favorites.includes(id),
         platformBadge: raw.platformBadge,
+        uninstallString: raw.uninstallString,
+        quietUninstallString: raw.quietUninstallString,
+        steamAppId: raw.steamAppId,
+        systemCriticalLevel: crit.level,
+        systemCriticalReasonKey: crit.reasonKey,
       });
     } else {
       if (!existing.sources.includes(raw.source)) {
@@ -523,6 +544,19 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
       if (!existing.installLocation && raw.installLocation) existing.installLocation = raw.installLocation;
       if (!existing.sizeBytes && raw.sizeBytes) existing.sizeBytes = raw.sizeBytes;
       if (!existing.platformBadge && raw.platformBadge) existing.platformBadge = raw.platformBadge;
+      if (!existing.uninstallString && raw.uninstallString) existing.uninstallString = raw.uninstallString;
+      if (!existing.quietUninstallString && raw.quietUninstallString) {
+        existing.quietUninstallString = raw.quietUninstallString;
+      }
+      if (!existing.steamAppId && raw.steamAppId) existing.steamAppId = raw.steamAppId;
+
+      const reCrit = classifySystemCriticality({
+        name: existing.name,
+        publisher: existing.publisher,
+        launchType: existing.launchType,
+      });
+      existing.systemCriticalLevel = reCrit.level;
+      existing.systemCriticalReasonKey = reCrit.reasonKey;
 
       // Upgrade launch target if new source has a better direct launcher
       if (launchPriority(raw.launchType, raw.launchTarget) > launchPriority(existing.launchType, existing.launchTarget)) {

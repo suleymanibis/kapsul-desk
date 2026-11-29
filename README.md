@@ -11,7 +11,7 @@
 [![Languages](https://img.shields.io/badge/Languages-TR%20%7C%20EN-34d399?style=for-the-badge&labelColor=12141a)](#-features--özellikler)
 [![License](https://img.shields.io/badge/License-MIT-a3a8b8?style=for-the-badge&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk)
 
-[**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.3.0/Kapsul-Setup-1.3.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.3.0/Kapsul-1.3.0-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-Setup-1.4.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-1.4.0-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
@@ -19,13 +19,13 @@
 
 ## Preview / Öngösterim
 
-### 1. Installed Apps & Games Catalog
-Automatically scans Windows Registry, Start Menu `.lnk`, Steam (`libraryfolders.vdf` + `appmanifest_*.acf`), Epic Games, Riot Games, and Microsoft Store (UWP). Keeps IDEs (`VS Code`, `IntelliJ`, `Docker`, `Terminal`) strictly separated from Browsers (`Chrome`, `Firefox`, `Edge`) and Games, with native extracted icons, 1-click launch, favorites, and custom overrides.
+### 1. Installed Apps & Games Catalog + Safe Uninstaller
+Automatically scans Windows Registry, Start Menu `.lnk`, Steam (`libraryfolders.vdf` + `appmanifest_*.acf`), Epic Games, Riot Games, and Microsoft Store (UWP). Keeps IDEs (`VS Code`, `IntelliJ`, `Docker`, `Terminal`) strictly separated from Browsers (`Chrome`, `Firefox`, `Edge`) and Games, with native icons, 1-click launch, favorites, custom overrides, and a **Safe Uninstaller** that flags system-critical drivers, Windows core components, and security software with mandatory risk warnings.
 
 <img src="screenshots/01-apps-catalog.png" alt="Kapsül Installed Apps & Games Catalog" width="100%" />
 
 ### 2. Visual Desktop Zones + Live Auto-Watch
-Instead of running a heavy floating overlay daemon, Kapsül composites translucent labeled zone panels directly onto your existing Windows wallpaper (DPI & taskbar-aware) and places real desktop icons into their zones using Windows' official `IFolderView2::SelectAndPositionItems` COM API. Once applied, close the app for **0 MB background RAM**, restore your exact original wallpaper & icon positions in 1 click, or turn on **Live Auto-Watch** to drop newly downloaded desktop items straight into the first open slot in their zone.
+Instead of running a heavy floating overlay daemon, Kapsül composites translucent labeled zone panels directly onto your existing Windows wallpaper (DPI & taskbar-aware) and places real desktop icons into their zones using Windows' official `IFolderView2::SelectAndPositionItems` COM API. Close the app for **0 MB background RAM**, restore your exact original wallpaper & icon positions in 1 click, or enable **Live Auto-Watch** to route newly dropped desktop items straight into the first open slot inside their zone.
 
 <img src="screenshots/02-desktop-zones.png" alt="Kapsül Visual Desktop Zones Studio" width="100%" />
 
@@ -34,13 +34,13 @@ Analyze any folder (`Downloads`, `Documents`, or any directory on disk) and orga
 
 <img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Categorizer & Subfolder Manager" width="100%" />
 
-### 4. Safe Junk File Cleaner
-Scans `%TEMP%`, `C:\Windows\Temp`, browser disk caches (never touches cookies, logins, or bookmarks), Recycle Bin, thumbnail cache, crash dumps, stale 30+ day installers, and empty folders. Defaults to **Recycle Bin (Safe)** mode with protected system-path guardrails.
+### 4. High-Speed Parallel Junk Cleaner (Live Progress)
+Scans `%TEMP%`, `C:\Windows\Temp`, browser disk caches (never touches cookies, logins, or bookmarks), Recycle Bin, thumbnail cache, crash dumps, stale 30+ day installers, and empty folders. Powered by a **48-thread parallel deletion engine** (Permanent mode) and **batched Win32 `SHFileOperationW`** (Recycle Bin mode) with a real-time progress bar, freed MB readout, files/sec speed, and Cancel button.
 
 <img src="screenshots/04-junk-cleaner.png" alt="Kapsül Junk File Cleaner" width="100%" />
 
-### 5. Full EN / TR Language, Settings & System Tray
-Instant full English & Turkish switch from the titlebar or Settings, Live Desktop Auto-Watch delay & activity log, Minimize to System Tray, Windows Startup integration, and 1-click reset controls.
+### 5. Startup Applications, App Usage & Resource Monitor + Settings
+Manage Windows boot items (synced with Task Manager's `StartupApproved` registry keys — enable/disable, add any installed app or `.exe`, remove), track real per-app **active usage time, average/peak RAM, CPU %, WDDM GPU %, and disk storage**, and switch between full **Turkish & English (TR / EN)** anytime.
 
 <img src="screenshots/05-settings-autowatch.png" alt="Kapsül Settings & Live Auto-Watch" width="100%" />
 
@@ -48,21 +48,22 @@ Instant full English & Turkish switch from the titlebar or Settings, Live Deskto
 
 ## Features / Özellikler
 
-- **Smart App & Game Catalog:** Registry + Start Menu + Steam + Epic + Riot + UWP discovery, native Windows icons, instant search (`Ctrl+K`), favorites, and persistent category overrides.
-- **Visual Desktop Zones (5 Built-in Patterns):** *Command Quad*, *Developer Workbench*, *Minimalist Edge Rails*, *Gamer Arena*, and *6-Zone Full Split* — plus classic *Organize Into Folders* (6 patterns) and full 1-click snapshot restore.
-- **Live Desktop Auto-Watch:** Optional real-time desktop watcher (`fs.watch` + free-slot collision check) that automatically routes newly created desktop files and shortcuts into their matching zone.
-- **Folder & Subfolder Organizer:** File categorization (5 modes + custom extension rules) plus full subfolder inline/bulk renaming, moving, creation, and content-based auto-grouping — 100% reversible via Undo.
-- **Junk File Cleaner:** Transparent file preview before cleanup, Recycle Bin or permanent delete mode, strict system directory blocklist.
-- **Bilingual (TR / EN) + System Tray:** Complete Turkish & English localization, minimize to tray, launch on Windows startup.
+- **Smart App & Game Catalog + Uninstaller:** Registry + Start Menu + Steam + Epic + Riot + UWP discovery, native Windows icons, instant search (`Ctrl+K`), favorites, category overrides, and safe uninstall with **critical system/driver protection warnings**.
+- **Startup Applications Manager:** View all Registry & Startup Folder entries, toggle ON/OFF without losing entries (synced with Windows Task Manager), add installed apps or `.exe` files to startup, and see boot impact badges.
+- **App Usage & Resource Telemetry:** Tracks active foreground time, open session duration, rolling average & peak **RAM**, **CPU %**, **WDDM GPU %**, and **disk storage** across `Today`, `Last 7 Days`, and `All Time`.
+- **Visual Desktop Zones (5 Patterns) + Live Auto-Watch:** *Command Quad*, *Developer Workbench*, *Minimalist Edge Rails*, *Gamer Arena*, *6-Zone Full Split* — plus classic *Organize Into Folders* (6 patterns), 1-click snapshot restore, and live desktop watcher.
+- **Folder & Subfolder Organizer:** File categorization (5 modes + custom extension rules) plus subfolder inline/bulk renaming, moving, creation, and content-based auto-grouping — 100% reversible via Undo.
+- **Fast Parallel Junk Cleaner:** Real-time progress deck (%, speed, freed MB, cancel), 48-way concurrent permanent delete, batched Win32 Recycle Bin mover, strict system directory blocklist.
+- **Full EN / TR Localization, System Tray & About:** Instant bilingual toggle, minimize to tray, launch on Windows startup.
 
 ---
 
-## Download / İndirme (v1.3.0)
+## Download / İndirme (v1.4.0)
 
 | Package | Description | Download |
 | :--- | :--- | :--- |
-| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.3.0.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.3.0/Kapsul-Setup-1.3.0.exe) |
-| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.3.0-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.3.0/Kapsul-1.3.0-Portable.exe) |
+| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.4.0.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-Setup-1.4.0.exe) |
+| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.4.0-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.4.0/Kapsul-1.4.0-Portable.exe) |
 
 > Project showcase & release notes: **[suleymanibis.dev/apps/kapsul](https://suleymanibis.dev/apps/kapsul)**
 
@@ -72,8 +73,8 @@ Instant full English & Turkish switch from the titlebar or Settings, Live Deskto
 
 - **Desktop Runtime:** Electron 35 + Node.js
 - **Frontend:** React 19 + TypeScript + Vite 6 + Lucide Icons
-- **Windows Integration:** Native Win32 Shell `IFolderView2` / `IShellWindows` COM interop + GDI+ wallpaper compositor + `app.getFileIcon` + `shell.trashItem`
-- **Tests:** Vitest (17 unit & integration tests covering categorizer, zone layout/free-slot math, folder/subfolder undo, and safety guardrails)
+- **Windows Integration:** Native Win32 Shell `IFolderView2` / `IShellWindows` COM interop, `SHFileOperationW` batched Recycle Bin, `StartupApproved` Registry API, Windows WDDM GPU & Process counters, GDI+ wallpaper compositor
+- **Tests:** Vitest (21 unit & integration tests covering categorizer, uninstaller criticality, startup parser, usage normalization, zone layout/free-slot math, folder/subfolder undo, and safety guardrails)
 
 ---
 

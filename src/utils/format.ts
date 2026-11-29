@@ -27,6 +27,23 @@ export function formatRelativeTime(iso: string, lang: 'tr' | 'en' = 'tr'): strin
   });
 }
 
+export function formatDuration(totalSeconds: number, lang: 'tr' | 'en' = 'tr'): string {
+  const secs = Math.max(0, Math.round(totalSeconds || 0));
+  if (secs < 60) return lang === 'en' ? `${secs}s` : `${secs} sn`;
+  const mins = Math.floor(secs / 60);
+  const remSec = secs % 60;
+  if (mins < 60) {
+    return lang === 'en'
+      ? remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`
+      : remSec > 0 ? `${mins} dk ${remSec} sn` : `${mins} dk`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMin = mins % 60;
+  return lang === 'en'
+    ? `${hours}h ${remMin}m`
+    : `${hours} sa ${remMin} dk`;
+}
+
 export function getInitials(name: string): string {
   const parts = name
     .replace(/[^a-zA-Z0-9ğüşıöçĞÜŞİÖÇ\s]/g, ' ')

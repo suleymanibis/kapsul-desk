@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   FolderOpen,
   Gamepad2,
   Grid2x2,
@@ -7,9 +8,11 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   Star,
+  Trash2,
 } from 'lucide-react';
-import type { AppCategoryId, AppScanResult, InstalledApp } from '@shared/types';
+import type { AppCategoryId, AppScanResult, InstalledApp, SystemCriticalReasonKey } from '@shared/types';
 import { APP_CATEGORIES, CATEGORY_MAP } from '@shared/categories';
 import { CATEGORY_I18N, useI18n } from '../i18n';
 import { formatBytes, getInitials } from '../utils/format';
@@ -21,6 +24,7 @@ interface AppsViewProps {
   searchQuery: string;
   onRescan: () => void;
   onLaunch: (app: InstalledApp) => void;
+  onUninstall: (app: InstalledApp) => Promise<void>;
   onOpenFolder: (targetPath: string) => void;
   onChangeCategory: (appId: string, category: AppCategoryId | null) => void;
   onToggleFavorite: (appId: string) => void;
@@ -36,6 +40,7 @@ export function AppsView({
   searchQuery,
   onRescan,
   onLaunch,
+  onUninstall,
   onOpenFolder,
   onChangeCategory,
   onToggleFavorite,
@@ -45,6 +50,38 @@ export function AppsView({
   const [selectedCategory, setSelectedCategory] = useState<AppCategoryId | 'all'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grouped');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [uninstallTarget, setUninstallTarget] = useState<InstalledApp | null>(null);
+  const [riskAck, setRiskAck] = useState(false);
+  const [uninstalling, setUninstalling] = useState(false);
+
+  const reasonText = (key?: SystemCriticalReasonKey): string => {
+    switch (key) {
+      case 'driver-hardware':
+        return t('critReasonDriver');
+      case 'windows-core':
+        return t('critReasonWindows');
+      case 'security-av':
+        return t('critReasonSecurity');
+      case 'runtime-dev':
+        return t('critReasonRuntime');
+      case 'oem-vendor':
+        return t('critReasonOem');
+      default:
+        return '';
+    }
+  };
+
+  const confirmUninstall = async () => {
+    if (!uninstallTarget) return;
+    setUninstalling(true);
+    try {
+      await onUninstall(uninstallTarget);
+      setUninstallTarget(null);
+      setRiskAck(false);
+    } finally {
+      setUninstalling(false);
+    }
+  };
 
   const apps = scanResult?.apps ?? [];
 
@@ -119,7 +156,15 @@ export function AppsView({
               {app.sizeBytes ? <span className="mono">{formatBytes(app.sizeBytes)}</span> : null}
             </div>
           </div>
-          {app.platformBadge && <span className={`app-badge ${badgeClass}`}>{app.platformBadge}</span>}
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+            {app.platformBadge && <span className={`app-badge ${badgeClass}`}>{app.platformBadge}</span>}
+            {app.systemCriticalLevel === 'critical' && (
+              <span className="risk-pill danger" title={reasonText(app.systemCriticalReasonKey)}>
+                <ShieldAlert size={10} style={{ marginRight: 3, verticalAlign: -1 }} />
+                {t('systemImportantBadge')}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="app-card-foot">
@@ -165,6 +210,16 @@ export function AppsView({
                 <FolderOpen size={14} />
               </button>
             )}
+            <button
+              className="icon-btn"
+              title={t('uninstallTitle')}
+              onClick={() => {
+                setRiskAck(false);
+                setUninstallTarget(app);
+              }}
+            >
+              <Trash2 size={14} />
+            </button>
             <button
               className="btn btn-sm btn-primary"
               title={t('launchTitle')}
@@ -324,6 +379,77 @@ export function AppsView({
         ))
       ) : (
         <div className="apps-grid">{filteredApps.map(renderCard)}</div>
+      )}
+
+      {uninstallTarget && (
+        <div className="modal-backdrop" onClick={() => !uninstalling && setUninstallTarget(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
+              <AlertTriangle
+                size={20}
+                color={
+                  uninstallTarget.systemCriticalLevel === 'critical'
+                    ? 'var(--status-danger)'
+                    : 'var(--accent-amber)'
+                }
+              />
+              <h3 style={{ margin: 0 }}>{t('modalUninstallTitle')}</h3>
+            </div>
+
+            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
+              {uninstallTarget.name}
+            </div>
+            <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
+              {uninstallTarget.publisher}
+              {uninstallTarget.version ? ` · v${uninstallTarget.version}` : ''}
+              {uninstallTarget.sizeBytes ? ` · ${formatBytes(uninstallTarget.sizeBytes)}` : ''}
+            </div>
+
+            {uninstallTarget.systemCriticalLevel !== 'none' && (
+              <div
+                className={`crit-alert-box ${uninstallTarget.systemCriticalLevel}`}
+                style={{ marginBottom: 14 }}
+              >
+                <div className="mono" style={{ fontSize: 11, fontWeight: 700, marginBottom: 4 }}>
+                  {uninstallTarget.systemCriticalLevel === 'critical'
+                    ? t('modalCriticalBanner')
+                    : t('modalWarningBanner')}
+                </div>
+                <div style={{ fontSize: 12.5, lineHeight: 1.45 }}>
+                  {reasonText(uninstallTarget.systemCriticalReasonKey)}
+                </div>
+              </div>
+            )}
+
+            {uninstallTarget.systemCriticalLevel === 'critical' && (
+              <label className="toggle-label" style={{ marginBottom: 14, color: 'var(--ink-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={riskAck}
+                  onChange={(e) => setRiskAck(e.target.checked)}
+                />
+                {t('confirmRiskCheckbox')}
+              </label>
+            )}
+
+            <div className="modal-actions">
+              <button className="btn" disabled={uninstalling} onClick={() => setUninstallTarget(null)}>
+                {t('cancelBtn')}
+              </button>
+              <button
+                className="btn btn-danger"
+                disabled={
+                  uninstalling ||
+                  (uninstallTarget.systemCriticalLevel === 'critical' && !riskAck)
+                }
+                onClick={confirmUninstall}
+              >
+                <Trash2 size={13} />
+                {uninstalling ? t('uninstallingBtn') : t('confirmUninstallBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
