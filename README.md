@@ -103,4 +103,4 @@ npm run dist:exe   # Build Portable + Setup .exe
 
 ## Author & License
 
-Built by **[Süleyman İbiş](https://suleymanibis.dev)** · Released under the **MIT License**.
+Built by **[Süleyman İbiş](https://suleymanibis.dev)** · Released under the **MIT License** · [Privacy Policy](PRIVACY.md).
