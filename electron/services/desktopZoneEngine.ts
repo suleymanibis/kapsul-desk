@@ -17,6 +17,7 @@ import {
   getDataDir,
   loadUserData,
   markZoneSnapshotRestored,
+  saveActiveZoneProfile,
 } from './storageService';
 
 const execFileAsync = promisify(execFile);
@@ -725,6 +726,7 @@ export async function getImagePreviewDataUrl(imagePath: string): Promise<string 
 
 export async function applyDesktopZoneLayout(params: {
   label: string;
+  patternId?: import('../../shared/types').ZonePatternId;
   zones: DesktopZoneDef[];
   style: ZoneVisualStyle;
   manualOverrides: Record<string, string>;
@@ -845,12 +847,42 @@ if ($p.applyIconPositions -and $p.placements.Count -gt 0) {
     { KAPSUL_PAYLOAD: payloadFile }
   );
 
+  await saveActiveZoneProfile({
+    patternId: params.patternId ?? 'command-quad',
+    zones: params.zones,
+    manualOverrides: params.manualOverrides,
+    updatedAt: new Date().toISOString(),
+  });
+
   return {
     snapshotId,
     positionedCount: execRes.positioned || 0,
     totalIcons: plan.placements.length,
     wallpaperPath: generatedWallpaperPath,
   };
+}
+
+export async function positionSpecificIcons(
+  placements: Array<{ parsingPath: string; name: string; x: number; y: number }>
+): Promise<number> {
+  if (placements.length === 0) return 0;
+  const payloadFile = path.join(getDataDir(), 'zone-position-specific.json');
+  await fs.mkdir(getDataDir(), { recursive: true });
+  await fs.writeFile(payloadFile, JSON.stringify({ placements }), 'utf-8');
+
+  const res = await runBridgeScript<{ positioned: number }>(
+    `
+$p = Get-Content -Path $env:KAPSUL_POS -Raw -Encoding UTF8 | ConvertFrom-Json
+$paths = [string[]]@($p.placements | ForEach-Object { [string]$_.parsingPath })
+$names = [string[]]@($p.placements | ForEach-Object { [string]$_.name })
+$xs    = [int[]]@($p.placements | ForEach-Object { [int]$_.x })
+$ys    = [int[]]@($p.placements | ForEach-Object { [int]$_.y })
+$cnt = [KapsulDesktopBridge]::PositionIcons($paths, $names, $xs, $ys, $true, $false, 0)
+[PSCustomObject]@{ positioned = $cnt } | ConvertTo-Json -Compress
+`,
+    { KAPSUL_POS: payloadFile }
+  );
+  return res.positioned || 0;
 }
 
 export async function restoreDesktopZoneSnapshot(snapshotId: string): Promise<{

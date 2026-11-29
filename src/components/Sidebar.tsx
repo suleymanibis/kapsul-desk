@@ -1,7 +1,8 @@
-import { FolderTree, LayoutGrid, MonitorCog, Trash2 } from 'lucide-react';
+import { FolderTree, Info, LayoutGrid, MonitorCog, Settings, Trash2 } from 'lucide-react';
 import type { SystemTelemetry } from '@shared/types';
 import type { ActiveTab } from './TitleBar';
 import { formatBytes } from '../utils/format';
+import { useI18n } from '../i18n';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -9,6 +10,7 @@ interface SidebarProps {
   appCount: number;
   desktopItemCount: number;
   reclaimableBytes: number | null;
+  autoWatchRunning: boolean;
   telemetry: SystemTelemetry | null;
 }
 
@@ -18,8 +20,10 @@ export function Sidebar({
   appCount,
   desktopItemCount,
   reclaimableBytes,
+  autoWatchRunning,
   telemetry,
 }: SidebarProps) {
+  const { t } = useI18n();
   const diskUsed = telemetry ? Math.max(0, telemetry.diskTotalBytes - telemetry.diskFreeBytes) : 0;
   const diskPct = telemetry && telemetry.diskTotalBytes > 0 ? Math.round((diskUsed / telemetry.diskTotalBytes) * 100) : 0;
 
@@ -29,7 +33,7 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <div>
-        <div className="nav-section-label">Komuta Modülleri</div>
+        <div className="nav-section-label">{t('navModules')}</div>
         <nav className="nav-list">
           <button
             className={`nav-item ${activeTab === 'apps' ? 'active' : ''}`}
@@ -37,8 +41,8 @@ export function Sidebar({
           >
             <LayoutGrid size={17} />
             <div className="nav-item-text">
-              <span className="nav-item-title">Uygulamalar</span>
-              <span className="nav-item-sub">Kategorili katalog & oyunlar</span>
+              <span className="nav-item-title">{t('tabApps')}</span>
+              <span className="nav-item-sub">{t('tabAppsSub')}</span>
             </div>
             {appCount > 0 && <span className="nav-badge">{appCount}</span>}
           </button>
@@ -49,8 +53,8 @@ export function Sidebar({
           >
             <MonitorCog size={17} />
             <div className="nav-item-text">
-              <span className="nav-item-title">Masaüstü Düzeni</span>
-              <span className="nav-item-sub">Hazır pattern & önizleme</span>
+              <span className="nav-item-title">{t('tabDesktop')}</span>
+              <span className="nav-item-sub">{t('tabDesktopSub')}</span>
             </div>
             {desktopItemCount > 0 && <span className="nav-badge">{desktopItemCount}</span>}
           </button>
@@ -61,8 +65,8 @@ export function Sidebar({
           >
             <FolderTree size={17} />
             <div className="nav-item-text">
-              <span className="nav-item-title">Klasör Kategorile</span>
-              <span className="nav-item-sub">Herhangi bir klasörü düzenle</span>
+              <span className="nav-item-title">{t('tabFolder')}</span>
+              <span className="nav-item-sub">{t('tabFolderSub')}</span>
             </div>
           </button>
 
@@ -72,12 +76,39 @@ export function Sidebar({
           >
             <Trash2 size={17} />
             <div className="nav-item-text">
-              <span className="nav-item-title">Gereksiz Temizle</span>
-              <span className="nav-item-sub">Temp, önbellek & çöp tarama</span>
+              <span className="nav-item-title">{t('tabCleaner')}</span>
+              <span className="nav-item-sub">{t('tabCleanerSub')}</span>
             </div>
             {reclaimableBytes !== null && reclaimableBytes > 0 && (
               <span className="nav-badge">{formatBytes(reclaimableBytes)}</span>
             )}
+          </button>
+        </nav>
+
+        <div className="nav-section-label" style={{ marginTop: 16 }}>
+          {t('navSystem')}
+        </div>
+        <nav className="nav-list">
+          <button
+            className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+            onClick={() => onSelectTab('settings')}
+          >
+            <Settings size={17} />
+            <div className="nav-item-text">
+              <span className="nav-item-title">{t('tabSettings')}</span>
+              <span className="nav-item-sub">{t('tabSettingsSub')}</span>
+            </div>
+          </button>
+
+          <button
+            className={`nav-item ${activeTab === 'about' ? 'active' : ''}`}
+            onClick={() => onSelectTab('about')}
+          >
+            <Info size={17} />
+            <div className="nav-item-text">
+              <span className="nav-item-title">{t('tabAbout')}</span>
+              <span className="nav-item-sub">{t('tabAboutSub')}</span>
+            </div>
           </button>
         </nav>
       </div>
@@ -85,14 +116,21 @@ export function Sidebar({
       <div className="telemetry-panel">
         <div className="telemetry-head">
           <span>{telemetry?.hostname || 'WINDOWS PC'}</span>
-          <span className="telemetry-dot" title="Sistem aktif" />
+          <span className="telemetry-dot" />
+        </div>
+
+        <div className="meter-label" style={{ fontSize: 11 }}>
+          <span>{t('telemetryWatch')}</span>
+          <strong style={{ color: autoWatchRunning ? 'var(--status-safe)' : 'var(--ink-muted)' }}>
+            {autoWatchRunning ? t('onLabel') : t('offLabel')}
+          </strong>
         </div>
 
         <div className="meter-row">
           <div className="meter-label">
-            <span>Sistem Diski</span>
+            <span>{t('telemetryDisk')}</span>
             <strong>
-              {telemetry ? `${formatBytes(telemetry.diskFreeBytes)} boş` : '—'}
+              {telemetry ? `${formatBytes(telemetry.diskFreeBytes)} ${t('telemetryFree')}` : '—'}
             </strong>
           </div>
           <div className="meter-track">
@@ -102,7 +140,7 @@ export function Sidebar({
 
         <div className="meter-row">
           <div className="meter-label">
-            <span>Bellek (RAM)</span>
+            <span>{t('telemetryRam')}</span>
             <strong>{telemetry ? `${ramPct}%` : '—'}</strong>
           </div>
           <div className="meter-track">

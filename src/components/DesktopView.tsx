@@ -12,6 +12,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type {
+  AppSettings,
+  AutoWatchStatus,
   DesktopAnalyzeResult,
   DesktopPatternId,
   HistoryTransaction,
@@ -19,14 +21,18 @@ import type {
   OrganizePlanOptions,
 } from '@shared/types';
 import { DESKTOP_PATTERNS } from '@shared/categories';
+import { DESKTOP_PATTERN_I18N, useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 import { DesktopZonesStudio } from './DesktopZonesStudio';
 
 interface DesktopViewProps {
   desktopData: DesktopAnalyzeResult | null;
   history: HistoryTransaction[];
+  settings: AppSettings;
+  watchStatus: AutoWatchStatus | null;
   loading: boolean;
   onRefresh: () => Promise<void>;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onApplyComplete: (msg: string, isError?: boolean) => void;
   onUndo: (txId: string) => Promise<void>;
 }
@@ -34,11 +40,16 @@ interface DesktopViewProps {
 export function DesktopView({
   desktopData,
   history,
+  settings,
+  watchStatus,
   loading,
   onRefresh,
+  onUpdateSettings,
   onApplyComplete,
   onUndo,
 }: DesktopViewProps) {
+  const { lang, t } = useI18n();
+  const patText = DESKTOP_PATTERN_I18N[lang];
   const [subMode, setSubMode] = useState<'zones' | 'folders'>('zones');
   const [patternId, setPatternId] = useState<DesktopPatternId>('smart-categories');
   const [options, setOptions] = useState<OrganizePlanOptions>({
@@ -66,6 +77,7 @@ export function DesktopView({
   const activeMoves = plan?.moves.filter((m) => m.enabled) ?? [];
   const desktopHistory = history.filter((h) => h.kind === 'desktop').slice(0, 6);
   const selectedPatternMeta = DESKTOP_PATTERNS.find((p) => p.id === patternId) ?? DESKTOP_PATTERNS[0];
+  const selectedPatLabel = patText[selectedPatternMeta.id].name;
 
   const toggleMove = (moveId: string) => {
     if (!plan) return;
@@ -81,23 +93,30 @@ export function DesktopView({
     setApplying(true);
     try {
       const res = await window.kapsul.desktop.apply({
-        label: `Masaüstü: ${selectedPatternMeta.name}`,
+        label: `${lang === 'en' ? 'Desktop' : 'Masaüstü'}: ${selectedPatLabel}`,
         rootPath: plan.rootPath,
         moves: plan.moves,
       });
       await onRefresh();
       if (res.failedCount > 0) {
         onApplyComplete(
-          `${res.movedCount} öğe taşındı, ${res.failedCount} öğe atlandı.`,
+          lang === 'en'
+            ? `Moved ${res.movedCount} items, skipped ${res.failedCount}.`
+            : `${res.movedCount} öğe taşındı, ${res.failedCount} öğe atlandı.`,
           true
         );
       } else {
         onApplyComplete(
-          `${res.movedCount} öğe "${selectedPatternMeta.name}" düzenine göre masaüstünde gruplandı.`
+          lang === 'en'
+            ? `Organized ${res.movedCount} desktop items using "${selectedPatLabel}".`
+            : `${res.movedCount} öğe "${selectedPatLabel}" düzenine göre masaüstünde gruplandı.`
         );
       }
     } catch (err) {
-      onApplyComplete(err instanceof Error ? err.message : 'Düzenleme başarısız oldu.', true);
+      onApplyComplete(
+        err instanceof Error ? err.message : lang === 'en' ? 'Organization failed.' : 'Düzenleme başarısız oldu.',
+        true
+      );
     } finally {
       setApplying(false);
     }
@@ -107,12 +126,8 @@ export function DesktopView({
     <div>
       <div className="page-header">
         <div className="page-title-block">
-          <h1>Masaüstü Düzenleyici</h1>
-          <p>
-            {subMode === 'zones'
-              ? 'Dosyaları klasöre saklamadan masaüstünde etiketli görsel bölgeler oluştur ve tüm ikonları başlıklarına göre hizala.'
-              : 'Masaüstündeki dağınık dosyaları ve kısayolları hazır patternlere göre temiz klasörler altında topla.'}
-          </p>
+          <h1>{t('desktopHeading')}</h1>
+          <p>{subMode === 'zones' ? t('desktopDescZones') : t('desktopDescFolders')}</p>
         </div>
         <div className="page-actions">
           <div className="segmented">
@@ -121,14 +136,14 @@ export function DesktopView({
               onClick={() => setSubMode('zones')}
             >
               <LayoutDashboard size={13} />
-              Görsel Bölgeler (İkon Yerleşimi)
+              {t('modeZones')}
             </button>
             <button
               className={subMode === 'folders' ? 'active' : ''}
               onClick={() => setSubMode('folders')}
             >
               <Folder size={13} />
-              Klasörleme ile Düzenle
+              {t('modeFolders')}
             </button>
           </div>
           {subMode === 'folders' && desktopData && (
@@ -137,14 +152,14 @@ export function DesktopView({
               onClick={() => window.kapsul.folder.openPath(desktopData.desktopPath)}
             >
               <FolderOpen size={14} />
-              Masaüstünü Aç
+              {t('openDesktopBtn')}
             </button>
           )}
           {subMode === 'folders' && (
             <>
               <button className="btn" onClick={onRefresh} disabled={loading}>
                 <RefreshCw size={14} className={loading ? 'spin' : ''} />
-                Yenile
+                {t('refreshBtn')}
               </button>
               <button
                 className="btn btn-primary"
@@ -152,7 +167,7 @@ export function DesktopView({
                 onClick={() => setConfirmOpen(true)}
               >
                 <Play size={13} fill="currentColor" />
-                {applying ? 'Uygulanıyor...' : `Düzeni Uygula (${activeMoves.length})`}
+                {applying ? t('applying') : `${t('applyLayoutBtn')} (${activeMoves.length})`}
               </button>
             </>
           )}
@@ -160,216 +175,234 @@ export function DesktopView({
       </div>
 
       {subMode === 'zones' ? (
-        <DesktopZonesStudio onToast={onApplyComplete} />
+        <DesktopZonesStudio
+          settings={settings}
+          watchStatus={watchStatus}
+          onUpdateSettings={onUpdateSettings}
+          onToast={onApplyComplete}
+        />
       ) : (
         <>
+          <div className="patterns-grid">
+            {DESKTOP_PATTERNS.map((pat) => {
+              const txt = patText[pat.id];
+              return (
+                <button
+                  key={pat.id}
+                  className={`pattern-card ${patternId === pat.id ? 'selected' : ''}`}
+                  onClick={() => setPatternId(pat.id)}
+                >
+                  <div className="pattern-head">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                      <span className="cat-dot" style={{ background: pat.accent }} />
+                      <span className="pattern-name">{txt.name}</span>
+                    </div>
+                    {pat.recommended && <span className="pattern-tag">{t('recommendedBadge')}</span>}
+                  </div>
+                  <div className="pattern-desc">{txt.description}</div>
+                  <div className="pattern-buckets">
+                    {pat.buckets.slice(0, 4).map((b) => (
+                      <span className="bucket-chip" key={b}>
+                        {b}
+                      </span>
+                    ))}
+                    {pat.buckets.length > 4 && (
+                      <span className="bucket-chip">+{pat.buckets.length - 4}</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
 
-      <div className="patterns-grid">
-        {DESKTOP_PATTERNS.map((pat) => (
-          <button
-            key={pat.id}
-            className={`pattern-card ${patternId === pat.id ? 'selected' : ''}`}
-            onClick={() => setPatternId(pat.id)}
-          >
-            <div className="pattern-head">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                <span className="cat-dot" style={{ background: pat.accent }} />
-                <span className="pattern-name">{pat.name}</span>
-              </div>
-              {pat.recommended && <span className="pattern-tag">Önerilen</span>}
-            </div>
-            <div className="pattern-desc">{pat.description}</div>
-            <div className="pattern-buckets">
-              {pat.buckets.slice(0, 4).map((b) => (
-                <span className="bucket-chip" key={b}>
-                  {b}
+          <div className="options-bar">
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={options.keepShortcutsLoose}
+                onChange={(e) => setOptions({ ...options, keepShortcutsLoose: e.target.checked })}
+              />
+              {t('optKeepShortcuts')}
+            </label>
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={options.includeExistingFolders}
+                onChange={(e) => setOptions({ ...options, includeExistingFolders: e.target.checked })}
+              />
+              {t('optIncludeFolders')}
+            </label>
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={options.prefixNumbers}
+                onChange={(e) => setOptions({ ...options, prefixNumbers: e.target.checked })}
+              />
+              {t('optPrefixNumbers')}
+            </label>
+          </div>
+
+          <div className="blueprint-frame">
+            <div className="blueprint-topbar">
+              <div className="blueprint-label">
+                <Sparkles size={14} />
+                <span>
+                  {t('blueprintTitle')} — {selectedPatLabel}
                 </span>
-              ))}
-              {pat.buckets.length > 4 && (
-                <span className="bucket-chip">+{pat.buckets.length - 4}</span>
-              )}
-            </div>
-          </button>
-        ))}
-      </div>
-
-      <div className="options-bar">
-        <label className="toggle-label">
-          <input
-            type="checkbox"
-            checked={options.keepShortcutsLoose}
-            onChange={(e) => setOptions({ ...options, keepShortcutsLoose: e.target.checked })}
-          />
-          Uygulama kısayollarını (.lnk / .url) masaüstünde bırak
-        </label>
-        <label className="toggle-label">
-          <input
-            type="checkbox"
-            checked={options.includeExistingFolders}
-            onChange={(e) => setOptions({ ...options, includeExistingFolders: e.target.checked })}
-          />
-          Mevcut klasörleri de kategoriye taşı
-        </label>
-        <label className="toggle-label">
-          <input
-            type="checkbox"
-            checked={options.prefixNumbers}
-            onChange={(e) => setOptions({ ...options, prefixNumbers: e.target.checked })}
-          />
-          Klasör başına sıra numarası ekle (01_, 02_)
-        </label>
-      </div>
-
-      {/* Differentiation Anchor: Interactive Virtual Desktop Blueprint */}
-      <div className="blueprint-frame">
-        <div className="blueprint-topbar">
-          <div className="blueprint-label">
-            <Sparkles size={14} />
-            <span>CANLI MASAÜSTÜ ŞEMA ÖNİZLEMESİ — {selectedPatternMeta.name}</span>
-          </div>
-          <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
-            {desktopData?.desktopPath || 'Desktop'} · {activeMoves.length} taşınacak ·{' '}
-            {plan?.skipped.length ?? 0} korunacak
-          </span>
-        </div>
-
-        {!plan || plan.buckets.length === 0 ? (
-          <div className="empty-state" style={{ padding: '26px 16px' }}>
-            <CheckCircle2 size={22} color="var(--status-safe)" />
-            <div>
-              Seçili pattern ve ayarlarla masaüstünde taşınacak dağınık öğe bulunmuyor.
-            </div>
-          </div>
-        ) : (
-          <div className="blueprint-zones">
-            {plan.buckets.map((bucket) => (
-              <div className="blueprint-zone" key={bucket.name}>
-                <div className="blueprint-zone-head">
-                  <div className="blueprint-zone-name" title={bucket.name}>
-                    <Folder size={14} color={selectedPatternMeta.accent} />
-                    <span>{bucket.name}</span>
-                  </div>
-                  <span className="nav-badge">{bucket.count}</span>
-                </div>
-                <div className="blueprint-zone-items">
-                  {bucket.items.slice(0, 5).map((name) => (
-                    <div className="blueprint-file-chip" key={name} title={name}>
-                      {name}
-                    </div>
-                  ))}
-                  {bucket.items.length > 5 && (
-                    <div className="blueprint-file-chip" style={{ color: 'var(--ink-muted)' }}>
-                      +{bucket.items.length - 5} öğe daha...
-                    </div>
-                  )}
-                </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {plan && plan.moves.length > 0 && (
-        <div className="panel">
-          <div className="panel-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Layers size={16} color="var(--accent-amber)" />
-              <h3>Taşıma Planı ({activeMoves.length} / {plan.moves.length} seçili)</h3>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                {desktopData?.desktopPath || 'Desktop'} · {activeMoves.length} {t('toMoveWord')} ·{' '}
+                {plan?.skipped.length ?? 0} {t('toKeepWord')}
+              </span>
             </div>
-            <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              Toplam {formatBytes(plan.totalSizeBytes)}
-            </span>
-          </div>
-          <div className="plan-table-wrap">
-            <table className="plan-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 34 }} />
-                  <th>Öğe</th>
-                  <th>Hedef Klasör</th>
-                  <th>Neden</th>
-                  <th style={{ textAlign: 'right' }}>Boyut</th>
-                </tr>
-              </thead>
-              <tbody>
-                {plan.moves.map((m) => (
-                  <tr key={m.id}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={m.enabled}
-                        onChange={() => toggleMove(m.id)}
-                        style={{ accentColor: 'var(--accent-amber)' }}
-                      />
-                    </td>
-                    <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{m.fileName}</td>
-                    <td className="mono" style={{ color: 'var(--accent-amber-bright)' }}>
-                      {m.bucket}/
-                    </td>
-                    <td>{m.reason}</td>
-                    <td className="mono" style={{ textAlign: 'right' }}>
-                      {m.isDirectory ? 'Klasör' : formatBytes(m.sizeBytes)}
-                    </td>
-                  </tr>
+
+            {!plan || plan.buckets.length === 0 ? (
+              <div className="empty-state" style={{ padding: '26px 16px' }}>
+                <CheckCircle2 size={22} color="var(--status-safe)" />
+                <div>{t('desktopCleanMsg')}</div>
+              </div>
+            ) : (
+              <div className="blueprint-zones">
+                {plan.buckets.map((bucket) => (
+                  <div className="blueprint-zone" key={bucket.name}>
+                    <div className="blueprint-zone-head">
+                      <div className="blueprint-zone-name" title={bucket.name}>
+                        <Folder size={14} color={selectedPatternMeta.accent} />
+                        <span>{bucket.name}</span>
+                      </div>
+                      <span className="nav-badge">{bucket.count}</span>
+                    </div>
+                    <div className="blueprint-zone-items">
+                      {bucket.items.slice(0, 5).map((name) => (
+                        <div className="blueprint-file-chip" key={name} title={name}>
+                          {name}
+                        </div>
+                      ))}
+                      {bucket.items.length > 5 && (
+                        <div className="blueprint-file-chip" style={{ color: 'var(--ink-muted)' }}>
+                          +{bucket.items.length - 5} {t('moreItems')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {desktopHistory.length > 0 && (
-        <div className="panel">
-          <div className="panel-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <History size={16} color="var(--ink-secondary)" />
-              <h3>Masaüstü İşlem Geçmişi (Geri Alınabilir)</h3>
-            </div>
-          </div>
-          <div className="history-list">
-            {desktopHistory.map((tx) => (
-              <div className="history-row" key={tx.id}>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{tx.label}</div>
-                  <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                    {tx.moves.length} öğe · {formatRelativeTime(tx.createdAt)}
-                  </div>
-                </div>
-                {tx.undone ? (
-                  <span className="nav-badge">Geri Alındı</span>
-                ) : (
-                  <button className="btn btn-sm" onClick={() => onUndo(tx.id)}>
-                    <RotateCcw size={12} />
-                    Geri Al
-                  </button>
-                )}
               </div>
-            ))}
+            )}
           </div>
-        </div>
-      )}
 
-      {confirmOpen && (
-        <div className="modal-backdrop" onClick={() => setConfirmOpen(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <h3>Masaüstü Düzenini Uygula</h3>
-            <p>
-              <strong>{activeMoves.length}</strong> öğe{' '}
-              <span className="mono">{plan?.rootPath}</span> içinde{' '}
-              <strong>{selectedPatternMeta.name}</strong> patternine göre klasörlenecek.
-              Hiçbir dosya silinmez ve işlem tek tıkla geri alınabilir.
-            </p>
-            <div className="modal-actions">
-              <button className="btn" onClick={() => setConfirmOpen(false)}>
-                Vazgeç
-              </button>
-              <button className="btn btn-primary" onClick={handleApply}>
-                Evet, Uygula
-              </button>
+          {plan && plan.moves.length > 0 && (
+            <div className="panel">
+              <div className="panel-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Layers size={16} color="var(--accent-amber)" />
+                  <h3>
+                    {t('movePlanTitle')} ({activeMoves.length} / {plan.moves.length} {t('selectedWord')})
+                  </h3>
+                </div>
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  {t('totalWord')} {formatBytes(plan.totalSizeBytes)}
+                </span>
+              </div>
+              <div className="plan-table-wrap">
+                <table className="plan-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: 34 }} />
+                      <th>{t('colItem')}</th>
+                      <th>{t('colTargetFolder')}</th>
+                      <th>{t('colReason')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('colSize')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plan.moves.map((m) => (
+                      <tr key={m.id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={m.enabled}
+                            onChange={() => toggleMove(m.id)}
+                            style={{ accentColor: 'var(--accent-amber)' }}
+                          />
+                        </td>
+                        <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{m.fileName}</td>
+                        <td className="mono" style={{ color: 'var(--accent-amber-bright)' }}>
+                          {m.bucket}/
+                        </td>
+                        <td>{m.reason}</td>
+                        <td className="mono" style={{ textAlign: 'right' }}>
+                          {m.isDirectory ? t('folderWord') : formatBytes(m.sizeBytes)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          )}
+
+          {desktopHistory.length > 0 && (
+            <div className="panel">
+              <div className="panel-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <History size={16} color="var(--ink-secondary)" />
+                  <h3>{t('desktopHistoryTitle')}</h3>
+                </div>
+              </div>
+              <div className="history-list">
+                {desktopHistory.map((tx) => (
+                  <div className="history-row" key={tx.id}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{tx.label}</div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {tx.moves.length} {t('itemsWord')} · {formatRelativeTime(tx.createdAt, lang)}
+                      </div>
+                    </div>
+                    {tx.undone ? (
+                      <span className="nav-badge">{t('undoneBadge')}</span>
+                    ) : (
+                      <button className="btn btn-sm" onClick={() => onUndo(tx.id)}>
+                        <RotateCcw size={12} />
+                        {t('undoBtn')}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {confirmOpen && (
+            <div className="modal-backdrop" onClick={() => setConfirmOpen(false)}>
+              <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+                <h3>{t('modalDesktopTitle')}</h3>
+                <p>
+                  {lang === 'en' ? (
+                    <>
+                      <strong>{activeMoves.length}</strong> items in{' '}
+                      <span className="mono">{plan?.rootPath}</span> will be organized into{' '}
+                      <strong>{selectedPatLabel}</strong> folders. No files are deleted and you can Undo in one click.
+                    </>
+                  ) : (
+                    <>
+                      <strong>{activeMoves.length}</strong> öğe{' '}
+                      <span className="mono">{plan?.rootPath}</span> içinde{' '}
+                      <strong>{selectedPatLabel}</strong> patternine göre klasörlenecek.
+                      Hiçbir dosya silinmez ve işlem tek tıkla geri alınabilir.
+                    </>
+                  )}
+                </p>
+                <div className="modal-actions">
+                  <button className="btn" onClick={() => setConfirmOpen(false)}>
+                    {t('cancelBtn')}
+                  </button>
+                  <button className="btn btn-primary" onClick={handleApply}>
+                    {t('confirmApplyBtn')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

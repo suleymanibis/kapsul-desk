@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type {
   AppCategoryId,
+  AppSettings,
   BulkRenameOptions,
   CustomFolderRule,
   DesktopItem,
@@ -15,6 +16,7 @@ import type {
   OrganizePlanOptions,
   PlannedMove,
   SubfolderEntry,
+  ZonePatternId,
   ZoneVisualStyle,
 } from '../shared/types';
 import { scanInstalledApps } from './services/appScanner';
@@ -27,6 +29,7 @@ import {
   restoreDesktopZoneSnapshot,
 } from './services/desktopZoneEngine';
 import { computeZoneLayoutPlan } from './services/zonePlanner';
+import { desktopAutoWatcher } from './services/desktopWatcher';
 import { analyzeFolderStats, buildFolderPlan } from './services/folderOrganizer';
 import {
   buildSubfolderAutoGroupPlan,
@@ -39,20 +42,96 @@ import {
 import { applyPlannedMoves, undoHistoryTransaction } from './services/moveExecutor';
 import { cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
 import {
+  clearHistoryLog,
+  getDataDir,
   loadUserData,
+  resetCategoryOverrides,
   saveCustomFolderRules,
   setAppCategoryOverride,
   setDataDir,
   toggleAppFavorite,
+  updateAppSettings,
 } from './services/storageService';
 import { getSystemTelemetry } from './services/systemInfo';
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let currentMinimizeToTray = false;
+let currentLanguage: 'tr' | 'en' = 'tr';
 
-function createWindow(): void {
-  const iconPath = app.isPackaged
+function getAppIconPath(): string {
+  return app.isPackaged
     ? path.join(process.resourcesPath, 'icon.png')
     : path.join(__dirname, '..', '..', 'build', 'icon.png');
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const isEn = currentLanguage === 'en';
+  const watching = desktopAutoWatcher.isRunning();
+  const menu = Menu.buildFromTemplate([
+    {
+      label: isEn ? 'Open Kapsül' : 'Kapsül Penceresini Aç',
+      click: () => {
+        mainWindow?.show();
+        mainWindow?.focus();
+      },
+    },
+    {
+      label: isEn
+        ? `Desktop Auto-Watch: ${watching ? 'ON' : 'OFF'}`
+        : `Otomatik Masaüstü İzleyici: ${watching ? 'AÇIK' : 'KAPALI'}`,
+      click: async () => {
+        const next = !desktopAutoWatcher.isRunning();
+        await updateAppSettings({ autoWatchDesktop: next });
+        if (next) await desktopAutoWatcher.start();
+        else desktopAutoWatcher.stop();
+        updateTrayMenu();
+        mainWindow?.webContents.send('settings:changed');
+      },
+    },
+    { type: 'separator' },
+    {
+      label: isEn ? 'Quit' : 'Çıkış',
+      click: () => {
+        isQuitting = true;
+        desktopAutoWatcher.stop();
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function ensureTray(): void {
+  if (tray) {
+    updateTrayMenu();
+    return;
+  }
+  try {
+    const img = nativeImage.createFromPath(getAppIconPath()).resize({ width: 16, height: 16 });
+    tray = new Tray(img);
+    tray.setToolTip('Kapsül');
+    tray.on('double-click', () => {
+      mainWindow?.show();
+      mainWindow?.focus();
+    });
+    updateTrayMenu();
+  } catch {
+    // ignore tray init errors on headless test runs
+  }
+}
+
+function destroyTray(): void {
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+}
+
+function createWindow(): void {
+  const iconPath = getAppIconPath();
 
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -70,6 +149,14 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false,
     },
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && currentMinimizeToTray && process.env.KAPSUL_SMOKE_TEST !== '1') {
+      event.preventDefault();
+      ensureTray();
+      mainWindow?.hide();
+    }
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -222,6 +309,7 @@ function registerIpcHandlers(): void {
       _event,
       payload: {
         label: string;
+        patternId?: ZonePatternId;
         zones: DesktopZoneDef[];
         style: ZoneVisualStyle;
         manualOverrides: Record<string, string>;
@@ -352,10 +440,85 @@ function registerIpcHandlers(): void {
         trashItemFn: (targetPath) => shell.trashItem(targetPath),
       })
   );
+
+  // Settings, Auto-Watch & About
+  ipcMain.handle('settings:get', async () => {
+    const data = await loadUserData();
+    return data.settings;
+  });
+  ipcMain.handle('settings:update', async (_event, patch: Partial<AppSettings>) => {
+    const updated = await updateAppSettings(patch);
+    currentLanguage = updated.language;
+    currentMinimizeToTray = updated.minimizeToTray;
+
+    if (updated.autoWatchDesktop) {
+      await desktopAutoWatcher.start();
+    } else {
+      desktopAutoWatcher.stop();
+    }
+
+    if (updated.minimizeToTray || updated.autoWatchDesktop) {
+      ensureTray();
+    } else {
+      destroyTray();
+    }
+
+    if (patch.launchAtStartup !== undefined && app.isPackaged) {
+      try {
+        app.setLoginItemSettings({ openAtLogin: updated.launchAtStartup });
+      } catch {
+        // ignore if unsupported
+      }
+    }
+
+    updateTrayMenu();
+    return updated;
+  });
+  ipcMain.handle('settings:openDataDir', async () => {
+    await shell.openPath(getDataDir());
+  });
+  ipcMain.handle('settings:resetOverrides', async () => {
+    await resetCategoryOverrides();
+    return { ok: true };
+  });
+  ipcMain.handle('settings:clearHistory', async () => {
+    await clearHistoryLog();
+    return { ok: true };
+  });
+
+  ipcMain.handle('autowatch:status', async () => desktopAutoWatcher.getStatus());
+
+  ipcMain.handle('about:getInfo', async () => ({
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron,
+    nodeVersion: process.versions.node,
+    chromeVersion: process.versions.chrome,
+    dataDir: getDataDir(),
+  }));
+
+  ipcMain.handle('system:openExternal', async (_event, url: string) => {
+    if (!/^https?:\/\//i.test(url)) return;
+    await shell.openExternal(url);
+  });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   setDataDir(path.join(app.getPath('userData'), 'kapsul-state'));
+  const data = await loadUserData();
+  currentLanguage = data.settings.language;
+  currentMinimizeToTray = data.settings.minimizeToTray;
+
+  desktopAutoWatcher.onEvent((ev) => {
+    mainWindow?.webContents.send('autowatch:event', ev);
+  });
+
+  if (data.settings.autoWatchDesktop && process.env.KAPSUL_SMOKE_TEST !== '1') {
+    await desktopAutoWatcher.start();
+    ensureTray();
+  } else if (data.settings.minimizeToTray && process.env.KAPSUL_SMOKE_TEST !== '1') {
+    ensureTray();
+  }
+
   registerIpcHandlers();
   createWindow();
 
@@ -364,8 +527,13 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+  desktopAutoWatcher.stop();
+});
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && !currentMinimizeToTray) {
     app.quit();
   }
 });

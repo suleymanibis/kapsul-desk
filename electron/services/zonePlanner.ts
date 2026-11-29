@@ -191,3 +191,64 @@ export function computeZoneLayoutPlan(
     overflowCount,
   };
 }
+
+/**
+ * Finds the first unoccupied grid slot inside a target zone for a newly created desktop icon,
+ * avoiding overlap with icons already placed in that zone.
+ */
+export function findFreeSlotInZone(params: {
+  workArea: { x: number; y: number; width: number; height: number };
+  dpi: number;
+  spacing: { x: number; y: number };
+  zone: DesktopZoneDef;
+  existingIcons: Array<{ x: number; y: number; parsingPath: string }>;
+  ignoreParsingPath?: string;
+}): { x: number; y: number } {
+  const scale = Math.max(1, (params.dpi || 96) / 96);
+  const headerH = Math.round(52 * scale);
+  const padX = Math.round(16 * scale);
+  const padTop = Math.round(12 * scale);
+  const padBottom = Math.round(12 * scale);
+  const cellW = Math.max(params.spacing.x || 76, Math.round(86 * scale));
+  const cellH = Math.max(params.spacing.y || 100, Math.round(102 * scale));
+
+  const pxRect = {
+    x: Math.round(params.workArea.x + (params.zone.xPct / 100) * params.workArea.width),
+    y: Math.round(params.workArea.y + (params.zone.yPct / 100) * params.workArea.height),
+    width: Math.round((params.zone.wPct / 100) * params.workArea.width),
+    height: Math.round((params.zone.hPct / 100) * params.workArea.height),
+  };
+
+  const innerX = pxRect.x + padX;
+  const innerY = pxRect.y + headerH + padTop;
+  const innerW = Math.max(cellW, pxRect.width - padX * 2);
+  const innerH = Math.max(cellH, pxRect.height - headerH - padTop - padBottom);
+
+  const cols = Math.max(1, Math.floor(innerW / cellW));
+  const rows = Math.max(1, Math.floor(innerH / cellH));
+
+  const others = params.existingIcons.filter(
+    (ic) => !params.ignoreParsingPath || ic.parsingPath.toLowerCase() !== params.ignoreParsingPath.toLowerCase()
+  );
+
+  const tolX = Math.round(cellW * 0.55);
+  const tolY = Math.round(cellH * 0.55);
+
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const cx = innerX + col * cellW;
+      const cy = innerY + row * cellH;
+      const occupied = others.some((o) => Math.abs(o.x - cx) < tolX && Math.abs(o.y - cy) < tolY);
+      if (!occupied) {
+        return { x: cx, y: cy };
+      }
+    }
+  }
+
+  // Fallback inside zone bottom-left if zone is completely full
+  return {
+    x: innerX,
+    y: Math.max(innerY, pxRect.y + pxRect.height - cellH - Math.round(6 * scale)),
+  };
+}
+

@@ -11,16 +11,20 @@ export function formatBytes(bytes: number | undefined): string {
   return `${val.toFixed(decimals)} ${units[idx]}`;
 }
 
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(iso: string, lang: 'tr' | 'en' = 'tr'): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
-  if (diffSec < 60) return 'az önce';
+  if (diffSec < 60) return lang === 'en' ? 'just now' : 'az önce';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} dk önce`;
+  if (diffMin < 60) return lang === 'en' ? `${diffMin}m ago` : `${diffMin} dk önce`;
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour} sa önce`;
-  return date.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' });
+  if (diffHour < 24) return lang === 'en' ? `${diffHour}h ago` : `${diffHour} sa önce`;
+  return date.toLocaleDateString(lang === 'en' ? 'en-US' : 'tr-TR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 
 export function getInitials(name: string): string {

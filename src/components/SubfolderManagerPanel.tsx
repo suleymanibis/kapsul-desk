@@ -20,6 +20,7 @@ import type {
   SubfolderCategoryGroup,
   SubfolderEntry,
 } from '@shared/types';
+import { SUBFOLDER_GROUP_I18N, useI18n } from '../i18n';
 import { formatBytes } from '../utils/format';
 
 interface SubfolderManagerPanelProps {
@@ -47,28 +48,24 @@ export function SubfolderManagerPanel({
   onNavigateInto,
   onChanged,
 }: SubfolderManagerPanelProps) {
+  const { lang, t } = useI18n();
+  const groupText = SUBFOLDER_GROUP_I18N[lang];
+
   const [subfolders, setSubfolders] = useState<SubfolderEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [filterText, setFilterText] = useState('');
 
-  // Inline single rename
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
-
-  // New folder creation
   const [newFolderName, setNewFolderName] = useState('');
-
-  // Tool drawer mode
   const [drawer, setDrawer] = useState<ToolDrawer>('none');
 
-  // Move into target folder state
   const [moveTargetMode, setMoveTargetMode] = useState<'sibling' | 'new' | 'browse'>('sibling');
   const [siblingTarget, setSiblingTarget] = useState('');
   const [newGroupTarget, setNewGroupTarget] = useState('');
   const [browseTarget, setBrowseTarget] = useState('');
 
-  // Bulk rename state
   const [renameOpts, setRenameOpts] = useState<BulkRenameOptions>({
     prefix: '',
     suffix: '',
@@ -79,7 +76,6 @@ export function SubfolderManagerPanel({
   });
   const [renamePreview, setRenamePreview] = useState<BulkRenamePreviewItem[]>([]);
 
-  // Auto-group subfolders state
   const [autoPrefix, setAutoPrefix] = useState(true);
   const [autoPlan, setAutoPlan] = useState<OrganizePlan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,11 +89,14 @@ export function SubfolderManagerPanel({
       setSelectedPaths(new Set());
       setEditingPath(null);
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Alt klasörler okunamadı.', true);
+      await onChanged(
+        err instanceof Error ? err.message : lang === 'en' ? 'Failed to read subfolders.' : 'Alt klasörler okunamadı.',
+        true
+      );
     } finally {
       setLoading(false);
     }
-  }, [folderPath, onChanged]);
+  }, [folderPath, onChanged, lang]);
 
   useEffect(() => {
     void loadSubfolders();
@@ -107,9 +106,11 @@ export function SubfolderManagerPanel({
     const q = filterText.trim().toLowerCase();
     if (!q) return subfolders;
     return subfolders.filter(
-      (s) => s.name.toLowerCase().includes(q) || s.dominantGroup.toLowerCase().includes(q)
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        groupText[s.dominantGroup].toLowerCase().includes(q)
     );
-  }, [subfolders, filterText]);
+  }, [subfolders, filterText, groupText]);
 
   const targetFoldersForBulk = useMemo(() => {
     if (selectedPaths.size > 0) {
@@ -118,7 +119,6 @@ export function SubfolderManagerPanel({
     return filteredSubfolders;
   }, [subfolders, filteredSubfolders, selectedPaths]);
 
-  // Live bulk rename preview
   useEffect(() => {
     if (drawer !== 'bulk-rename' || targetFoldersForBulk.length === 0) {
       setRenamePreview([]);
@@ -133,7 +133,6 @@ export function SubfolderManagerPanel({
       .catch(() => {});
   }, [drawer, targetFoldersForBulk, renameOpts]);
 
-  // Live auto-group plan
   useEffect(() => {
     if (drawer !== 'auto-group' || !folderPath || subfolders.length === 0) {
       setAutoPlan(null);
@@ -189,13 +188,17 @@ export function SubfolderManagerPanel({
         items: [{ fullPath: item.fullPath, newName: trimmed }],
       });
       if (res.failedCount > 0) {
-        await onChanged(res.errors[0]?.message || 'Yeniden adlandırma başarısız.', true);
+        await onChanged(res.errors[0]?.message || (lang === 'en' ? 'Rename failed.' : 'Yeniden adlandırma başarısız.'), true);
       } else {
         await loadSubfolders();
-        await onChanged(`"${item.name}" klasörü "${trimmed}" olarak yeniden adlandırıldı.`);
+        await onChanged(
+          lang === 'en'
+            ? `Renamed "${item.name}" to "${trimmed}".`
+            : `"${item.name}" klasörü "${trimmed}" olarak yeniden adlandırıldı.`
+        );
       }
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Hata oluştu.', true);
+      await onChanged(err instanceof Error ? err.message : 'Error', true);
     } finally {
       setBusy(false);
       setEditingPath(null);
@@ -210,9 +213,11 @@ export function SubfolderManagerPanel({
       await window.kapsul.subfolder.create(folderPath, trimmed);
       setNewFolderName('');
       await loadSubfolders();
-      await onChanged(`"${trimmed}" alt klasörü oluşturuldu.`);
+      await onChanged(
+        lang === 'en' ? `Created subfolder "${trimmed}".` : `"${trimmed}" alt klasörü oluşturuldu.`
+      );
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Klasör oluşturulamadı.', true);
+      await onChanged(err instanceof Error ? err.message : 'Error', true);
     } finally {
       setBusy(false);
     }
@@ -236,7 +241,7 @@ export function SubfolderManagerPanel({
     } else if (moveTargetMode === 'new') {
       const clean = newGroupTarget.trim();
       if (!clean) {
-        await onChanged('Yeni hedef klasör adını gir.', true);
+        await onChanged(lang === 'en' ? 'Enter a target folder name.' : 'Yeni hedef klasör adını gir.', true);
         return;
       }
       destinationDir = `${folderPath}\\${clean}`;
@@ -245,7 +250,7 @@ export function SubfolderManagerPanel({
     }
 
     if (!destinationDir) {
-      await onChanged('Hedef klasör seçilmedi.', true);
+      await onChanged(lang === 'en' ? 'No destination selected.' : 'Hedef klasör seçilmedi.', true);
       return;
     }
 
@@ -259,16 +264,18 @@ export function SubfolderManagerPanel({
       setNewGroupTarget('');
       setDrawer('none');
       await loadSubfolders();
-      if (res.failedCount > 0) {
-        await onChanged(
-          `${res.movedCount} klasör taşındı, ${res.failedCount} klasörde hata oluştu.`,
-          true
-        );
-      } else {
-        await onChanged(`${res.movedCount} alt klasör hedef klasöre taşındı (Geri alınabilir).`);
-      }
+      await onChanged(
+        res.failedCount > 0
+          ? lang === 'en'
+            ? `Moved ${res.movedCount} folders, ${res.failedCount} failed.`
+            : `${res.movedCount} klasör taşındı, ${res.failedCount} klasörde hata oluştu.`
+          : lang === 'en'
+            ? `Moved ${res.movedCount} subfolders into destination (Undo available).`
+            : `${res.movedCount} alt klasör hedef klasöre taşındı (Geri alınabilir).`,
+        res.failedCount > 0
+      );
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Taşıma başarısız oldu.', true);
+      await onChanged(err instanceof Error ? err.message : 'Error', true);
     } finally {
       setBusy(false);
     }
@@ -285,16 +292,18 @@ export function SubfolderManagerPanel({
       });
       setDrawer('none');
       await loadSubfolders();
-      if (res.failedCount > 0) {
-        await onChanged(
-          `${res.renamedCount} klasör yeniden adlandırıldı, ${res.failedCount} başarısız.`,
-          true
-        );
-      } else {
-        await onChanged(`${res.renamedCount} alt klasör yeniden adlandırıldı (Geri alınabilir).`);
-      }
+      await onChanged(
+        res.failedCount > 0
+          ? lang === 'en'
+            ? `Renamed ${res.renamedCount} folders, ${res.failedCount} failed.`
+            : `${res.renamedCount} klasör yeniden adlandırıldı, ${res.failedCount} başarısız.`
+          : lang === 'en'
+            ? `Renamed ${res.renamedCount} subfolders (Undo available).`
+            : `${res.renamedCount} alt klasör yeniden adlandırıldı (Geri alınabilir).`,
+        res.failedCount > 0
+      );
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Toplu yeniden adlandırma hatası.', true);
+      await onChanged(err instanceof Error ? err.message : 'Error', true);
     } finally {
       setBusy(false);
     }
@@ -308,17 +317,19 @@ export function SubfolderManagerPanel({
     try {
       const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
       const res = await window.kapsul.folder.apply({
-        label: `Alt Klasör Gruplama (${folderName})`,
+        label: `${lang === 'en' ? 'Subfolder Auto-Group' : 'Alt Klasör Gruplama'} (${folderName})`,
         rootPath: autoPlan.rootPath,
         moves: autoPlan.moves,
       });
       setDrawer('none');
       await loadSubfolders();
       await onChanged(
-        `${res.movedCount} alt klasör ${autoPlan.buckets.length} kategori grubuna taşındı (Geri alınabilir).`
+        lang === 'en'
+          ? `Grouped ${res.movedCount} subfolders into ${autoPlan.buckets.length} categories.`
+          : `${res.movedCount} alt klasör ${autoPlan.buckets.length} kategori grubuna taşındı (Geri alınabilir).`
       );
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Gruplama başarısız oldu.', true);
+      await onChanged(err instanceof Error ? err.message : 'Error', true);
     } finally {
       setBusy(false);
     }
@@ -329,13 +340,12 @@ export function SubfolderManagerPanel({
 
   return (
     <div>
-      {/* Action Bar: Create New + Tools */}
       <div className="options-bar" style={{ justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <input
             className="text-input"
             style={{ width: 200 }}
-            placeholder="Yeni alt klasör adı..."
+            placeholder={t('newSubfolderPlaceholder')}
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
             onKeyDown={(e) => {
@@ -348,7 +358,7 @@ export function SubfolderManagerPanel({
             onClick={handleCreateFolder}
           >
             <FolderPlus size={13} />
-            Oluştur
+            {t('createBtn')}
           </button>
         </div>
 
@@ -359,7 +369,7 @@ export function SubfolderManagerPanel({
             onClick={() => setDrawer(drawer === 'move' ? 'none' : 'move')}
           >
             <FolderInput size={13} />
-            Başka Klasöre Taşı ({selectedPaths.size})
+            {t('moveToOtherBtn')} ({selectedPaths.size})
           </button>
           <button
             className={`btn btn-sm ${drawer === 'bulk-rename' ? 'btn-primary' : ''}`}
@@ -367,7 +377,7 @@ export function SubfolderManagerPanel({
             onClick={() => setDrawer(drawer === 'bulk-rename' ? 'none' : 'bulk-rename')}
           >
             <TextCursorInput size={13} />
-            Toplu İsim Değiştir
+            {t('bulkRenameBtn')}
           </button>
           <button
             className={`btn btn-sm ${drawer === 'auto-group' ? 'btn-primary' : ''}`}
@@ -375,16 +385,17 @@ export function SubfolderManagerPanel({
             onClick={() => setDrawer(drawer === 'auto-group' ? 'none' : 'auto-group')}
           >
             <Sparkles size={13} />
-            Klasörleri Akıllı Grupla
+            {t('autoGroupSubBtn')}
           </button>
         </div>
       </div>
 
-      {/* Drawer 1: Move Selected Subfolders into Another Folder */}
       {drawer === 'move' && selectedPaths.size > 0 && (
         <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
           <div className="panel-head">
-            <h3>Seçili {selectedPaths.size} Alt Klasörü Taşı</h3>
+            <h3>
+              {t('moveSelectedTitle')} ({selectedPaths.size})
+            </h3>
             <button className="icon-btn" onClick={() => setDrawer('none')}>
               <X size={14} />
             </button>
@@ -394,19 +405,19 @@ export function SubfolderManagerPanel({
               className={moveTargetMode === 'sibling' ? 'active' : ''}
               onClick={() => setMoveTargetMode('sibling')}
             >
-              Mevcut Alt Klasör İçine
+              {t('moveSiblingTab')}
             </button>
             <button
               className={moveTargetMode === 'new' ? 'active' : ''}
               onClick={() => setMoveTargetMode('new')}
             >
-              Yeni Grup Klasörü Oluştur &amp; At
+              {t('moveNewGroupTab')}
             </button>
             <button
               className={moveTargetMode === 'browse' ? 'active' : ''}
               onClick={() => setMoveTargetMode('browse')}
             >
-              Bilgisayardan Başka Klasör Seç
+              {t('moveBrowseTab')}
             </button>
           </div>
 
@@ -419,11 +430,11 @@ export function SubfolderManagerPanel({
                 onChange={(e) => setSiblingTarget(e.target.value)}
               >
                 {siblingCandidates.length === 0 ? (
-                  <option value="">Hedef olabilecek başka alt klasör yok</option>
+                  <option value="">—</option>
                 ) : (
                   siblingCandidates.map((s) => (
                     <option key={s.fullPath} value={s.fullPath}>
-                      {s.name} ({s.fileCount} dosya)
+                      {s.name} ({s.fileCount} {t('filesWord')})
                     </option>
                   ))
                 )}
@@ -434,7 +445,7 @@ export function SubfolderManagerPanel({
               <input
                 className="text-input"
                 style={{ minWidth: 280 }}
-                placeholder="Örn: 01_Projeler veya Arsiv_2026"
+                placeholder="01_Projects / Archive_2026"
                 value={newGroupTarget}
                 onChange={(e) => setNewGroupTarget(e.target.value)}
                 onKeyDown={(e) => {
@@ -447,33 +458,27 @@ export function SubfolderManagerPanel({
               <>
                 <button className="btn btn-sm" onClick={handlePickBrowseDest}>
                   <FolderOpen size={13} />
-                  Hedef Klasör Seç...
+                  {t('pickFolderBtn')}
                 </button>
                 <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                  {browseTarget || 'Henüz seçilmedi'}
+                  {browseTarget || '—'}
                 </span>
               </>
             )}
 
-            <button
-              className="btn btn-sm btn-primary"
-              disabled={busy}
-              onClick={handleMoveSelected}
-            >
+            <button className="btn btn-sm btn-primary" disabled={busy} onClick={handleMoveSelected}>
               <Play size={12} fill="currentColor" />
-              Taşı ({selectedPaths.size})
+              {t('moveBtn')} ({selectedPaths.size})
             </button>
           </div>
         </div>
       )}
 
-      {/* Drawer 2: Bulk Rename */}
       {drawer === 'bulk-rename' && (
         <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
           <div className="panel-head">
             <h3>
-              Toplu İsim Değiştirme ({targetFoldersForBulk.length} klasör
-              {selectedPaths.size > 0 ? ' seçili' : ''})
+              {t('bulkRenameTitle')} ({targetFoldersForBulk.length})
             </h3>
             <button className="icon-btn" onClick={() => setDrawer('none')}>
               <X size={14} />
@@ -482,43 +487,41 @@ export function SubfolderManagerPanel({
 
           <div className="bulk-rename-grid">
             <label className="field-label">
-              <span>Ön Ek (Prefix)</span>
+              <span>{t('prefixLabel')}</span>
               <input
                 className="text-input"
-                placeholder="Örn: Proje_"
+                placeholder="Project_"
                 value={renameOpts.prefix}
                 onChange={(e) => setRenameOpts({ ...renameOpts, prefix: e.target.value })}
               />
             </label>
             <label className="field-label">
-              <span>Son Ek (Suffix)</span>
+              <span>{t('suffixLabel')}</span>
               <input
                 className="text-input"
-                placeholder="Örn: _2026"
+                placeholder="_2026"
                 value={renameOpts.suffix}
                 onChange={(e) => setRenameOpts({ ...renameOpts, suffix: e.target.value })}
               />
             </label>
             <label className="field-label">
-              <span>Bul</span>
+              <span>{t('findLabel')}</span>
               <input
                 className="text-input"
-                placeholder="Değişecek metin"
                 value={renameOpts.findText}
                 onChange={(e) => setRenameOpts({ ...renameOpts, findText: e.target.value })}
               />
             </label>
             <label className="field-label">
-              <span>Değiştir</span>
+              <span>{t('replaceLabel')}</span>
               <input
                 className="text-input"
-                placeholder="Yeni metin"
                 value={renameOpts.replaceText}
                 onChange={(e) => setRenameOpts({ ...renameOpts, replaceText: e.target.value })}
               />
             </label>
             <label className="field-label">
-              <span>Yazım Düzeni</span>
+              <span>{t('caseLabel')}</span>
               <select
                 className="text-input"
                 value={renameOpts.caseMode}
@@ -526,11 +529,11 @@ export function SubfolderManagerPanel({
                   setRenameOpts({ ...renameOpts, caseMode: e.target.value as BulkRenameCaseMode })
                 }
               >
-                <option value="keep">Olduğu Gibi</option>
-                <option value="title">Başlık Düzeni</option>
-                <option value="lower">küçük harf</option>
-                <option value="upper">BÜYÜK HARF</option>
-                <option value="slug">temiz_slug (ascii)</option>
+                <option value="keep">{t('caseKeep')}</option>
+                <option value="title">{t('caseTitle')}</option>
+                <option value="lower">{t('caseLower')}</option>
+                <option value="upper">{t('caseUpper')}</option>
+                <option value="slug">{t('caseSlug')}</option>
               </select>
             </label>
             <div style={{ display: 'flex', alignItems: 'flex-end' }}>
@@ -542,7 +545,7 @@ export function SubfolderManagerPanel({
                     setRenameOpts({ ...renameOpts, addNumbering: e.target.checked })
                   }
                 />
-                Sıra no ekle (01_, 02_)
+                {t('addNumLabel')}
               </label>
             </div>
           </div>
@@ -552,10 +555,10 @@ export function SubfolderManagerPanel({
               <table className="plan-table">
                 <thead>
                   <tr>
-                    <th>Eski Ad</th>
+                    <th>{t('colOldName')}</th>
                     <th style={{ width: 28 }} />
-                    <th>Yeni Ad</th>
-                    <th>Durum</th>
+                    <th>{t('colNewName')}</th>
+                    <th>{t('colStatus')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -579,11 +582,11 @@ export function SubfolderManagerPanel({
                       </td>
                       <td>
                         {row.conflict ? (
-                          <span style={{ color: 'var(--status-danger)' }}>İsim çakışması</span>
+                          <span style={{ color: 'var(--status-danger)' }}>{t('statusConflict')}</span>
                         ) : row.changed ? (
-                          'Değişecek'
+                          t('statusWillChange')
                         ) : (
-                          'Aynı'
+                          t('statusSame')
                         )}
                       </td>
                     </tr>
@@ -595,8 +598,8 @@ export function SubfolderManagerPanel({
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
             <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              {changedRenameCount} klasör değişecek
-              {renameConflicts > 0 ? ` · ${renameConflicts} çakışma atlanacak` : ''}
+              {changedRenameCount} {t('statusWillChange')}
+              {renameConflicts > 0 ? ` · ${renameConflicts} ${t('statusConflict')}` : ''}
             </span>
             <button
               className="btn btn-sm btn-primary"
@@ -604,17 +607,18 @@ export function SubfolderManagerPanel({
               onClick={handleApplyBulkRename}
             >
               <Play size={12} fill="currentColor" />
-              Toplu Adlandırmayı Uygula ({changedRenameCount})
+              {t('applyBulkRenameBtn')} ({changedRenameCount})
             </button>
           </div>
         </div>
       )}
 
-      {/* Drawer 3: Auto-Group Subfolders */}
       {drawer === 'auto-group' && autoPlan && (
         <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
           <div className="panel-head">
-            <h3>Alt Klasörleri İçeriğine Göre Grupla ({autoPlan.moves.filter((m) => m.enabled).length})</h3>
+            <h3>
+              {t('autoGroupHeading')} ({autoPlan.moves.filter((m) => m.enabled).length})
+            </h3>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <label className="toggle-label">
                 <input
@@ -622,7 +626,7 @@ export function SubfolderManagerPanel({
                   checked={autoPrefix}
                   onChange={(e) => setAutoPrefix(e.target.checked)}
                 />
-                Sıra no ekle (01_)
+                {t('addNumLabel')}
               </label>
               <button className="icon-btn" onClick={() => setDrawer('none')}>
                 <X size={14} />
@@ -632,7 +636,7 @@ export function SubfolderManagerPanel({
 
           {autoPlan.moves.length === 0 ? (
             <div style={{ color: 'var(--ink-secondary)', fontSize: 12.5 }}>
-              Gruplanacak yeni alt klasör bulunmuyor.
+              {t('noSubfoldersToGroup')}
             </div>
           ) : (
             <>
@@ -641,9 +645,9 @@ export function SubfolderManagerPanel({
                   <thead>
                     <tr>
                       <th style={{ width: 32 }} />
-                      <th>Alt Klasör</th>
-                      <th>Hedef Kategori Klasörü</th>
-                      <th>Analiz</th>
+                      <th>{t('colSubfolder')}</th>
+                      <th>{t('colTargetCat')}</th>
+                      <th>{t('colAnalysis')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -681,7 +685,7 @@ export function SubfolderManagerPanel({
                   onClick={handleApplyAutoGroup}
                 >
                   <Play size={12} fill="currentColor" />
-                  Alt Klasörleri Grupla ({autoPlan.moves.filter((m) => m.enabled).length})
+                  {t('groupSubfoldersBtn')} ({autoPlan.moves.filter((m) => m.enabled).length})
                 </button>
               </div>
             </>
@@ -689,14 +693,15 @@ export function SubfolderManagerPanel({
         </div>
       )}
 
-      {/* Subfolder Table */}
       <div className="panel">
         <div className="panel-head">
-          <h3>Alt Klasörler ({subfolders.length})</h3>
+          <h3>
+            {t('subfoldersHeading')} ({subfolders.length})
+          </h3>
           <input
             className="text-input"
             style={{ width: 220 }}
-            placeholder="Alt klasör filtrele..."
+            placeholder={t('filterSubfoldersPlaceholder')}
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
           />
@@ -704,11 +709,11 @@ export function SubfolderManagerPanel({
 
         {loading ? (
           <div className="empty-state" style={{ padding: 24 }}>
-            Alt klasörler analiz ediliyor...
+            {t('analyzingSubfolders')}
           </div>
         ) : filteredSubfolders.length === 0 ? (
           <div className="empty-state" style={{ padding: 24 }}>
-            Bu klasörün içinde düzenlenecek alt klasör bulunmuyor.
+            {t('noSubfoldersMsg')}
           </div>
         ) : (
           <div className="plan-table-wrap" style={{ maxHeight: 380 }}>
@@ -726,11 +731,11 @@ export function SubfolderManagerPanel({
                       style={{ accentColor: 'var(--accent-amber)' }}
                     />
                   </th>
-                  <th>Klasör Adı</th>
-                  <th>Algılanan Tür</th>
-                  <th>İçerik</th>
-                  <th style={{ textAlign: 'right' }}>Boyut</th>
-                  <th style={{ textAlign: 'right', width: 155 }}>İşlemler</th>
+                  <th>{t('colFolderName')}</th>
+                  <th>{t('colDetectedType')}</th>
+                  <th>{t('colContent')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('colSize')}</th>
+                  <th style={{ textAlign: 'right', width: 155 }}>{t('colActions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -761,18 +766,10 @@ export function SubfolderManagerPanel({
                                 if (e.key === 'Escape') setEditingPath(null);
                               }}
                             />
-                            <button
-                              className="icon-btn"
-                              title="Kaydet"
-                              onClick={() => void commitInlineRename(sub)}
-                            >
+                            <button className="icon-btn" onClick={() => void commitInlineRename(sub)}>
                               <Check size={14} color="var(--status-safe)" />
                             </button>
-                            <button
-                              className="icon-btn"
-                              title="İptal"
-                              onClick={() => setEditingPath(null)}
-                            >
+                            <button className="icon-btn" onClick={() => setEditingPath(null)}>
                               <X size={14} />
                             </button>
                           </div>
@@ -789,12 +786,12 @@ export function SubfolderManagerPanel({
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           <span className="cat-dot" style={{ background: dotColor }} />
                           <span className="mono" style={{ fontSize: 11 }}>
-                            {sub.dominantGroup}
+                            {groupText[sub.dominantGroup]}
                           </span>
                         </span>
                       </td>
                       <td className="mono" style={{ fontSize: 11.5 }}>
-                        {sub.fileCount} dosya · {sub.subfolderCount} klasör
+                        {sub.fileCount} {t('filesWord')} · {sub.subfolderCount} {t('folderWord').toLowerCase()}
                       </td>
                       <td className="mono" style={{ textAlign: 'right' }}>
                         {formatBytes(sub.totalSizeBytes)}
@@ -803,14 +800,14 @@ export function SubfolderManagerPanel({
                         <div style={{ display: 'inline-flex', gap: 3 }}>
                           <button
                             className="icon-btn"
-                            title="İsim Değiştir"
+                            title={t('actRename')}
                             onClick={() => startInlineRename(sub)}
                           >
                             <Pencil size={13} />
                           </button>
                           <button
                             className="icon-btn"
-                            title="Başka Klasöre Taşı"
+                            title={t('actMove')}
                             onClick={() => {
                               setSelectedPaths(new Set([sub.fullPath]));
                               setDrawer('move');
@@ -820,14 +817,14 @@ export function SubfolderManagerPanel({
                           </button>
                           <button
                             className="icon-btn"
-                            title="Bu Klasörün İçine Gir"
+                            title={t('actEnter')}
                             onClick={() => onNavigateInto(sub.fullPath)}
                           >
                             <ArrowRight size={13} />
                           </button>
                           <button
                             className="icon-btn"
-                            title="Windows Gezginde Aç"
+                            title={t('actExplorer')}
                             onClick={() => window.kapsul.folder.openPath(sub.fullPath)}
                           >
                             <FolderOpen size={13} />

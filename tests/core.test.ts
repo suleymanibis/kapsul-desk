@@ -6,9 +6,9 @@ import { categorizeApp, categorizeFileExtension } from '../electron/services/cat
 import { buildDesktopPlan } from '../electron/services/desktopOrganizer';
 import { analyzeFolderStats, buildFolderPlan } from '../electron/services/folderOrganizer';
 import { applyPlannedMoves, undoHistoryTransaction } from '../electron/services/moveExecutor';
-import { setDataDir } from '../electron/services/storageService';
+import { setDataDir, loadUserData, updateAppSettings, appendAutoWatchEvent, saveActiveZoneProfile } from '../electron/services/storageService';
 import { isProtectedPath } from '../electron/services/junkCleaner';
-import { classifyDesktopIcon, computeZoneLayoutPlan } from '../electron/services/zonePlanner';
+import { classifyDesktopIcon, computeZoneLayoutPlan, findFreeSlotInZone } from '../electron/services/zonePlanner';
 import {
   buildSubfolderAutoGroupPlan,
   createSubfolder,
@@ -497,5 +497,75 @@ describe('Subfolder Manager (Rename, Bulk Rename, Move, Auto-Group, Undo)', () =
     expect(map.get('Web Projesi')).toBe('01_Projeler_ve_Kod');
     expect(map.get('Tatil Fotolari')).toBe('02_Medya_ve_Tasarim');
     expect(map.get('Bos Alan')).toBe('06_Bos_Klasorler');
+  });
+});
+
+describe('Live Desktop Auto-Watch Slot Finding & Settings Persistence', () => {
+  let stateDir: string;
+
+  beforeEach(async () => {
+    stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-settings-test-'));
+    setDataDir(stateDir);
+  });
+
+  afterEach(async () => {
+    await fs.rm(stateDir, { recursive: true, force: true });
+  });
+
+  it('finds first unoccupied slot inside a zone without colliding with existing icons', () => {
+    const devZone = ZONE_PATTERNS[0].zones[0];
+    const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+    const firstSlot = findFreeSlotInZone({
+      workArea,
+      dpi: 96,
+      spacing: { x: 76, y: 100 },
+      zone: devZone,
+      existingIcons: [],
+    });
+
+    const secondSlot = findFreeSlotInZone({
+      workArea,
+      dpi: 96,
+      spacing: { x: 76, y: 100 },
+      zone: devZone,
+      existingIcons: [{ x: firstSlot.x, y: firstSlot.y, parsingPath: 'C:\\Users\\Test\\Desktop\\existing.lnk' }],
+      ignoreParsingPath: 'C:\\Users\\Test\\Desktop\\new.lnk',
+    });
+
+    expect(secondSlot.x).not.toBe(firstSlot.x);
+    expect(secondSlot.y).toBe(firstSlot.y);
+  });
+
+  it('persists language, autoWatch settings, active zone profile, and watch events', async () => {
+    const updated = await updateAppSettings({
+      language: 'en',
+      autoWatchDesktop: true,
+      autoWatchDelayMs: 1000,
+      minimizeToTray: true,
+    });
+    expect(updated.language).toBe('en');
+    expect(updated.autoWatchDesktop).toBe(true);
+
+    await saveActiveZoneProfile({
+      patternId: 'command-quad',
+      zones: ZONE_PATTERNS[0].zones,
+      manualOverrides: {},
+      updatedAt: new Date().toISOString(),
+    });
+
+    await appendAutoWatchEvent({
+      id: 'aw-1',
+      timestamp: new Date().toISOString(),
+      iconName: 'notes.pdf',
+      zoneTitle: 'FOLDERS & SYSTEM',
+      x: 1000,
+      y: 600,
+    });
+
+    const loaded = await loadUserData();
+    expect(loaded.settings.language).toBe('en');
+    expect(loaded.settings.minimizeToTray).toBe(true);
+    expect(loaded.activeZoneProfile?.patternId).toBe('command-quad');
+    expect(loaded.autoWatchEvents[0].iconName).toBe('notes.pdf');
   });
 });

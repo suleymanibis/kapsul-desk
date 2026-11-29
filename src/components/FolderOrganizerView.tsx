@@ -21,6 +21,7 @@ import type {
   OrganizePlan,
   SystemTelemetry,
 } from '@shared/types';
+import { useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 import { SubfolderManagerPanel } from './SubfolderManagerPanel';
 
@@ -31,20 +32,13 @@ interface FolderOrganizerViewProps {
   onUndo: (txId: string) => Promise<void>;
 }
 
-const MODES: Array<{ id: FolderMode; label: string; desc: string }> = [
-  { id: 'smart-category', label: 'Akıllı Kategori', desc: 'Belgeler, Görseller, Kod, Arşivler...' },
-  { id: 'by-extension', label: 'Uzantıya Göre', desc: 'PDF, PNG, ZIP, MP4 klasörleri' },
-  { id: 'by-date', label: 'Tarihe Göre', desc: 'Yıl-Ay kronolojik gruplama' },
-  { id: 'by-size', label: 'Boyuta Göre', desc: 'Büyük, Orta, Standart, Küçük' },
-  { id: 'custom-rules', label: 'Özel Kurallar', desc: 'Kendi uzantı kuralların' },
-];
-
 export function FolderOrganizerView({
   telemetry,
   history,
   onApplyComplete,
   onUndo,
 }: FolderOrganizerViewProps) {
+  const { lang, t } = useI18n();
   const [section, setSection] = useState<'files' | 'subfolders'>('files');
   const [refreshKey, setRefreshKey] = useState(0);
   const [folderPath, setFolderPath] = useState<string>('');
@@ -58,6 +52,14 @@ export function FolderOrganizerView({
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const modes: Array<{ id: FolderMode; label: string }> = [
+    { id: 'smart-category', label: t('modeSmartCat') },
+    { id: 'by-extension', label: t('modeByExt') },
+    { id: 'by-date', label: t('modeByDate') },
+    { id: 'by-size', label: t('modeBySize') },
+    { id: 'custom-rules', label: t('modeCustomRules') },
+  ];
 
   useEffect(() => {
     window.kapsul.folder.getRules().then(setCustomRules).catch(() => {});
@@ -80,7 +82,10 @@ export function FolderOrganizerView({
       setStats(s);
       setPlan(p);
     } catch (err) {
-      onApplyComplete(err instanceof Error ? err.message : 'Klasör analiz edilemedi.', true);
+      onApplyComplete(
+        err instanceof Error ? err.message : lang === 'en' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
+        true
+      );
     } finally {
       setLoading(false);
     }
@@ -116,18 +121,25 @@ export function FolderOrganizerView({
     try {
       const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
       const res = await window.kapsul.folder.apply({
-        label: `Klasör (${folderName}): ${plan.patternName}`,
+        label: `${lang === 'en' ? 'Folder' : 'Klasör'} (${folderName}): ${plan.patternName}`,
         rootPath: plan.rootPath,
         moves: plan.moves,
       });
       await analyzeTarget(folderPath);
       onApplyComplete(
         res.failedCount > 0
-          ? `${res.movedCount} dosya kategorilendi, ${res.failedCount} dosya atlandı.`
-          : `${res.movedCount} dosya ${plan.buckets.length} alt klasöre kategorilendi.`
+          ? lang === 'en'
+            ? `Categorized ${res.movedCount} files, skipped ${res.failedCount}.`
+            : `${res.movedCount} dosya kategorilendi, ${res.failedCount} dosya atlandı.`
+          : lang === 'en'
+            ? `Organized ${res.movedCount} files into ${plan.buckets.length} subfolders.`
+            : `${res.movedCount} dosya ${plan.buckets.length} alt klasöre kategorilendi.`
       );
     } catch (err) {
-      onApplyComplete(err instanceof Error ? err.message : 'Klasör kategorileme başarısız.', true);
+      onApplyComplete(
+        err instanceof Error ? err.message : lang === 'en' ? 'Categorization failed.' : 'Klasör kategorileme başarısız.',
+        true
+      );
     } finally {
       setApplying(false);
     }
@@ -136,7 +148,7 @@ export function FolderOrganizerView({
   const handleAddRule = () => {
     const next: CustomFolderRule = {
       id: `rule-${Date.now()}`,
-      folderName: 'Yeni_Kategori',
+      folderName: lang === 'en' ? 'New_Category' : 'Yeni_Kategori',
       extensions: ['pdf', 'txt'],
       enabled: true,
     };
@@ -146,7 +158,7 @@ export function FolderOrganizerView({
   const handleSaveRules = async () => {
     const saved = await window.kapsul.folder.saveRules(customRules);
     setCustomRules(saved);
-    onApplyComplete('Özel klasör kuralları kaydedildi.');
+    onApplyComplete(lang === 'en' ? 'Custom folder rules saved.' : 'Özel klasör kuralları kaydedildi.');
   };
 
   const handleGoParent = () => {
@@ -162,28 +174,26 @@ export function FolderOrganizerView({
     <div>
       <div className="page-header">
         <div className="page-title-block">
-          <h1>Klasör Kategorileyici &amp; Alt Klasör Düzeni</h1>
-          <p>
-            Herhangi bir klasörün hem dosyalarını kategorilere ayır hem de içindeki alt klasörleri yeniden adlandır, başka klasöre taşı veya otomatik grupla.
-          </p>
+          <h1>{t('folderHeading')}</h1>
+          <p>{t('folderDesc')}</p>
         </div>
         <div className="page-actions">
           <button className="btn" onClick={handlePickFolder}>
             <FolderSearch size={14} />
-            Klasör Seç...
+            {t('pickFolderBtn')}
           </button>
           {folderPath && (
             <>
-              <button className="btn" onClick={handleGoParent} title="Üst klasöre çık">
+              <button className="btn" onClick={handleGoParent} title={t('upFolderBtn')}>
                 <ArrowUp size={14} />
-                Üst Klasör
+                {t('upFolderBtn')}
               </button>
               <button
                 className="btn"
                 onClick={() => window.kapsul.folder.openPath(folderPath)}
               >
                 <FolderOpen size={14} />
-                Gezginde Aç
+                {t('openExplorerBtn')}
               </button>
             </>
           )}
@@ -194,7 +204,7 @@ export function FolderOrganizerView({
               onClick={() => setConfirmOpen(true)}
             >
               <Play size={13} fill="currentColor" />
-              {applying ? 'Uygulanıyor...' : `Kategorilendir (${activeMoves.length})`}
+              {applying ? t('applying') : `${t('categorizeBtn')} (${activeMoves.length})`}
             </button>
           )}
         </div>
@@ -203,7 +213,7 @@ export function FolderOrganizerView({
       {/* Quick Folder Presets */}
       <div className="panel">
         <div className="panel-head" style={{ marginBottom: 10 }}>
-          <h3>Hedef Klasör</h3>
+          <h3>{t('targetFolderHeading')}</h3>
           {folderPath && (
             <span className="mono" style={{ fontSize: 12, color: 'var(--accent-amber-bright)' }}>
               {folderPath}
@@ -213,7 +223,7 @@ export function FolderOrganizerView({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn btn-sm btn-primary" onClick={handlePickFolder}>
             <FolderSearch size={13} />
-            Bilgisayardan Klasör Seç
+            {t('pickFromPcBtn')}
           </button>
           {telemetry && (
             <>
@@ -221,25 +231,25 @@ export function FolderOrganizerView({
                 className="btn btn-sm"
                 onClick={() => setFolderPath(telemetry.quickPaths.downloads)}
               >
-                İndirilenler
+                {t('quickDownloads')}
               </button>
               <button
                 className="btn btn-sm"
                 onClick={() => setFolderPath(telemetry.quickPaths.documents)}
               >
-                Belgeler
+                {t('quickDocuments')}
               </button>
               <button
                 className="btn btn-sm"
                 onClick={() => setFolderPath(telemetry.quickPaths.pictures)}
               >
-                Resimler
+                {t('quickPictures')}
               </button>
               <button
                 className="btn btn-sm"
                 onClick={() => setFolderPath(telemetry.quickPaths.desktop)}
               >
-                Masaüstü
+                {t('quickDesktop')}
               </button>
             </>
           )}
@@ -249,7 +259,8 @@ export function FolderOrganizerView({
           <div style={{ marginTop: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
               <span>
-                <strong>{stats.totalFiles}</strong> dosya · <strong>{stats.totalFolders}</strong> alt klasör
+                <strong>{stats.totalFiles}</strong> {t('filesWord')} ·{' '}
+                <strong>{stats.totalFolders}</strong> {t('subfoldersWord')}
               </span>
               <span className="mono" style={{ color: 'var(--ink-secondary)' }}>
                 {formatBytes(stats.totalSizeBytes)}
@@ -261,7 +272,7 @@ export function FolderOrganizerView({
                   {stats.breakdown.map((b) => (
                     <div
                       key={b.label}
-                      title={`${b.label}: ${b.count} dosya (${formatBytes(b.sizeBytes)})`}
+                      title={`${b.label}: ${b.count} ${t('filesWord')} (${formatBytes(b.sizeBytes)})`}
                       style={{
                         width: `${Math.max(2, (b.count / Math.max(1, stats.totalFiles)) * 100)}%`,
                         background: b.color,
@@ -294,25 +305,24 @@ export function FolderOrganizerView({
             onClick={() => setSection('files')}
           >
             <FileStack size={13} />
-            Dosya Kategorileme ({stats?.totalFiles ?? 0})
+            {t('secFileCategorize')} ({stats?.totalFiles ?? 0})
           </button>
           <button
             className={section === 'subfolders' ? 'active' : ''}
             onClick={() => setSection('subfolders')}
           >
             <FolderTree size={13} />
-            Alt Klasör Yönetimi &amp; Düzenleme ({stats?.totalFolders ?? 0})
+            {t('secSubfolders')} ({stats?.totalFolders ?? 0})
           </button>
         </div>
 
         {section === 'files' && (
           <div className="segmented">
-            {MODES.map((m) => (
+            {modes.map((m) => (
               <button
                 key={m.id}
                 className={mode === m.id ? 'active' : ''}
                 onClick={() => setMode(m.id)}
-                title={m.desc}
               >
                 {m.label}
               </button>
@@ -325,11 +335,9 @@ export function FolderOrganizerView({
         <div className="empty-state">
           <FolderSearch size={28} color="var(--accent-amber)" />
           <div style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-            Kategorilendirmek veya alt klasörlerini düzenlemek istediğin klasörü seç
+            {t('folderEmptyPickTitle')}
           </div>
-          <div style={{ fontSize: 12.5 }}>
-            Yukarıdan İndirilenler gibi hızlı bir klasör seçebilir veya bilgisayardan herhangi bir klasör gösterebilirsin.
-          </div>
+          <div style={{ fontSize: 12.5 }}>{t('folderEmptyPickSub')}</div>
         </div>
       ) : section === 'subfolders' ? (
         <SubfolderManagerPanel
@@ -343,197 +351,202 @@ export function FolderOrganizerView({
         />
       ) : (
         <>
-
-      <div className="options-bar">
-        <label className="toggle-label">
-          <input
-            type="checkbox"
-            checked={includeSubfolders}
-            onChange={(e) => setIncludeSubfolders(e.target.checked)}
-          />
-          Alt klasörlerdeki dosyaları da tara
-        </label>
-        {mode === 'by-extension' && (
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              checked={groupRareExtensions}
-              onChange={(e) => setGroupRareExtensions(e.target.checked)}
-            />
-            Tekil uzantıları &quot;Diger_Uzantilar&quot; altında birleştir
-          </label>
-        )}
-        {(mode === 'smart-category' || mode === 'by-size') && (
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              checked={prefixNumbers}
-              onChange={(e) => setPrefixNumbers(e.target.checked)}
-            />
-            Sıra numarası ekle (01_, 02_)
-          </label>
-        )}
-      </div>
-
-      {/* Custom Rules Editor */}
-      {mode === 'custom-rules' && (
-        <div className="panel">
-          <div className="panel-head">
-            <h3>Özel Uzantı Kuralları</h3>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn btn-sm" onClick={handleAddRule}>
-                <Plus size={13} />
-                Kural Ekle
-              </button>
-              <button className="btn btn-sm btn-primary" onClick={handleSaveRules}>
-                <Save size={13} />
-                Kuralları Kaydet
-              </button>
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {customRules.map((rule) => (
-              <div className="rule-row" key={rule.id}>
+          <div className="options-bar">
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={includeSubfolders}
+                onChange={(e) => setIncludeSubfolders(e.target.checked)}
+              />
+              {t('optScanSubfolders')}
+            </label>
+            {mode === 'by-extension' && (
+              <label className="toggle-label">
                 <input
                   type="checkbox"
-                  checked={rule.enabled}
-                  style={{ accentColor: 'var(--accent-amber)' }}
-                  onChange={(e) =>
-                    setCustomRules(
-                      customRules.map((r) => (r.id === rule.id ? { ...r, enabled: e.target.checked } : r))
-                    )
-                  }
+                  checked={groupRareExtensions}
+                  onChange={(e) => setGroupRareExtensions(e.target.checked)}
                 />
+                {t('optGroupRare')}
+              </label>
+            )}
+            {(mode === 'smart-category' || mode === 'by-size') && (
+              <label className="toggle-label">
                 <input
-                  className="text-input"
-                  value={rule.folderName}
-                  placeholder="Hedef klasör adı"
-                  onChange={(e) =>
-                    setCustomRules(
-                      customRules.map((r) => (r.id === rule.id ? { ...r, folderName: e.target.value } : r))
-                    )
-                  }
+                  type="checkbox"
+                  checked={prefixNumbers}
+                  onChange={(e) => setPrefixNumbers(e.target.checked)}
                 />
-                <input
-                  className="text-input mono"
-                  value={rule.extensions.join(', ')}
-                  placeholder="Uzantılar (virgülle: psd, fig, svg)"
-                  onChange={(e) =>
-                    setCustomRules(
-                      customRules.map((r) =>
-                        r.id === rule.id
-                          ? {
-                              ...r,
-                              extensions: e.target.value
-                                .split(',')
-                                .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
-                                .filter(Boolean),
-                            }
-                          : r
-                      )
-                    )
-                  }
-                />
-                <button
-                  className="icon-btn"
-                  title="Kuralı sil"
-                  onClick={() => setCustomRules(customRules.filter((r) => r.id !== rule.id))}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            ))}
+                {t('optAddPrefix')}
+              </label>
+            )}
           </div>
-        </div>
-      )}
 
-      {loading ? (
-        <div className="empty-state">Klasör içeriği taranıyor...</div>
-      ) : plan && plan.moves.length > 0 ? (
-        <>
-          <div className="blueprint-frame">
-            <div className="blueprint-topbar">
-              <div className="blueprint-label">
-                <Folder size={14} />
-                <span>OLUŞTURULACAK KATEGORİ KLASÖRLERİ ({plan.buckets.length})</span>
-              </div>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
-                {activeMoves.length} dosya taşınacak
-              </span>
-            </div>
-            <div className="blueprint-zones">
-              {plan.buckets.map((bucket) => (
-                <div className="blueprint-zone" key={bucket.name}>
-                  <div className="blueprint-zone-head">
-                    <div className="blueprint-zone-name">
-                      <Folder size={14} color="var(--accent-amber)" />
-                      <span>{bucket.name}</span>
-                    </div>
-                    <span className="nav-badge">{bucket.count}</span>
-                  </div>
-                  <div className="blueprint-zone-items">
-                    {bucket.items.slice(0, 4).map((name) => (
-                      <div className="blueprint-file-chip" key={name} title={name}>
-                        {name}
-                      </div>
-                    ))}
-                    {bucket.items.length > 4 && (
-                      <div className="blueprint-file-chip" style={{ color: 'var(--ink-muted)' }}>
-                        +{bucket.items.length - 4} dosya daha
-                      </div>
-                    )}
-                  </div>
+          {mode === 'custom-rules' && (
+            <div className="panel">
+              <div className="panel-head">
+                <h3>{t('customRulesHeading')}</h3>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-sm" onClick={handleAddRule}>
+                    <Plus size={13} />
+                    {t('addRuleBtn')}
+                  </button>
+                  <button className="btn btn-sm btn-primary" onClick={handleSaveRules}>
+                    <Save size={13} />
+                    {t('saveRulesBtn')}
+                  </button>
                 </div>
-              ))}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {customRules.map((rule) => (
+                  <div className="rule-row" key={rule.id}>
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      style={{ accentColor: 'var(--accent-amber)' }}
+                      onChange={(e) =>
+                        setCustomRules(
+                          customRules.map((r) =>
+                            r.id === rule.id ? { ...r, enabled: e.target.checked } : r
+                          )
+                        )
+                      }
+                    />
+                    <input
+                      className="text-input"
+                      value={rule.folderName}
+                      placeholder={t('colTargetFolder')}
+                      onChange={(e) =>
+                        setCustomRules(
+                          customRules.map((r) =>
+                            r.id === rule.id ? { ...r, folderName: e.target.value } : r
+                          )
+                        )
+                      }
+                    />
+                    <input
+                      className="text-input mono"
+                      value={rule.extensions.join(', ')}
+                      placeholder="psd, fig, svg"
+                      onChange={(e) =>
+                        setCustomRules(
+                          customRules.map((r) =>
+                            r.id === rule.id
+                              ? {
+                                  ...r,
+                                  extensions: e.target.value
+                                    .split(',')
+                                    .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
+                                    .filter(Boolean),
+                                }
+                              : r
+                          )
+                        )
+                      }
+                    />
+                    <button
+                      className="icon-btn"
+                      onClick={() => setCustomRules(customRules.filter((r) => r.id !== rule.id))}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="panel">
-            <div className="panel-head">
-              <h3>Dosya Taşıma Detayı ({activeMoves.length} / {plan.moves.length})</h3>
-            </div>
-            <div className="plan-table-wrap">
-              <table className="plan-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 34 }} />
-                    <th>Dosya</th>
-                    <th>Hedef Kategori</th>
-                    <th>Kural</th>
-                    <th style={{ textAlign: 'right' }}>Boyut</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {plan.moves.map((m) => (
-                    <tr key={m.id}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={m.enabled}
-                          onChange={() => toggleMove(m.id)}
-                          style={{ accentColor: 'var(--accent-amber)' }}
-                        />
-                      </td>
-                      <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{m.fileName}</td>
-                      <td className="mono" style={{ color: 'var(--accent-amber-bright)' }}>
-                        {m.bucket}/
-                      </td>
-                      <td>{m.reason}</td>
-                      <td className="mono" style={{ textAlign: 'right' }}>
-                        {formatBytes(m.sizeBytes)}
-                      </td>
-                    </tr>
+          {loading ? (
+            <div className="empty-state">{t('folderScanning')}</div>
+          ) : plan && plan.moves.length > 0 ? (
+            <>
+              <div className="blueprint-frame">
+                <div className="blueprint-topbar">
+                  <div className="blueprint-label">
+                    <Folder size={14} />
+                    <span>
+                      {t('folderBucketsHeading')} ({plan.buckets.length})
+                    </span>
+                  </div>
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                    {activeMoves.length} {t('filesWord')} {t('toMoveWord')}
+                  </span>
+                </div>
+                <div className="blueprint-zones">
+                  {plan.buckets.map((bucket) => (
+                    <div className="blueprint-zone" key={bucket.name}>
+                      <div className="blueprint-zone-head">
+                        <div className="blueprint-zone-name">
+                          <Folder size={14} color="var(--accent-amber)" />
+                          <span>{bucket.name}</span>
+                        </div>
+                        <span className="nav-badge">{bucket.count}</span>
+                      </div>
+                      <div className="blueprint-zone-items">
+                        {bucket.items.slice(0, 4).map((name) => (
+                          <div className="blueprint-file-chip" key={name} title={name}>
+                            {name}
+                          </div>
+                        ))}
+                        {bucket.items.length > 4 && (
+                          <div className="blueprint-file-chip" style={{ color: 'var(--ink-muted)' }}>
+                            +{bucket.items.length - 4} {t('moreItems')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              </div>
+
+              <div className="panel">
+                <div className="panel-head">
+                  <h3>
+                    {t('fileMoveDetailsHeading')} ({activeMoves.length} / {plan.moves.length})
+                  </h3>
+                </div>
+                <div className="plan-table-wrap">
+                  <table className="plan-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 34 }} />
+                        <th>{t('colFile')}</th>
+                        <th>{t('colTargetCat')}</th>
+                        <th>{t('colRule')}</th>
+                        <th style={{ textAlign: 'right' }}>{t('colSize')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {plan.moves.map((m) => (
+                        <tr key={m.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={m.enabled}
+                              onChange={() => toggleMove(m.id)}
+                              style={{ accentColor: 'var(--accent-amber)' }}
+                            />
+                          </td>
+                          <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{m.fileName}</td>
+                          <td className="mono" style={{ color: 'var(--accent-amber-bright)' }}>
+                            {m.bucket}/
+                          </td>
+                          <td>{m.reason}</td>
+                          <td className="mono" style={{ textAlign: 'right' }}>
+                            {formatBytes(m.sizeBytes)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="empty-state">
+              <div>{t('noNewFilesMsg')}</div>
             </div>
-          </div>
-        </>
-      ) : (
-        <div className="empty-state">
-          <div>Bu klasörde seçilen mod ile taşınacak yeni dosya bulunamadı.</div>
-        </div>
-      )}
+          )}
         </>
       )}
 
@@ -542,7 +555,7 @@ export function FolderOrganizerView({
           <div className="panel-head">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <History size={16} color="var(--ink-secondary)" />
-              <h3>Klasör İşlem Geçmişi (Geri Alınabilir)</h3>
+              <h3>{t('folderHistoryHeading')}</h3>
             </div>
           </div>
           <div className="history-list">
@@ -551,11 +564,12 @@ export function FolderOrganizerView({
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 13 }}>{tx.label}</div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                    {tx.rootPath} · {tx.moves.length} dosya · {formatRelativeTime(tx.createdAt)}
+                    {tx.rootPath} · {tx.moves.length} {t('itemsWord')} ·{' '}
+                    {formatRelativeTime(tx.createdAt, lang)}
                   </div>
                 </div>
                 {tx.undone ? (
-                  <span className="nav-badge">Geri Alındı</span>
+                  <span className="nav-badge">{t('undoneBadge')}</span>
                 ) : (
                   <button
                     className="btn btn-sm"
@@ -566,7 +580,7 @@ export function FolderOrganizerView({
                     }}
                   >
                     <RotateCcw size={12} />
-                    Geri Al
+                    {t('undoBtn')}
                   </button>
                 )}
               </div>
@@ -578,18 +592,28 @@ export function FolderOrganizerView({
       {confirmOpen && (
         <div className="modal-backdrop" onClick={() => setConfirmOpen(false)}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <h3>Klasörü Kategorilendir</h3>
+            <h3>{t('modalFolderTitle')}</h3>
             <p>
-              <strong>{activeMoves.length}</strong> dosya{' '}
-              <span className="mono">{folderPath}</span> içinde{' '}
-              <strong>{plan?.buckets.length}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
+              {lang === 'en' ? (
+                <>
+                  <strong>{activeMoves.length}</strong> files in{' '}
+                  <span className="mono">{folderPath}</span> will be moved into{' '}
+                  <strong>{plan?.buckets.length}</strong> subfolders. Fully reversible with Undo.
+                </>
+              ) : (
+                <>
+                  <strong>{activeMoves.length}</strong> dosya{' '}
+                  <span className="mono">{folderPath}</span> içinde{' '}
+                  <strong>{plan?.buckets.length}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
+                </>
+              )}
             </p>
             <div className="modal-actions">
               <button className="btn" onClick={() => setConfirmOpen(false)}>
-                Vazgeç
+                {t('cancelBtn')}
               </button>
               <button className="btn btn-primary" onClick={handleApply}>
-                Evet, Kategorilendir
+                {t('modalFolderConfirm')}
               </button>
             </div>
           </div>

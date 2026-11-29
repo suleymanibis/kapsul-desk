@@ -2,7 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import type {
+  ActiveZoneProfile,
   AppCategoryId,
+  AppSettings,
+  AutoWatchEvent,
   CustomFolderRule,
   DesktopZoneSnapshot,
   HistoryTransaction,
@@ -14,7 +17,19 @@ export interface PersistedUserData {
   customFolderRules: CustomFolderRule[];
   history: HistoryTransaction[];
   zoneSnapshots: DesktopZoneSnapshot[];
+  settings: AppSettings;
+  activeZoneProfile: ActiveZoneProfile | null;
+  autoWatchEvents: AutoWatchEvent[];
 }
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  language: 'tr',
+  autoWatchDesktop: false,
+  autoWatchDelayMs: 2000,
+  minimizeToTray: false,
+  launchAtStartup: false,
+  defaultCleanMode: 'trash',
+};
 
 const DEFAULT_CUSTOM_RULES: CustomFolderRule[] = [
   {
@@ -49,6 +64,9 @@ const DEFAULT_DATA: PersistedUserData = {
   customFolderRules: DEFAULT_CUSTOM_RULES,
   history: [],
   zoneSnapshots: [],
+  settings: DEFAULT_SETTINGS,
+  activeZoneProfile: null,
+  autoWatchEvents: [],
 };
 
 let customDataDir: string | null = null;
@@ -81,6 +99,9 @@ export async function loadUserData(): Promise<PersistedUserData> {
           : DEFAULT_CUSTOM_RULES,
       history: Array.isArray(parsed.history) ? parsed.history : [],
       zoneSnapshots: Array.isArray(parsed.zoneSnapshots) ? parsed.zoneSnapshots : [],
+      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      activeZoneProfile: parsed.activeZoneProfile ?? null,
+      autoWatchEvents: Array.isArray(parsed.autoWatchEvents) ? parsed.autoWatchEvents : [],
     };
   } catch {
     return {
@@ -90,6 +111,9 @@ export async function loadUserData(): Promise<PersistedUserData> {
       customFolderRules: DEFAULT_CUSTOM_RULES.map((r) => ({ ...r, extensions: [...r.extensions] })),
       history: [],
       zoneSnapshots: [],
+      settings: { ...DEFAULT_SETTINGS },
+      activeZoneProfile: null,
+      autoWatchEvents: [],
     };
   }
 }
@@ -164,4 +188,37 @@ export async function markZoneSnapshotRestored(snapshotId: string): Promise<Pers
   await saveUserData(data);
   return data;
 }
+
+export async function updateAppSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+  const data = await loadUserData();
+  data.settings = { ...data.settings, ...patch };
+  await saveUserData(data);
+  return data.settings;
+}
+
+export async function saveActiveZoneProfile(profile: ActiveZoneProfile): Promise<void> {
+  const data = await loadUserData();
+  data.activeZoneProfile = profile;
+  await saveUserData(data);
+}
+
+export async function appendAutoWatchEvent(ev: AutoWatchEvent): Promise<AutoWatchEvent[]> {
+  const data = await loadUserData();
+  data.autoWatchEvents = [ev, ...data.autoWatchEvents].slice(0, 30);
+  await saveUserData(data);
+  return data.autoWatchEvents;
+}
+
+export async function resetCategoryOverrides(): Promise<void> {
+  const data = await loadUserData();
+  data.categoryOverrides = {};
+  await saveUserData(data);
+}
+
+export async function clearHistoryLog(): Promise<void> {
+  const data = await loadUserData();
+  data.history = [];
+  await saveUserData(data);
+}
+
 

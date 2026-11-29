@@ -1,0 +1,206 @@
+import {
+  FolderOpen,
+  Globe,
+  Power,
+  Radar,
+  RotateCcw,
+  Shield,
+  Trash2,
+} from 'lucide-react';
+import type { AppLanguage, AppSettings, AutoWatchStatus } from '@shared/types';
+import { useI18n } from '../i18n';
+import { formatRelativeTime } from '../utils/format';
+
+interface SettingsViewProps {
+  settings: AppSettings;
+  watchStatus: AutoWatchStatus | null;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onResetOverrides: () => Promise<void>;
+  onClearHistory: () => Promise<void>;
+}
+
+export function SettingsView({
+  settings,
+  watchStatus,
+  onUpdateSettings,
+  onResetOverrides,
+  onClearHistory,
+}: SettingsViewProps) {
+  const { lang, t } = useI18n();
+
+  return (
+    <div>
+      <div className="page-header">
+        <div className="page-title-block">
+          <h1>{t('settingsHeading')}</h1>
+          <p>{t('settingsDesc')}</p>
+        </div>
+      </div>
+
+      {/* Language */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Globe size={16} color="var(--accent-amber)" />
+            <h3>{t('secLanguage')}</h3>
+          </div>
+          <div className="segmented">
+            {(['tr', 'en'] as AppLanguage[]).map((code) => (
+              <button
+                key={code}
+                className={settings.language === code ? 'active' : ''}
+                onClick={() => void onUpdateSettings({ language: code })}
+              >
+                {code === 'tr' ? 'Türkçe (TR)' : 'English (EN)'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {t('secLanguageDesc')}
+        </p>
+      </div>
+
+      {/* Live Desktop Auto-Watch */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Radar size={16} color={watchStatus?.running ? 'var(--status-safe)' : 'var(--accent-amber)'} />
+            <h3>{t('secAutoWatch')}</h3>
+          </div>
+          <span className={`risk-pill ${watchStatus?.running ? 'safe' : 'review'}`}>
+            {watchStatus?.running ? t('onLabel') : t('offLabel')}
+          </span>
+        </div>
+        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {t('secAutoWatchDesc')}
+        </p>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <label className="toggle-label">
+            <input
+              type="checkbox"
+              checked={settings.autoWatchDesktop}
+              onChange={(e) => void onUpdateSettings({ autoWatchDesktop: e.target.checked })}
+            />
+            {t('toggleAutoWatch')}
+          </label>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{t('watchDelayLabel')}</span>
+            <div className="segmented">
+              {[1000, 2000, 4000].map((ms) => (
+                <button
+                  key={ms}
+                  className={settings.autoWatchDelayMs === ms ? 'active' : ''}
+                  onClick={() => void onUpdateSettings({ autoWatchDelayMs: ms })}
+                >
+                  {ms / 1000}s
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            {watchStatus?.running
+              ? `${t('watchStatusActive')} ${watchStatus.watchedDir}`
+              : t('watchStatusIdle')}
+          </div>
+
+          {watchStatus && watchStatus.recentEvents.length > 0 && (
+            <div style={{ marginTop: 4 }}>
+              <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                {t('recentAutoWatchTitle').toUpperCase()}
+              </div>
+              <div className="history-list">
+                {watchStatus.recentEvents.slice(0, 6).map((ev) => (
+                  <div className="history-row" key={ev.id} style={{ padding: '7px 10px' }}>
+                    <span style={{ fontSize: 12.5, color: 'var(--ink-primary)', fontWeight: 500 }}>
+                      {ev.iconName}
+                    </span>
+                    <span className="mono" style={{ fontSize: 11, color: 'var(--accent-amber-bright)' }}>
+                      {ev.zoneTitle} ({ev.x}, {ev.y}) · {formatRelativeTime(ev.timestamp, lang)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tray & Startup */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Power size={16} color="var(--status-info)" />
+            <h3>{t('secTrayStartup')}</h3>
+          </div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <label className="toggle-label">
+            <input
+              type="checkbox"
+              checked={settings.minimizeToTray}
+              onChange={(e) => void onUpdateSettings({ minimizeToTray: e.target.checked })}
+            />
+            {t('toggleTray')}
+          </label>
+          <label className="toggle-label">
+            <input
+              type="checkbox"
+              checked={settings.launchAtStartup}
+              onChange={(e) => void onUpdateSettings({ launchAtStartup: e.target.checked })}
+            />
+            {t('toggleStartup')}
+          </label>
+        </div>
+      </div>
+
+      {/* Default Cleaner Mode */}
+      <div className="panel">
+        <div className="panel-head" style={{ marginBottom: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Shield size={16} color="var(--status-safe)" />
+            <h3>{t('secDefaults')}</h3>
+          </div>
+          <div className="segmented">
+            <button
+              className={settings.defaultCleanMode === 'trash' ? 'active' : ''}
+              onClick={() => void onUpdateSettings({ defaultCleanMode: 'trash' })}
+            >
+              {t('modeTrashShort')}
+            </button>
+            <button
+              className={settings.defaultCleanMode === 'permanent' ? 'active' : ''}
+              onClick={() => void onUpdateSettings({ defaultCleanMode: 'permanent' })}
+            >
+              {t('modePermShort')}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Data & Reset */}
+      <div className="panel">
+        <div className="panel-head">
+          <h3>{t('secDataReset')}</h3>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-sm" onClick={() => void window.kapsul.settings.openDataDir()}>
+            <FolderOpen size={13} />
+            {t('openDataDirBtn')}
+          </button>
+          <button className="btn btn-sm" onClick={() => void onResetOverrides()}>
+            <RotateCcw size={13} />
+            {t('resetOverridesBtn')}
+          </button>
+          <button className="btn btn-sm btn-danger" onClick={() => void onClearHistory()}>
+            <Trash2 size={13} />
+            {t('clearHistoryBtn')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

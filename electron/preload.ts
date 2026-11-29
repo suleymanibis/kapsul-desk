@@ -2,8 +2,11 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppCategoryId,
   AppScanResult,
+  AppSettings,
   ApplyPlanResult,
   ApplyZoneLayoutResult,
+  AutoWatchEvent,
+  AutoWatchStatus,
   BulkRenameOptions,
   BulkRenamePreviewItem,
   BulkRenameResult,
@@ -24,10 +27,12 @@ import type {
   OrganizePlan,
   OrganizePlanOptions,
   PlannedMove,
+  RuntimeAboutInfo,
   SubfolderEntry,
   SystemTelemetry,
   UndoResult,
   ZoneLayoutPlan,
+  ZonePatternId,
   ZoneVisualStyle,
 } from '../shared/types';
 
@@ -45,6 +50,7 @@ const kapsulApi = {
   },
   system: {
     getTelemetry: (): Promise<SystemTelemetry> => ipcRenderer.invoke('system:getTelemetry'),
+    openExternal: (url: string): Promise<void> => ipcRenderer.invoke('system:openExternal', url),
   },
   apps: {
     scan: (): Promise<AppScanResult> => ipcRenderer.invoke('apps:scan'),
@@ -78,6 +84,7 @@ const kapsulApi = {
     }): Promise<ZoneLayoutPlan> => ipcRenderer.invoke('zones:plan', payload),
     apply: (payload: {
       label: string;
+      patternId?: ZonePatternId;
       zones: DesktopZoneDef[];
       style: ZoneVisualStyle;
       manualOverrides: Record<string, string>;
@@ -134,6 +141,29 @@ const kapsulApi = {
     scan: (): Promise<JunkScanResult> => ipcRenderer.invoke('junk:scan'),
     clean: (payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }): Promise<JunkCleanResult> =>
       ipcRenderer.invoke('junk:clean', payload),
+  },
+  settings: {
+    get: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
+    update: (patch: Partial<AppSettings>): Promise<AppSettings> => ipcRenderer.invoke('settings:update', patch),
+    openDataDir: (): Promise<void> => ipcRenderer.invoke('settings:openDataDir'),
+    resetOverrides: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:resetOverrides'),
+    clearHistory: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:clearHistory'),
+    onChanged: (cb: () => void): (() => void) => {
+      const listener = () => cb();
+      ipcRenderer.on('settings:changed', listener);
+      return () => ipcRenderer.removeListener('settings:changed', listener);
+    },
+  },
+  autowatch: {
+    status: (): Promise<AutoWatchStatus> => ipcRenderer.invoke('autowatch:status'),
+    onEvent: (cb: (ev: AutoWatchEvent) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, ev: AutoWatchEvent) => cb(ev);
+      ipcRenderer.on('autowatch:event', listener);
+      return () => ipcRenderer.removeListener('autowatch:event', listener);
+    },
+  },
+  about: {
+    getInfo: (): Promise<RuntimeAboutInfo> => ipcRenderer.invoke('about:getInfo'),
   },
 };
 

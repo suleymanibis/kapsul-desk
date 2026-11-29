@@ -418,4 +418,48 @@ export interface BulkRenameResult {
   errors: Array<{ path: string; message: string }>;
 }
 
+// Settings, Language, Live Auto-Watch & About Types
+export type AppLanguage = 'tr' | 'en';
+
+export interface AppSettings {
+  language: AppLanguage;
+  autoWatchDesktop: boolean;
+  autoWatchDelayMs: number;
+  minimizeToTray: boolean;
+  launchAtStartup: boolean;
+  defaultCleanMode: 'trash' | 'permanent';
+}
+
+export interface ActiveZoneProfile {
+  patternId: ZonePatternId;
+  zones: DesktopZoneDef[];
+  manualOverrides: Record<string, string>;
+  updatedAt: string;
+}
+
+export interface AutoWatchEvent {
+  id: string;
+  timestamp: string;
+  iconName: string;
+  zoneTitle: string;
+  x: number;
+  y: number;
+}
+
+export interface AutoWatchStatus {
+  running: boolean;
+  hasActiveProfile: boolean;
+  watchedDir: string;
+  recentEvents: AutoWatchEvent[];
+}
+
+export interface RuntimeAboutInfo {
+  appVersion: string;
+  electronVersion: string;
+  nodeVersion: string;
+  chromeVersion: string;
+  dataDir: string;
+}
+
+
 

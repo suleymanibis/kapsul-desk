@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { AppCategoryId, AppScanResult, InstalledApp } from '@shared/types';
 import { APP_CATEGORIES, CATEGORY_MAP } from '@shared/categories';
+import { CATEGORY_I18N, useI18n } from '../i18n';
 import { formatBytes, getInitials } from '../utils/format';
 
 interface AppsViewProps {
@@ -39,6 +40,8 @@ export function AppsView({
   onChangeCategory,
   onToggleFavorite,
 }: AppsViewProps) {
+  const { lang, t } = useI18n();
+  const catText = CATEGORY_I18N[lang];
   const [selectedCategory, setSelectedCategory] = useState<AppCategoryId | 'all'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grouped');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
@@ -55,11 +58,11 @@ export function AppsView({
       return (
         app.name.toLowerCase().includes(q) ||
         app.publisher.toLowerCase().includes(q) ||
-        CATEGORY_MAP[app.category].label.toLowerCase().includes(q) ||
+        catText[app.category].label.toLowerCase().includes(q) ||
         (app.platformBadge || '').toLowerCase().includes(q)
       );
     });
-  }, [apps, filterMode, selectedCategory, searchQuery]);
+  }, [apps, filterMode, selectedCategory, searchQuery, catText]);
 
   const groupedByCategory = useMemo(() => {
     const map = new Map<AppCategoryId, InstalledApp[]>();
@@ -70,9 +73,10 @@ export function AppsView({
     }
     return APP_CATEGORIES.filter((cat) => (map.get(cat.id)?.length ?? 0) > 0).map((cat) => ({
       meta: cat,
+      text: catText[cat.id],
       items: map.get(cat.id) ?? [],
     }));
-  }, [filteredApps]);
+  }, [filteredApps, catText]);
 
   const devCount = scanResult?.stats.byCategory.dev ?? 0;
   const browserCount = scanResult?.stats.byCategory.browsers ?? 0;
@@ -89,6 +93,9 @@ export function AppsView({
           : app.platformBadge === 'Riot'
             ? 'riot'
             : '';
+
+    const publisherDisplay =
+      app.publisher === 'Bilinmeyen Yayıncı' && lang === 'en' ? 'Unknown Publisher' : app.publisher;
 
     return (
       <article className="app-card" key={app.id}>
@@ -107,7 +114,7 @@ export function AppsView({
               {app.name}
             </div>
             <div className="app-meta">
-              <span title={app.publisher}>{app.publisher}</span>
+              <span title={publisherDisplay}>{publisherDisplay}</span>
               {app.version && <span className="mono">v{app.version}</span>}
               {app.sizeBytes ? <span className="mono">{formatBytes(app.sizeBytes)}</span> : null}
             </div>
@@ -121,19 +128,19 @@ export function AppsView({
             <select
               className="cat-select"
               value={app.category}
-              title="Kategoriyi değiştir"
+              title={t('changeCatTitle')}
               onChange={(e) => onChangeCategory(app.id, e.target.value as AppCategoryId)}
             >
               {APP_CATEGORIES.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.label}
+                  {catText[c.id].label}
                 </option>
               ))}
             </select>
             {app.categoryOverridden && (
               <button
                 className="icon-btn"
-                title="Otomatik kategoriye sıfırla"
+                title={t('resetCatTitle')}
                 onClick={() => onChangeCategory(app.id, null)}
               >
                 <RotateCcw size={12} />
@@ -144,7 +151,7 @@ export function AppsView({
           <div className="app-actions">
             <button
               className={`icon-btn ${app.isFavorite ? 'fav-active' : ''}`}
-              title={app.isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+              title={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
               onClick={() => onToggleFavorite(app.id)}
             >
               <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
@@ -152,7 +159,7 @@ export function AppsView({
             {(app.installLocation || (app.launchType !== 'uri' && app.launchType !== 'uwp' && app.launchTarget)) && (
               <button
                 className="icon-btn"
-                title="Kurulum klasörünü aç"
+                title={t('openFolderTitle')}
                 onClick={() => onOpenFolder(app.installLocation || app.launchTarget)}
               >
                 <FolderOpen size={14} />
@@ -160,12 +167,12 @@ export function AppsView({
             )}
             <button
               className="btn btn-sm btn-primary"
-              title="Uygulamayı başlat"
+              title={t('launchTitle')}
               onClick={() => onLaunch(app)}
               disabled={!app.launchTarget}
             >
               <Play size={12} fill="currentColor" />
-              Aç
+              {t('launchBtn')}
             </button>
           </div>
         </div>
@@ -177,47 +184,45 @@ export function AppsView({
     <div>
       <div className="page-header">
         <div className="page-title-block">
-          <h1>Yüklü Uygulamalar &amp; Oyunlar</h1>
-          <p>
-            Bilgisayardaki tüm programlar, Steam/Epic/Riot oyunları ve Store uygulamaları otomatik taranır ve akıllı kategorilere ayrılır.
-          </p>
+          <h1>{t('appsHeading')}</h1>
+          <p>{t('appsDesc')}</p>
         </div>
         <div className="page-actions">
           <button className="btn" onClick={onRescan} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
-            {loading ? 'Taranıyor...' : 'Yeniden Tara'}
+            {loading ? t('scanning') : t('rescan')}
           </button>
         </div>
       </div>
 
       <div className="kpi-strip">
         <div className="kpi-card">
-          <span className="kpi-label">Toplam Uygulama</span>
+          <span className="kpi-label">{t('totalApps')}</span>
           <span className="kpi-value">{scanResult?.stats.total ?? 0}</span>
           <span className="kpi-sub">
-            {scanResult ? `${scanResult.durationMs} ms tarama` : 'Hazırlanıyor'}
+            {scanResult ? `${scanResult.durationMs} ${t('scanDuration')}` : t('preparing')}
           </span>
         </div>
         <div className="kpi-card">
-          <span className="kpi-label">Geliştirme &amp; IDE</span>
+          <span className="kpi-label">{catText.dev.label}</span>
           <span className="kpi-value" style={{ color: '#38bdf8' }}>
             {devCount}
           </span>
-          <span className="kpi-sub">VS Code, IntelliJ, SDK ve araçlar</span>
+          <span className="kpi-sub">{t('kpiDevSub')}</span>
         </div>
         <div className="kpi-card">
-          <span className="kpi-label">Tarayıcılar</span>
+          <span className="kpi-label">{catText.browsers.label}</span>
           <span className="kpi-value" style={{ color: '#fb923c' }}>
             {browserCount}
           </span>
-          <span className="kpi-sub">Geliştirme araçlarından ayrı grup</span>
+          <span className="kpi-sub">{t('kpiBrowsersSub')}</span>
         </div>
         <div className="kpi-card">
-          <span className="kpi-label">Oyunlar</span>
+          <span className="kpi-label">{catText.games.label}</span>
           <span className="kpi-value" style={{ color: '#f43f5e' }}>
             {gameCount}
           </span>
-          <span className="kpi-sub">Steam, Epic, Riot ve PC oyunları</span>
+          <span className="kpi-sub">{t('kpiGamesSub')}</span>
         </div>
       </div>
 
@@ -227,7 +232,7 @@ export function AppsView({
             className={filterMode === 'all' ? 'active' : ''}
             onClick={() => setFilterMode('all')}
           >
-            Tümü ({apps.length})
+            {t('filterAll')} ({apps.length})
           </button>
           <button
             className={filterMode === 'games' ? 'active' : ''}
@@ -237,14 +242,14 @@ export function AppsView({
             }}
           >
             <Gamepad2 size={13} />
-            Sadece Oyunlar ({gameCount})
+            {t('filterGamesOnly')} ({gameCount})
           </button>
           <button
             className={filterMode === 'favorites' ? 'active' : ''}
             onClick={() => setFilterMode('favorites')}
           >
             <Star size={13} />
-            Favoriler ({apps.filter((a) => a.isFavorite).length})
+            {t('filterFavorites')} ({apps.filter((a) => a.isFavorite).length})
           </button>
         </div>
 
@@ -254,14 +259,14 @@ export function AppsView({
             onClick={() => setViewMode('grouped')}
           >
             <Layers size={13} />
-            Kategorili
+            {t('viewGrouped')}
           </button>
           <button
             className={viewMode === 'grid' ? 'active' : ''}
             onClick={() => setViewMode('grid')}
           >
             <Grid2x2 size={13} />
-            Düz Izgara
+            {t('viewGrid')}
           </button>
         </div>
       </div>
@@ -271,7 +276,7 @@ export function AppsView({
           className={`cat-pill ${selectedCategory === 'all' ? 'active' : ''}`}
           onClick={() => setSelectedCategory('all')}
         >
-          <span>Tüm Kategoriler</span>
+          <span>{t('allCategories')}</span>
           <span className="cat-count">{apps.length}</span>
         </button>
         {APP_CATEGORIES.map((cat) => {
@@ -287,7 +292,7 @@ export function AppsView({
               }}
             >
               <span className="cat-dot" style={{ background: cat.accent }} />
-              <span>{cat.shortLabel}</span>
+              <span>{catText[cat.id].shortLabel}</span>
               <span className="cat-count">{count}</span>
             </button>
           );
@@ -297,22 +302,22 @@ export function AppsView({
       {loading && apps.length === 0 ? (
         <div className="empty-state">
           <RefreshCw size={24} className="spin" />
-          <div>Yüklü uygulamalar, Başlat Menüsü, Registry, Steam ve Epic kütüphaneleri taranıyor...</div>
+          <div>{t('appsScanningMsg')}</div>
         </div>
       ) : filteredApps.length === 0 ? (
         <div className="empty-state">
-          <div>Arama veya filtre kriterine uyan uygulama bulunamadı.</div>
+          <div>{t('appsEmptyMsg')}</div>
         </div>
       ) : viewMode === 'grouped' && selectedCategory === 'all' ? (
-        groupedByCategory.map(({ meta, items }) => (
+        groupedByCategory.map(({ meta, text, items }) => (
           <section className="cat-section" key={meta.id}>
             <div className="cat-section-head">
               <div className="cat-section-title">
                 <span className="cat-dot" style={{ background: meta.accent, width: 9, height: 9 }} />
-                <h2>{meta.label}</h2>
+                <h2>{text.label}</h2>
                 <span className="nav-badge">{items.length}</span>
               </div>
-              <span className="cat-section-desc">{meta.description}</span>
+              <span className="cat-section-desc">{text.description}</span>
             </div>
             <div className="apps-grid">{items.map(renderCard)}</div>
           </section>

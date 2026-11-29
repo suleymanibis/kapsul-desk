@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
   "main": "dist-electron/electron/main.js",

@@ -7,12 +7,15 @@ import {
   Image as ImageIcon,
   Monitor,
   Play,
+  Radar,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import type {
+  AppSettings,
+  AutoWatchStatus,
   DesktopZoneDef,
   DesktopZoneSnapshot,
   LiveDesktopState,
@@ -21,33 +24,37 @@ import type {
   ZoneVisualStyle,
   ZoneWallpaperTheme,
 } from '@shared/types';
-import { ZONE_PATTERNS } from '@shared/zonePatterns';
+import { getLocalizedZonePatterns, SEMANTIC_GROUP_I18N, useI18n } from '../i18n';
 import { formatRelativeTime } from '../utils/format';
 
 interface DesktopZonesStudioProps {
+  settings: AppSettings;
+  watchStatus: AutoWatchStatus | null;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
 const ACCENT_SWATCHES = ['#38bdf8', '#f59e0b', '#f43f5e', '#34d399', '#e879f9', '#fb923c', '#a3a8b8'];
 
-const THEMES: Array<{ id: ZoneWallpaperTheme; label: string }> = [
-  { id: 'current-wallpaper', label: 'Mevcut Duvar Kağıdım' },
-  { id: 'obsidian-grid', label: 'Obsidyen Izgara' },
-  { id: 'midnight-slate', label: 'Gece Slate' },
-  { id: 'amber-studio', label: 'Amber Stüdyo' },
-  { id: 'custom-image', label: 'Özel Görsel' },
-];
+export function DesktopZonesStudio({
+  settings,
+  watchStatus,
+  onUpdateSettings,
+  onToast,
+}: DesktopZonesStudioProps) {
+  const { lang, t } = useI18n();
+  const localizedPatterns = useMemo(() => getLocalizedZonePatterns(lang), [lang]);
+  const semText = SEMANTIC_GROUP_I18N[lang];
 
-export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
   const [liveState, setLiveState] = useState<LiveDesktopState | null>(null);
   const [iconImages, setIconImages] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
 
   const [patternId, setPatternId] = useState<ZonePatternId>('command-quad');
   const [zones, setZones] = useState<DesktopZoneDef[]>(() =>
-    ZONE_PATTERNS[0].zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] }))
+    getLocalizedZonePatterns(lang)[0].zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] }))
   );
-  const [selectedZoneId, setSelectedZoneId] = useState<string>(ZONE_PATTERNS[0].zones[0].id);
+  const [selectedZoneId, setSelectedZoneId] = useState<string>(localizedPatterns[0].zones[0].id);
   const [manualOverrides, setManualOverrides] = useState<Record<string, string>>({});
 
   const [style, setStyle] = useState<ZoneVisualStyle>({
@@ -66,6 +73,21 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
+  // Sync default zone headers when language switches
+  useEffect(() => {
+    const pat = localizedPatterns.find((p) => p.id === patternId) ?? localizedPatterns[0];
+    setZones((prev) =>
+      pat.zones.map((z) => {
+        const cur = prev.find((p) => p.id === z.id);
+        return {
+          ...z,
+          accent: cur?.accent ?? z.accent,
+          matchGroups: [...z.matchGroups],
+        };
+      })
+    );
+  }, [localizedPatterns, patternId]);
+
   const loadDesktopAndSnapshots = useCallback(async () => {
     setLoading(true);
     try {
@@ -76,7 +98,6 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
       setLiveState(st);
       setSnapshots(snaps);
 
-      // Extract native icons for real desktop file/shortcut entries
       const iconReq = st.icons
         .filter((i) => i.parsingPath && !i.isSystemIcon)
         .map((i) => ({ id: i.parsingPath, iconPath: i.parsingPath }));
@@ -85,17 +106,19 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
         setIconImages(imgs);
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Canlı masaüstü durumu okunamadı.', true);
+      onToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Failed to read live desktop state.' : 'Canlı masaüstü durumu okunamadı.',
+        true
+      );
     } finally {
       setLoading(false);
     }
-  }, [onToast]);
+  }, [onToast, lang]);
 
   useEffect(() => {
     void loadDesktopAndSnapshots();
   }, [loadDesktopAndSnapshots]);
 
-  // Recompute pixel placement plan live whenever state, zones, or overrides change
   useEffect(() => {
     if (!liveState) return;
     window.kapsul.zones
@@ -114,7 +137,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
   }, [liveState, zones, manualOverrides]);
 
   const handleSelectPattern = (id: ZonePatternId) => {
-    const found = ZONE_PATTERNS.find((p) => p.id === id);
+    const found = localizedPatterns.find((p) => p.id === id);
     if (!found) return;
     setPatternId(id);
     const cloned = found.zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] }));
@@ -144,21 +167,25 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
     setConfirmOpen(false);
     setApplying(true);
     try {
-      const patMeta = ZONE_PATTERNS.find((p) => p.id === patternId);
+      const patMeta = localizedPatterns.find((p) => p.id === patternId);
       const res = await window.kapsul.zones.apply({
-        label: `Görsel Bölgeler: ${patMeta?.name ?? 'Özel Düzen'}`,
+        label: `${lang === 'en' ? 'Visual Zones' : 'Görsel Bölgeler'}: ${patMeta?.name ?? 'Custom'}`,
+        patternId,
         zones,
         style,
         manualOverrides,
       });
       await loadDesktopAndSnapshots();
       onToast(
-        `${res.positionedCount} masaüstü ikonu bölgelere yerleştirildi${
-          res.wallpaperPath ? ' ve bölge arkaplanı uygulandı' : ''
-        }.`
+        lang === 'en'
+          ? `Placed ${res.positionedCount} desktop icons into zones${res.wallpaperPath ? ' and applied zone wallpaper' : ''}.`
+          : `${res.positionedCount} masaüstü ikonu bölgelere yerleştirildi${res.wallpaperPath ? ' ve bölge arkaplanı uygulandı' : ''}.`
       );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Bölge düzeni uygulanamadı.', true);
+      onToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Failed to apply zone layout.' : 'Bölge düzeni uygulanamadı.',
+        true
+      );
     } finally {
       setApplying(false);
     }
@@ -170,16 +197,27 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
       const res = await window.kapsul.zones.restore(snapshotId);
       await loadDesktopAndSnapshots();
       onToast(
-        `Eski masaüstü geri yüklendi (${res.restoredIcons} ikon${
-          res.restoredWallpaper ? ' + orijinal duvar kağıdı' : ''
-        }).`
+        lang === 'en'
+          ? `Original desktop restored (${res.restoredIcons} icons${res.restoredWallpaper ? ' + original wallpaper' : ''}).`
+          : `Eski masaüstü geri yüklendi (${res.restoredIcons} ikon${res.restoredWallpaper ? ' + orijinal duvar kağıdı' : ''}).`
       );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Geri yükleme başarısız.', true);
+      onToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Restore failed.' : 'Geri yükleme başarısız.',
+        true
+      );
     } finally {
       setRestoringId(null);
     }
   };
+
+  const themes: Array<{ id: ZoneWallpaperTheme; label: string }> = [
+    { id: 'current-wallpaper', label: t('themeCurrentWp') },
+    { id: 'obsidian-grid', label: t('themeObsidian') },
+    { id: 'midnight-slate', label: t('themeSlate') },
+    { id: 'amber-studio', label: t('themeAmber') },
+    { id: 'custom-image', label: t('themeCustom') },
+  ];
 
   const monitorBgStyle = useMemo<CSSProperties>(() => {
     const activeImg =
@@ -223,9 +261,39 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
 
   return (
     <div>
+      {/* Live Auto-Watch Quick Strip */}
+      <div
+        className="options-bar"
+        style={{
+          justifyContent: 'space-between',
+          borderColor: settings.autoWatchDesktop ? 'rgba(34, 197, 94, 0.4)' : undefined,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Radar
+            size={16}
+            color={settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)'}
+          />
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13 }}>{t('autoWatchBarTitle')}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+              {t('autoWatchBarDesc')}
+            </div>
+          </div>
+        </div>
+        <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
+          <input
+            type="checkbox"
+            checked={settings.autoWatchDesktop}
+            onChange={(e) => void onUpdateSettings({ autoWatchDesktop: e.target.checked })}
+          />
+          {settings.autoWatchDesktop ? t('onLabel') : t('offLabel')}
+        </label>
+      </div>
+
       {/* Pattern Wireframe Picker */}
       <div className="zone-patterns-strip">
-        {ZONE_PATTERNS.map((pat) => (
+        {localizedPatterns.map((pat) => (
           <button
             key={pat.id}
             className={`zone-pat-card ${patternId === pat.id ? 'selected' : ''}`}
@@ -262,24 +330,20 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
             {liveState
-              ? `${liveState.screenWidth}x${liveState.screenHeight} · ${liveState.icons.length} masaüstü ikonu`
-              : 'Masaüstü okunuyor...'}
+              ? `${liveState.screenWidth}x${liveState.screenHeight} · ${liveState.icons.length} ${t('desktopIconsLabel')}`
+              : t('readingDesktop')}
           </span>
-          {liveState?.autoArrange && (
-            <span className="risk-pill review">
-              Otomatik Düzenle açık (uygulanınca kapatılır, geri almada açılır)
-            </span>
-          )}
+          {liveState?.autoArrange && <span className="risk-pill review">{t('autoArrangeNote')}</span>}
           {plan && plan.overflowCount > 0 && (
             <span className="risk-pill review">
-              +{plan.overflowCount} ikon bölgede sıkıştı — başka düzen seçebilirsin
+              +{plan.overflowCount} {t('overflowNote')}
             </span>
           )}
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-sm" onClick={loadDesktopAndSnapshots} disabled={loading}>
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
-            İkonları Yenile
+            {t('refreshIconsBtn')}
           </button>
           <button
             className="btn btn-sm btn-primary"
@@ -287,22 +351,21 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
             onClick={() => setConfirmOpen(true)}
           >
             <Play size={12} fill="currentColor" />
-            {applying ? 'Uygulanıyor...' : 'Masaüstüne Uygula'}
+            {applying ? t('applying') : t('applyToDesktopBtn')}
           </button>
         </div>
       </div>
 
       {/* Interactive Live Monitor Preview + Zone Inspector Split */}
       <div className="zone-studio-grid">
-        {/* Live 16:9 Monitor Stage */}
         <div className="monitor-bezel">
           <div className="monitor-top-meta">
             <div className="blueprint-label">
               <Sparkles size={13} />
-              <span>CANLI MASAÜSTÜ ÖNİZLEMESİ (BÖLGEYE TIKLA VE DÜZENLE)</span>
+              <span>{t('livePreviewLabel')}</span>
             </div>
             <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-              Sıfır arka plan servisi · Yerel Windows IFolderView2
+              {t('zeroDaemonBadge')}
             </span>
           </div>
 
@@ -377,45 +440,44 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
               })}
             </div>
 
-            {/* Taskbar indicator strip */}
             <div className="monitor-taskbar" style={{ height: `${100 - workRatioH}%` }}>
-              <span>WINDOWS GÖREV ÇUBUĞU ALANI (KORUNUR)</span>
+              <span>{t('taskbarProtected')}</span>
             </div>
           </div>
         </div>
 
-        {/* Right Controls: Style + Selected Zone Editor */}
+        {/* Right Controls */}
         <div className="zone-inspector">
           <div className="panel" style={{ marginBottom: 12 }}>
             <div className="panel-head" style={{ marginBottom: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                 <SlidersHorizontal size={15} color="var(--accent-amber)" />
-                <h3>Arkaplan &amp; Görünüm</h3>
+                <h3>{t('appearanceHeading')}</h3>
               </div>
             </div>
 
             <div className="theme-grid">
-              {THEMES.map((t) => (
+              {themes.map((th) => (
                 <button
-                  key={t.id}
-                  className={`theme-chip ${style.theme === t.id ? 'active' : ''}`}
+                  key={th.id}
+                  className={`theme-chip ${style.theme === th.id ? 'active' : ''}`}
                   onClick={() => {
-                    if (t.id === 'custom-image') {
+                    if (th.id === 'custom-image') {
                       void handlePickCustomImage();
                     } else {
-                      setStyle((prev) => ({ ...prev, theme: t.id }));
+                      setStyle((prev) => ({ ...prev, theme: th.id }));
                     }
                   }}
                 >
-                  {t.id === 'custom-image' && <ImageIcon size={12} />}
-                  {t.label}
+                  {th.id === 'custom-image' && <ImageIcon size={12} />}
+                  {th.label}
                 </button>
               ))}
             </div>
 
             <div className="slider-row">
               <div className="meter-label">
-                <span>Bölge Panel Opaklığı</span>
+                <span>{t('panelOpacity')}</span>
                 <strong>{Math.round(style.panelOpacity * 100)}%</strong>
               </div>
               <input
@@ -436,7 +498,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                   checked={style.applyWallpaper}
                   onChange={(e) => setStyle({ ...style, applyWallpaper: e.target.checked })}
                 />
-                Etiketli bölge arkaplanını uygula
+                {t('optApplyWp')}
               </label>
               <label className="toggle-label">
                 <input
@@ -444,7 +506,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                   checked={style.applyIconPositions}
                   onChange={(e) => setStyle({ ...style, applyIconPositions: e.target.checked })}
                 />
-                Masaüstü ikonlarını bölgelere hizala
+                {t('optApplyIcons')}
               </label>
               <label className="toggle-label">
                 <input
@@ -452,7 +514,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                   checked={style.showSubtitles}
                   onChange={(e) => setStyle({ ...style, showSubtitles: e.target.checked })}
                 />
-                Bölge alt başlıklarını göster
+                {t('optShowSubtitles')}
               </label>
               <label className="toggle-label">
                 <input
@@ -460,7 +522,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                   checked={style.showGridOverlay}
                   onChange={(e) => setStyle({ ...style, showGridOverlay: e.target.checked })}
                 />
-                Panel içi teknik nokta ızgarası
+                {t('optShowGrid')}
               </label>
             </div>
           </div>
@@ -468,13 +530,13 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
           {selectedZone && (
             <div className="panel" style={{ marginBottom: 0 }}>
               <div className="panel-head" style={{ marginBottom: 10 }}>
-                <h3>Seçili Bölgeyi Düzenle</h3>
+                <h3>{t('editZoneHeading')}</h3>
                 <span className="cat-dot" style={{ background: selectedZone.accent, width: 9, height: 9 }} />
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <label className="field-label">
-                  <span>Bölge Başlığı</span>
+                  <span>{t('zoneTitleLabel')}</span>
                   <input
                     className="text-input"
                     value={selectedZone.title}
@@ -483,7 +545,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                 </label>
 
                 <label className="field-label">
-                  <span>Alt Açıklama</span>
+                  <span>{t('zoneSubLabel')}</span>
                   <input
                     className="text-input"
                     value={selectedZone.subtitle}
@@ -492,7 +554,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                 </label>
 
                 <div className="field-label">
-                  <span>Vurgu Rengi</span>
+                  <span>{t('accentColorLabel')}</span>
                   <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                     {ACCENT_SWATCHES.map((hex) => (
                       <button
@@ -511,23 +573,45 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
         </div>
       </div>
 
+      {/* Recent Auto-Watch Events if any */}
+      {watchStatus && watchStatus.recentEvents.length > 0 && (
+        <div className="panel">
+          <div className="panel-head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Radar size={15} color="var(--status-safe)" />
+              <h3>{t('recentAutoWatchTitle')}</h3>
+            </div>
+          </div>
+          <div className="history-list">
+            {watchStatus.recentEvents.slice(0, 5).map((ev) => (
+              <div className="history-row" key={ev.id} style={{ padding: '7px 11px' }}>
+                <span style={{ fontWeight: 500, fontSize: 12.5 }}>{ev.iconName}</span>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--accent-amber-bright)' }}>
+                  {ev.zoneTitle} ({ev.x}, {ev.y}) · {formatRelativeTime(ev.timestamp, lang)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Icon-to-Zone Assignment Table */}
       {liveState && liveState.icons.length > 0 && plan && (
         <div className="panel">
           <div className="panel-head">
-            <h3>İkon Bölge Atamaları ({liveState.icons.length} öğe)</h3>
-            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              İstediğin ikonu buradan farklı bir bölgeye alabilirsin
-            </span>
+            <h3>
+              {t('iconAssignHeading')} ({liveState.icons.length} {t('itemsWord')})
+            </h3>
+            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{t('iconAssignHint')}</span>
           </div>
           <div className="plan-table-wrap">
             <table className="plan-table">
               <thead>
                 <tr>
-                  <th>Masaüstü İkonu</th>
-                  <th>Algılanan Tür</th>
-                  <th>Atanan Bölge</th>
-                  <th style={{ textAlign: 'right' }}>Hedef Koordinat</th>
+                  <th>{t('colDeskIcon')}</th>
+                  <th>{t('colDetectedType')}</th>
+                  <th>{t('colAssignedZone')}</th>
+                  <th style={{ textAlign: 'right' }}>{t('colTargetCoord')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -538,7 +622,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                     <tr key={key}>
                       <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{pl.name}</td>
                       <td className="mono" style={{ fontSize: 11 }}>
-                        {meta?.semanticGroup ?? 'misc'}
+                        {meta ? semText[meta.semanticGroup] : semText.misc}
                       </td>
                       <td>
                         <select
@@ -574,7 +658,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
           <div className="panel-head">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <History size={16} color="var(--ink-secondary)" />
-              <h3>Bölge &amp; Duvar Kağıdı Yedekleri (Tek Tıkla Eski Masaüstüne Dön)</h3>
+              <h3>{t('snapshotsHeading')}</h3>
             </div>
           </div>
           <div className="history-list">
@@ -583,12 +667,11 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 13 }}>{snap.label}</div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                    {snap.icons.length} ikon koordinatı + orijinal duvar kağıdı ·{' '}
-                    {formatRelativeTime(snap.createdAt)}
+                    {snap.icons.length} {t('desktopIconsLabel')} · {formatRelativeTime(snap.createdAt, lang)}
                   </div>
                 </div>
                 {snap.restored ? (
-                  <span className="nav-badge">Geri Yüklendi</span>
+                  <span className="nav-badge">{t('restoredBadge')}</span>
                 ) : (
                   <button
                     className="btn btn-sm"
@@ -596,7 +679,7 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
                     onClick={() => handleRestore(snap.id)}
                   >
                     <RotateCcw size={12} />
-                    {restoringId === snap.id ? 'Yükleniyor...' : 'Eski Masaüstüne Dön'}
+                    {restoringId === snap.id ? t('restoringBtn') : t('restoreDesktopBtn')}
                   </button>
                 )}
               </div>
@@ -610,21 +693,33 @@ export function DesktopZonesStudio({ onToast }: DesktopZonesStudioProps) {
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <AlertTriangle size={18} color="var(--accent-amber)" />
-              <h3 style={{ margin: 0 }}>Görsel Bölge Düzenini Uygula</h3>
+              <h3 style={{ margin: 0 }}>{t('modalZonesTitle')}</h3>
             </div>
             <p>
-              Hiçbir dosya klasöre taşınmaz; mevcut duvar kağıdın ve tüm ikon koordinatların otomatik yedeklenir.
-              {style.applyWallpaper && ' Etiketli bölge arkaplanı uygulanacak.'}
-              {style.applyIconPositions &&
-                ` ${plan?.placements.length ?? 0} masaüstü ikonu kendi bölgelerine yerleştirilecek.`}
-              {' '}İstediğin zaman tek tıkla <strong>Eski Masaüstüne Dön</strong> yapabilirsin.
+              {lang === 'en' ? (
+                <>
+                  No files will be moved into folders. Your current wallpaper and all icon coordinates are backed up automatically.
+                  {style.applyWallpaper && ' Labeled zone wallpaper will be applied.'}
+                  {style.applyIconPositions &&
+                    ` ${plan?.placements.length ?? 0} desktop icons will be aligned into their zones.`}
+                  {' '}You can restore your original desktop anytime in one click.
+                </>
+              ) : (
+                <>
+                  Hiçbir dosya klasöre taşınmaz; mevcut duvar kağıdın ve tüm ikon koordinatların otomatik yedeklenir.
+                  {style.applyWallpaper && ' Etiketli bölge arkaplanı uygulanacak.'}
+                  {style.applyIconPositions &&
+                    ` ${plan?.placements.length ?? 0} masaüstü ikonu kendi bölgelerine yerleştirilecek.`}
+                  {' '}İstediğin zaman tek tıkla <strong>Eski Masaüstüne Dön</strong> yapabilirsin.
+                </>
+              )}
             </p>
             <div className="modal-actions">
               <button className="btn" onClick={() => setConfirmOpen(false)}>
-                Vazgeç
+                {t('cancelBtn')}
               </button>
               <button className="btn btn-primary" onClick={handleApply}>
-                Evet, Uygula
+                {t('confirmApplyBtn')}
               </button>
             </div>
           </div>
