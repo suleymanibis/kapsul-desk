@@ -70,6 +70,11 @@ Manage Windows boot items (synced with Task Manager's `StartupApproved` registry
 | **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.5.3.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-Setup-1.5.3.exe) |
 | **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.5.3-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-1.5.3-Portable.exe) |
 
+Or install directly via **WinGet** (Windows 10/11):
+```powershell
+winget install 9NHKP673L85Z
+```
+
 > Project showcase & release notes: **[suleymanibis.dev/apps/kapsul](https://suleymanibis.dev/apps/kapsul)**
 
 ---
