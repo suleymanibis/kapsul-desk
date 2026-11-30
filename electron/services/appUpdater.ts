@@ -247,7 +247,7 @@ export class AppUpdaterService {
     this.portableExePath = detected.portableExePath;
     this.state = {
       status: 'idle',
-      currentVersion: '1.5.3',
+      currentVersion: '1.5.4',
       installMode: detected.mode,
       release: null,
       skippedVersion: null,

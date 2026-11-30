@@ -13,7 +13,7 @@
 [![Languages](https://img.shields.io/badge/Languages-TR%20%7C%20EN-34d399?style=for-the-badge&labelColor=12141a)](#-features--özellikler)
 [![License](https://img.shields.io/badge/License-MIT-a3a8b8?style=for-the-badge&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-Setup-1.5.3.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-1.5.3-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.4/Kapsul-Setup-1.5.4.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.4/Kapsul-1.5.4-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
@@ -62,13 +62,13 @@ Manage Windows boot items (synced with Task Manager's `StartupApproved` registry
 
 ---
 
-## Download / İndirme (v1.5.3)
+## Download / İndirme (v1.5.4)
 
 | Package | Description | Download |
 | :--- | :--- | :--- |
 | **Microsoft Store** | Official Microsoft-signed MSIX package with automatic Store updates | [Microsoft Store (9NHKP673L85Z)](https://apps.microsoft.com/detail/9NHKP673L85Z) |
-| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.5.3.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-Setup-1.5.3.exe) |
-| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.5.3-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-1.5.3-Portable.exe) |
+| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.5.4.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.4/Kapsul-Setup-1.5.4.exe) |
+| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.5.4-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.4/Kapsul-1.5.4-Portable.exe) |
 
 Or install directly via **WinGet** (Windows 10/11):
 ```powershell
