@@ -6,13 +6,14 @@
 
 **Windows 10 / 11 için yerel Masaüstü Komuta Merkezi — All-in-One Open-Source Windows Desktop Command Center**
 
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Available-0078D4?style=for-the-badge&logo=microsoft&labelColor=12141a)](https://apps.microsoft.com/detail/9NHKP673L85Z)
 [![CI](https://img.shields.io/github/actions/workflow/status/suleymanibis/kapsul-desk/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/suleymanibis/kapsul-desk?style=for-the-badge&color=f59e0b&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-38bdf8?style=for-the-badge&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![Languages](https://img.shields.io/badge/Languages-TR%20%7C%20EN-34d399?style=for-the-badge&labelColor=12141a)](#-features--özellikler)
 [![License](https://img.shields.io/badge/License-MIT-a3a8b8?style=for-the-badge&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk)
 
-[**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-Setup-1.5.3.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-1.5.3-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-Setup-1.5.3.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-1.5.3-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
@@ -65,6 +66,7 @@ Manage Windows boot items (synced with Task Manager's `StartupApproved` registry
 
 | Package | Description | Download |
 | :--- | :--- | :--- |
+| **Microsoft Store** | Official Microsoft-signed MSIX package with automatic Store updates | [Microsoft Store (9NHKP673L85Z)](https://apps.microsoft.com/detail/9NHKP673L85Z) |
 | **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.5.3.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-Setup-1.5.3.exe) |
 | **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.5.3-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.5.3/Kapsul-1.5.3-Portable.exe) |
 
