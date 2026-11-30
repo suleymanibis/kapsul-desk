@@ -183,6 +183,23 @@ export async function buildFolderPlan(
   const moves: PlannedMove[] = [];
   const skipped: Array<{ name: string; fullPath: string; reason: string }> = [];
   const bucketMap = new Map<string, { count: number; totalSizeBytes: number; items: string[] }>();
+  const targetDirEntriesCache = new Map<string, Set<string>>();
+  const reservedTargets = new Set<string>();
+
+  async function getTargetDirExistingNames(dir: string): Promise<Set<string>> {
+    const key = dir.toLowerCase();
+    const cached = targetDirEntriesCache.get(key);
+    if (cached) return cached;
+    const set = new Set<string>();
+    try {
+      const entries = await fs.readdir(dir);
+      for (const e of entries) set.add(e.toLowerCase());
+    } catch {
+      // target dir does not exist yet
+    }
+    targetDirEntriesCache.set(key, set);
+    return set;
+  }
 
   for (const file of files) {
     let bucket = 'Diger';
@@ -251,17 +268,38 @@ export async function buildFolderPlan(
       continue;
     }
 
+    // Preview collision rename so user knows before applying that existing files won't be overwritten
+    const existingNames = await getTargetDirExistingNames(targetDir);
+    let collisionRename: string | undefined;
+    let candidateName = file.name;
+    let candidatePath = targetPath;
+    if (existingNames.has(candidateName.toLowerCase()) || reservedTargets.has(candidatePath.toLowerCase())) {
+      const parsed = path.parse(file.name);
+      let counter = 1;
+      do {
+        candidateName = `${parsed.name} (${counter})${parsed.ext}`;
+        candidatePath = path.join(targetDir, candidateName);
+        counter++;
+      } while (
+        existingNames.has(candidateName.toLowerCase()) ||
+        reservedTargets.has(candidatePath.toLowerCase())
+      );
+      collisionRename = candidateName;
+    }
+    reservedTargets.add(candidatePath.toLowerCase());
+
     moves.push({
       id: `fmv-${moves.length + 1}`,
       sourcePath: file.fullPath,
       targetDir,
-      targetPath,
+      targetPath: candidatePath,
       fileName: file.name,
       bucket: finalBucket,
       sizeBytes: file.sizeBytes,
       isDirectory: false,
       reason,
       enabled: true,
+      collisionRename,
     });
 
     const b = bucketMap.get(finalBucket) ?? { count: 0, totalSizeBytes: 0, items: [] };

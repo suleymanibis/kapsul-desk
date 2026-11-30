@@ -4,7 +4,7 @@
 
 # Kapsül
 
-**Windows 10 / 11 için yerel Masaüstü Komuta Merkezi — All-in-One Open-Source Windows Desktop Command Center**
+**Windows masaüstünü ve İndirilenler'i düzenle, gerekirse geri al — Organize your Windows desktop and Downloads, undo anytime.**
 
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Available-0078D4?style=for-the-badge&logo=microsoft&labelColor=12141a)](https://apps.microsoft.com/detail/9NHKP673L85Z)
 [![CI](https://img.shields.io/github/actions/workflow/status/suleymanibis/kapsul-desk/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk/actions/workflows/ci.yml)
@@ -27,7 +27,7 @@ Automatically scans Windows Registry, Start Menu `.lnk`, Steam (`libraryfolders.
 <img src="screenshots/01-apps-catalog.png" alt="Kapsül Installed Apps & Games Catalog" width="100%" />
 
 ### 2. Visual Desktop Zones + Live Auto-Watch
-Instead of running a heavy floating overlay daemon, Kapsül composites translucent labeled zone panels directly onto your existing Windows wallpaper (DPI & taskbar-aware) and places real desktop icons into their zones using Windows' official `IFolderView2::SelectAndPositionItems` COM API. Close the app for **0 MB background RAM**, restore your exact original wallpaper & icon positions in 1 click, or enable **Live Auto-Watch** to route newly dropped desktop items straight into the first open slot inside their zone.
+Instead of running a heavy floating overlay daemon, Kapsül composites translucent labeled zone panels directly onto a copy of your existing Windows wallpaper (DPI & taskbar-aware) and places real desktop icons into their zones using Windows' official `IFolderView2::SelectAndPositionItems` COM API. When Auto-Watch is off, Kapsül does not need to run in the background to keep your layout — restore your original wallpaper and icon positions in 1 click, or enable **Live Auto-Watch** to route newly added desktop items into their assigned zones automatically.
 
 <img src="screenshots/02-desktop-zones.png" alt="Kapsül Visual Desktop Zones Studio" width="100%" />
 

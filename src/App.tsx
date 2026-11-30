@@ -12,6 +12,7 @@ import type {
   JunkCleanResult,
   JunkScanResult,
   SystemTelemetry,
+  UndoResult,
   UpdateState,
 } from '@shared/types';
 import { APP_CATEGORIES } from '@shared/categories';
@@ -47,7 +48,7 @@ const INITIAL_SETTINGS: AppSettings = {
 };
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('apps');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('desktop');
   const [globalQuery, setGlobalQuery] = useState('');
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
@@ -321,17 +322,24 @@ export function App() {
     });
   };
 
-  const handleUndo = async (txId: string) => {
+  const handleUndo = async (txId: string): Promise<UndoResult | null> => {
     try {
       const res = await window.kapsul.history.undo(txId);
       await Promise.all([loadHistory(), analyzeDesktop()]);
       showToast(
         lang === 'en'
-          ? `Restored ${res.restoredCount} items (${res.removedDirs} empty folders removed).`
-          : `${res.restoredCount} öğe eski konumuna geri alındı (${res.removedDirs} boş klasör kaldırıldı).`
+          ? res.failedCount > 0
+            ? `Restored ${res.restoredCount} items, ${res.failedCount} could not be restored (${res.removedDirs} empty folders removed).`
+            : `Restored ${res.restoredCount} items (${res.removedDirs} empty folders removed).`
+          : res.failedCount > 0
+            ? `${res.restoredCount} öğe geri alındı, ${res.failedCount} öğe geri alınamadı (${res.removedDirs} boş klasör kaldırıldı).`
+            : `${res.restoredCount} öğe eski konumuna geri alındı (${res.removedDirs} boş klasör kaldırıldı).`,
+        res.failedCount > 0 ? 'error' : 'success'
       );
+      return res;
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Undo failed.', 'error');
+      return null;
     }
   };
 

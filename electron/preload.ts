@@ -16,6 +16,7 @@ import type {
   DesktopItem,
   DesktopPatternId,
   DesktopZoneDef,
+  DesktopZoneRestoreResult,
   DesktopZoneSnapshot,
   FolderAnalyzeOptions,
   FolderStats,
@@ -100,7 +101,7 @@ const kapsulApi = {
       manualOverrides: Record<string, string>;
     }): Promise<ApplyZoneLayoutResult> => ipcRenderer.invoke('zones:apply', payload),
     snapshots: (): Promise<DesktopZoneSnapshot[]> => ipcRenderer.invoke('zones:snapshots'),
-    restore: (snapshotId: string): Promise<{ restoredIcons: number; restoredWallpaper: boolean }> =>
+    restore: (snapshotId: string): Promise<DesktopZoneRestoreResult> =>
       ipcRenderer.invoke('zones:restore', snapshotId),
     pickImage: (): Promise<{ path: string; previewDataUrl: string | null } | null> =>
       ipcRenderer.invoke('zones:pickImage'),

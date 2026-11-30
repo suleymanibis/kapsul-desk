@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import {
   AlertTriangle,
   AppWindow,
+  ChevronDown,
+  ChevronRight,
   Folder,
   History,
   Image as ImageIcon,
@@ -17,6 +19,7 @@ import type {
   AppSettings,
   AutoWatchStatus,
   DesktopZoneDef,
+  DesktopZoneRestoreResult,
   DesktopZoneSnapshot,
   LiveDesktopState,
   ZoneLayoutPlan,
@@ -75,6 +78,8 @@ export function DesktopZonesStudio({
   const [snapshots, setSnapshots] = useState<DesktopZoneSnapshot[]>([]);
   const [applying, setApplying] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [lastRestoreReport, setLastRestoreReport] = useState<DesktopZoneRestoreResult | null>(null);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Sync default zone headers when language switches
@@ -210,11 +215,18 @@ export function DesktopZonesStudio({
     setRestoringId(snapshotId);
     try {
       const res = await window.kapsul.zones.restore(snapshotId);
+      setLastRestoreReport(res);
       await loadDesktopAndSnapshots();
+      const hasPartial = res.unplacedIcons.length > 0 || Boolean(res.wallpaperWarning);
       onToast(
         lang === 'en'
-          ? `Original desktop restored (${res.restoredIcons} icons${res.restoredWallpaper ? ' + original wallpaper' : ''}).`
-          : `Eski masaüstü geri yüklendi (${res.restoredIcons} ikon${res.restoredWallpaper ? ' + orijinal duvar kağıdı' : ''}).`
+          ? hasPartial
+            ? `Partially restored (${res.restoredIcons}/${res.totalSnapshotIcons} icons, ${res.unplacedIcons.length} could not be placed).`
+            : `Original desktop restored (${res.restoredIcons} icons${res.restoredWallpaper ? ' + original wallpaper' : ''}).`
+          : hasPartial
+            ? `Kısmi geri yükleme (${res.restoredIcons}/${res.totalSnapshotIcons} simge yerleşti, ${res.unplacedIcons.length} simge yerleşemedi).`
+            : `Eski masaüstü geri yüklendi (${res.restoredIcons} ikon${res.restoredWallpaper ? ' + orijinal duvar kağıdı' : ''}).`,
+        hasPartial
       );
     } catch (err) {
       onToast(
@@ -274,39 +286,60 @@ export function DesktopZonesStudio({
     ? Math.max(85, Math.min(100, (liveState.workArea.height / Math.max(1, liveState.screenHeight)) * 100))
     : 95.5;
 
+  const latestRestorableSnapshot = useMemo(
+    () => snapshots.find((s) => !s.restored) ?? snapshots[0] ?? null,
+    [snapshots]
+  );
+
   return (
     <div>
-      {/* Live Auto-Watch Quick Strip */}
-      <div
-        className="options-bar"
-        style={{
-          justifyContent: 'space-between',
-          borderColor: settings.autoWatchDesktop ? 'rgba(34, 197, 94, 0.4)' : undefined,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Radar
-            size={16}
-            color={settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)'}
-          />
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 13 }}>{t('autoWatchBarTitle')}</div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-              {t('autoWatchBarDesc')}
+      {lastRestoreReport && (lastRestoreReport.unplacedIcons.length > 0 || lastRestoreReport.wallpaperWarning) && (
+        <div
+          className="panel"
+          style={{
+            marginBottom: 14,
+            borderColor: 'rgba(245, 158, 11, 0.45)',
+            background: 'rgba(245, 158, 11, 0.06)',
+          }}
+        >
+          <div className="panel-head" style={{ marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertTriangle size={15} color="var(--accent-amber)" />
+              <h3 style={{ fontSize: 13 }}>
+                {lang === 'en'
+                  ? `Restore Summary: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} icons placed`
+                  : `Geri Yükleme Özeti: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} simge yerleştirildi`}
+              </h3>
             </div>
+            <button className="btn btn-sm" onClick={() => setLastRestoreReport(null)}>
+              {lang === 'en' ? 'Dismiss' : 'Kapat'}
+            </button>
           </div>
+          {lastRestoreReport.wallpaperWarning && (
+            <div style={{ fontSize: 12, color: 'var(--status-danger)', marginBottom: 6 }}>
+              {lastRestoreReport.wallpaperWarning}
+            </div>
+          )}
+          {lastRestoreReport.unplacedIcons.length > 0 && (
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+              <div style={{ marginBottom: 4 }}>
+                {lang === 'en'
+                  ? `Icons not placed (${lastRestoreReport.unplacedIcons.length} — deleted, renamed, or moved since snapshot):`
+                  : `Yerleşemeyen simgeler (${lastRestoreReport.unplacedIcons.length} — kayıttan sonra silinmiş, yeniden adlandırılmış veya taşınmış olabilir):`}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {lastRestoreReport.unplacedIcons.map((name, i) => (
+                  <span key={`${name}-${i}`} className="nav-badge mono" style={{ fontSize: 11 }}>
+                    {name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-        <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-          <input
-            type="checkbox"
-            checked={settings.autoWatchDesktop}
-            onChange={(e) => void onUpdateSettings({ autoWatchDesktop: e.target.checked })}
-          />
-          {settings.autoWatchDesktop ? t('onLabel') : t('offLabel')}
-        </label>
-      </div>
+      )}
 
-      {/* Pattern Wireframe Picker */}
+      {/* Step 1: Compact Pattern Picker */}
       <div className="zone-patterns-strip">
         {localizedPatterns.map((pat) => (
           <button
@@ -340,7 +373,7 @@ export function DesktopZonesStudio({
         ))}
       </div>
 
-      {/* Main Action & Telemetry Strip */}
+      {/* Step 2: Primary Action Bar (Apply + Restore side-by-side) */}
       <div className="options-bar" style={{ justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
@@ -355,11 +388,32 @@ export function DesktopZonesStudio({
             </span>
           )}
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn btn-sm" onClick={loadDesktopAndSnapshots} disabled={loading}>
             <RefreshCw size={13} className={loading ? 'spin' : ''} />
             {t('refreshIconsBtn')}
           </button>
+          {latestRestorableSnapshot && (
+            <button
+              className="btn btn-sm"
+              disabled={restoringId !== null || applying}
+              onClick={() => void handleRestore(latestRestorableSnapshot.id)}
+              title={
+                lang === 'en'
+                  ? `Restore saved layout (${latestRestorableSnapshot.icons.length} icons)`
+                  : `Kaydedilen eski düzeni geri yükle (${latestRestorableSnapshot.icons.length} simge)`
+              }
+            >
+              <RotateCcw size={13} />
+              {restoringId === latestRestorableSnapshot.id
+                ? lang === 'en'
+                  ? 'Restoring...'
+                  : 'Geri Yükleniyor...'
+                : lang === 'en'
+                  ? 'Restore Previous Layout'
+                  : 'Önceki Düzeni Geri Yükle'}
+            </button>
+          )}
           <button
             className="btn btn-sm btn-primary"
             disabled={applying || !liveState || !plan || (!style.applyWallpaper && !style.applyIconPositions)}
@@ -463,82 +517,161 @@ export function DesktopZonesStudio({
 
         {/* Right Controls */}
         <div className="zone-inspector">
+          {/* Collapsible Appearance Details */}
           <div className="panel" style={{ marginBottom: 12 }}>
-            <div className="panel-head" style={{ marginBottom: 10 }}>
+            <button
+              type="button"
+              onClick={() => setAppearanceOpen((v) => !v)}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                background: 'transparent',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'var(--ink-primary)',
+              }}
+            >
               <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                 <SlidersHorizontal size={15} color="var(--accent-amber)" />
-                <h3>{t('appearanceHeading')}</h3>
+                <h3 style={{ margin: 0, fontSize: 13.5 }}>
+                  {lang === 'en' ? 'Appearance Details' : 'Görünüm Ayrıntıları'}
+                </h3>
               </div>
-            </div>
-
-            <div className="theme-grid">
-              {themes.map((th) => (
-                <button
-                  key={th.id}
-                  className={`theme-chip ${style.theme === th.id ? 'active' : ''}`}
-                  onClick={() => {
-                    if (th.id === 'custom-image') {
-                      void handlePickCustomImage();
-                    } else {
-                      setStyle((prev) => ({ ...prev, theme: th.id }));
-                    }
-                  }}
-                >
-                  {th.id === 'custom-image' && <ImageIcon size={12} />}
-                  {th.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="slider-row">
-              <div className="meter-label">
-                <span>{t('panelOpacity')}</span>
-                <strong>{Math.round(style.panelOpacity * 100)}%</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--ink-muted)' }}>
+                <span>{Math.round(style.panelOpacity * 100)}%</span>
+                {appearanceOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               </div>
-              <input
-                type="range"
-                min={0.35}
-                max={0.92}
-                step={0.03}
-                value={style.panelOpacity}
-                onChange={(e) => setStyle({ ...style, panelOpacity: Number(e.target.value) })}
-                style={{ width: '100%', accentColor: 'var(--accent-amber)' }}
-              />
-            </div>
+            </button>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 10 }}>
-              <label className="toggle-label">
+            {appearanceOpen && (
+              <div style={{ marginTop: 12 }}>
+                <div className="theme-grid">
+                  {themes.map((th) => (
+                    <button
+                      key={th.id}
+                      className={`theme-chip ${style.theme === th.id ? 'active' : ''}`}
+                      onClick={() => {
+                        if (th.id === 'custom-image') {
+                          void handlePickCustomImage();
+                        } else {
+                          setStyle((prev) => ({ ...prev, theme: th.id }));
+                        }
+                      }}
+                    >
+                      {th.id === 'custom-image' && <ImageIcon size={12} />}
+                      {th.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="slider-row">
+                  <div className="meter-label">
+                    <span>{t('panelOpacity')}</span>
+                    <strong>{Math.round(style.panelOpacity * 100)}%</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.35}
+                    max={0.92}
+                    step={0.03}
+                    value={style.panelOpacity}
+                    onChange={(e) => setStyle({ ...style, panelOpacity: Number(e.target.value) })}
+                    style={{ width: '100%', accentColor: 'var(--accent-amber)' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 10 }}>
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={style.applyWallpaper}
+                      onChange={(e) => setStyle({ ...style, applyWallpaper: e.target.checked })}
+                    />
+                    {t('optApplyWp')}
+                  </label>
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={style.applyIconPositions}
+                      onChange={(e) => setStyle({ ...style, applyIconPositions: e.target.checked })}
+                    />
+                    {t('optApplyIcons')}
+                  </label>
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={style.showSubtitles}
+                      onChange={(e) => setStyle({ ...style, showSubtitles: e.target.checked })}
+                    />
+                    {t('optShowSubtitles')}
+                  </label>
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={style.showGridOverlay}
+                      onChange={(e) => setStyle({ ...style, showGridOverlay: e.target.checked })}
+                    />
+                    {t('optShowGrid')}
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Clear Auto-Watch Toggle & Close-Behavior Explanation */}
+          <div
+            className="panel"
+            style={{
+              marginBottom: 12,
+              borderColor: settings.autoWatchDesktop ? 'rgba(34, 197, 94, 0.4)' : undefined,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Radar
+                  size={15}
+                  color={settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)'}
+                />
+                <h3 style={{ margin: 0, fontSize: 13.5 }}>{t('autoWatchBarTitle')}</h3>
+              </div>
+              <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
                 <input
                   type="checkbox"
-                  checked={style.applyWallpaper}
-                  onChange={(e) => setStyle({ ...style, applyWallpaper: e.target.checked })}
+                  checked={settings.autoWatchDesktop}
+                  onChange={(e) => void onUpdateSettings({ autoWatchDesktop: e.target.checked })}
                 />
-                {t('optApplyWp')}
+                {settings.autoWatchDesktop ? t('onLabel') : t('offLabel')}
               </label>
-              <label className="toggle-label">
-                <input
-                  type="checkbox"
-                  checked={style.applyIconPositions}
-                  onChange={(e) => setStyle({ ...style, applyIconPositions: e.target.checked })}
-                />
-                {t('optApplyIcons')}
-              </label>
-              <label className="toggle-label">
-                <input
-                  type="checkbox"
-                  checked={style.showSubtitles}
-                  onChange={(e) => setStyle({ ...style, showSubtitles: e.target.checked })}
-                />
-                {t('optShowSubtitles')}
-              </label>
-              <label className="toggle-label">
-                <input
-                  type="checkbox"
-                  checked={style.showGridOverlay}
-                  onChange={(e) => setStyle({ ...style, showGridOverlay: e.target.checked })}
-                />
-                {t('optShowGrid')}
-              </label>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div>
+                <strong style={{ color: settings.autoWatchDesktop ? 'var(--ink-muted)' : 'var(--ink-primary)' }}>
+                  {lang === 'en' ? 'Off:' : 'Kapalı:'}
+                </strong>{' '}
+                {lang === 'en'
+                  ? 'Existing layout stays intact; Kapsül does not need to stay open.'
+                  : 'Mevcut düzen kalır; Kapsül’ün arka planda çalışması gerekmez.'}
+              </div>
+              <div>
+                <strong style={{ color: settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)' }}>
+                  {lang === 'en' ? 'On:' : 'Açık:'}
+                </strong>{' '}
+                {lang === 'en'
+                  ? 'New icons are auto-placed into zones while background watch is active.'
+                  : 'Yeni gelen simgeler otomatik bölgelere yerleşir ve arka plan takibi çalışır.'}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                {settings.minimizeToTray
+                  ? lang === 'en'
+                    ? 'Closing the window minimizes to system tray. Right-click tray icon > Quit to exit fully.'
+                    : 'Pencereyi kapatınca sistem tepsisinde çalışır. Tamamen çıkmak için tepsi ikonuna sağ tıkla > Çıkış.'
+                  : lang === 'en'
+                    ? 'Closing the window exits Kapsül completely. Enable "Minimize to tray" in Settings for continuous background watch.'
+                    : 'Pencereyi kapatmak uygulamadan tamamen çıkar. Sürekli arka plan takibi için Ayarlar > "Sistem tepsisine küçült" aç.'}
+              </div>
             </div>
           </div>
 

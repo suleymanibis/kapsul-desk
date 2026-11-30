@@ -130,6 +130,7 @@ export interface PlannedMove {
   isDirectory: boolean;
   reason: string;
   enabled: boolean;
+  collisionRename?: string;
 }
 
 export interface OrganizePlan {
@@ -384,6 +385,14 @@ export interface ZonePatternMeta {
   description: string;
   recommended?: boolean;
   zones: DesktopZoneDef[];
+}
+
+export interface DesktopZoneRestoreResult {
+  restoredIcons: number;
+  totalSnapshotIcons: number;
+  unplacedIcons: string[];
+  restoredWallpaper: boolean;
+  wallpaperWarning?: string;
 }
 
 export interface LiveDesktopIcon {

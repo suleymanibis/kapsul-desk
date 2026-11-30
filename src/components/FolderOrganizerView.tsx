@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUp,
+  CheckCircle2,
   FileStack,
   Folder,
   FolderOpen,
@@ -20,6 +22,7 @@ import type {
   HistoryTransaction,
   OrganizePlan,
   SystemTelemetry,
+  UndoResult,
 } from '@shared/types';
 import { useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
@@ -29,7 +32,15 @@ interface FolderOrganizerViewProps {
   telemetry: SystemTelemetry | null;
   history: HistoryTransaction[];
   onApplyComplete: (msg: string, isError?: boolean) => void;
-  onUndo: (txId: string) => Promise<void>;
+  onUndo: (txId: string) => Promise<UndoResult | null>;
+}
+
+interface FolderOpSummary {
+  kind: 'apply' | 'undo';
+  successCount: number;
+  failedCount: number;
+  removedDirs?: number;
+  errors: Array<{ path: string; message: string }>;
 }
 
 export function FolderOrganizerView({
@@ -53,6 +64,7 @@ export function FolderOrganizerView({
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [lastOpSummary, setLastOpSummary] = useState<FolderOpSummary | null>(null);
   const analyzeReqRef = useRef(0);
 
   const modes: Array<{ id: FolderMode; label: string }> = [
@@ -139,6 +151,12 @@ export function FolderOrganizerView({
         label: `${lang === 'en' ? 'Folder' : 'Klasör'} (${folderName}): ${plan.patternName}`,
         rootPath: plan.rootPath,
         moves: plan.moves,
+      });
+      setLastOpSummary({
+        kind: 'apply',
+        successCount: res.movedCount,
+        failedCount: res.failedCount,
+        errors: res.errors,
       });
       await analyzeTarget(folderPath);
       onApplyComplete(
@@ -227,6 +245,66 @@ export function FolderOrganizerView({
           )}
         </div>
       </div>
+
+      {lastOpSummary && (
+        <div
+          className="panel"
+          style={{
+            marginBottom: 14,
+            borderColor:
+              lastOpSummary.failedCount > 0 ? 'rgba(245, 158, 11, 0.45)' : 'rgba(34, 197, 94, 0.35)',
+            background:
+              lastOpSummary.failedCount > 0 ? 'rgba(245, 158, 11, 0.06)' : 'rgba(34, 197, 94, 0.05)',
+          }}
+        >
+          <div className="panel-head" style={{ marginBottom: lastOpSummary.errors.length > 0 ? 8 : 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {lastOpSummary.failedCount > 0 ? (
+                <AlertTriangle size={15} color="var(--accent-amber)" />
+              ) : (
+                <CheckCircle2 size={15} color="var(--status-safe)" />
+              )}
+              <h3 style={{ fontSize: 13 }}>
+                {lastOpSummary.kind === 'apply'
+                  ? lang === 'en'
+                    ? `Organize Summary: ${lastOpSummary.successCount} moved, ${lastOpSummary.failedCount} skipped/failed`
+                    : `Düzenleme Özeti: ${lastOpSummary.successCount} taşındı, ${lastOpSummary.failedCount} atlandı/başarısız`
+                  : lang === 'en'
+                    ? `Undo Summary: ${lastOpSummary.successCount} restored, ${lastOpSummary.failedCount} could not be restored${lastOpSummary.removedDirs ? ` (${lastOpSummary.removedDirs} empty folders removed)` : ''}`
+                    : `Geri Alma Özeti: ${lastOpSummary.successCount} geri alındı, ${lastOpSummary.failedCount} geri alınamadı${lastOpSummary.removedDirs ? ` (${lastOpSummary.removedDirs} boş klasör kaldırıldı)` : ''}`}
+              </h3>
+            </div>
+            <button className="btn btn-sm" onClick={() => setLastOpSummary(null)}>
+              {lang === 'en' ? 'Dismiss' : 'Kapat'}
+            </button>
+          </div>
+          {lastOpSummary.errors.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              {lastOpSummary.errors.map((err, idx) => {
+                const fileName = err.path.split(/[\\/]/).pop() || err.path;
+                return (
+                  <div
+                    key={`${err.path}-${idx}`}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '4px 8px',
+                      borderRadius: 6,
+                      background: 'rgba(0,0,0,0.22)',
+                    }}
+                  >
+                    <span className="mono" style={{ color: 'var(--ink-primary)' }} title={err.path}>
+                      {fileName}
+                    </span>
+                    <span style={{ color: 'var(--status-danger)' }}>{err.message}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Quick Folder Presets */}
       <div className="panel">
@@ -548,7 +626,22 @@ export function FolderOrganizerView({
                               style={{ accentColor: 'var(--accent-amber)' }}
                             />
                           </td>
-                          <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{m.fileName}</td>
+                          <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>
+                            <span>{m.fileName}</span>
+                            {m.collisionRename && (
+                              <span
+                                className="risk-pill review mono"
+                                style={{ marginLeft: 8, fontSize: 10.5 }}
+                                title={
+                                  lang === 'en'
+                                    ? 'Same-name file exists in target folder; will be safely renamed without overwriting.'
+                                    : 'Hedef klasörde aynı adlı dosya var; üstüne yazılmadan yeniden adlandırılacak.'
+                                }
+                              >
+                                → {m.collisionRename}
+                              </span>
+                            )}
+                          </td>
                           <td className="mono" style={{ color: 'var(--accent-amber-bright)' }}>
                             {m.bucket}/
                           </td>
@@ -595,7 +688,16 @@ export function FolderOrganizerView({
                   <button
                     className="btn btn-sm"
                     onClick={async () => {
-                      await onUndo(tx.id);
+                      const undoRes = await onUndo(tx.id);
+                      if (undoRes) {
+                        setLastOpSummary({
+                          kind: 'undo',
+                          successCount: undoRes.restoredCount,
+                          failedCount: undoRes.failedCount,
+                          removedDirs: undoRes.removedDirs,
+                          errors: undoRes.errors,
+                        });
+                      }
                       if (folderPath) await analyzeTarget(folderPath);
                       setRefreshKey((k) => k + 1);
                     }}

@@ -291,6 +291,83 @@ public static class KapsulDesktopBridge {
         return positioned;
     }
 
+    public class PositionReport {
+        public int positioned;
+        public List<string> unplaced = new List<string>();
+    }
+
+    public static PositionReport PositionIconsDetailed(string[] parsingPaths, string[] names, int[] xs, int[] ys, bool disableAutoArrange, bool restoreFlags, uint targetFlags) {
+        EnableDpi();
+        var report = new PositionReport();
+        IShellFolder sf;
+        var fv2 = GetDesktopView(out sf);
+
+        if (disableAutoArrange) {
+            fv2.SetCurrentFolderFlags(FWF_AUTOARRANGE | FWF_SNAPTOGRID, 0);
+        }
+
+        int count = 0;
+        fv2.ItemCount(0, out count);
+        var byPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < parsingPaths.Length; i++) {
+            if (!string.IsNullOrEmpty(parsingPaths[i]) && !byPath.ContainsKey(parsingPaths[i]))
+                byPath[parsingPaths[i]] = i;
+            if (!string.IsNullOrEmpty(names[i]) && !byName.ContainsKey(names[i]))
+                byName[names[i]] = i;
+        }
+
+        var pidls = new List<IntPtr>();
+        var pts = new List<POINT>();
+        var matchedIdx = new List<int>();
+        var placedSet = new HashSet<int>();
+
+        for (int i = 0; i < count; i++) {
+            IntPtr pidl;
+            if (fv2.Item(i, out pidl) == 0 && pidl != IntPtr.Zero) {
+                string pPath = GetName(sf, pidl, 0x8000);
+                string dName = GetName(sf, pidl, 0);
+                int idx;
+                if (byPath.TryGetValue(pPath, out idx) || byName.TryGetValue(dName, out idx)) {
+                    pidls.Add(pidl);
+                    pts.Add(new POINT { X = xs[idx], Y = ys[idx] });
+                    matchedIdx.Add(idx);
+                } else {
+                    CoTaskMemFree(pidl);
+                }
+            }
+        }
+
+        if (pidls.Count > 0) {
+            int hr = fv2.SelectAndPositionItems((uint)pidls.Count, pidls.ToArray(), pts.ToArray(), SVSI_POSITIONITEM);
+            if (hr == 0) {
+                report.positioned = pidls.Count;
+                for (int i = 0; i < matchedIdx.Count; i++) placedSet.Add(matchedIdx[i]);
+            } else {
+                for (int i = 0; i < pidls.Count; i++) {
+                    if (fv2.SelectAndPositionItems(1, new IntPtr[] { pidls[i] }, new POINT[] { pts[i] }, SVSI_POSITIONITEM) == 0) {
+                        report.positioned++;
+                        placedSet.Add(matchedIdx[i]);
+                    }
+                }
+            }
+            foreach (var p in pidls) CoTaskMemFree(p);
+        }
+
+        for (int i = 0; i < parsingPaths.Length; i++) {
+            if (!placedSet.Contains(i)) {
+                string label = !string.IsNullOrEmpty(names[i]) ? names[i] : parsingPaths[i];
+                if (!string.IsNullOrEmpty(label)) report.unplaced.Add(label);
+            }
+        }
+
+        if (restoreFlags) {
+            fv2.SetCurrentFolderFlags(FWF_AUTOARRANGE | FWF_SNAPTOGRID, targetFlags & (FWF_AUTOARRANGE | FWF_SNAPTOGRID));
+        }
+
+        return report;
+    }
+
     public static bool SetWallpaper(string imagePath) {
         return SystemParametersInfo(0x0014 /* SPI_SETDESKWALLPAPER */, 0, imagePath, 0x01 | 0x02);
     }
@@ -904,7 +981,10 @@ $cnt = [KapsulDesktopBridge]::PositionIcons($paths, $names, $xs, $ys, $true, $fa
 
 export async function restoreDesktopZoneSnapshot(snapshotId: string): Promise<{
   restoredIcons: number;
+  totalSnapshotIcons: number;
+  unplacedIcons: string[];
   restoredWallpaper: boolean;
+  wallpaperWarning?: string;
 }> {
   const data = await loadUserData();
   const snap = data.zoneSnapshots.find((s) => s.id === snapshotId);
@@ -915,31 +995,55 @@ export async function restoreDesktopZoneSnapshot(snapshotId: string): Promise<{
   const payloadFile = path.join(getDataDir(), `zone-restore-${crypto.randomBytes(4).toString('hex')}.json`);
   await fs.writeFile(payloadFile, `\uFEFF${JSON.stringify(snap)}`, 'utf-8');
 
-  let res: { restoredIcons: number; restoredWallpaper: boolean };
+  let res: {
+    restoredIcons: number;
+    unplacedIcons?: string[] | string;
+    restoredWallpaper: boolean;
+    wallpaperWarning?: string;
+  };
   try {
-    res = await runBridgeScript<{ restoredIcons: number; restoredWallpaper: boolean }>(
+    res = await runBridgeScript<{
+      restoredIcons: number;
+      unplacedIcons?: string[] | string;
+      restoredWallpaper: boolean;
+      wallpaperWarning?: string;
+    }>(
       `
 $s = Get-Content -LiteralPath $env:KAPSUL_RESTORE -Raw -Encoding UTF8 | ConvertFrom-Json
 $wpOk = $false
-if ($s.originalWallpaperPath -and (Test-Path -LiteralPath $s.originalWallpaperPath)) {
-  if ($s.originalWallpaperStyle) {
-    Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value ([string]$s.originalWallpaperStyle) -ErrorAction SilentlyContinue
+$wpWarn = ''
+if ($s.originalWallpaperPath) {
+  if (Test-Path -LiteralPath $s.originalWallpaperPath) {
+    if ($s.originalWallpaperStyle) {
+      Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name WallpaperStyle -Value ([string]$s.originalWallpaperStyle) -ErrorAction SilentlyContinue
+    }
+    if ($s.originalTileWallpaper) {
+      Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value ([string]$s.originalTileWallpaper) -ErrorAction SilentlyContinue
+    }
+    $wpOk = [KapsulDesktopBridge]::SetWallpaper([string]$s.originalWallpaperPath)
+    if (-not $wpOk) { $wpWarn = 'Wallpaper could not be applied by Windows.' }
+  } else {
+    $wpWarn = "Original wallpaper file not found: $($s.originalWallpaperPath)"
   }
-  if ($s.originalTileWallpaper) {
-    Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name TileWallpaper -Value ([string]$s.originalTileWallpaper) -ErrorAction SilentlyContinue
-  }
-  $wpOk = [KapsulDesktopBridge]::SetWallpaper([string]$s.originalWallpaperPath)
 }
 
 $restored = 0
+$unplaced = @()
 if (@($s.icons).Count -gt 0) {
   $paths = [string[]]@($s.icons | ForEach-Object { [string]$_.parsingPath })
   $names = [string[]]@($s.icons | ForEach-Object { [string]$_.name })
   $xs    = [int[]]@($s.icons | ForEach-Object { [int]$_.x })
   $ys    = [int[]]@($s.icons | ForEach-Object { [int]$_.y })
-  $restored = [KapsulDesktopBridge]::PositionIcons($paths, $names, $xs, $ys, $true, $true, [uint32]$s.originalFolderFlags)
+  $rep = [KapsulDesktopBridge]::PositionIconsDetailed($paths, $names, $xs, $ys, $true, $true, [uint32]$s.originalFolderFlags)
+  $restored = $rep.positioned
+  $unplaced = @($rep.unplaced)
 }
-[PSCustomObject]@{ restoredIcons = $restored; restoredWallpaper = $wpOk } | ConvertTo-Json -Compress
+[PSCustomObject]@{
+  restoredIcons = $restored
+  unplacedIcons = $unplaced
+  restoredWallpaper = $wpOk
+  wallpaperWarning = $wpWarn
+} | ConvertTo-Json -Compress -Depth 4
 `,
       { KAPSUL_RESTORE: payloadFile }
     );
@@ -948,8 +1052,17 @@ if (@($s.icons).Count -gt 0) {
   }
 
   await markZoneSnapshotRestored(snapshotId);
+  const unplacedList = Array.isArray(res.unplacedIcons)
+    ? res.unplacedIcons.filter((x): x is string => typeof x === 'string' && x.length > 0)
+    : typeof res.unplacedIcons === 'string' && res.unplacedIcons.length > 0
+      ? [res.unplacedIcons]
+      : [];
+
   return {
     restoredIcons: res.restoredIcons || 0,
+    totalSnapshotIcons: snap.icons.length,
+    unplacedIcons: unplacedList,
     restoredWallpaper: Boolean(res.restoredWallpaper),
+    wallpaperWarning: res.wallpaperWarning?.trim() || undefined,
   };
 }

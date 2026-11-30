@@ -45,18 +45,6 @@ export function Sidebar({
         <div className="nav-section-label">{t('navModules')}</div>
         <nav className="nav-list">
           <button
-            className={`nav-item ${activeTab === 'apps' ? 'active' : ''}`}
-            onClick={() => onSelectTab('apps')}
-          >
-            <LayoutGrid size={17} />
-            <div className="nav-item-text">
-              <span className="nav-item-title">{t('tabApps')}</span>
-              <span className="nav-item-sub">{t('tabAppsSub')}</span>
-            </div>
-            {appCount > 0 && <span className="nav-badge">{appCount}</span>}
-          </button>
-
-          <button
             className={`nav-item ${activeTab === 'desktop' ? 'active' : ''}`}
             onClick={() => onSelectTab('desktop')}
           >
@@ -77,6 +65,18 @@ export function Sidebar({
               <span className="nav-item-title">{t('tabFolder')}</span>
               <span className="nav-item-sub">{t('tabFolderSub')}</span>
             </div>
+          </button>
+
+          <button
+            className={`nav-item ${activeTab === 'apps' ? 'active' : ''}`}
+            onClick={() => onSelectTab('apps')}
+          >
+            <LayoutGrid size={17} />
+            <div className="nav-item-text">
+              <span className="nav-item-title">{t('tabApps')}</span>
+              <span className="nav-item-sub">{t('tabAppsSub')}</span>
+            </div>
+            {appCount > 0 && <span className="nav-badge">{appCount}</span>}
           </button>
 
           <button

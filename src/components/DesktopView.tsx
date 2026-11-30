@@ -34,7 +34,7 @@ interface DesktopViewProps {
   onRefresh: () => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onApplyComplete: (msg: string, isError?: boolean) => void;
-  onUndo: (txId: string) => Promise<void>;
+  onUndo: (txId: string) => Promise<unknown>;
 }
 
 export function DesktopView({

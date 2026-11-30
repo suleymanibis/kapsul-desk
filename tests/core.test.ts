@@ -852,4 +852,90 @@ describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', ()
     // Above zone header bar is outside usable content region
     expect(isIconInsideZone({ x: slot.x, y: 5, workArea, dpi: 96, zone: devZone })).toBe(false);
   });
+
+  it('never overwrites same-name files during apply or undo and reports partial/locked/missing failures', async () => {
+    // 1. Pre-existing same-name file in target folder -> must rename to "report (1).pdf", never overwrite
+    await fs.mkdir(path.join(tmpDir, 'Belgeler'), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, 'Belgeler', 'report.pdf'), 'ORIGINAL_TARGET_CONTENT');
+    await fs.writeFile(path.join(tmpDir, 'report.pdf'), 'MOVED_SOURCE_CONTENT');
+    await fs.writeFile(path.join(tmpDir, 'keep.txt'), 'KEEP_CONTENT');
+
+    const missingPath = path.join(tmpDir, 'disappeared-mid-batch.pdf');
+    const applied = await applyPlannedMoves({
+      kind: 'folder',
+      label: 'Collision + Partial Batch Test',
+      rootPath: tmpDir,
+      moves: [
+        {
+          id: 'm1',
+          sourcePath: path.join(tmpDir, 'report.pdf'),
+          targetDir: path.join(tmpDir, 'Belgeler'),
+          targetPath: path.join(tmpDir, 'Belgeler', 'report.pdf'),
+          fileName: 'report.pdf',
+          bucket: 'Belgeler',
+          reason: 'Belgeler',
+          sizeBytes: 20,
+          enabled: true,
+        },
+        {
+          id: 'm2',
+          sourcePath: missingPath,
+          targetDir: path.join(tmpDir, 'Belgeler'),
+          targetPath: path.join(tmpDir, 'Belgeler', 'disappeared-mid-batch.pdf'),
+          fileName: 'disappeared-mid-batch.pdf',
+          bucket: 'Belgeler',
+          reason: 'Belgeler',
+          sizeBytes: 10,
+          enabled: true,
+        },
+        {
+          id: 'm3',
+          sourcePath: path.join(tmpDir, 'keep.txt'),
+          targetDir: path.join(tmpDir, 'Belgeler'),
+          targetPath: path.join(tmpDir, 'Belgeler', 'keep.txt'),
+          fileName: 'keep.txt',
+          bucket: 'Belgeler',
+          reason: 'Belgeler',
+          sizeBytes: 12,
+          enabled: true,
+        },
+      ],
+    });
+
+    expect(applied.movedCount).toBe(2);
+    expect(applied.failedCount).toBe(1);
+    expect(applied.errors[0].path).toBe(missingPath);
+
+    // Original target untouched; moved file safely renamed to report (1).pdf
+    expect(await fs.readFile(path.join(tmpDir, 'Belgeler', 'report.pdf'), 'utf-8')).toBe('ORIGINAL_TARGET_CONTENT');
+    expect(await fs.readFile(path.join(tmpDir, 'Belgeler', 'report (1).pdf'), 'utf-8')).toBe('MOVED_SOURCE_CONTENT');
+
+    // 2. Simulate new file created at original source path + one moved file deleted before Undo
+    await fs.writeFile(path.join(tmpDir, 'report.pdf'), 'NEW_USER_FILE_AT_SOURCE');
+    await fs.rm(path.join(tmpDir, 'Belgeler', 'keep.txt'), { force: true });
+
+    const undone = await undoHistoryTransaction(applied.transactionId);
+    expect(undone.restoredCount).toBe(1);
+    expect(undone.failedCount).toBe(1);
+    expect(undone.errors[0].path).toContain('keep.txt');
+
+    // Neither NEW_USER_FILE_AT_SOURCE nor MOVED_SOURCE_CONTENT is lost
+    expect(await fs.readFile(path.join(tmpDir, 'report.pdf'), 'utf-8')).toBe('NEW_USER_FILE_AT_SOURCE');
+    expect(await fs.readFile(path.join(tmpDir, 'report (1).pdf'), 'utf-8')).toBe('MOVED_SOURCE_CONTENT');
+  });
+
+  it('previews collisionRename in buildFolderPlan when target folder already has same filename', async () => {
+    await fs.mkdir(path.join(tmpDir, 'Belgeler'), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, 'Belgeler', 'fatura.pdf'), 'existing');
+    await fs.writeFile(path.join(tmpDir, 'fatura.pdf'), 'new-incoming');
+
+    const plan = await buildFolderPlan(tmpDir, {
+      mode: 'smart-category',
+      includeSubfolders: false,
+      groupRareExtensions: false,
+      prefixNumbers: false,
+    });
+    const faturaMove = plan.moves.find((m) => m.fileName === 'fatura.pdf');
+    expect(faturaMove?.collisionRename).toBe('fatura (1).pdf');
+  });
 });
