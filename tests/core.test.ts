@@ -938,4 +938,23 @@ describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', ()
     const faturaMove = plan.moves.find((m) => m.fileName === 'fatura.pdf');
     expect(faturaMove?.collisionRename).toBe('fatura (1).pdf');
   });
+
+  it('detects Microsoft Store MSIX install mode cleanly without breaking installer/portable detection', () => {
+    expect(detectInstallMode({}, { isWindowsStore: true })).toEqual({
+      mode: 'store',
+      portableExePath: null,
+    });
+    expect(
+      detectInstallMode({}, { execPath: 'C:\\Program Files\\WindowsApps\\SuleymanIbis.Kapsl_1.5.5.0_x64\\app\\Kapsul.exe' })
+    ).toEqual({
+      mode: 'store',
+      portableExePath: null,
+    });
+    expect(
+      detectInstallMode({ PORTABLE_EXECUTABLE_FILE: 'D:\\Tools\\Kapsul-1.5.5-Portable.exe' }, { isWindowsStore: false })
+    ).toEqual({
+      mode: 'portable',
+      portableExePath: 'D:\\Tools\\Kapsul-1.5.5-Portable.exe',
+    });
+  });
 });

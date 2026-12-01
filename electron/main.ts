@@ -603,6 +603,14 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('system:openExternal', async (_event, url: string) => {
+    if (/^ms-windows-store:\/\/pdp\/\?productid=9NHKP673L85Z$/i.test(url)) {
+      try {
+        await shell.openExternal(url);
+      } catch {
+        await shell.openExternal('https://apps.microsoft.com/detail/9NHKP673L85Z');
+      }
+      return;
+    }
     if (!/^https?:\/\//i.test(url)) return;
     await shell.openExternal(url);
   });

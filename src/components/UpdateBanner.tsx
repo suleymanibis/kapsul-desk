@@ -33,9 +33,12 @@ export function UpdateBanner({
   onInstall,
   onOpenModal,
 }: UpdateBannerProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const release = state.release;
   if (!release) return null;
+
+  const isStoreMode = state.installMode === 'store';
+  const STORE_URI = 'ms-windows-store://pdp/?productid=9NHKP673L85Z';
 
   const isActiveTransfer =
     state.status === 'downloading' || state.status === 'downloaded' || state.status === 'installing';
@@ -98,7 +101,15 @@ export function UpdateBanner({
       <div className="update-banner-actions">
         {state.status === 'available' && (
           <>
-            {release.downloadUrl ? (
+            {isStoreMode ? (
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => void window.kapsul.system.openExternal(STORE_URI)}
+              >
+                <ExternalLink size={13} />
+                {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+              </button>
+            ) : release.downloadUrl ? (
               <button className="btn btn-sm btn-primary" onClick={onDownload}>
                 <Download size={13} />
                 {t('updateNowBtn')}
@@ -170,7 +181,9 @@ export function UpdateModal({
   onInstall,
   onSkipVersion,
 }: UpdateModalProps) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const isStoreMode = state.installMode === 'store';
+  const STORE_URI = 'ms-windows-store://pdp/?productid=9NHKP673L85Z';
 
   useEffect(() => {
     if (!open) return;
@@ -213,7 +226,11 @@ export function UpdateModal({
           <div className="update-meta-cell">
             <span>{t('updatePackageLabel')}</span>
             <strong style={{ fontSize: 11.5 }}>
-              {state.installMode === 'portable' ? t('updateModePortable') : t('updateModeInstaller')}
+              {state.installMode === 'store'
+                ? 'Microsoft Store (MSIX)'
+                : state.installMode === 'portable'
+                  ? t('updateModePortable')
+                  : t('updateModeInstaller')}
             </strong>
           </div>
         </div>
@@ -266,7 +283,13 @@ export function UpdateModal({
         )}
 
         <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-          {state.installMode === 'portable' ? t('updatePortableNote') : t('updateInstallerNote')}{' '}
+          {state.installMode === 'store'
+            ? lang === 'en'
+              ? 'You are using the Microsoft Store version. Updates install safely through Microsoft Store.'
+              : 'Microsoft Store sürümünü kullanıyorsun. Güncellemeler Microsoft Store üzerinden güvenle kurulur.'
+            : state.installMode === 'portable'
+              ? t('updatePortableNote')
+              : t('updateInstallerNote')}{' '}
           {t('updateBannerOptionalNote')}
         </p>
 
@@ -299,7 +322,17 @@ export function UpdateModal({
               {t('updateLaterBtn')}
             </button>
 
-            {state.status === 'available' && release?.downloadUrl && (
+            {state.status === 'available' && isStoreMode && (
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => void window.kapsul.system.openExternal(STORE_URI)}
+              >
+                <ExternalLink size={13} />
+                {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+              </button>
+            )}
+
+            {state.status === 'available' && !isStoreMode && release?.downloadUrl && (
               <button className="btn btn-sm btn-primary" onClick={onDownload}>
                 <Download size={13} />
                 {t('updateNowBtn')}

@@ -59,7 +59,7 @@ export function AboutView({
               <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24 }}>
                 KAPSÜL
               </h2>
-              <span className="pattern-tag">v{info?.appVersion || '1.5.1'}</span>
+              <span className="pattern-tag">v{info?.appVersion || '1.5.5'}</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
               {lang === 'en' ? 'Windows Desktop Command Center' : 'Windows Masaüstü Komuta Merkezi'}
@@ -86,10 +86,20 @@ export function AboutView({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {updateState?.status === 'available' && updateState.release ? (
             <>
-              <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
-                <Download size={13} />
-                {t('updateNowBtn')} (v{updateState.release.version})
-              </button>
+              {updateState.installMode === 'store' ? (
+                <button
+                  className="btn btn-sm btn-primary"
+                  onClick={() => openUrl('ms-windows-store://pdp/?productid=9NHKP673L85Z')}
+                >
+                  <ExternalLink size={13} />
+                  {lang === 'en' ? 'Update in Store' : "Store'da Güncelle"} (v{updateState.release.version})
+                </button>
+              ) : (
+                <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
+                  <Download size={13} />
+                  {t('updateNowBtn')} (v{updateState.release.version})
+                </button>
+              )}
               <button className="btn btn-sm" onClick={onOpenUpdateModal}>
                 {t('updateDetailsBtn')}
               </button>

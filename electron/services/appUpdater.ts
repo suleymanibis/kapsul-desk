@@ -14,6 +14,9 @@ export const GITHUB_OWNER = 'suleymanibis';
 export const GITHUB_REPO = 'kapsul-desk';
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
+export const MICROSOFT_STORE_PRODUCT_ID = '9NHKP673L85Z';
+export const MICROSOFT_STORE_DEEP_LINK = `ms-windows-store://pdp/?productid=${MICROSOFT_STORE_PRODUCT_ID}`;
+export const MICROSOFT_STORE_WEB_URL = `https://apps.microsoft.com/detail/${MICROSOFT_STORE_PRODUCT_ID}`;
 export const UPDATE_CACHE_DIR = path.join(os.tmpdir(), 'kapsul-updates');
 
 export interface GitHubReleaseAsset {
@@ -78,8 +81,16 @@ export function compareSemver(a: string, b: string): number {
 }
 
 export function detectInstallMode(
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  opts?: { isWindowsStore?: boolean; execPath?: string }
 ): { mode: UpdateInstallMode; portableExePath: string | null } {
+  const isStore =
+    opts?.isWindowsStore ??
+    (Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore) ||
+      /\\WindowsApps\\/i.test(opts?.execPath ?? process.execPath));
+  if (isStore) {
+    return { mode: 'store', portableExePath: null };
+  }
   const portablePath = env.PORTABLE_EXECUTABLE_FILE?.trim();
   if (portablePath && /\.exe$/i.test(portablePath)) {
     return { mode: 'portable', portableExePath: portablePath };
@@ -247,7 +258,7 @@ export class AppUpdaterService {
     this.portableExePath = detected.portableExePath;
     this.state = {
       status: 'idle',
-      currentVersion: '1.5.4',
+      currentVersion: '1.5.5',
       installMode: detected.mode,
       release: null,
       skippedVersion: null,
@@ -306,20 +317,7 @@ export class AppUpdaterService {
     return this.emit({ skippedVersion: normalized });
   }
 
-  private isMicrosoftStoreBuild(): boolean {
-    return Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
-  }
-
   async checkForUpdates(opts?: { silent?: boolean; apiUrl?: string }): Promise<UpdateState> {
-    if (this.isMicrosoftStoreBuild()) {
-      return this.emit({
-        status: 'up-to-date',
-        release: null,
-        lastCheckedAt: new Date().toISOString(),
-        errorMessage: null,
-      });
-    }
-
     if (
       this.state.status === 'checking' ||
       this.state.status === 'downloading' ||
@@ -372,7 +370,12 @@ export class AppUpdaterService {
 
       const latestVersion = normalizeVersion(payload.tag_name);
       const isNewer = compareSemver(latestVersion, this.state.currentVersion) > 0;
-      const chosenAsset = selectReleaseAsset(payload.assets ?? [], this.state.installMode);
+      const isStoreMode = this.state.installMode === 'store';
+      // In Microsoft Store (MSIX) builds, never download external .exe binaries (Store policy 10.2.5);
+      // still report newer versions accurately and route users to Microsoft Store to update.
+      const chosenAsset = isStoreMode
+        ? null
+        : selectReleaseAsset(payload.assets ?? [], this.state.installMode);
 
       const releaseInfo: UpdateReleaseInfo = {
         version: latestVersion,
@@ -451,6 +454,12 @@ export class AppUpdaterService {
   }
 
   async downloadUpdate(): Promise<UpdateState> {
+    if (this.state.installMode === 'store') {
+      return this.emit({
+        status: this.state.release ? 'available' : 'up-to-date',
+        errorMessage: null,
+      });
+    }
     if (this.state.status === 'downloading') {
       return this.getState();
     }

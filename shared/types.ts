@@ -542,7 +542,7 @@ export type UpdateStatus =
   | 'installing'
   | 'error';
 
-export type UpdateInstallMode = 'installer' | 'portable';
+export type UpdateInstallMode = 'installer' | 'portable' | 'store';
 
 export interface UpdateReleaseInfo {
   version: string;

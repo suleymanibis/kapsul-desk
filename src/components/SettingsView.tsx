@@ -198,7 +198,7 @@ export function SettingsView({
                       ? `v${updateState.currentVersion}`
                       : updateState?.status === 'error'
                         ? t('updateStatusError')
-                        : `v${updateState?.currentVersion || '1.5.1'}`}
+                        : `v${updateState?.currentVersion || '1.5.5'}`}
           </span>
         </div>
 
@@ -228,10 +228,25 @@ export function SettingsView({
 
             {updateState?.status === 'available' && updateState.release && (
               <>
-                <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
-                  <Download size={13} />
-                  {t('updateNowBtn')} (v{updateState.release.version})
-                </button>
+                {updateState.installMode === 'store' ? (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() =>
+                      void window.kapsul.system.openExternal(
+                        'ms-windows-store://pdp/?productid=9NHKP673L85Z'
+                      )
+                    }
+                  >
+                    <Download size={13} />
+                    {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"} (v
+                    {updateState.release.version})
+                  </button>
+                ) : (
+                  <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
+                    <Download size={13} />
+                    {t('updateNowBtn')} (v{updateState.release.version})
+                  </button>
+                )}
                 <button className="btn btn-sm" onClick={onOpenUpdateModal}>
                   {t('updateDetailsBtn')}
                 </button>
