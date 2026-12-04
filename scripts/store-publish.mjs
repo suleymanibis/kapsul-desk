@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Dynamic High-Performance Microsoft Store Submission Engine for Kapsül
  *
