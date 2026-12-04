@@ -59,7 +59,7 @@ export function AboutView({
               <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24 }}>
                 KAPSÜL
               </h2>
-              <span className="pattern-tag">v{info?.appVersion || '1.5.5'}</span>
+              <span className="pattern-tag">v{info?.appVersion || __APP_VERSION__}</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
               {lang === 'en' ? 'Windows Desktop Command Center' : 'Windows Masaüstü Komuta Merkezi'}
@@ -74,11 +74,13 @@ export function AboutView({
                       ? `${t('updateStatusDownloading')} ${updateState.percent}%`
                       : updateState.status === 'downloaded' && updateState.release
                         ? `${t('updateStatusDownloaded')} (v${updateState.release.version})`
-                        : updateState.status === 'up-to-date'
-                          ? t('updateStatusUpToDate')
-                          : updateState.status === 'error'
-                            ? `${t('updateStatusError')}${updateState.errorMessage ? `: ${updateState.errorMessage}` : ''}`
-                            : ''}
+                        : updateState.status === 'up-to-date' && updateState.pendingStoreVersion
+                          ? `v${updateState.pendingStoreVersion} · ${t('updateStorePendingPill')}`
+                          : updateState.status === 'up-to-date'
+                            ? t('updateStatusUpToDate')
+                            : updateState.status === 'error'
+                              ? `${t('updateStatusError')}${updateState.errorMessage ? `: ${updateState.errorMessage}` : ''}`
+                              : ''}
               </div>
             )}
           </div>
@@ -94,10 +96,18 @@ export function AboutView({
                   <ExternalLink size={13} />
                   {lang === 'en' ? 'Update in Store' : "Store'da Güncelle"} (v{updateState.release.version})
                 </button>
-              ) : (
+              ) : updateState.release.downloadUrl ? (
                 <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
                   <Download size={13} />
                   {t('updateNowBtn')} (v{updateState.release.version})
+                </button>
+              ) : (
+                <button
+                  className="btn btn-sm btn-primary"
+                  onClick={() => openUrl(updateState.release!.releaseUrl)}
+                >
+                  <ExternalLink size={13} />
+                  {t('updateOpenReleaseBtn')}
                 </button>
               )}
               <button className="btn btn-sm" onClick={onOpenUpdateModal}>

@@ -230,9 +230,29 @@ class UsageTrackerService {
       const parsed = JSON.parse(raw) as Partial<PersistedUsageFile>;
       if (parsed.records && typeof parsed.records === 'object') {
         this.records = parsed.records;
+        this.pruneStaleDailyBuckets(365);
       }
     } catch {
       this.records = {};
+    }
+  }
+
+  private pruneStaleDailyBuckets(maxRetentionDays: number): void {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - maxRetentionDays);
+    const cutoffKey = getTodayKey(cutoff);
+    for (const [recKey, rec] of Object.entries(this.records)) {
+      if (!rec?.daily) continue;
+      for (const dayKey of Object.keys(rec.daily)) {
+        if (dayKey < cutoffKey) {
+          delete rec.daily[dayKey];
+          this.dirty = true;
+        }
+      }
+      if (Object.keys(rec.daily).length === 0) {
+        delete this.records[recKey];
+        this.dirty = true;
+      }
     }
   }
 
@@ -242,15 +262,18 @@ class UsageTrackerService {
     if (!force && now - this.lastSaveMs < 20000) return;
     this.lastSaveMs = now;
     this.dirty = false;
+    let tmp = '';
     try {
       const dir = getDataDir();
       await fs.mkdir(dir, { recursive: true });
       const payload: PersistedUsageFile = { version: 1, records: this.records };
-      const tmp = path.join(dir, `usage-stats.${crypto.randomBytes(4).toString('hex')}.tmp`);
+      tmp = path.join(dir, `usage-stats.${crypto.randomBytes(4).toString('hex')}.tmp`);
       await fs.writeFile(tmp, JSON.stringify(payload), 'utf-8');
       await fs.rename(tmp, this.getStorePath());
     } catch {
-      // ignore write errors
+      if (tmp) {
+        await fs.rm(tmp, { force: true }).catch(() => {});
+      }
     }
   }
 
@@ -327,6 +350,10 @@ class UsageTrackerService {
     }
 
     await walk(parentDir, 0);
+    if (this.folderSizeCache.size >= 500) {
+      const oldestKey = this.folderSizeCache.keys().next().value;
+      if (oldestKey !== undefined) this.folderSizeCache.delete(oldestKey);
+    }
     this.folderSizeCache.set(parentLower, total);
     return total;
   }

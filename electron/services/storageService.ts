@@ -233,8 +233,15 @@ export async function saveActiveZoneProfile(profile: ActiveZoneProfile): Promise
 }
 
 export async function appendAutoWatchEvent(ev: AutoWatchEvent): Promise<AutoWatchEvent[]> {
+  return appendAutoWatchEventsBatch([ev]);
+}
+
+export async function appendAutoWatchEventsBatch(events: AutoWatchEvent[]): Promise<AutoWatchEvent[]> {
+  if (events.length === 0) {
+    return (await loadUserData()).autoWatchEvents;
+  }
   return mutateUserData((data) => {
-    data.autoWatchEvents = [ev, ...data.autoWatchEvents].slice(0, 30);
+    data.autoWatchEvents = [...events.slice().reverse(), ...data.autoWatchEvents].slice(0, 30);
     return data.autoWatchEvents;
   });
 }

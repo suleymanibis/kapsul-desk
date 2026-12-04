@@ -1,5 +1,6 @@
 import {
   Download,
+  ExternalLink,
   FolderOpen,
   Globe,
   Power,
@@ -179,7 +180,8 @@ export function SettingsView({
           </div>
           <span
             className={`risk-pill ${
-              updateState?.status === 'downloaded' || updateState?.status === 'up-to-date'
+              updateState?.status === 'downloaded' ||
+              (updateState?.status === 'up-to-date' && !updateState.pendingStoreVersion)
                 ? 'safe'
                 : updateState?.status === 'error'
                   ? 'danger'
@@ -194,16 +196,18 @@ export function SettingsView({
                   ? `${updateState.percent}%`
                   : updateState?.status === 'downloaded'
                     ? t('updateReadyPill')
-                    : updateState?.status === 'up-to-date'
-                      ? `v${updateState.currentVersion}`
-                      : updateState?.status === 'error'
-                        ? t('updateStatusError')
-                        : `v${updateState?.currentVersion || '1.5.5'}`}
+                    : updateState?.status === 'up-to-date' && updateState.pendingStoreVersion
+                      ? `${t('updateStorePendingPill')} (v${updateState.pendingStoreVersion})`
+                      : updateState?.status === 'up-to-date'
+                        ? `v${updateState.currentVersion}`
+                        : updateState?.status === 'error'
+                          ? t('updateStatusError')
+                          : `v${updateState?.currentVersion || __APP_VERSION__}`}
           </span>
         </div>
 
         <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-          {t('secUpdatesDesc')}
+          {updateState?.installMode === 'store' ? t('secUpdatesDescStore') : t('secUpdatesDesc')}
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -237,14 +241,22 @@ export function SettingsView({
                       )
                     }
                   >
-                    <Download size={13} />
+                    <ExternalLink size={13} />
                     {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"} (v
                     {updateState.release.version})
                   </button>
-                ) : (
+                ) : updateState.release.downloadUrl ? (
                   <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
                     <Download size={13} />
                     {t('updateNowBtn')} (v{updateState.release.version})
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => void window.kapsul.system.openExternal(updateState.release!.releaseUrl)}
+                  >
+                    <ExternalLink size={13} />
+                    {t('updateOpenReleaseBtn')}
                   </button>
                 )}
                 <button className="btn btn-sm" onClick={onOpenUpdateModal}>
@@ -264,7 +276,11 @@ export function SettingsView({
           {updateState?.lastCheckedAt && (
             <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
               {t('updateLastChecked')}: {formatRelativeTime(updateState.lastCheckedAt, lang)}
-              {updateState.status === 'up-to-date' ? ` · ${t('updateStatusUpToDate')}` : ''}
+              {updateState.status === 'up-to-date' && updateState.pendingStoreVersion
+                ? ` · v${updateState.pendingStoreVersion} — ${t('updateStorePendingNote')}`
+                : updateState.status === 'up-to-date'
+                  ? ` · ${t('updateStatusUpToDate')}`
+                  : ''}
               {updateState.status === 'error' && updateState.errorMessage ? ` · ${updateState.errorMessage}` : ''}
             </div>
           )}

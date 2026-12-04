@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
   "main": "dist-electron/electron/main.js",
@@ -12,6 +12,9 @@
     "start": "npm run build && electron .",
     "dist:exe": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win",
     "dist:msix": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win appx --x64 --publish never",
+    "store:status": "node scripts/store-publish.mjs status",
+    "store:dry-run": "node scripts/store-publish.mjs publish --dry-run --force",
+    "store:publish": "node scripts/store-publish.mjs publish",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
@@ -52,7 +55,10 @@
     "nsis": {
       "artifactName": "Kapsul-Setup-${version}.exe",
       "oneClick": false,
+      "allowElevation": true,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
     },

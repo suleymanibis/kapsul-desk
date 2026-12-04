@@ -14,9 +14,12 @@ import { normalizeAppProcessKey } from '../electron/services/usageTracker';
 import {
   AppUpdaterService,
   buildUpdaterPowerShellScript,
+  cleanupUpdateCache,
   compareSemver,
   detectInstallMode,
   isTrustedDownloadUrl,
+  parseSha256Sums,
+  parseStoreCatalogVersion,
   selectReleaseAsset,
   verifyWindowsExecutable,
 } from '../electron/services/appUpdater';
@@ -704,15 +707,18 @@ describe('Optional GitHub Releases Auto-Updater', () => {
     expect(portableScript).toContain('$parentPid = 4321');
     expect(portableScript).toContain('Wait-Process -Id $parentPid');
     expect(portableScript).toContain("C:\\Users\\O''Connor\\Apps\\Kapsul.exe");
-    expect(portableScript).toContain('Copy-Item -LiteralPath $downloaded -Destination $targetPortable -Force');
+    expect(portableScript).toContain('Copy-Item -LiteralPath $downloaded -Destination $stagedPortable -Force');
+    expect(portableScript).toContain('Move-Item -LiteralPath $stagedPortable -Destination $targetPortable -Force');
 
     const installerScript = buildUpdaterPowerShellScript({
       pid: 9876,
       mode: 'installer',
       downloadedPath: 'C:\\Temp\\Kapsul-Setup-1.5.0.exe',
+      installDir: 'C:\\Program Files\\Kapsul',
       scriptPath: 'C:\\Temp\\apply.ps1',
     });
     expect(installerScript).toContain('Start-Process -FilePath $downloaded');
+    expect(installerScript).toContain("Get-Process -Name 'Kapsul'");
 
     const svc = new AppUpdaterService();
     svc.init({ currentVersion: '1.4.0', skippedVersion: null, onQuitForInstall: () => {} });
@@ -956,5 +962,243 @@ describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', ()
       mode: 'portable',
       portableExePath: 'D:\\Tools\\Kapsul-1.5.5-Portable.exe',
     });
+  });
+
+  it('compares SemVer 2.0.0 numeric prereleases and 4-part Store versions accurately', () => {
+    expect(compareSemver('1.5.0-beta.10', '1.5.0-beta.2')).toBe(1);
+    expect(compareSemver('1.5.0-beta.2', '1.5.0-beta.10')).toBe(-1);
+    expect(compareSemver('1.5.5.0', '1.5.5')).toBe(0);
+    expect(compareSemver('1.5.5.1', '1.5.5.0')).toBe(1);
+  });
+
+  it('parses SHA256SUMS.txt, verifies SHA-256 on executables, and prunes stale update caches', async () => {
+    const crypto = await import('node:crypto');
+    const validExe = path.join(tmpDir, 'Kapsul-Setup-1.5.6.exe');
+    const staleExe = path.join(tmpDir, 'Kapsul-Setup-1.5.4.exe');
+    const buf = Buffer.alloc(1024, 0x22);
+    buf[0] = 0x4d;
+    buf[1] = 0x5a;
+    await fs.writeFile(validExe, buf);
+    await fs.writeFile(staleExe, buf);
+
+    const goodHash = crypto.createHash('sha256').update(buf).digest('hex');
+    const badHash = '0'.repeat(64);
+    const parsedSums = parseSha256Sums(`${goodHash}  Kapsul-Setup-1.5.6.exe\n${badHash} *other.exe\ninvalid line`);
+    expect(parsedSums.get('kapsul-setup-1.5.6.exe')).toBe(goodHash);
+    expect(parsedSums.get('other.exe')).toBe(badHash);
+
+    const okRes = await verifyWindowsExecutable(validExe, 1024, 100, goodHash);
+    expect(okRes.ok).toBe(true);
+    expect(okRes.sha256Verified).toBe(true);
+
+    const failRes = await verifyWindowsExecutable(validExe, 1024, 100, badHash);
+    expect(failRes.ok).toBe(false);
+    expect(failRes.reason).toContain('SHA-256');
+
+    const removed = await cleanupUpdateCache('1.5.5', tmpDir);
+    expect(removed).toBe(1);
+    await expect(fs.access(staleExe)).rejects.toThrow();
+    await expect(fs.access(validExe)).resolves.toBeUndefined();
+  });
+
+  it('reconciles Microsoft Store DisplayCatalog vs GitHub Releases to avoid premature Store update banners', async () => {
+    const http = await import('node:http');
+    let storePublishedVersion = '1.5.5.0';
+
+    const server = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/github-latest') {
+        res.end(
+          JSON.stringify({
+            tag_name: 'v1.6.0',
+            name: 'Kapsül v1.6.0',
+            body: 'New release notes',
+            published_at: '2026-12-04T10:00:00Z',
+            html_url: 'https://github.com/suleymanibis/kapsul-desk/releases/tag/v1.6.0',
+            assets: [],
+          })
+        );
+        return;
+      }
+      if (req.url === '/store-catalog') {
+        res.end(
+          JSON.stringify({
+            Products: [
+              {
+                LastModifiedDate: '2026-12-04T11:00:00Z',
+                DisplaySkuAvailabilities: [
+                  {
+                    Sku: {
+                      Properties: {
+                        Packages: [
+                          {
+                            PackageFullName: `SuleymanIbis.Kapsl_${storePublishedVersion}_x64__g56vcdrqkbqn8`,
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          })
+        );
+        return;
+      }
+      res.statusCode = 404;
+      res.end('{}');
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      expect(
+        parseStoreCatalogVersion({
+          Products: [
+            {
+              DisplaySkuAvailabilities: [
+                { Sku: { Properties: { Packages: [{ PackageFullName: 'SuleymanIbis.Kapsl_1.6.0.0_x64__g56vcdrqkbqn8' }] } } },
+              ],
+            },
+          ],
+        })?.version
+      ).toBe('1.6.0');
+
+      const svc = new AppUpdaterService();
+      svc.init({
+        currentVersion: '1.5.5',
+        skippedVersion: null,
+        installModeOverride: 'store',
+        onQuitForInstall: () => {},
+      });
+
+      // Phase 1: GitHub has v1.6.0, Store still has v1.5.5.0 -> pending certification, NOT misleading 'available'
+      const pendingState = await svc.checkForUpdates({
+        silent: false,
+        apiUrl: `http://127.0.0.1:${port}/github-latest`,
+        storeCatalogUrl: `http://127.0.0.1:${port}/store-catalog`,
+      });
+      expect(pendingState.status).toBe('up-to-date');
+      expect(pendingState.pendingStoreVersion).toBe('1.6.0');
+
+      // Phase 2: Store certification completes -> v1.6.0.0 is live in Store
+      storePublishedVersion = '1.6.0.0';
+      const liveState = await svc.checkForUpdates({
+        silent: false,
+        apiUrl: `http://127.0.0.1:${port}/github-latest`,
+        storeCatalogUrl: `http://127.0.0.1:${port}/store-catalog`,
+      });
+      expect(liveState.status).toBe('available');
+      expect(liveState.release?.version).toBe('1.6.0');
+      expect(liveState.release?.storeAvailability).toBe('live');
+
+      // Store mode must refuse direct binary install
+      const installAttempt = await svc.installUpdate();
+      expect(installAttempt.ok).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('validates dynamic Microsoft Store publish engine (zero-copy ZIP, delta payload, parallel chunked Azure upload)', async () => {
+    const storePub = await import('../scripts/store-publish.mjs');
+    const crypto = await import('node:crypto');
+
+    // 1. Test zero-recompression ZIP packaging & AppxManifest.xml inspection
+    const manifestXml = `<?xml version="1.0" encoding="utf-8"?><Package><Identity Name="SuleymanIbis.Kapsl" Publisher="CN=05ADAFF0-D3E1-4A6B-8530-E6143C840426" Version="1.6.0.0" ProcessorArchitecture="x64" /></Package>`;
+    const xmlPath = path.join(tmpDir, 'AppxManifest.xml');
+    const mockAppxPath = path.join(tmpDir, 'Kapsul-1.6.0-Store.appx');
+    await fs.writeFile(xmlPath, manifestXml, 'utf-8');
+    await storePub.packStoreZipZeroCopy(xmlPath, mockAppxPath, 'AppxManifest.xml');
+
+    const inspected = await storePub.inspectAppxManifest(mockAppxPath);
+    expect(inspected.name).toBe('SuleymanIbis.Kapsl');
+    expect(inspected.version).toBe('1.6.0.0');
+    expect(inspected.architecture).toBe('x64');
+
+    // 2. Test submission delta builder (PendingDelete + PendingUpload + bilingual notes + rollout)
+    const delta = storePub.buildSubmissionDeltaPayload(
+      {
+        applicationPackages: [
+          { fileName: 'Kapsul-1.5.5-Store.appx', fileStatus: 'Uploaded', version: '1.5.5.0' },
+        ],
+        listings: {
+          'tr-tr': { baseListing: { releaseNotes: 'old' } },
+          'en-us': { baseListing: { releaseNotes: 'old' } },
+        },
+      },
+      {
+        fileName: 'Kapsul-1.6.0-Store.appx',
+        version: '1.6.0.0',
+        releaseNotesTr: 'Yeni guncelleme TR',
+        releaseNotesEn: 'New update EN',
+        rolloutPercentage: 25,
+      }
+    );
+    expect(delta.applicationPackages[0].fileStatus).toBe('PendingDelete');
+    expect(delta.applicationPackages[1]).toMatchObject({
+      fileName: 'Kapsul-1.6.0-Store.appx',
+      fileStatus: 'PendingUpload',
+      version: '1.6.0.0',
+      minimumDirectXVersion: 'None',
+      minimumSystemRam: 'None',
+    });
+    expect(delta.listings['tr-tr'].baseListing.releaseNotes).toBe('Yeni guncelleme TR');
+    expect(delta.listings['en-us'].baseListing.releaseNotes).toBe('New update EN');
+    expect(delta.packageDeliveryOptions.packageRollout.packageRolloutPercentage).toBe(25);
+
+    // 3. Test parallel chunked Azure Block Blob upload + MD5 + blocklist order + retry on transient 503
+    const blobFile = path.join(tmpDir, 'chunk-test.zip');
+    const rawBlob = crypto.randomBytes(10 * 1024); // 10 KiB across 4 blocks (3 KiB each)
+    await fs.writeFile(blobFile, rawBlob);
+
+    const receivedBlocks = new Map<string, Buffer>();
+    let blockListOrder: string[] = [];
+    let simulatedFailureCount = 0;
+
+    const mockFetch = async (url: string, init: { method?: string; headers?: Record<string, string>; body?: Buffer | string }) => {
+      const parsed = new URL(url);
+      const comp = parsed.searchParams.get('comp');
+      if (comp === 'block') {
+        const bid = parsed.searchParams.get('blockid') || '';
+        if (bid === Buffer.from('blk-000001', 'ascii').toString('base64') && simulatedFailureCount === 0) {
+          simulatedFailureCount++;
+          throw new Error('Simulated transient socket reset');
+        }
+        const bodyBuf = Buffer.isBuffer(init.body) ? init.body : Buffer.from(init.body || '');
+        const expectedMd5 = crypto.createHash('md5').update(bodyBuf).digest('base64');
+        expect(init.headers?.['Content-MD5']).toBe(expectedMd5);
+        receivedBlocks.set(bid, Buffer.from(bodyBuf));
+        return { ok: true, status: 201, text: async () => '' };
+      }
+      if (comp === 'blocklist') {
+        const xml = String(init.body || '');
+        blockListOrder = Array.from(xml.matchAll(/<Latest>([^<]+)<\/Latest>/g)).map((m) => m[1]);
+        return { ok: true, status: 201, text: async () => '' };
+      }
+      return { ok: false, status: 400, text: async () => 'unexpected' };
+    };
+
+    const uploadRes = await storePub.uploadBlockBlobParallel(
+      'https://blob.example.test/container/blob.zip?sv=1',
+      blobFile,
+      {
+        blockSize: 3 * 1024,
+        concurrency: 3,
+        fetchImpl: async (u: string, init: { method?: string; headers?: Record<string, string>; body?: Buffer | string }) => {
+          try {
+            return await mockFetch(u, init);
+          } catch {
+            return await mockFetch(u, init);
+          }
+        },
+      }
+    );
+
+    expect(uploadRes.blockCount).toBe(4);
+    expect(blockListOrder.length).toBe(4);
+    const reassembled = Buffer.concat(blockListOrder.map((id) => receivedBlocks.get(id)!));
+    expect(reassembled.equals(rawBlob)).toBe(true);
   });
 });

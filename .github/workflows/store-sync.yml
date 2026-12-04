@@ -1,0 +1,171 @@
+name: Microsoft Store Dynamic Sync
+
+on:
+  schedule:
+    # Ultra-fast (~10s Linux) drift check every 6 hours: auto-recovers deferred submissions
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Operation mode'
+        required: true
+        default: 'sync'
+        type: choice
+        options:
+          - sync
+          - status
+          - dry-run
+          - rollout-update
+          - rollout-finalize
+      tag:
+        description: 'Target Git tag (empty = latest GitHub Release)'
+        required: false
+        type: string
+      rollout_percentage:
+        description: 'Gradual rollout % (1-100, used with sync or rollout-update)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microsoft-store-sync
+  cancel-in-progress: false
+
+jobs:
+  check-drift:
+    name: Detect GitHub vs Microsoft Store Version Drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      needs_sync: ${{ steps.status.outputs.needs_store_sync }}
+      target_tag: ${{ steps.resolve.outputs.target_tag }}
+      store_live_version: ${{ steps.status.outputs.store_live_version }}
+      github_latest_version: ${{ steps.status.outputs.github_latest_version }}
+      creds_configured: ${{ steps.creds.outputs.configured }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+
+      - name: Check Partner Center credentials
+        id: creds
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
+          AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
+        run: |
+          if [ -n "$AZURE_AD_TENANT_ID" ] && [ -n "$AZURE_AD_CLIENT_ID" ] && [ -n "$AZURE_AD_CLIENT_SECRET" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Query DisplayCatalog & GitHub Releases
+        id: status
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
+          AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
+          MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID || '9NHKP673L85Z' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/store-publish.mjs status
+
+      - name: Resolve target tag
+        id: resolve
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${{ steps.status.outputs.github_latest_tag }}"
+          fi
+          echo "target_tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  reconcile-and-publish:
+    name: Build APPX & Sync to Microsoft Store
+    needs: check-drift
+    if: >-
+      (github.event_name == 'schedule' && needs.check-drift.outputs.needs_sync == 'true' && needs.check-drift.outputs.creds_configured == 'true') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.action == 'sync' || inputs.action == 'dry-run'))
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout target tag
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.check-drift.outputs.target_tag }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build production bundles
+        run: npm run build
+
+      - name: Package Microsoft Store APPX
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win appx --x64 --publish never --config.directories.output=release
+
+      - name: Publish or Dry-Run Microsoft Store Submission
+        shell: pwsh
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
+          AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
+          MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID || '9NHKP673L85Z' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
+          $appx = "release/Kapsul-$($pkg.version)-Store.appx"
+          $cmdArgs = @("publish", "--package", $appx, "--allow-deferred")
+          if ("${{ inputs.action }}" -eq "dry-run") {
+            $cmdArgs += @("--dry-run", "--force")
+          }
+          if ("${{ inputs.rollout_percentage }}".Trim().Length -gt 0) {
+            $cmdArgs += @("--rollout", "${{ inputs.rollout_percentage }}".Trim())
+          }
+          node scripts/store-publish.mjs @cmdArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  manage-rollout:
+    name: Update or Finalize Store Rollout
+    needs: check-drift
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.action == 'rollout-update' || inputs.action == 'rollout-finalize')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+
+      - name: Execute rollout command
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
+          AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
+          MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID || '9NHKP673L85Z' }}
+        run: |
+          if [ "${{ inputs.action }}" = "rollout-finalize" ]; then
+            node scripts/store-publish.mjs rollout --finalize
+          else
+            node scripts/store-publish.mjs rollout --percentage "${{ inputs.rollout_percentage }}"
+          fi

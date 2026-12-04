@@ -10,6 +10,10 @@ on:
         description: 'Release tag (leave empty to use v<package.json version>)'
         required: false
         type: string
+      store_rollout:
+        description: 'Optional Microsoft Store gradual rollout % (empty = 100%)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -23,6 +27,9 @@ jobs:
     name: Build & Publish Windows Binaries
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
 
     steps:
       - name: Checkout repository
@@ -79,7 +86,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --win appx --x64 --publish never --config.directories.output=release
 
-      - name: Verify PE executables & Store APPX, generate SHA256SUMS.txt
+      - name: Verify PE executables & Store APPX manifest, generate SHA256SUMS.txt
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
@@ -105,9 +112,12 @@ jobs:
           if ($appxBytes[0] -ne 0x50 -or $appxBytes[1] -ne 0x4B) {
             throw "Invalid APPX/ZIP header: $appx"
           }
-          Write-Host "Verified $($appxItem.Name) ($([Math]::Round($appxItem.Length / 1MB, 1)) MB)"
 
-          $hashes = @($setup, $portable) | ForEach-Object {
+          # Pre-flight manifest & Store ZIP verification via store-publish engine
+          node scripts/store-publish.mjs publish --dry-run --force --package "$appx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $hashes = @($setup, $portable, $appx) | ForEach-Object {
             $h = Get-FileHash -Path $_ -Algorithm SHA256
             "$($h.Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)"
           }
@@ -151,3 +161,63 @@ jobs:
               --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  publish-microsoft-store:
+    name: Auto-Publish to Microsoft Store
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check Partner Center API secrets
+        id: creds
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
+          AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
+        run: |
+          if [ -n "$AZURE_AD_TENANT_ID" ] && [ -n "$AZURE_AD_CLIENT_ID" ] && [ -n "$AZURE_AD_CLIENT_SECRET" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ### Microsoft Store Auto-Publish — Credentials Pending
+          GitHub Release binaries and `Kapsul-${{ needs.build-and-release.outputs.version }}-Store.appx` artifact are ready.
+          To enable zero-touch Microsoft Store publishing on every tag push, add these 3 repository secrets:
+          - `AZURE_AD_TENANT_ID`
+          - `AZURE_AD_CLIENT_ID`
+          - `AZURE_AD_CLIENT_SECRET`
+          EOF
+          fi
+
+      - name: Checkout repository
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Node.js 22
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+
+      - name: Download Store APPX artifact
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: kapsul-windows-${{ needs.build-and-release.outputs.version }}
+          path: release
+
+      - name: Publish APPX dynamically to Microsoft Store
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
+          AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
+          MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID || '9NHKP673L85Z' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ARGS=("publish" "--package" "release/Kapsul-${{ needs.build-and-release.outputs.version }}-Store.appx" "--allow-deferred")
+          if [ -n "${{ inputs.store_rollout }}" ]; then
+            ARGS+=("--rollout" "${{ inputs.store_rollout }}")
+          fi
+          node scripts/store-publish.mjs "${ARGS[@]}"

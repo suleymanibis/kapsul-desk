@@ -68,7 +68,7 @@ export function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
-  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
   const lang = settings.language;
@@ -406,18 +406,24 @@ export function App() {
     const next = await window.kapsul.updater.check();
     setUpdateState(next);
     if (next.status === 'available' && next.release) {
-      setUpdateBannerDismissed(false);
+      setDismissedUpdateVersion(null);
       showToast(
         lang === 'en'
           ? `New version available: v${next.release.version} (optional).`
           : `Yeni sürüm mevcut: v${next.release.version} (isteğe bağlı).`
       );
     } else if (next.status === 'downloaded' && next.release) {
-      setUpdateBannerDismissed(false);
+      setDismissedUpdateVersion(null);
       showToast(
         lang === 'en'
           ? `v${next.release.version} is already downloaded and ready to install.`
           : `v${next.release.version} indirildi ve kuruluma hazır.`
+      );
+    } else if (next.status === 'up-to-date' && next.pendingStoreVersion) {
+      showToast(
+        lang === 'en'
+          ? `v${next.pendingStoreVersion} is published on GitHub and awaiting Microsoft Store certification.`
+          : `v${next.pendingStoreVersion} GitHub'da yayınlandı, Microsoft Store onayı bekleniyor.`
       );
     } else if (next.status === 'up-to-date') {
       showToast(
@@ -434,7 +440,7 @@ export function App() {
   };
 
   const handleDownloadUpdate = async () => {
-    setUpdateBannerDismissed(false);
+    setDismissedUpdateVersion(null);
     const next = await window.kapsul.updater.download();
     setUpdateState(next);
     if (next.status === 'downloaded' && next.release) {
@@ -504,8 +510,10 @@ export function App() {
             {updateState && (
               <UpdateBanner
                 state={updateState}
-                dismissed={updateBannerDismissed}
-                onDismiss={() => setUpdateBannerDismissed(true)}
+                dismissed={Boolean(
+                  updateState.release && dismissedUpdateVersion === updateState.release.version
+                )}
+                onDismiss={() => setDismissedUpdateVersion(updateState.release?.version ?? '__dismissed__')}
                 onDownload={() => void handleDownloadUpdate()}
                 onCancelDownload={() => void handleCancelDownload()}
                 onInstall={() => void handleInstallUpdate()}

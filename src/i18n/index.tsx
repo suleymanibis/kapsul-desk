@@ -829,6 +829,11 @@ const TR_STRINGS = {
   secUpdates: 'Otomatik Güncelleme',
   secUpdatesDesc:
     'Yeni sürümleri GitHub Releases üzerinden arka planda kontrol eder. Güncelleme tamamen isteğe bağlıdır; istemezsen mevcut sürümü sınırsız kullanabilirsin.',
+  secUpdatesDescStore:
+    'Microsoft Store kataloğu ve GitHub sürümlerini kontrol eder. Yeni sürüm Store onayından geçtiğinde Microsoft Store üzerinden tek tıkla güncellenebilir.',
+  updateStorePendingPill: 'Store Onayı Bekleniyor',
+  updateStorePendingNote: 'GitHub üzerinde yayınlandı, Microsoft Store sertifikasyonu tamamlanınca otomatik açılacak.',
+  updateSha256Verified: 'SHA-256 doğrulandı',
   toggleAutoCheckUpdates: 'Açılışta yeni sürüm kontrolü yap (zorunlu değildir)',
   updateLastChecked: 'Son kontrol',
 };
@@ -1257,6 +1262,11 @@ const EN_STRINGS: typeof TR_STRINGS = {
   secUpdates: 'App Updates',
   secUpdatesDesc:
     'Quietly checks GitHub Releases on startup. Updating is always optional — you can keep using your current version indefinitely.',
+  secUpdatesDescStore:
+    'Checks Microsoft Store catalog and GitHub releases. Once a new version passes Store certification, you can update safely from Microsoft Store.',
+  updateStorePendingPill: 'Pending Store Review',
+  updateStorePendingNote: 'Published on GitHub; will become available in Microsoft Store once certification finishes.',
+  updateSha256Verified: 'SHA-256 verified',
   toggleAutoCheckUpdates: 'Check for updates automatically on launch (never forced)',
   updateLastChecked: 'Last checked',
 };

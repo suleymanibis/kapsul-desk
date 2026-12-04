@@ -7,7 +7,7 @@ import type { AutoWatchEvent, AutoWatchStatus } from '../../shared/types';
 import { ZONE_PATTERNS } from '../../shared/zonePatterns';
 import { positionSpecificIcons, readLiveDesktopState } from './desktopZoneEngine';
 import { findFreeSlotInZone, isIconInsideZone, pickZoneForIcon } from './zonePlanner';
-import { appendAutoWatchEvent, loadUserData } from './storageService';
+import { appendAutoWatchEventsBatch, loadUserData } from './storageService';
 import { getKnownWindowsPaths } from './windowsPaths';
 
 const IGNORED_TEMP_RE = /(\.tmp|\.crdownload|\.part|\.download|~$)|^(desktop\.ini|thumbs\.db)$/i;
@@ -30,6 +30,11 @@ class DesktopAutoWatcher {
   private processing = false;
   private listeners = new Set<EventListener>();
   private desktopDir = path.join(os.homedir(), 'Desktop');
+  private cachedDelayMs = 2000;
+
+  public setDelayMs(ms: number): void {
+    this.cachedDelayMs = Math.max(800, Math.min(8000, Number(ms) || 2000));
+  }
 
   public onEvent(listener: EventListener): () => void {
     this.listeners.add(listener);
@@ -146,12 +151,8 @@ class DesktopAutoWatcher {
     this.watchers = [];
   }
 
-  private async scheduleProcess(overrideDelayMs?: number): Promise<void> {
-    let delay = overrideDelayMs;
-    if (delay === undefined) {
-      const data = await loadUserData();
-      delay = Math.max(800, Math.min(8000, data.settings.autoWatchDelayMs || 2000));
-    }
+  private scheduleProcess(overrideDelayMs?: number): void {
+    const delay = overrideDelayMs ?? this.cachedDelayMs;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
@@ -236,16 +237,16 @@ class DesktopAutoWatcher {
 
       const moved = await positionSpecificIcons(placements);
       if (moved > 0) {
-        for (const p of placements) {
-          const ev: AutoWatchEvent = {
-            id: `aw-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-            timestamp: new Date().toISOString(),
-            iconName: p.name,
-            zoneTitle: p.zoneTitle,
-            x: p.x,
-            y: p.y,
-          };
-          await appendAutoWatchEvent(ev);
+        const events: AutoWatchEvent[] = placements.map((p) => ({
+          id: `aw-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          timestamp: new Date().toISOString(),
+          iconName: p.name,
+          zoneTitle: p.zoneTitle,
+          x: p.x,
+          y: p.y,
+        }));
+        await appendAutoWatchEventsBatch(events);
+        for (const ev of events) {
           for (const listener of this.listeners) {
             listener(ev);
           }
@@ -362,16 +363,16 @@ class DesktopAutoWatcher {
 
       const moved = await positionSpecificIcons(placements);
       if (moved > 0) {
-        for (const p of placements) {
-          const ev: AutoWatchEvent = {
-            id: `aw-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-            timestamp: new Date().toISOString(),
-            iconName: p.name,
-            zoneTitle: p.zoneTitle,
-            x: p.x,
-            y: p.y,
-          };
-          await appendAutoWatchEvent(ev);
+        const events: AutoWatchEvent[] = placements.map((p) => ({
+          id: `aw-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          timestamp: new Date().toISOString(),
+          iconName: p.name,
+          zoneTitle: p.zoneTitle,
+          x: p.x,
+          y: p.y,
+        }));
+        await appendAutoWatchEventsBatch(events);
+        for (const ev of events) {
           for (const listener of this.listeners) {
             listener(ev);
           }

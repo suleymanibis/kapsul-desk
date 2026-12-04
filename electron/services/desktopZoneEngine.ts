@@ -678,12 +678,15 @@ export async function readLiveDesktopState(): Promise<LiveDesktopState> {
     spacingY: number;
     folderFlags: number;
     wallpaperPath: string;
+    wallpaperStyle: string;
+    tileWallpaper: string;
     previewDataUrl: string;
     icons: Array<{ index: number; name: string; parsingPath: string; x: number; y: number }>;
   }
 
   const raw = await runBridgeScript<RawState>(`
 $st = [KapsulDesktopBridge]::ReadState()
+$reg = Get-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -ErrorAction SilentlyContinue
 $preview = ""
 try {
   if ($st.wallpaperPath -and (Test-Path -LiteralPath $st.wallpaperPath)) {
@@ -702,6 +705,8 @@ try {
   spacingY = $st.spacingY
   folderFlags = $st.folderFlags
   wallpaperPath = $st.wallpaperPath
+  wallpaperStyle = [string]($reg.WallpaperStyle)
+  tileWallpaper = [string]($reg.TileWallpaper)
   previewDataUrl = $preview
   icons = $st.icons
 } | ConvertTo-Json -Depth 4 -Compress
@@ -791,9 +796,39 @@ try {
     autoArrange: Boolean((raw.folderFlags || 0) & 0x00000001),
     snapToGrid: Boolean((raw.folderFlags || 0) & 0x00080000),
     currentWallpaperPath: cleanWp || raw.wallpaperPath || '',
+    wallpaperStyle: raw.wallpaperStyle || '10',
+    tileWallpaper: raw.tileWallpaper || '0',
     wallpaperPreviewDataUrl: previewUrl,
     icons,
   };
+}
+
+async function pruneOldGeneratedWallpapers(keepPath: string | null): Promise<void> {
+  try {
+    const dir = getWallpapersDir();
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const data = await loadUserData();
+    const protectedPaths = new Set<string>();
+    if (keepPath) protectedPaths.add(path.resolve(keepPath).toLowerCase());
+    for (const snap of data.zoneSnapshots) {
+      if (snap.originalWallpaperPath) {
+        protectedPaths.add(path.resolve(snap.originalWallpaperPath).toLowerCase());
+      }
+    }
+
+    const generated = entries
+      .filter((e) => e.isFile() && /^kapsul-zones-\d+\.png$/i.test(e.name))
+      .map((e) => ({ name: e.name, fullPath: path.join(dir, e.name) }))
+      .sort((a, b) => b.name.localeCompare(a.name));
+
+    // Keep newest 5 generated wallpapers + any referenced/active wallpaper
+    for (const item of generated.slice(5)) {
+      if (protectedPaths.has(path.resolve(item.fullPath).toLowerCase())) continue;
+      await fs.rm(item.fullPath, { force: true }).catch(() => {});
+    }
+  } catch {
+    // non-fatal cleanup
+  }
 }
 
 export async function getImagePreviewDataUrl(imagePath: string): Promise<string | null> {
@@ -819,18 +854,7 @@ export async function applyDesktopZoneLayout(params: {
   const liveState = await readLiveDesktopState();
   const plan = computeZoneLayoutPlan(liveState, params.zones, params.manualOverrides);
 
-  // Read original registry wallpaper style before changing anything
-  const regInfo = await runBridgeScript<{ style: string; tile: string; liveWp: string }>(`
-$reg = Get-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -ErrorAction SilentlyContinue
-$st = [KapsulDesktopBridge]::ReadState()
-[PSCustomObject]@{
-  style = [string]($reg.WallpaperStyle)
-  tile  = [string]($reg.TileWallpaper)
-  liveWp = [string]($st.wallpaperPath)
-} | ConvertTo-Json -Compress
-`);
-
-  const originalWp = await resolveBaseOriginalWallpaper(regInfo.liveWp || liveState.currentWallpaperPath);
+  const originalWp = await resolveBaseOriginalWallpaper(liveState.currentWallpaperPath);
   const snapshotId = `zsnap-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
   const snapshot: DesktopZoneSnapshot = {
@@ -838,8 +862,8 @@ $st = [KapsulDesktopBridge]::ReadState()
     createdAt: new Date().toISOString(),
     label: params.label,
     originalWallpaperPath: originalWp,
-    originalWallpaperStyle: regInfo.style || '10',
-    originalTileWallpaper: regInfo.tile || '0',
+    originalWallpaperStyle: liveState.wallpaperStyle || '10',
+    originalTileWallpaper: liveState.tileWallpaper || '0',
     originalFolderFlags: liveState.folderFlags,
     icons: liveState.icons.map((i) => ({
       name: i.name,
@@ -943,6 +967,10 @@ if ($p.applyIconPositions -and @($p.placements).Count -gt 0) {
     manualOverrides: params.manualOverrides,
     updatedAt: new Date().toISOString(),
   });
+
+  if (generatedWallpaperPath) {
+    void pruneOldGeneratedWallpapers(generatedWallpaperPath);
+  }
 
   return {
     snapshotId,

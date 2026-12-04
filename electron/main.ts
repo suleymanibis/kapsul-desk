@@ -66,7 +66,11 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let currentMinimizeToTray = false;
+let currentAutoCheckUpdates = true;
 let currentLanguage: 'tr' | 'en' = 'tr';
+let updateCheckInterval: NodeJS.Timeout | null = null;
+const isAutostartLaunch = process.argv.includes('--autostart');
+const UPDATE_POLL_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 function safeSend(channel: string, ...args: unknown[]): void {
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
@@ -190,9 +194,21 @@ function createWindow(): void {
   });
 
   mainWindow.once('ready-to-show', () => {
-    if (process.env.KAPSUL_SMOKE_TEST !== '1') {
-      mainWindow?.show();
+    if (process.env.KAPSUL_SMOKE_TEST === '1') return;
+    if (isAutostartLaunch && currentMinimizeToTray) {
+      ensureTray();
+      return;
     }
+    mainWindow?.show();
+  });
+
+  // Security guardrails: deny unexpected popups and external in-window navigation
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const devUrl = process.env.VITE_DEV_SERVER_URL;
+    if (devUrl && targetUrl.startsWith(devUrl)) return;
+    if (targetUrl.startsWith('file://')) return;
+    event.preventDefault();
   });
 
   if (process.env.KAPSUL_SMOKE_TEST === '1') {
@@ -546,6 +562,11 @@ function registerIpcHandlers(): void {
     const updated = await updateAppSettings(patch);
     currentLanguage = updated.language;
     currentMinimizeToTray = updated.minimizeToTray;
+    currentAutoCheckUpdates = updated.autoCheckUpdates;
+
+    if (patch.autoWatchDelayMs !== undefined) {
+      desktopAutoWatcher.setDelayMs(updated.autoWatchDelayMs);
+    }
 
     if (updated.autoWatchDesktop) {
       await desktopAutoWatcher.start();
@@ -561,9 +582,12 @@ function registerIpcHandlers(): void {
 
     if (patch.launchAtStartup !== undefined && app.isPackaged) {
       try {
-        app.setLoginItemSettings({ openAtLogin: updated.launchAtStartup });
+        app.setLoginItemSettings({
+          openAtLogin: updated.launchAtStartup,
+          args: updated.launchAtStartup ? ['--autostart'] : [],
+        });
       } catch {
-        // ignore if unsupported
+        // ignore if unsupported (e.g. MSIX sandbox)
       }
     }
 
@@ -603,7 +627,10 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('system:openExternal', async (_event, url: string) => {
-    if (/^ms-windows-store:\/\/pdp\/\?productid=9NHKP673L85Z$/i.test(url)) {
+    if (
+      /^ms-windows-store:\/\/pdp\/\?productid=9NHKP673L85Z$/i.test(url) ||
+      /^ms-windows-store:\/\/downloadsandupdates$/i.test(url)
+    ) {
       try {
         await shell.openExternal(url);
       } catch {
@@ -617,16 +644,25 @@ function registerIpcHandlers(): void {
 }
 
 app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) return;
+
   setDataDir(path.join(app.getPath('userData'), 'kapsul-state'));
   const data = await loadUserData();
   currentLanguage = data.settings.language;
   currentMinimizeToTray = data.settings.minimizeToTray;
+  currentAutoCheckUpdates = data.settings.autoCheckUpdates;
+  desktopAutoWatcher.setDelayMs(data.settings.autoWatchDelayMs);
 
   appUpdater.init({
     currentVersion: app.getVersion(),
     skippedVersion: data.settings.skippedUpdateVersion,
+    installDir: app.isPackaged ? path.dirname(process.execPath) : null,
     onQuitForInstall: () => {
       isQuitting = true;
+      if (updateCheckInterval) {
+        clearInterval(updateCheckInterval);
+        updateCheckInterval = null;
+      }
       desktopAutoWatcher.stop();
       usageTracker.stop();
       destroyTray();
@@ -655,10 +691,20 @@ app.whenReady().then(async () => {
   registerIpcHandlers();
   createWindow();
 
-  if (data.settings.autoCheckUpdates && process.env.KAPSUL_SMOKE_TEST !== '1') {
-    setTimeout(() => {
-      void appUpdater.checkForUpdates({ silent: true });
-    }, 4000);
+  if (process.env.KAPSUL_SMOKE_TEST !== '1') {
+    if (data.settings.autoCheckUpdates) {
+      setTimeout(() => {
+        if (currentAutoCheckUpdates && !isQuitting) {
+          void appUpdater.checkForUpdates({ silent: true });
+        }
+      }, 4000);
+    }
+
+    updateCheckInterval = setInterval(() => {
+      if (currentAutoCheckUpdates && !isQuitting) {
+        void appUpdater.checkForUpdates({ silent: true });
+      }
+    }, UPDATE_POLL_INTERVAL_MS);
   }
 
   app.on('activate', () => {
@@ -668,13 +714,17 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (updateCheckInterval) {
+    clearInterval(updateCheckInterval);
+    updateCheckInterval = null;
+  }
   appUpdater.cancelDownload();
   desktopAutoWatcher.stop();
   usageTracker.stop();
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !currentMinimizeToTray) {
+  if (isQuitting || (process.platform !== 'darwin' && !currentMinimizeToTray)) {
     app.quit();
   }
 });

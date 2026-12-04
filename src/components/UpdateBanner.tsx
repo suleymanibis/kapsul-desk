@@ -24,6 +24,8 @@ interface UpdateBannerProps {
   onOpenModal: () => void;
 }
 
+const STORE_PDP_URI = 'ms-windows-store://pdp/?productid=9NHKP673L85Z';
+
 export function UpdateBanner({
   state,
   dismissed,
@@ -38,15 +40,14 @@ export function UpdateBanner({
   if (!release) return null;
 
   const isStoreMode = state.installMode === 'store';
-  const STORE_URI = 'ms-windows-store://pdp/?productid=9NHKP673L85Z';
 
-  const isActiveTransfer =
-    state.status === 'downloading' || state.status === 'downloaded' || state.status === 'installing';
+  const isActiveTransfer = state.status === 'downloading' || state.status === 'installing';
+  const isDismissableReady = state.status === 'downloaded';
   const isSkipped =
     state.status === 'available' &&
     Boolean(state.skippedVersion && state.skippedVersion === release.version);
 
-  if (state.status !== 'available' && !isActiveTransfer) return null;
+  if (state.status !== 'available' && !isActiveTransfer && !isDismissableReady) return null;
   if (!isActiveTransfer && (dismissed || isSkipped)) return null;
 
   const isReady = state.status === 'downloaded';
@@ -92,7 +93,9 @@ export function UpdateBanner({
             </div>
           ) : (
             <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
-              {t('updateBannerOptionalNote')}
+              {isReady && state.verifiedSha256
+                ? `${t('updateSha256Verified')} · ${t('updateBannerOptionalNote')}`
+                : t('updateBannerOptionalNote')}
             </div>
           )}
         </div>
@@ -104,7 +107,7 @@ export function UpdateBanner({
             {isStoreMode ? (
               <button
                 className="btn btn-sm btn-primary"
-                onClick={() => void window.kapsul.system.openExternal(STORE_URI)}
+                onClick={() => void window.kapsul.system.openExternal(STORE_PDP_URI)}
               >
                 <ExternalLink size={13} />
                 {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
@@ -183,7 +186,6 @@ export function UpdateModal({
 }: UpdateModalProps) {
   const { lang, t } = useI18n();
   const isStoreMode = state.installMode === 'store';
-  const STORE_URI = 'ms-windows-store://pdp/?productid=9NHKP673L85Z';
 
   useEffect(() => {
     if (!open) return;
@@ -234,6 +236,12 @@ export function UpdateModal({
             </strong>
           </div>
         </div>
+
+        {isStoreMode && state.pendingStoreVersion && state.status === 'up-to-date' && (
+          <div className="crit-alert-box warning" style={{ marginBottom: 12, fontSize: 12 }}>
+            <strong>v{state.pendingStoreVersion}</strong> — {t('updateStorePendingNote')}
+          </div>
+        )}
 
         {isSkipped && state.status === 'available' && (
           <div className="crit-alert-box warning" style={{ marginBottom: 12, fontSize: 12 }}>
@@ -325,18 +333,28 @@ export function UpdateModal({
             {state.status === 'available' && isStoreMode && (
               <button
                 className="btn btn-sm btn-primary"
-                onClick={() => void window.kapsul.system.openExternal(STORE_URI)}
+                onClick={() => void window.kapsul.system.openExternal(STORE_PDP_URI)}
               >
                 <ExternalLink size={13} />
                 {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
               </button>
             )}
 
-            {state.status === 'available' && !isStoreMode && release?.downloadUrl && (
-              <button className="btn btn-sm btn-primary" onClick={onDownload}>
-                <Download size={13} />
-                {t('updateNowBtn')}
-              </button>
+            {state.status === 'available' && !isStoreMode && (
+              release?.downloadUrl ? (
+                <button className="btn btn-sm btn-primary" onClick={onDownload}>
+                  <Download size={13} />
+                  {t('updateNowBtn')}
+                </button>
+              ) : release ? (
+                <button
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void window.kapsul.system.openExternal(release.releaseUrl)}
+                >
+                  <ExternalLink size={13} />
+                  {t('updateOpenReleaseBtn')}
+                </button>
+              ) : null
             )}
 
             {state.status === 'downloading' && (

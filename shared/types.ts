@@ -417,6 +417,8 @@ export interface LiveDesktopState {
   autoArrange: boolean;
   snapToGrid: boolean;
   currentWallpaperPath: string;
+  wallpaperStyle?: string;
+  tileWallpaper?: string;
   wallpaperPreviewDataUrl: string | null;
   icons: LiveDesktopIcon[];
 }
@@ -544,6 +546,8 @@ export type UpdateStatus =
 
 export type UpdateInstallMode = 'installer' | 'portable' | 'store';
 
+export type StoreUpdateAvailability = 'live' | 'pending-certification' | 'unknown';
+
 export interface UpdateReleaseInfo {
   version: string;
   tagName: string;
@@ -554,7 +558,10 @@ export interface UpdateReleaseInfo {
   assetName: string | null;
   downloadUrl: string | null;
   assetSize: number;
+  expectedSha256?: string | null;
   installMode: UpdateInstallMode;
+  storeAvailability?: StoreUpdateAvailability;
+  storeLiveVersion?: string | null;
 }
 
 export interface UpdateState {
@@ -568,6 +575,8 @@ export interface UpdateState {
   totalBytes: number;
   bytesPerSec: number;
   downloadedPath: string | null;
+  verifiedSha256?: boolean;
+  pendingStoreVersion?: string | null;
   lastCheckedAt: string | null;
   errorMessage: string | null;
 }

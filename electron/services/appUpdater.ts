@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
-import { createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import type {
+  StoreUpdateAvailability,
   UpdateInstallMode,
   UpdateReleaseInfo,
   UpdateState,
@@ -13,11 +15,18 @@ import { updateAppSettings } from './storageService';
 export const GITHUB_OWNER = 'suleymanibis';
 export const GITHUB_REPO = 'kapsul-desk';
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
+export const LATEST_RELEASE_WEB_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
 export const MICROSOFT_STORE_PRODUCT_ID = '9NHKP673L85Z';
+export const MICROSOFT_STORE_PFN_PREFIX = 'SuleymanIbis.Kapsl';
 export const MICROSOFT_STORE_DEEP_LINK = `ms-windows-store://pdp/?productid=${MICROSOFT_STORE_PRODUCT_ID}`;
+export const MICROSOFT_STORE_UPDATES_URI = 'ms-windows-store://downloadsandupdates';
 export const MICROSOFT_STORE_WEB_URL = `https://apps.microsoft.com/detail/${MICROSOFT_STORE_PRODUCT_ID}`;
+export const MICROSOFT_STORE_CATALOG_API = `https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=${MICROSOFT_STORE_PRODUCT_ID}&market=US&languages=en-US&MS-CV=DGU1mcuYo0WMMp+F.1`;
 export const UPDATE_CACHE_DIR = path.join(os.tmpdir(), 'kapsul-updates');
+
+const DOWNLOAD_STALL_TIMEOUT_MS = 30_000;
+const MAX_CHECKSUM_BYTES = 64 * 1024;
 
 export interface GitHubReleaseAsset {
   name: string;
@@ -41,7 +50,33 @@ export interface ParsedSemver {
   major: number;
   minor: number;
   patch: number;
+  revision: number;
   prerelease: string | null;
+}
+
+export interface StoreCatalogResult {
+  version: string;
+  packageFullName: string;
+  lastModifiedDate: string | null;
+}
+
+function readBundledPackageVersion(): string {
+  const candidates = [
+    path.resolve(__dirname, '..', '..', 'package.json'),
+    path.resolve(__dirname, '..', '..', '..', 'package.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      const raw = readFileSync(candidate, 'utf-8');
+      const parsed = JSON.parse(raw) as { name?: string; version?: string };
+      if (parsed.name === 'kapsul-desk' && typeof parsed.version === 'string' && parsed.version.trim()) {
+        return normalizeVersion(parsed.version);
+      }
+    } catch {
+      // try next path
+    }
+  }
+  return '1.0.0';
 }
 
 export function normalizeVersion(raw: string): string {
@@ -50,14 +85,42 @@ export function normalizeVersion(raw: string): string {
 
 export function parseSemver(raw: string): ParsedSemver | null {
   const cleaned = normalizeVersion(raw);
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(cleaned);
+  const match =
+    /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(cleaned);
   if (!match) return null;
   return {
     major: Number(match[1]),
     minor: Number(match[2]),
     patch: Number(match[3]),
-    prerelease: match[4] ?? null,
+    revision: match[4] !== undefined ? Number(match[4]) : 0,
+    prerelease: match[5] ?? null,
   };
+}
+
+function comparePrereleaseIdentifiers(a: string, b: string): number {
+  const partsA = a.split('.');
+  const partsB = b.split('.');
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i++) {
+    const ia = partsA[i];
+    const ib = partsB[i];
+    if (ia === undefined) return -1;
+    if (ib === undefined) return 1;
+    if (ia === ib) continue;
+
+    const aNum = /^\d+$/.test(ia);
+    const bNum = /^\d+$/.test(ib);
+    if (aNum && bNum) {
+      const diff = Number(ia) - Number(ib);
+      if (diff !== 0) return diff > 0 ? 1 : -1;
+      continue;
+    }
+    // SemVer 2.0.0: numeric identifiers always have lower precedence than non-numeric
+    if (aNum && !bNum) return -1;
+    if (!aNum && bNum) return 1;
+    return ia > ib ? 1 : -1;
+  }
+  return 0;
 }
 
 export function compareSemver(a: string, b: string): number {
@@ -69,15 +132,101 @@ export function compareSemver(a: string, b: string): number {
   if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
   if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
   if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+  if (pa.revision !== pb.revision) return pa.revision > pb.revision ? 1 : -1;
 
   // Release version is newer than prerelease of same core version (1.5.0 > 1.5.0-beta.1)
   if (!pa.prerelease && pb.prerelease) return 1;
   if (pa.prerelease && !pb.prerelease) return -1;
   if (pa.prerelease && pb.prerelease) {
-    if (pa.prerelease === pb.prerelease) return 0;
-    return pa.prerelease > pb.prerelease ? 1 : -1;
+    return comparePrereleaseIdentifiers(pa.prerelease, pb.prerelease);
   }
   return 0;
+}
+
+export function normalizeStoreVersion(raw: string): string {
+  const parsed = parseSemver(raw);
+  if (!parsed) return normalizeVersion(raw);
+  return parsed.revision > 0
+    ? `${parsed.major}.${parsed.minor}.${parsed.patch}.${parsed.revision}`
+    : `${parsed.major}.${parsed.minor}.${parsed.patch}`;
+}
+
+export function parseStoreCatalogVersion(
+  payload: unknown,
+  expectedPfnPrefix = MICROSOFT_STORE_PFN_PREFIX
+): StoreCatalogResult | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const products = (payload as { Products?: unknown[] }).Products;
+  if (!Array.isArray(products) || products.length === 0) return null;
+
+  let best: StoreCatalogResult | null = null;
+  const prefixLower = expectedPfnPrefix.toLowerCase();
+
+  for (const product of products) {
+    if (!product || typeof product !== 'object') continue;
+    const prod = product as {
+      LastModifiedDate?: string;
+      DisplaySkuAvailabilities?: Array<{
+        Sku?: {
+          Properties?: {
+            Packages?: Array<{
+              PackageFullName?: string;
+              Architecture?: string;
+              Architectures?: string[];
+            }>;
+          };
+        };
+      }>;
+    };
+    const lastModified = typeof prod.LastModifiedDate === 'string' ? prod.LastModifiedDate : null;
+    const availabilities = Array.isArray(prod.DisplaySkuAvailabilities)
+      ? prod.DisplaySkuAvailabilities
+      : [];
+
+    for (const avail of availabilities) {
+      const packages = avail?.Sku?.Properties?.Packages;
+      if (!Array.isArray(packages)) continue;
+
+      for (const pkg of packages) {
+        const fullName = typeof pkg?.PackageFullName === 'string' ? pkg.PackageFullName.trim() : '';
+        if (!fullName) continue;
+        if (prefixLower && !fullName.toLowerCase().startsWith(`${prefixLower}_`)) continue;
+
+        // PackageFullName format: <IdentityName>_<Major.Minor.Patch.Rev>_<Arch>_<ResourceId>_<PublisherId>
+        const match = /^[^_]+_(\d+\.\d+\.\d+(?:\.\d+)?)_([^_]+)_/i.exec(fullName);
+        if (!match) continue;
+        const arch = match[2].toLowerCase();
+        if (arch !== 'x64' && arch !== 'neutral' && arch !== 'arm64') continue;
+
+        const version = normalizeStoreVersion(match[1]);
+        if (!best || compareSemver(version, best.version) > 0) {
+          best = {
+            version,
+            packageFullName: fullName,
+            lastModifiedDate: lastModified,
+          };
+        }
+      }
+    }
+  }
+
+  return best;
+}
+
+export function parseSha256Sums(content: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line);
+    if (!match) continue;
+    const hash = match[1].toLowerCase();
+    const fileName = path.basename(match[2].trim()).toLowerCase();
+    if (fileName) {
+      map.set(fileName, hash);
+    }
+  }
+  return map;
 }
 
 export function detectInstallMode(
@@ -119,6 +268,8 @@ export function selectReleaseAsset(
   assets: GitHubReleaseAsset[],
   mode: UpdateInstallMode
 ): GitHubReleaseAsset | null {
+  if (mode === 'store') return null;
+
   const exeAssets = assets.filter(
     (a) =>
       a &&
@@ -145,11 +296,22 @@ export function selectReleaseAsset(
   );
 }
 
+export async function computeFileSha256(filePath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
 export async function verifyWindowsExecutable(
   filePath: string,
   expectedSize?: number,
-  minBytes = 65536
-): Promise<{ ok: boolean; reason?: string }> {
+  minBytes = 65536,
+  expectedSha256?: string | null
+): Promise<{ ok: boolean; reason?: string; sha256Verified?: boolean }> {
   try {
     const st = await fs.stat(filePath);
     if (!st.isFile()) return { ok: false, reason: 'Downloaded target is not a file.' };
@@ -174,13 +336,88 @@ export async function verifyWindowsExecutable(
       await fh.close();
     }
 
-    return { ok: true };
+    if (expectedSha256 && /^[a-f0-9]{64}$/i.test(expectedSha256)) {
+      const actualHash = await computeFileSha256(filePath);
+      if (actualHash.toLowerCase() !== expectedSha256.toLowerCase()) {
+        return {
+          ok: false,
+          reason: `SHA-256 checksum mismatch (expected ${expectedSha256.slice(0, 12)}..., got ${actualHash.slice(0, 12)}...).`,
+        };
+      }
+      return { ok: true, sha256Verified: true };
+    }
+
+    return { ok: true, sha256Verified: false };
   } catch (err) {
     return {
       ok: false,
       reason: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+export async function cleanupUpdateCache(
+  currentVersion: string,
+  cacheDir = UPDATE_CACHE_DIR,
+  keepFileName?: string | null
+): Promise<number> {
+  let removed = 0;
+  let entries;
+  try {
+    entries = await fs.readdir(cacheDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+
+  const now = Date.now();
+  const keepLower = keepFileName ? keepFileName.toLowerCase() : null;
+
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const nameLower = entry.name.toLowerCase();
+    if (keepLower && nameLower === keepLower) continue;
+
+    const fullPath = path.join(cacheDir, entry.name);
+    if (nameLower.endsWith('.part')) {
+      try {
+        const st = await fs.stat(fullPath);
+        if (now - st.mtimeMs > 10 * 60 * 1000) {
+          await fs.rm(fullPath, { force: true });
+          removed++;
+        }
+      } catch {
+        // ignore
+      }
+      continue;
+    }
+
+    if (/^apply-kapsul-update.*\.ps1$/i.test(entry.name)) {
+      try {
+        const st = await fs.stat(fullPath);
+        if (now - st.mtimeMs > 60 * 1000) {
+          await fs.rm(fullPath, { force: true });
+          removed++;
+        }
+      } catch {
+        // ignore
+      }
+      continue;
+    }
+
+    if (nameLower.endsWith('.exe')) {
+      const verMatch = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(entry.name);
+      if (verMatch && compareSemver(verMatch[1], currentVersion) <= 0) {
+        try {
+          await fs.rm(fullPath, { force: true });
+          removed++;
+        } catch {
+          // ignore locked files
+        }
+      }
+    }
+  }
+
+  return removed;
 }
 
 function escapePsSingle(str: string): string {
@@ -192,28 +429,43 @@ export function buildUpdaterPowerShellScript(opts: {
   mode: UpdateInstallMode;
   downloadedPath: string;
   portableExePath?: string | null;
+  installDir?: string | null;
   scriptPath: string;
 }): string {
   const downloaded = escapePsSingle(opts.downloadedPath);
   const scriptSelf = escapePsSingle(opts.scriptPath);
+  const logFile = escapePsSingle(path.join(path.dirname(opts.scriptPath), 'last-update.log'));
 
   if (opts.mode === 'portable' && opts.portableExePath) {
     const targetPortable = escapePsSingle(opts.portableExePath);
+    const stagedPortable = escapePsSingle(`${opts.portableExePath}.kapsul-new`);
     return [
       `$ErrorActionPreference = 'SilentlyContinue'`,
       `$parentPid = ${Math.floor(opts.pid)}`,
       `$downloaded = '${downloaded}'`,
       `$targetPortable = '${targetPortable}'`,
+      `$stagedPortable = '${stagedPortable}'`,
       `$selfScript = '${scriptSelf}'`,
-      `Wait-Process -Id $parentPid -Timeout 20 -ErrorAction SilentlyContinue`,
-      `Start-Sleep -Milliseconds 700`,
+      `$logFile = '${logFile}'`,
+      `Wait-Process -Id $parentPid -Timeout 25 -ErrorAction SilentlyContinue`,
+      `$deadline = (Get-Date).AddSeconds(15)`,
+      `while ((Get-Date) -lt $deadline) {`,
+      `  $holders = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {`,
+      `    try { $_.MainModule.FileName -ieq $targetPortable } catch { $false }`,
+      `  })`,
+      `  if ($holders.Count -eq 0) { break }`,
+      `  Start-Sleep -Milliseconds 400`,
+      `}`,
+      `Start-Sleep -Milliseconds 500`,
       `$replaced = $false`,
-      `for ($i = 0; $i -lt 10; $i++) {`,
+      `for ($i = 0; $i -lt 20; $i++) {`,
       `  try {`,
-      `    Copy-Item -LiteralPath $downloaded -Destination $targetPortable -Force -ErrorAction Stop`,
+      `    Copy-Item -LiteralPath $downloaded -Destination $stagedPortable -Force -ErrorAction Stop`,
+      `    Move-Item -LiteralPath $stagedPortable -Destination $targetPortable -Force -ErrorAction Stop`,
       `    $replaced = $true`,
       `    break`,
       `  } catch {`,
+      `    Remove-Item -LiteralPath $stagedPortable -Force -ErrorAction SilentlyContinue`,
       `    Start-Sleep -Milliseconds 600`,
       `  }`,
       `}`,
@@ -221,6 +473,7 @@ export function buildUpdaterPowerShellScript(opts: {
       `  Remove-Item -LiteralPath $downloaded -Force -ErrorAction SilentlyContinue`,
       `  Start-Process -FilePath $targetPortable`,
       `} else {`,
+      `  "$(Get-Date -Format o) Portable in-place swap failed; launching downloaded copy directly." | Out-File -LiteralPath $logFile -Encoding utf8 -Append`,
       `  Start-Process -FilePath $downloaded`,
       `}`,
       `Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue`,
@@ -228,14 +481,35 @@ export function buildUpdaterPowerShellScript(opts: {
     ].join('\r\n');
   }
 
+  const installDirEsc = opts.installDir ? escapePsSingle(opts.installDir) : '';
+  const siblingWaitLines = installDirEsc
+    ? [
+        `$installDir = '${installDirEsc}'`,
+        `$deadline = (Get-Date).AddSeconds(15)`,
+        `while ((Get-Date) -lt $deadline) {`,
+        `  $siblings = @(Get-Process -Name 'Kapsul' -ErrorAction SilentlyContinue | Where-Object {`,
+        `    try { $_.MainModule.FileName -and $_.MainModule.FileName.StartsWith($installDir, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }`,
+        `  })`,
+        `  if ($siblings.Count -eq 0) { break }`,
+        `  Start-Sleep -Milliseconds 350`,
+        `}`,
+      ]
+    : [];
+
   return [
     `$ErrorActionPreference = 'SilentlyContinue'`,
     `$parentPid = ${Math.floor(opts.pid)}`,
     `$downloaded = '${downloaded}'`,
     `$selfScript = '${scriptSelf}'`,
-    `Wait-Process -Id $parentPid -Timeout 20 -ErrorAction SilentlyContinue`,
+    `$logFile = '${logFile}'`,
+    `Wait-Process -Id $parentPid -Timeout 25 -ErrorAction SilentlyContinue`,
+    ...siblingWaitLines,
     `Start-Sleep -Milliseconds 600`,
-    `Start-Process -FilePath $downloaded`,
+    `try {`,
+    `  Start-Process -FilePath $downloaded -WorkingDirectory (Split-Path -Parent $downloaded) -ErrorAction Stop`,
+    `} catch {`,
+    `  "$(Get-Date -Format o) Installer launch failed: $($_.Exception.Message)" | Out-File -LiteralPath $logFile -Encoding utf8 -Append`,
+    `}`,
     `Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue`,
     ``,
   ].join('\r\n');
@@ -246,19 +520,174 @@ function sanitizeAssetFilename(name: string): string {
   return base.toLowerCase().endsWith('.exe') ? base : `${base}.exe`;
 }
 
+async function waitForStreamDrain(
+  stream: ReturnType<typeof createWriteStream>,
+  signal: AbortSignal
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Download aborted', 'AbortError'));
+      return;
+    }
+
+    const cleanup = () => {
+      stream.off('drain', onDrain);
+      stream.off('error', onError);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onDrain = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Download aborted', 'AbortError'));
+    };
+
+    stream.once('drain', onDrain);
+    stream.once('error', onError);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchSha256ForAsset(
+  assets: GitHubReleaseAsset[],
+  targetAssetName: string,
+  userAgent: string
+): Promise<string | null> {
+  const sumAsset = assets.find(
+    (a) =>
+      a &&
+      typeof a.name === 'string' &&
+      /^sha256sums(\.txt)?$/i.test(a.name) &&
+      typeof a.browser_download_url === 'string' &&
+      isTrustedDownloadUrl(a.browser_download_url) &&
+      (a.size === 0 || a.size <= MAX_CHECKSUM_BYTES)
+  );
+  if (!sumAsset) return null;
+
+  try {
+    const res = await fetch(sumAsset.browser_download_url, {
+      headers: { 'User-Agent': userAgent, Accept: 'text/plain' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    if (res.url && !isTrustedDownloadUrl(res.url)) return null;
+    const text = await res.text();
+    if (text.length > MAX_CHECKSUM_BYTES) return null;
+    const map = parseSha256Sums(text);
+    return map.get(path.basename(targetAssetName).toLowerCase()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchStoreCatalogLive(
+  catalogUrl: string,
+  userAgent: string
+): Promise<StoreCatalogResult | null> {
+  try {
+    const res = await fetch(catalogUrl, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': userAgent,
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as unknown;
+    return parseStoreCatalogVersion(json);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveLatestReleaseViaWebFallback(
+  mode: UpdateInstallMode,
+  userAgent: string
+): Promise<GitHubReleaseApiResponse | null> {
+  try {
+    const res = await fetch(LATEST_RELEASE_WEB_URL, {
+      headers: { 'User-Agent': userAgent },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12_000),
+    });
+    const finalUrl = res.url || '';
+    const tagMatch = /\/releases\/tag\/(v?[^/?#]+)/i.exec(finalUrl);
+    if (!tagMatch) return null;
+
+    const tagName = tagMatch[1];
+    const ver = normalizeVersion(tagName);
+    const baseDownload = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${encodeURIComponent(tagName)}`;
+    const setupName = `Kapsul-Setup-${ver}.exe`;
+    const portableName = `Kapsul-${ver}-Portable.exe`;
+    const targetName = mode === 'portable' ? portableName : setupName;
+    const targetUrl = `${baseDownload}/${targetName}`;
+    const sumsUrl = `${baseDownload}/SHA256SUMS.txt`;
+
+    let assetSize = 0;
+    let assetExists = false;
+    if (mode !== 'store') {
+      try {
+        const head = await fetch(targetUrl, {
+          method: 'HEAD',
+          headers: { 'User-Agent': userAgent },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (head.ok) {
+          assetExists = true;
+          assetSize = Number(head.headers.get('content-length') || 0);
+        }
+      } catch {
+        // leave assetExists = false so UI falls back to GitHub Releases link
+      }
+    }
+
+    const assets: GitHubReleaseAsset[] = [];
+    if (assetExists) {
+      assets.push({ name: targetName, browser_download_url: targetUrl, size: assetSize });
+      assets.push({ name: 'SHA256SUMS.txt', browser_download_url: sumsUrl, size: 0 });
+    }
+
+    return {
+      tag_name: tagName,
+      name: `Kapsül ${tagName}`,
+      body: '',
+      draft: false,
+      prerelease: false,
+      published_at: new Date().toISOString(),
+      html_url: finalUrl,
+      assets,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export class AppUpdaterService {
   private state: UpdateState;
   private portableExePath: string | null = null;
+  private installDir: string | null = null;
   private listeners = new Set<(state: UpdateState) => void>();
   private downloadAbort: AbortController | null = null;
   private onQuitForInstall: (() => void) | null = null;
+  private checkInFlight: Promise<UpdateState> | null = null;
+  private checkPromotedToVerbose = false;
+  private cachedReleaseEtag: string | null = null;
+  private cachedReleasePayload: GitHubReleaseApiResponse | null = null;
 
   constructor() {
     const detected = detectInstallMode();
     this.portableExePath = detected.portableExePath;
     this.state = {
       status: 'idle',
-      currentVersion: '1.5.5',
+      currentVersion: readBundledPackageVersion(),
       installMode: detected.mode,
       release: null,
       skippedVersion: null,
@@ -267,6 +696,8 @@ export class AppUpdaterService {
       totalBytes: 0,
       bytesPerSec: 0,
       downloadedPath: null,
+      verifiedSha256: false,
+      pendingStoreVersion: null,
       lastCheckedAt: null,
       errorMessage: null,
     };
@@ -276,17 +707,28 @@ export class AppUpdaterService {
     currentVersion: string;
     skippedVersion: string | null;
     onQuitForInstall: () => void;
+    installDir?: string | null;
+    installModeOverride?: UpdateInstallMode;
+    portableExePathOverride?: string | null;
   }): void {
     const detected = detectInstallMode();
-    this.portableExePath = detected.portableExePath;
+    this.portableExePath =
+      opts.portableExePathOverride !== undefined ? opts.portableExePathOverride : detected.portableExePath;
+    this.installDir = opts.installDir ?? null;
     const simulated = process.env.KAPSUL_SIMULATE_VERSION?.trim();
+    const version = normalizeVersion(simulated || opts.currentVersion);
     this.state = {
       ...this.state,
-      currentVersion: normalizeVersion(simulated || opts.currentVersion),
-      installMode: detected.mode,
+      currentVersion: version,
+      installMode: opts.installModeOverride ?? detected.mode,
       skippedVersion: opts.skippedVersion ? normalizeVersion(opts.skippedVersion) : null,
     };
     this.onQuitForInstall = opts.onQuitForInstall;
+
+    // Quietly prune stale installer/portable caches from previous versions on startup
+    if (this.state.installMode !== 'store') {
+      void cleanupUpdateCache(version).catch(() => {});
+    }
   }
 
   getState(): UpdateState {
@@ -317,52 +759,212 @@ export class AppUpdaterService {
     return this.emit({ skippedVersion: normalized });
   }
 
-  async checkForUpdates(opts?: { silent?: boolean; apiUrl?: string }): Promise<UpdateState> {
-    if (
-      this.state.status === 'checking' ||
-      this.state.status === 'downloading' ||
-      this.state.status === 'installing'
-    ) {
+  private async fetchLatestGitHubRelease(
+    apiUrl: string,
+    userAgent: string
+  ): Promise<GitHubReleaseApiResponse | null> {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': userAgent,
+    };
+    if (this.cachedReleaseEtag && this.cachedReleasePayload && apiUrl === LATEST_RELEASE_API) {
+      headers['If-None-Match'] = this.cachedReleaseEtag;
+    }
+
+    const response = await fetch(apiUrl, {
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+
+    if (response.status === 304 && this.cachedReleasePayload) {
+      return this.cachedReleasePayload;
+    }
+
+    if (response.status === 404) {
+      return null;
+    }
+
+    if ((response.status === 403 || response.status === 429) && apiUrl === LATEST_RELEASE_API) {
+      // Rate-limited on shared IP / NAT -> fallback to redirect-based check (0 API quota cost)
+      const fallback = await resolveLatestReleaseViaWebFallback(this.state.installMode, userAgent);
+      if (fallback) return fallback;
+      throw new Error(`GitHub API rate limited (HTTP ${response.status}). Try again later.`);
+    }
+
+    if (!response.ok) {
+      throw new Error(`GitHub API HTTP ${response.status}`);
+    }
+
+    const payload = (await response.json()) as GitHubReleaseApiResponse;
+    if (payload.draft || payload.prerelease) {
+      return null;
+    }
+
+    const etag = response.headers.get('etag');
+    if (etag && apiUrl === LATEST_RELEASE_API) {
+      this.cachedReleaseEtag = etag;
+      this.cachedReleasePayload = payload;
+    }
+
+    return payload;
+  }
+
+  async checkForUpdates(opts?: {
+    silent?: boolean;
+    apiUrl?: string;
+    storeCatalogUrl?: string;
+  }): Promise<UpdateState> {
+    if (this.state.status === 'downloading' || this.state.status === 'installing') {
       return this.getState();
     }
 
     const silent = Boolean(opts?.silent);
+    if (this.checkInFlight) {
+      if (!silent && !this.checkPromotedToVerbose) {
+        this.checkPromotedToVerbose = true;
+        this.emit({ status: 'checking', errorMessage: null });
+      }
+      return this.checkInFlight;
+    }
+
+    this.checkPromotedToVerbose = !silent;
     const prevState = this.getState();
 
     if (!silent) {
       this.emit({ status: 'checking', errorMessage: null });
     }
 
+    const task = this.performCheck(prevState, opts);
+    this.checkInFlight = task;
     try {
-      const url = opts?.apiUrl || LATEST_RELEASE_API;
-      const response = await fetch(url, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': `Kapsul-Desktop/${this.state.currentVersion}`,
-        },
-        signal: AbortSignal.timeout(15000),
-      });
+      return await task;
+    } finally {
+      this.checkInFlight = null;
+      this.checkPromotedToVerbose = false;
+    }
+  }
+
+  private async performCheck(
+    prevState: UpdateState,
+    opts?: { silent?: boolean; apiUrl?: string; storeCatalogUrl?: string }
+  ): Promise<UpdateState> {
+    const userAgent = `Kapsul-Desktop/${this.state.currentVersion}`;
+    const apiUrl = opts?.apiUrl || LATEST_RELEASE_API;
+    const isStoreMode = this.state.installMode === 'store';
+
+    try {
+      const [payload, storeCatalog] = await Promise.all([
+        this.fetchLatestGitHubRelease(apiUrl, userAgent).catch((err) => {
+          if (isStoreMode) return null;
+          throw err;
+        }),
+        isStoreMode
+          ? fetchStoreCatalogLive(opts?.storeCatalogUrl || MICROSOFT_STORE_CATALOG_API, userAgent)
+          : Promise.resolve(null),
+      ]);
 
       const checkedAt = new Date().toISOString();
 
-      if (response.status === 404) {
+      // Microsoft Store dual-source reconciliation:
+      // Never send users to Microsoft Store for a GitHub release still waiting for Store certification.
+      if (isStoreMode) {
+        const ghVersion = payload?.tag_name ? normalizeVersion(payload.tag_name) : null;
+        const storeVersion = storeCatalog?.version ?? null;
+        const storeNewer = Boolean(storeVersion && compareSemver(storeVersion, this.state.currentVersion) > 0);
+        const ghNewer = Boolean(ghVersion && compareSemver(ghVersion, this.state.currentVersion) > 0);
+
+        if (storeVersion) {
+          if (storeNewer) {
+            const notesMatch = Boolean(ghVersion && compareSemver(ghVersion, storeVersion) === 0);
+            const releaseInfo: UpdateReleaseInfo = {
+              version: storeVersion,
+              tagName: `v${storeVersion}`,
+              name: notesMatch && payload?.name?.trim() ? payload.name.trim() : `Kapsül v${storeVersion}`,
+              notes: notesMatch ? (payload?.body ?? '').trim() : '',
+              publishedAt: storeCatalog?.lastModifiedDate || payload?.published_at || checkedAt,
+              releaseUrl:
+                notesMatch && payload?.html_url && isTrustedDownloadUrl(payload.html_url)
+                  ? payload.html_url
+                  : MICROSOFT_STORE_WEB_URL,
+              assetName: null,
+              downloadUrl: null,
+              assetSize: 0,
+              expectedSha256: null,
+              installMode: 'store',
+              storeAvailability: 'live',
+              storeLiveVersion: storeVersion,
+            };
+
+            return this.emit({
+              status: 'available',
+              release: releaseInfo,
+              downloadedPath: null,
+              verifiedSha256: false,
+              pendingStoreVersion: ghVersion && compareSemver(ghVersion, storeVersion) > 0 ? ghVersion : null,
+              percent: 0,
+              downloadedBytes: 0,
+              totalBytes: 0,
+              bytesPerSec: 0,
+              lastCheckedAt: checkedAt,
+              errorMessage: null,
+            });
+          }
+
+          // Store catalog confirms current version is the latest published in Store
+          const pendingVer = ghNewer ? ghVersion : null;
+          const releaseInfo: UpdateReleaseInfo | null = payload?.tag_name
+            ? {
+                version: ghVersion || this.state.currentVersion,
+                tagName: payload.tag_name,
+                name: payload.name?.trim() || `Kapsül v${ghVersion}`,
+                notes: (payload.body ?? '').trim(),
+                publishedAt: payload.published_at || checkedAt,
+                releaseUrl:
+                  payload.html_url && isTrustedDownloadUrl(payload.html_url)
+                    ? payload.html_url
+                    : RELEASES_PAGE_URL,
+                assetName: null,
+                downloadUrl: null,
+                assetSize: 0,
+                expectedSha256: null,
+                installMode: 'store',
+                storeAvailability: pendingVer ? 'pending-certification' : 'live',
+                storeLiveVersion: storeVersion,
+              }
+            : null;
+
+          return this.emit({
+            status: 'up-to-date',
+            release: releaseInfo,
+            downloadedPath: null,
+            verifiedSha256: false,
+            pendingStoreVersion: pendingVer,
+            percent: 0,
+            downloadedBytes: 0,
+            totalBytes: 0,
+            bytesPerSec: 0,
+            lastCheckedAt: checkedAt,
+            errorMessage: null,
+          });
+        }
+
+        // DisplayCatalog unreachable -> fallback to GitHub Releases if available
+        if (!payload?.tag_name) {
+          if (!this.checkPromotedToVerbose) {
+            return this.emit({
+              status: prevState.status === 'checking' ? 'idle' : prevState.status,
+              errorMessage: null,
+            });
+          }
+          throw new Error('Could not reach Microsoft Store catalog or GitHub Releases.');
+        }
+      }
+
+      if (!payload || !payload.tag_name) {
         return this.emit({
           status: 'up-to-date',
           release: null,
-          lastCheckedAt: checkedAt,
-          errorMessage: null,
-        });
-      }
-
-      if (!response.ok) {
-        throw new Error(`GitHub API HTTP ${response.status}`);
-      }
-
-      const payload = (await response.json()) as GitHubReleaseApiResponse;
-      if (!payload.tag_name) {
-        return this.emit({
-          status: 'up-to-date',
-          release: null,
+          pendingStoreVersion: null,
           lastCheckedAt: checkedAt,
           errorMessage: null,
         });
@@ -370,12 +972,16 @@ export class AppUpdaterService {
 
       const latestVersion = normalizeVersion(payload.tag_name);
       const isNewer = compareSemver(latestVersion, this.state.currentVersion) > 0;
-      const isStoreMode = this.state.installMode === 'store';
-      // In Microsoft Store (MSIX) builds, never download external .exe binaries (Store policy 10.2.5);
-      // still report newer versions accurately and route users to Microsoft Store to update.
       const chosenAsset = isStoreMode
         ? null
         : selectReleaseAsset(payload.assets ?? [], this.state.installMode);
+
+      const expectedSha256 =
+        isNewer && chosenAsset
+          ? await fetchSha256ForAsset(payload.assets ?? [], chosenAsset.name, userAgent)
+          : null;
+
+      const storeAvailability: StoreUpdateAvailability | undefined = isStoreMode ? 'unknown' : undefined;
 
       const releaseInfo: UpdateReleaseInfo = {
         version: latestVersion,
@@ -390,7 +996,10 @@ export class AppUpdaterService {
         assetName: chosenAsset?.name ?? null,
         downloadUrl: chosenAsset?.browser_download_url ?? null,
         assetSize: chosenAsset?.size ?? 0,
+        expectedSha256,
         installMode: this.state.installMode,
+        storeAvailability,
+        storeLiveVersion: null,
       };
 
       if (!isNewer) {
@@ -398,6 +1007,8 @@ export class AppUpdaterService {
           status: 'up-to-date',
           release: releaseInfo,
           downloadedPath: null,
+          verifiedSha256: false,
+          pendingStoreVersion: null,
           percent: 0,
           downloadedBytes: 0,
           totalBytes: 0,
@@ -410,12 +1021,19 @@ export class AppUpdaterService {
       // Check if verified installer/portable for this version is already cached
       if (releaseInfo.assetName) {
         const cachedPath = path.join(UPDATE_CACHE_DIR, sanitizeAssetFilename(releaseInfo.assetName));
-        const verified = await verifyWindowsExecutable(cachedPath, releaseInfo.assetSize || undefined);
+        const verified = await verifyWindowsExecutable(
+          cachedPath,
+          releaseInfo.assetSize || undefined,
+          65536,
+          releaseInfo.expectedSha256
+        );
         if (verified.ok) {
           return this.emit({
             status: 'downloaded',
             release: releaseInfo,
             downloadedPath: cachedPath,
+            verifiedSha256: Boolean(verified.sha256Verified),
+            pendingStoreVersion: null,
             percent: 100,
             downloadedBytes: releaseInfo.assetSize,
             totalBytes: releaseInfo.assetSize,
@@ -430,6 +1048,8 @@ export class AppUpdaterService {
         status: 'available',
         release: releaseInfo,
         downloadedPath: null,
+        verifiedSha256: false,
+        pendingStoreVersion: null,
         percent: 0,
         downloadedBytes: 0,
         totalBytes: releaseInfo.assetSize,
@@ -438,8 +1058,7 @@ export class AppUpdaterService {
         errorMessage: null,
       });
     } catch (err) {
-      if (silent) {
-        // Stay completely quiet when background check fails (e.g. offline)
+      if (!this.checkPromotedToVerbose) {
         return this.emit({
           status: prevState.status === 'checking' ? 'idle' : prevState.status,
           errorMessage: null,
@@ -456,11 +1075,11 @@ export class AppUpdaterService {
   async downloadUpdate(): Promise<UpdateState> {
     if (this.state.installMode === 'store') {
       return this.emit({
-        status: this.state.release ? 'available' : 'up-to-date',
+        status: this.state.release && this.state.status === 'available' ? 'available' : 'up-to-date',
         errorMessage: null,
       });
     }
-    if (this.state.status === 'downloading') {
+    if (this.state.status === 'downloading' || this.state.status === 'installing') {
       return this.getState();
     }
 
@@ -480,15 +1099,22 @@ export class AppUpdaterService {
     }
 
     await fs.mkdir(UPDATE_CACHE_DIR, { recursive: true });
-    const finalPath = path.join(UPDATE_CACHE_DIR, sanitizeAssetFilename(release.assetName));
+    const sanitizedName = sanitizeAssetFilename(release.assetName);
+    const finalPath = path.join(UPDATE_CACHE_DIR, sanitizedName);
     const partPath = `${finalPath}.part`;
 
-    // Reuse cached file if already complete and valid
-    const existing = await verifyWindowsExecutable(finalPath, release.assetSize || undefined);
+    // Reuse cached file if already complete and cryptographically valid
+    const existing = await verifyWindowsExecutable(
+      finalPath,
+      release.assetSize || undefined,
+      65536,
+      release.expectedSha256
+    );
     if (existing.ok) {
       return this.emit({
         status: 'downloaded',
         downloadedPath: finalPath,
+        verifiedSha256: Boolean(existing.sha256Verified),
         percent: 100,
         downloadedBytes: release.assetSize,
         totalBytes: release.assetSize,
@@ -499,6 +1125,16 @@ export class AppUpdaterService {
 
     this.downloadAbort = new AbortController();
     const signal = this.downloadAbort.signal;
+    let stallTimer: NodeJS.Timeout | null = null;
+    let timedOut = false;
+
+    const resetStallTimer = () => {
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        timedOut = true;
+        this.downloadAbort?.abort();
+      }, DOWNLOAD_STALL_TIMEOUT_MS);
+    };
 
     this.emit({
       status: 'downloading',
@@ -507,10 +1143,12 @@ export class AppUpdaterService {
       totalBytes: release.assetSize,
       bytesPerSec: 0,
       downloadedPath: null,
+      verifiedSha256: false,
       errorMessage: null,
     });
 
     try {
+      resetStallTimer();
       const response = await fetch(release.downloadUrl, {
         headers: {
           'User-Agent': `Kapsul-Desktop/${this.state.currentVersion}`,
@@ -533,6 +1171,7 @@ export class AppUpdaterService {
 
       const outStream = createWriteStream(partPath);
       const reader = response.body.getReader();
+      const sha256Hash = crypto.createHash('sha256');
 
       let downloadedBytes = 0;
       const startedAt = Date.now();
@@ -540,16 +1179,16 @@ export class AppUpdaterService {
 
       try {
         while (true) {
+          resetStallTimer();
           const { done, value } = await reader.read();
           if (done) break;
           if (!value) continue;
 
           downloadedBytes += value.byteLength;
+          sha256Hash.update(value);
+
           if (!outStream.write(value)) {
-            await new Promise<void>((resolve, reject) => {
-              outStream.once('drain', resolve);
-              outStream.once('error', reject);
-            });
+            await waitForStreamDrain(outStream, signal);
           }
 
           const now = Date.now();
@@ -568,14 +1207,42 @@ export class AppUpdaterService {
           }
         }
 
+        if (stallTimer) {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+
         await new Promise<void>((resolve, reject) => {
-          outStream.end(() => resolve());
-          outStream.once('error', reject);
+          const onFinish = () => {
+            outStream.off('error', onError);
+            resolve();
+          };
+          const onError = (err: Error) => {
+            outStream.off('finish', onFinish);
+            reject(err);
+          };
+          outStream.once('finish', onFinish);
+          outStream.once('error', onError);
+          outStream.end();
         });
       } catch (streamErr) {
+        await reader.cancel().catch(() => {});
         outStream.destroy();
         await fs.rm(partPath, { force: true }).catch(() => {});
         throw streamErr;
+      }
+
+      // Check streaming SHA-256 against release SHA256SUMS.txt if available
+      let sha256Verified = false;
+      if (release.expectedSha256 && /^[a-f0-9]{64}$/i.test(release.expectedSha256)) {
+        const computed = sha256Hash.digest('hex');
+        if (computed.toLowerCase() !== release.expectedSha256.toLowerCase()) {
+          await fs.rm(partPath, { force: true }).catch(() => {});
+          throw new Error(
+            `SHA-256 checksum mismatch (expected ${release.expectedSha256.slice(0, 12)}..., got ${computed.slice(0, 12)}...).`
+          );
+        }
+        sha256Verified = true;
       }
 
       const verification = await verifyWindowsExecutable(
@@ -589,10 +1256,12 @@ export class AppUpdaterService {
 
       await fs.rm(finalPath, { force: true }).catch(() => {});
       await fs.rename(partPath, finalPath);
+      void cleanupUpdateCache(this.state.currentVersion, UPDATE_CACHE_DIR, sanitizedName).catch(() => {});
 
       return this.emit({
         status: 'downloaded',
         downloadedPath: finalPath,
+        verifiedSha256: sha256Verified,
         downloadedBytes,
         totalBytes: totalBytes || downloadedBytes,
         percent: 100,
@@ -600,7 +1269,20 @@ export class AppUpdaterService {
         errorMessage: null,
       });
     } catch (err) {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
       await fs.rm(partPath, { force: true }).catch(() => {});
+
+      if (timedOut) {
+        return this.emit({
+          status: 'error',
+          bytesPerSec: 0,
+          errorMessage: 'Download timed out after 30 seconds of inactivity. Please retry.',
+        });
+      }
+
       const aborted =
         signal.aborted ||
         (err instanceof Error && (err.name === 'AbortError' || /aborted/i.test(err.message)));
@@ -612,6 +1294,7 @@ export class AppUpdaterService {
           downloadedBytes: 0,
           bytesPerSec: 0,
           downloadedPath: null,
+          verifiedSha256: false,
           errorMessage: null,
         });
       }
@@ -622,6 +1305,7 @@ export class AppUpdaterService {
         errorMessage: err instanceof Error ? err.message : String(err),
       });
     } finally {
+      if (stallTimer) clearTimeout(stallTimer);
       this.downloadAbort = null;
     }
   }
@@ -634,6 +1318,13 @@ export class AppUpdaterService {
   }
 
   async installUpdate(): Promise<{ ok: boolean; error?: string }> {
+    if (this.state.installMode === 'store') {
+      return { ok: false, error: 'Microsoft Store builds must be updated through Microsoft Store.' };
+    }
+    if (this.state.status === 'installing') {
+      return { ok: true };
+    }
+
     const filePath = this.state.downloadedPath;
     if (!filePath) {
       return { ok: false, error: 'No downloaded update file found.' };
@@ -648,9 +1339,20 @@ export class AppUpdaterService {
 
     const verified = await verifyWindowsExecutable(
       resolvedFile,
-      this.state.release?.assetSize || undefined
+      this.state.release?.assetSize || undefined,
+      65536,
+      this.state.release?.expectedSha256
     );
     if (!verified.ok) {
+      // Recover cleanly so user can immediately re-download if cache file was removed or corrupted
+      this.emit({
+        status: this.state.release ? 'available' : 'idle',
+        downloadedPath: null,
+        verifiedSha256: false,
+        percent: 0,
+        downloadedBytes: 0,
+        errorMessage: verified.reason || 'Update binary verification failed.',
+      });
       return { ok: false, error: verified.reason || 'Update binary verification failed.' };
     }
 
@@ -660,22 +1362,22 @@ export class AppUpdaterService {
       mode: this.state.installMode,
       downloadedPath: resolvedFile,
       portableExePath: this.portableExePath,
+      installDir: this.installDir,
       scriptPath,
     });
 
     // Write UTF-8 with BOM so Windows PowerShell 5.1 handles Turkish/Unicode paths reliably
     await fs.writeFile(scriptPath, `\uFEFF${scriptContent}`, 'utf-8');
 
-    // On Windows, spawning powershell.exe directly with detached:true fails to execute
-    // once the parent Electron process exits; launching via `cmd.exe /d /c start "" /min`
-    // cleanly detaches PowerShell into its own session and works with spaces/Unicode paths.
+    // Pass scriptPath through KAPSUL_UPDATER_SCRIPT env var so cmd.exe never parses
+    // spaces, quotes, &, (), or Unicode characters in %TEMP% paths.
     const child = spawn(
       'cmd.exe',
       [
         '/d',
         '/c',
         'start',
-        '""',
+        '"KapsulUpdater"',
         '/min',
         'powershell.exe',
         '-NoProfile',
@@ -683,13 +1385,18 @@ export class AppUpdaterService {
         'Hidden',
         '-ExecutionPolicy',
         'Bypass',
-        '-File',
-        scriptPath,
+        '-Command',
+        '"& ([string]$env:KAPSUL_UPDATER_SCRIPT)"',
       ],
       {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
+        windowsVerbatimArguments: true,
+        env: {
+          ...process.env,
+          KAPSUL_UPDATER_SCRIPT: scriptPath,
+        },
       }
     );
     child.unref();
@@ -699,7 +1406,7 @@ export class AppUpdaterService {
     if (this.onQuitForInstall) {
       setTimeout(() => {
         this.onQuitForInstall?.();
-      }, 400);
+      }, 450);
     }
 
     return { ok: true };
