@@ -13,38 +13,50 @@
 [![Languages](https://img.shields.io/badge/Languages-TR%20%7C%20EN-34d399?style=for-the-badge&labelColor=12141a)](#-features--özellikler)
 [![License](https://img.shields.io/badge/License-MIT-a3a8b8?style=for-the-badge&labelColor=12141a)](https://github.com/suleymanibis/kapsul-desk)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.7.0/Kapsul-Setup-1.7.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.7.0/Kapsul-1.7.0-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Promo Video (1080p)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.7.0/kapsul-v1.7.0-promo.mp4) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.7.0/Kapsul-Setup-1.7.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.7.0/Kapsul-1.7.0-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
 ---
 
-## Preview / Öngösterim
+## Promo Video / Tanıtım Videosu (v1.7.0 · 1080p)
 
-### 1. Installed Apps & Games Catalog + Safe Uninstaller
+<div align="center">
+
+[![Watch Kapsül v1.7.0 Promo Video (1080p MP4)](https://img.shields.io/badge/▶%20Watch%20Promo%20Video-v1.7.0%20Full%20HD%201080p-f59e0b?style=for-the-badge&labelColor=0f172a)](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.7.0/kapsul-v1.7.0-promo.mp4)
+
+[Direct 1080p MP4 (`kapsul-v1.7.0-promo.mp4` — 28s, Full HD + ambient audio)](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.7.0/kapsul-v1.7.0-promo.mp4)
+
+</div>
+
+---
+
+## Showcase / Vitrin
+
+### 1. Floating Desktop Group Windows (v1.7.0) + Wallpaper Zones
+Create up to **5 translucent glass group windows** directly on your Windows desktop via classic right-click (**Add New Kapsül Group**) or 5 curated templates. Powered by a single native Win32 `SetWindowRgn` + `HWND_BOTTOM` layer, groups stay pinned beneath every app (never cover active windows on `Alt+Tab`, survive `Win+D`) and work seamlessly over animated wallpapers. Supports **bidirectional drag-and-drop** (vault items into slot #1 or drag right back out to the desktop), roll-up collapse, position lock, custom color/opacity, and native Windows System Icons (*This PC*, *Control Panel*, *Recycle Bin*). Prefer 0 MB background RAM? Switch to **Wallpaper Zones** mode anytime with **Named Profiles** and **Anti-Scramble Lock**.
+
+<img src="screenshots/02-desktop-zones.png" alt="Kapsül v1.7.0 Floating Desktop Group Windows Studio" width="100%" />
+
+### 2. Installed Apps & Games Catalog + Safe Uninstaller
 Automatically scans Windows Registry, Start Menu `.lnk`, Steam (`libraryfolders.vdf` + `appmanifest_*.acf`), Epic Games, Riot Games, and Microsoft Store (UWP). Keeps IDEs (`VS Code`, `IntelliJ`, `Docker`, `Terminal`) strictly separated from Browsers (`Chrome`, `Firefox`, `Edge`) and Games, with native icons, 1-click launch, favorites, custom overrides, and a **Safe Uninstaller** that flags system-critical drivers, Windows core components, and security software with mandatory risk warnings.
 
 <img src="screenshots/01-apps-catalog.png" alt="Kapsül Installed Apps & Games Catalog" width="100%" />
 
-### 2. Visual Desktop Zones + Live Auto-Watch
-Instead of running a heavy floating overlay daemon, Kapsül composites translucent labeled zone panels directly onto a copy of your existing Windows wallpaper (DPI & taskbar-aware) and places real desktop icons into their zones using Windows' official `IFolderView2::SelectAndPositionItems` COM API. When Auto-Watch is off, Kapsül does not need to run in the background to keep your layout — restore your original wallpaper and icon positions in 1 click, or enable **Live Auto-Watch** to route newly added desktop items into their assigned zones automatically.
+### 3. Folder Categorizer, Subfolder Manager & Downloads Auto-Watch
+Analyze any folder (`Downloads`, `Documents`, or any directory on disk) and organize loose files by Smart Category, Extension, Date, Size, or Custom Rules. Enable **Downloads Auto-Watch** to sort newly downloaded files automatically while safely skipping incomplete `.crdownload` / `.part` / `.tmp` downloads until finished. Switch to **Subfolder Manager** to inline-rename, bulk-rename, move, or auto-group subfolders by content — all with 100% transactional **Undo** history.
 
-<img src="screenshots/02-desktop-zones.png" alt="Kapsül Visual Desktop Zones Studio" width="100%" />
+<img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Categorizer & Downloads Auto-Watch" width="100%" />
 
-### 3. Folder Categorizer & Subfolder Manager
-Analyze any folder (`Downloads`, `Documents`, or any directory on disk) and organize loose files by Smart Category, Extension, Date, Size, or Custom Rules. Switch to **Subfolder Manager** to inline-rename, bulk-rename (prefix, suffix, find/replace, case/slug, numbering), move subfolders into new or existing directories, or auto-group subfolders by their contents — all with full **Undo** history.
-
-<img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Categorizer & Subfolder Manager" width="100%" />
-
-### 4. High-Speed Parallel Junk Cleaner (Live Progress)
+### 4. High-Speed 48x Parallel Junk Cleaner (Live Progress)
 Scans `%TEMP%`, `C:\Windows\Temp`, browser disk caches (never touches cookies, logins, or bookmarks), Recycle Bin, thumbnail cache, crash dumps, stale 30+ day installers, and empty folders. Powered by a **48-thread parallel deletion engine** (Permanent mode) and **batched Win32 `SHFileOperationW`** (Recycle Bin mode) with a real-time progress bar, freed MB readout, files/sec speed, and Cancel button.
 
-<img src="screenshots/04-junk-cleaner.png" alt="Kapsül Junk File Cleaner" width="100%" />
+<img src="screenshots/04-junk-cleaner.png" alt="Kapsül 48x Parallel Junk File Cleaner" width="100%" />
 
-### 5. Startup Applications, App Usage & Resource Monitor + Settings
-Manage Windows boot items (synced with Task Manager's `StartupApproved` registry keys — enable/disable, add any installed app or `.exe`, remove), track real per-app **active usage time, average/peak RAM, CPU %, WDDM GPU %, and disk storage**, and switch between full **Turkish & English (TR / EN)** anytime.
+### 5. Startup Manager, Live Resource Telemetry, Tray Profiles & JSON Backup
+Manage Windows boot items (synced with Task Manager's `StartupApproved` registry keys — enable/disable, add any installed app or `.exe`, remove), track real per-app **active usage time, average/peak RAM, CPU %, WDDM GPU %, and disk storage**, switch **Work ↔ Gaming** desktop profiles from the System Tray, back up portable rules/profiles as schema-validated JSON, and toggle **Turkish & English (TR / EN)** anytime.
 
-<img src="screenshots/05-settings-autowatch.png" alt="Kapsül Settings & Live Auto-Watch" width="100%" />
+<img src="screenshots/05-settings-autowatch.png" alt="Kapsül Command Center, Telemetry & JSON Backup" width="100%" />
 
 ---
 
