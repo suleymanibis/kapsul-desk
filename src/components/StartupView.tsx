@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FolderOpen,
   Plus,
@@ -372,7 +373,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
       )}
 
       {/* Add Startup App Modal */}
-      {addOpen && (
+      {addOpen && createPortal(
         <div className="modal-backdrop" onClick={() => setAddOpen(false)}>
           <div className="modal-box" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
             <h3>{t('startupAddModalTitle')}</h3>
@@ -486,7 +487,8 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       <ConfirmModal

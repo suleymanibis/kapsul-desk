@@ -81,7 +81,7 @@ export function CleanerView({
 
   // Initialize default disk roots to Downloads + Documents once telemetry loads
   useEffect(() => {
-    if (!telemetry || diskRoots.length > 0) return;
+    if (!telemetry?.quickPaths || diskRoots.length > 0) return;
     const initial = [telemetry.quickPaths.downloads, telemetry.quickPaths.documents].filter(Boolean);
     if (initial.length > 0) setDiskRoots(initial);
   }, [telemetry, diskRoots.length]);

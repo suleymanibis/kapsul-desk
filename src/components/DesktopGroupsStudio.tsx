@@ -139,7 +139,7 @@ export function DesktopGroupsStudio({
       <div
         className="panel"
         style={{
-          borderColor: settings.desktopGroupsEnabled ? 'rgba(56, 189, 248, 0.45)' : undefined,
+          borderColor: settings.desktopGroupsEnabled ? 'var(--status-safe-border)' : undefined,
         }}
       >
         <div className="panel-head" style={{ marginBottom: 8 }}>

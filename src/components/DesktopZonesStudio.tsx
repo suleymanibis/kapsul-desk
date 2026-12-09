@@ -934,7 +934,7 @@ export function DesktopZonesStudio({
             className="panel"
             style={{
               marginBottom: 12,
-              borderColor: settings.antiScrambleDesktop ? 'rgba(56, 189, 248, 0.4)' : undefined,
+              borderColor: settings.antiScrambleDesktop ? 'var(--status-safe-border)' : undefined,
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>

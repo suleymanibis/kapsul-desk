@@ -613,17 +613,15 @@ select {
 .stage-inner {
   max-width: 1220px;
   margin: 0 auto;
-  animation: stageViewIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: stageViewIn 0.16s ease-out both;
 }
 
 @keyframes stageViewIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -2503,12 +2501,12 @@ button.home-stat-pill:hover {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 120;
   background: var(--backdrop-bg);
-  backdrop-filter: blur(5px);
   display: grid;
   place-items: center;
   padding: 20px;
+  overflow-y: auto;
 }
 
 .modal-box {

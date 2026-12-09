@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpCircle,
   CheckCircle2,
@@ -964,7 +965,7 @@ export function AppsView({
       </ConfirmModal>
 
       {/* Post-Uninstall Safe Leftover Scanner Modal (Never auto-deletes) */}
-      {leftoverTarget && (
+      {leftoverTarget && createPortal(
         <div
           className="modal-backdrop"
           onClick={() => {
@@ -1103,7 +1104,8 @@ export function AppsView({
               ) : null}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

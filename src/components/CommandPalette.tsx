@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   ArrowUpCircle,
@@ -613,14 +614,14 @@ export function CommandPalette({
   const activeEntry = flatItems[activeIndex];
   let runningIndex = 0;
 
-  return (
+  return createPortal(
     <div
       className="palette-backdrop"
       onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 95,
+        zIndex: 130,
         background: 'var(--backdrop-bg)',
         display: 'flex',
         alignItems: 'flex-start',
@@ -1332,6 +1333,7 @@ export function CommandPalette({
           </span>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

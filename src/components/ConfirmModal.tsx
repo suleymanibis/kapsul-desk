@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Info, Loader2 } from 'lucide-react';
 
 export interface ConfirmModalProps {
@@ -155,7 +156,7 @@ export function ConfirmModal({
         }
       : undefined;
 
-  return (
+  return createPortal(
     <div
       className="modal-backdrop"
       onClick={() => {
@@ -246,6 +247,7 @@ export function ConfirmModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
