@@ -12,6 +12,7 @@ import type {
   ZoneVisualStyle,
 } from '../../shared/types';
 import { classifyDesktopIcon, computeZoneLayoutPlan } from './zonePlanner';
+import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from './shortcutResolver';
 import {
   appendZoneSnapshot,
   getDataDir,
@@ -612,47 +613,6 @@ ${bodyPs}
   }
 }
 
-async function resolveShortcutTargetsMap(lnkPaths: string[]): Promise<Record<string, string>> {
-  if (lnkPaths.length === 0) return {};
-  const merged: Record<string, string> = {};
-  const BATCH_SIZE = 40;
-  for (let i = 0; i < lnkPaths.length; i += BATCH_SIZE) {
-    const batch = lnkPaths.slice(i, i + BATCH_SIZE);
-    try {
-      const escaped = batch.map((p) => `'${p.replace(/'/g, "''")}'`).join(',');
-      const ps = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$wsh = New-Object -ComObject WScript.Shell
-$map = @{}
-foreach ($p in @(${escaped})) {
-  try { $map[$p] = [string]($wsh.CreateShortcut($p).TargetPath) } catch {}
-}
-$map | ConvertTo-Json -Compress
-`;
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
-        { timeout: 10000, windowsHide: true }
-      );
-      const parsed = JSON.parse(stdout.trim() || '{}') as Record<string, string>;
-      Object.assign(merged, parsed);
-    } catch {
-      // continue remaining batches
-    }
-  }
-  return merged;
-}
-
-async function readUrlTarget(urlPath: string): Promise<string> {
-  try {
-    const raw = await fs.readFile(urlPath, 'utf-8');
-    const m = /^URL=(.+)$/im.exec(raw);
-    return m ? m[1].trim() : '';
-  } catch {
-    return '';
-  }
-}
-
 async function resolveBaseOriginalWallpaper(currentWallpaperPath: string): Promise<string> {
   const wallpapersDir = path.resolve(getWallpapersDir()).toLowerCase();
   const curNorm = currentWallpaperPath ? path.resolve(currentWallpaperPath).toLowerCase() : '';
@@ -724,7 +684,7 @@ try {
     .filter((i) => i.parsingPath && /\.lnk$/i.test(i.parsingPath))
     .map((i) => i.parsingPath);
 
-  const lnkTargets = await resolveShortcutTargetsMap(lnkPaths);
+  const lnkTargets = await resolveShortcutTargetsBatch(lnkPaths);
 
   const icons: LiveDesktopIcon[] = [];
   for (const item of rawIcons) {
@@ -737,9 +697,9 @@ try {
       const ext = path.extname(item.parsingPath).toLowerCase();
       isShortcut = ext === '.lnk' || ext === '.url' || ext === '.appref-ms';
       if (ext === '.lnk') {
-        shortcutTarget = lnkTargets[item.parsingPath] || '';
+        shortcutTarget = lnkTargets.get(item.parsingPath) || '';
       } else if (ext === '.url') {
-        shortcutTarget = await readUrlTarget(item.parsingPath);
+        shortcutTarget = await readUrlShortcutTarget(item.parsingPath);
       } else {
         try {
           const stat = await fs.stat(item.parsingPath);

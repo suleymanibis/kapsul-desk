@@ -16,8 +16,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     id: 'command-quad',
     nameTr: 'Komuta Dörtlüsü',
     nameEn: 'Command Quad',
-    taglineTr: '4 dengeli şeffaf pencere: Uygulamalar, Geliştirme, Belgeler, Oyun & Medya',
-    taglineEn: '4 balanced glass windows: Apps, Dev Tools, Documents, Games & Media',
+    taglineTr: 'Uygulamalar, Geliştirme, Belgeler ve Oyunlar',
+    taglineEn: 'Apps, Dev Tools, Documents and Games',
     recommended: true,
     groups: [
       {
@@ -69,10 +69,10 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
   },
   {
     id: 'minimal-rails',
-    nameTr: 'Minimalist Kenar Rafları',
-    nameEn: 'Minimalist Edge Rails',
-    taglineTr: 'Orta duvar kağıdı tamamen açık — Wallpaper Engine için ideal 2 yan pencere',
-    taglineEn: 'Center wallpaper stays 100% open — 2 side rails ideal for live wallpapers',
+    nameTr: 'Kenar Rafları',
+    nameEn: 'Edge Rails',
+    taglineTr: 'Orta alan boş kalır, iki yan pencere',
+    taglineEn: 'Open center with two side rails',
     groups: [
       {
         titleTr: 'Hızlı Başlat',
@@ -102,9 +102,9 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
   {
     id: 'dev-workbench',
     nameTr: 'Geliştirici Masası',
-    nameEn: 'Developer Workbench',
-    taglineTr: 'IDE & terminaller, projeler, tarayıcı/iletişim ve gelen kutusu pencereleri',
-    taglineEn: 'IDE & terminals, projects, browsers/comms, and inbox windows',
+    nameEn: 'Developer Desk',
+    taglineTr: 'IDE, projeler, tarayıcı ve gelen kutusu',
+    taglineEn: 'IDEs, projects, browsers and inbox',
     groups: [
       {
         titleTr: 'IDE & Terminaller',
@@ -157,8 +157,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     id: 'gamer-arena',
     nameTr: 'Oyuncu Arenası',
     nameEn: 'Gamer Arena',
-    taglineTr: 'Geniş oyun vitrini + Discord/yayın + sistem & dosyalar',
-    taglineEn: 'Wide game showcase + Discord/streaming + system & files',
+    taglineTr: 'Geniş oyun vitrini, sohbet ve dosyalar',
+    taglineEn: 'Wide game showcase, chat and files',
     groups: [
       {
         titleTr: 'Oyunlar',
@@ -198,10 +198,10 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
   },
   {
     id: 'blank-starter',
-    nameTr: 'Temiz Başlangıç (1 Pencere)',
-    nameEn: 'Clean Starter (1 Window)',
-    taglineTr: 'Boş şeffaf bir grup penceresiyle başla, dosyalarını kendin sürükle',
-    taglineEn: 'Start with a single clean glass group and drag your items in manually',
+    nameTr: 'Tek Pencere',
+    nameEn: 'Single Window',
+    taglineTr: 'Boş bir pencere aç, öğelerini kendin sürükle',
+    taglineEn: 'Start with one blank window and drag items in',
     groups: [
       {
         titleTr: 'Yeni Grup',

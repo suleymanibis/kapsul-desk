@@ -18,6 +18,7 @@ interface ScannedFile {
   extension: string;
   sizeBytes: number;
   modifiedAt: string;
+  mtimeMs: number;
 }
 
 async function scanFilesInFolder(rootDir: string, includeSubfolders: boolean, maxDepth = 4): Promise<{
@@ -60,6 +61,7 @@ async function scanFilesInFolder(rootDir: string, includeSubfolders: boolean, ma
           extension: ext,
           sizeBytes: stat.size,
           modifiedAt: stat.mtime.toISOString(),
+          mtimeMs: stat.mtimeMs,
         });
       } catch {
         // skip unreadable
@@ -130,20 +132,131 @@ function sanitizeRuleBucketName(raw: string, fallback: string): string {
   return cleaned;
 }
 
+const DAY_MS = 86_400_000;
+const MB_BYTES = 1024 * 1024;
+const MAX_NAME_PATTERN_LEN = 120;
+
+function matchesNamePattern(fileName: string, rawPattern: string): boolean {
+  const pattern = rawPattern.trim();
+  if (!pattern || pattern.length > MAX_NAME_PATTERN_LEN) return false;
+
+  const regexLiteral = /^\/(.+)\/([a-z]*)$/.exec(pattern);
+  if (regexLiteral) {
+    const [, body, rawFlags] = regexLiteral;
+    if (!body || body.length > MAX_NAME_PATTERN_LEN) return false;
+    try {
+      const re = new RegExp(body, rawFlags);
+      return re.test(fileName);
+    } catch {
+      return false;
+    }
+  }
+
+  const escapedGlob = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  try {
+    const re = new RegExp(`^${escapedGlob}$`, 'i');
+    return re.test(fileName);
+  } catch {
+    return false;
+  }
+}
+
+export function matchesCustomFolderRule(
+  file: { name: string; ext: string; sizeBytes: number; mtimeMs: number },
+  rule: CustomFolderRule,
+  nowMs = Date.now()
+): boolean {
+  if (!rule.enabled) return false;
+
+  const normalizedExts = Array.isArray(rule.extensions)
+    ? rule.extensions
+        .map((e) => (typeof e === 'string' ? e.toLowerCase().replace(/^\./, '').trim() : ''))
+        .filter(Boolean)
+    : [];
+  const rawPattern = typeof rule.namePattern === 'string' ? rule.namePattern.trim() : '';
+  const minAgeDays =
+    typeof rule.minAgeDays === 'number' && Number.isFinite(rule.minAgeDays) && rule.minAgeDays > 0
+      ? rule.minAgeDays
+      : 0;
+  const minSizeMb =
+    typeof rule.minSizeMb === 'number' && Number.isFinite(rule.minSizeMb) && rule.minSizeMb > 0
+      ? rule.minSizeMb
+      : 0;
+
+  // Rule must have at least one active criterion
+  if (normalizedExts.length === 0 && !rawPattern && minAgeDays <= 0 && minSizeMb <= 0) {
+    return false;
+  }
+
+  if (normalizedExts.length > 0) {
+    const cleanExt = (file.ext || '').toLowerCase().replace(/^\./, '').trim();
+    if (!normalizedExts.includes(cleanExt)) return false;
+  }
+
+  if (rawPattern) {
+    if (!matchesNamePattern(file.name, rawPattern)) return false;
+  }
+
+  if (minAgeDays > 0) {
+    if (!Number.isFinite(file.mtimeMs) || nowMs - file.mtimeMs < minAgeDays * DAY_MS) {
+      return false;
+    }
+  }
+
+  if (minSizeMb > 0) {
+    if (!Number.isFinite(file.sizeBytes) || file.sizeBytes < minSizeMb * MB_BYTES) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function buildCustomRuleReason(file: ScannedFile, rule: CustomFolderRule): string {
+  const details: string[] = [];
+  if (Array.isArray(rule.extensions) && rule.extensions.length > 0 && file.extension) {
+    details.push(`.${file.extension}`);
+  }
+  const pattern = typeof rule.namePattern === 'string' ? rule.namePattern.trim() : '';
+  if (pattern) {
+    details.push(`desen: ${pattern}`);
+  }
+  if (typeof rule.minAgeDays === 'number' && Number.isFinite(rule.minAgeDays) && rule.minAgeDays > 0) {
+    details.push(`>= ${rule.minAgeDays} gün`);
+  }
+  if (typeof rule.minSizeMb === 'number' && Number.isFinite(rule.minSizeMb) && rule.minSizeMb > 0) {
+    details.push(`>= ${rule.minSizeMb} MB`);
+  }
+  return details.length > 0 ? `Özel kural: ${details.join(', ')}` : 'Özel kural eşleşti';
+}
+
 function classifyByCustomRules(
-  ext: string,
-  rules: CustomFolderRule[]
+  file: ScannedFile,
+  rules: CustomFolderRule[],
+  nowMs: number
 ): { bucket: string; order: number; reason: string } {
-  const cleanExt = ext.toLowerCase().replace(/^\./, '');
   let idx = 1;
   for (const rule of rules) {
     if (!rule.enabled) continue;
-    const normalizedExts = rule.extensions.map((e) => e.toLowerCase().replace(/^\./, '').trim());
-    if (normalizedExts.includes(cleanExt)) {
+    if (
+      matchesCustomFolderRule(
+        {
+          name: file.name,
+          ext: file.extension,
+          sizeBytes: file.sizeBytes,
+          mtimeMs: file.mtimeMs,
+        },
+        rule,
+        nowMs
+      )
+    ) {
       return {
         bucket: sanitizeRuleBucketName(rule.folderName, `Kural_${idx}`),
         order: idx,
-        reason: `Özel kural (.${cleanExt})`,
+        reason: buildCustomRuleReason(file, rule),
       };
     }
     idx++;
@@ -185,6 +298,7 @@ export async function buildFolderPlan(
   const bucketMap = new Map<string, { count: number; totalSizeBytes: number; items: string[] }>();
   const targetDirEntriesCache = new Map<string, Set<string>>();
   const reservedTargets = new Set<string>();
+  const nowMs = Date.now();
 
   async function getTargetDirExistingNames(dir: string): Promise<Set<string>> {
     const key = dir.toLowerCase();
@@ -239,7 +353,7 @@ export async function buildFolderPlan(
         break;
       }
       case 'custom-rules': {
-        const r = classifyByCustomRules(file.extension, options.customRules ?? []);
+        const r = classifyByCustomRules(file, options.customRules ?? [], nowMs);
         bucket = r.bucket;
         order = r.order;
         reason = r.reason;

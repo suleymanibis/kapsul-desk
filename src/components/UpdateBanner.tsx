@@ -229,7 +229,7 @@ export function UpdateModal({
             <span>{t('updatePackageLabel')}</span>
             <strong style={{ fontSize: 11.5 }}>
               {state.installMode === 'store'
-                ? 'Microsoft Store (MSIX)'
+                ? 'Microsoft Store'
                 : state.installMode === 'portable'
                   ? t('updateModePortable')
                   : t('updateModeInstaller')}
@@ -279,8 +279,8 @@ export function UpdateModal({
               style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--ink-secondary)' }}
             >
               <span>
-                {state.percent}% ({formatBytes(state.downloadedBytes)}
-                {state.totalBytes > 0 ? ` / ${formatBytes(state.totalBytes)}` : ''})
+                {state.percent}% · {formatBytes(state.downloadedBytes)}
+                {state.totalBytes > 0 ? ` / ${formatBytes(state.totalBytes)}` : ''}
               </span>
               <span>{state.bytesPerSec > 0 ? `${formatBytes(state.bytesPerSec)}/s` : ''}</span>
             </div>

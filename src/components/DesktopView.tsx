@@ -27,6 +27,7 @@ import { DESKTOP_PATTERN_I18N, useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 import { DesktopZonesStudio } from './DesktopZonesStudio';
 import { DesktopGroupsStudio } from './DesktopGroupsStudio';
+import { ConfirmModal } from './ConfirmModal';
 
 interface DesktopViewProps {
   desktopData: DesktopAnalyzeResult | null;
@@ -86,15 +87,6 @@ export function DesktopView({
       cancelled = true;
     };
   }, [desktopData, patternId, options]);
-
-  useEffect(() => {
-    if (!confirmOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmOpen]);
 
   const activeMoves = useMemo(() => plan?.moves.filter((m) => m.enabled) ?? [], [plan]);
   const activeBuckets = useMemo(() => {
@@ -216,7 +208,10 @@ export function DesktopView({
                 onClick={() => setConfirmOpen(true)}
               >
                 <Play size={13} fill="currentColor" />
-                {applying ? t('applying') : `${t('applyLayoutBtn')} (${activeMoves.length})`}
+                {applying ? t('applying') : t('applyLayoutBtn')}
+                {!applying && activeMoves.length > 0 && (
+                  <span className="btn-count">{activeMoves.length}</span>
+                )}
               </button>
             </>
           )}
@@ -351,10 +346,11 @@ export function DesktopView({
             <div className="panel">
               <div className="panel-head">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Layers size={16} color="var(--accent-amber)" />
-                  <h3>
-                    {t('movePlanTitle')} ({activeMoves.length} / {plan.moves.length} {t('selectedWord')})
-                  </h3>
+                  <Layers size={16} color="var(--accent-primary)" />
+                  <h3>{t('movePlanTitle')}</h3>
+                  <span className="nav-badge">
+                    {activeMoves.length} / {plan.moves.length}
+                  </span>
                 </div>
                 <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                   {t('totalWord')} {formatBytes(activeTotalSizeBytes)}
@@ -429,37 +425,32 @@ export function DesktopView({
             </div>
           )}
 
-          {confirmOpen && (
-            <div className="modal-backdrop" onClick={() => setConfirmOpen(false)}>
-              <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-                <h3>{t('modalDesktopTitle')}</h3>
-                <p>
-                  {lang === 'en' ? (
-                    <>
-                      <strong>{activeMoves.length}</strong> items in{' '}
-                      <span className="mono">{plan?.rootPath}</span> will be organized into{' '}
-                      <strong>{selectedPatLabel}</strong> folders. No files are deleted and you can Undo in one click.
-                    </>
-                  ) : (
-                    <>
-                      <strong>{activeMoves.length}</strong> öğe{' '}
-                      <span className="mono">{plan?.rootPath}</span> içinde{' '}
-                      <strong>{selectedPatLabel}</strong> patternine göre klasörlenecek.
-                      Hiçbir dosya silinmez ve işlem tek tıkla geri alınabilir.
-                    </>
-                  )}
-                </p>
-                <div className="modal-actions">
-                  <button className="btn" onClick={() => setConfirmOpen(false)}>
-                    {t('cancelBtn')}
-                  </button>
-                  <button className="btn btn-primary" onClick={handleApply}>
-                    {t('confirmApplyBtn')}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmModal
+            open={confirmOpen}
+            title={t('modalDesktopTitle')}
+            description={
+              lang === 'en' ? (
+                <>
+                  <strong>{activeMoves.length}</strong> items in{' '}
+                  <span className="mono">{plan?.rootPath}</span> will be organized into{' '}
+                  <strong>{selectedPatLabel}</strong> folders. No files are deleted and you can Undo in one click.
+                </>
+              ) : (
+                <>
+                  <strong>{activeMoves.length}</strong> öğe{' '}
+                  <span className="mono">{plan?.rootPath}</span> içinde{' '}
+                  <strong>{selectedPatLabel}</strong> düzenine göre klasörlenecek.
+                  Hiçbir dosya silinmez ve işlem tek tıkla geri alınabilir.
+                </>
+              )
+            }
+            confirmLabel={t('confirmApplyBtn')}
+            cancelLabel={t('cancelBtn')}
+            variant="primary"
+            busy={applying}
+            onConfirm={() => void handleApply()}
+            onCancel={() => setConfirmOpen(false)}
+          />
         </>
       )}
     </div>

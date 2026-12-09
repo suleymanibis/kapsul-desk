@@ -4,7 +4,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { categorizeApp, categorizeFileExtension } from '../electron/services/categorizer';
 import { buildDesktopPlan } from '../electron/services/desktopOrganizer';
-import { analyzeFolderStats, buildFolderPlan } from '../electron/services/folderOrganizer';
+import { analyzeFolderStats, buildFolderPlan, matchesCustomFolderRule } from '../electron/services/folderOrganizer';
+import { buildPcHealthSummary } from '../electron/services/pcHealthService';
+import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from '../electron/services/shortcutResolver';
+import { normalizeTurkishSearch } from '../src/utils/format';
 import { applyPlannedMoves, undoHistoryTransaction } from '../electron/services/moveExecutor';
 import {
   setDataDir,
@@ -18,6 +21,7 @@ import {
   deleteNamedZoneProfile,
   applyImportedBackup,
   saveCustomFolderRules,
+  savePalettePinnedApps,
   setAppCategoryOverride,
 } from '../electron/services/storageService';
 import { FolderAutoWatcher, isIncompleteDownloadFile } from '../electron/services/folderWatcher';
@@ -39,7 +43,19 @@ import {
 import { resolveVisibleSystemIconIds } from '../electron/services/systemDesktopIcons';
 import { formatRegionCommand } from '../electron/services/desktopWindowBridge';
 import { buildContextMenuCommand } from '../electron/services/desktopContextMenu';
-import { isProtectedPath } from '../electron/services/junkCleaner';
+import { isProtectedPath, isSafeSteamRedistPath } from '../electron/services/junkCleaner';
+import { parseWingetUpgradeOutput, matchWingetUpgradeToApp } from '../electron/services/wingetUpdater';
+import {
+  cleanLeftoverPaths,
+  isBlacklistedLeftoverFolder,
+  scanAppLeftovers,
+} from '../electron/services/leftoverScanner';
+import {
+  analyzeDuplicatesAndLargeFiles,
+  cleanStaleNodeModules,
+  scanStaleNodeModules,
+  trashAnalyzedFiles,
+} from '../electron/services/diskAnalyzer';
 import { classifySystemCriticality, parseUninstallCommand } from '../electron/services/appUninstaller';
 import { addStartupApp, estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
 import { normalizeAppProcessKey } from '../electron/services/usageTracker';
@@ -1703,5 +1719,571 @@ describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', ()
     expect(isPointOutsideAllGroups({ x: 1000, y: 500 }, wa, sampleGroups)).toBe(true);
     // On Windows taskbar below workArea -> NOT valid desktop drop
     expect(isPointOutsideAllGroups({ x: 1000, y: 1060 }, wa, sampleGroups)).toBe(false);
+  });
+});
+
+describe('v1.8.0 WinGet App Updater, Safe Leftover Scanner, 3-Stage Disk Analyzer & Specialist Packs', () => {
+  let tmpRoot: string;
+  let stateDir: string;
+
+  beforeEach(async () => {
+    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-v180-test-'));
+    stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-v180-state-'));
+    setDataDir(stateDir);
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+    await fs.rm(stateDir, { recursive: true, force: true });
+  });
+
+  it('parses both English and Turkish winget upgrade tables and matches installed app cards accurately', () => {
+    const enTable = [
+      '\r   -\r   \\\r   |\rName                          Id                            Version      Available    Source',
+      '------------------------------------------------------------------------------------------------',
+      'Visual Studio Code            Microsoft.VisualStudioCode    1.95.0       1.96.2       winget',
+      'Discord                       Discord.Discord               1.0.9160     1.0.9175     winget',
+      '7-Zip 24.08 (x64)             7zip.7zip                     24.08        24.09        winget',
+      '3 upgrades available.',
+    ].join('\n');
+
+    const trTable = [
+      'Ad                            Kimlik                        Sürüm        Kullanılabilir Kaynak',
+      '--------------------------------------------------------------------------------------------------',
+      'Mozilla Firefox (x64 tr)      Mozilla.Firefox               132.0        133.0.1        winget',
+      'Git                           Git.Git                       2.46.0       2.47.1         winget',
+      '2 yükseltme kullanılabilir.',
+    ].join('\n');
+
+    const enParsed = parseWingetUpgradeOutput(enTable);
+    expect(enParsed.length).toBe(3);
+    expect(enParsed[0]).toEqual({
+      id: 'Microsoft.VisualStudioCode',
+      name: 'Visual Studio Code',
+      currentVersion: '1.95.0',
+      availableVersion: '1.96.2',
+      source: 'winget',
+    });
+
+    const trParsed = parseWingetUpgradeOutput(trTable);
+    expect(trParsed.length).toBe(2);
+    expect(trParsed[0].id).toBe('Mozilla.Firefox');
+    expect(trParsed[0].availableVersion).toBe('133.0.1');
+
+    const matchedVsCode = matchWingetUpgradeToApp(
+      { name: 'Microsoft Visual Studio Code (User)', publisher: 'Microsoft Corporation' },
+      enParsed
+    );
+    expect(matchedVsCode?.id).toBe('Microsoft.VisualStudioCode');
+
+    const matched7z = matchWingetUpgradeToApp(
+      { name: '7-Zip 24.08 (x64 edition)', publisher: 'Igor Pavlov' },
+      enParsed
+    );
+    expect(matched7z?.id).toBe('7zip.7zip');
+
+    const matchedFirefox = matchWingetUpgradeToApp(
+      { name: 'Mozilla Firefox', publisher: 'Mozilla' },
+      trParsed
+    );
+    expect(matchedFirefox?.id).toBe('Mozilla.Firefox');
+  });
+
+  it('scans post-uninstall leftovers strictly within allowed roots while blacklisting OS/driver/vendor folders', async () => {
+    const fakeAppData = path.join(tmpRoot, 'AppData', 'Roaming');
+    const fakeLocal = path.join(tmpRoot, 'AppData', 'Local');
+    const fakeProgData = path.join(tmpRoot, 'ProgramData');
+    const fakeInstall = path.join(tmpRoot, 'CustomApps', 'ObsidianNote');
+
+    await fs.mkdir(path.join(fakeAppData, 'ObsidianNote'), { recursive: true });
+    await fs.writeFile(path.join(fakeAppData, 'ObsidianNote', 'config.json'), '{"a":1}');
+    await fs.mkdir(path.join(fakeLocal, 'Dynalist', 'ObsidianNote'), { recursive: true });
+    await fs.writeFile(path.join(fakeLocal, 'Dynalist', 'ObsidianNote', 'cache.bin'), Buffer.alloc(2048));
+    await fs.mkdir(path.join(fakeLocal, 'Microsoft'), { recursive: true });
+    await fs.mkdir(path.join(fakeProgData, 'NVIDIA'), { recursive: true });
+    await fs.mkdir(fakeInstall, { recursive: true });
+    await fs.writeFile(path.join(fakeInstall, 'leftover.log'), 'log');
+
+    expect(isBlacklistedLeftoverFolder('Microsoft')).toBe(true);
+    expect(isBlacklistedLeftoverFolder('NVIDIA')).toBe(true);
+    expect(isBlacklistedLeftoverFolder('Windows')).toBe(true);
+    expect(isBlacklistedLeftoverFolder('ObsidianNote')).toBe(false);
+
+    const scan = await scanAppLeftovers({
+      name: 'ObsidianNote 1.7.4',
+      publisher: 'Dynalist Inc.',
+      installLocation: fakeInstall,
+      rootsOverride: {
+        appData: fakeAppData,
+        localAppData: fakeLocal,
+        programData: fakeProgData,
+      },
+    });
+
+    expect(scan.candidates.length).toBe(3);
+    expect(scan.candidates.some((c) => c.rootKind === 'appdata')).toBe(true);
+    expect(scan.candidates.some((c) => c.rootKind === 'localappdata')).toBe(true);
+    expect(scan.candidates.some((c) => c.rootKind === 'install-location')).toBe(true);
+    expect(scan.candidates.some((c) => /microsoft|nvidia/i.test(c.path))).toBe(false);
+
+    const trashed: string[] = [];
+    const cleaned = await cleanLeftoverPaths({
+      paths: [
+        scan.candidates[0].path,
+        path.join(fakeLocal, 'Microsoft'), // must be blocked by safety shield
+      ],
+      allowedInstallLocation: fakeInstall,
+      rootsOverride: {
+        appData: fakeAppData,
+        localAppData: fakeLocal,
+        programData: fakeProgData,
+      },
+      trashItemFn: async (p) => {
+        trashed.push(p);
+      },
+    });
+
+    expect(cleaned.cleanedCount).toBe(1);
+    expect(cleaned.failedCount).toBe(1);
+    expect(trashed).toEqual([scan.candidates[0].path]);
+  });
+
+  it('runs 3-stage duplicate detection (size -> 64KB head/tail -> full SHA-256) and auto-protects oldest original', async () => {
+    const scanDir = path.join(tmpRoot, 'UserFiles');
+    const subDir = path.join(scanDir, 'Archive');
+    await fs.mkdir(subDir, { recursive: true });
+
+    // Create 200 KB identical payload for true duplicates (triggers Stage 3 full hash since > 128 KB)
+    const payload = Buffer.alloc(200 * 1024, 0x41);
+    const origPath = path.join(scanDir, 'report.bin');
+    const copyPath = path.join(subDir, 'report-copy.bin');
+    await fs.writeFile(origPath, payload);
+    await fs.writeFile(copyPath, payload);
+
+    // Explicitly backdate origPath so it is guaranteed oldest/original
+    const olderDate = new Date('2025-01-10T10:00:00Z');
+    const newerDate = new Date('2026-06-10T10:00:00Z');
+    await fs.utimes(origPath, olderDate, olderDate);
+    await fs.utimes(copyPath, newerDate, newerDate);
+
+    // Create a Stage-2 head+tail decoy: SAME size (200 KB), SAME first 64 KB & last 64 KB, DIFFERENT middle byte!
+    const decoyPayload = Buffer.from(payload);
+    decoyPayload[100 * 1024] = 0x99;
+    const decoyPath = path.join(scanDir, 'same-head-tail-diff-mid.bin');
+    await fs.writeFile(decoyPath, decoyPayload);
+
+    // Create a unique-size large file (300 KB) to verify Stage 1 pruning + Large Files detection
+    const largePath = path.join(scanDir, 'big-video.mp4');
+    await fs.writeFile(largePath, Buffer.alloc(300 * 1024, 0x55));
+
+    const res = await analyzeDuplicatesAndLargeFiles({
+      roots: [scanDir],
+      minDuplicateBytes: 100 * 1024,
+      minLargeFileBytes: 250 * 1024,
+    });
+
+    expect(res.totalScannedFiles).toBe(4);
+    expect(res.stage1Candidates).toBe(3); // 3 files share 200 KB size; 300 KB eliminated in Stage 1
+    expect(res.stage2Candidates).toBe(3); // All 3 share head+tail 64 KB
+    // Stage 3 full SHA-256 MUST separate decoyPath from origPath+copyPath!
+    expect(res.duplicateGroups.length).toBe(1);
+    expect(res.duplicateGroups[0].files.length).toBe(2);
+    expect(res.duplicateGroups[0].files[0].path).toBe(origPath);
+    expect(res.duplicateGroups[0].files[0].isOriginal).toBe(true);
+    expect(res.duplicateGroups[0].files[1].path).toBe(copyPath);
+    expect(res.duplicateGroups[0].files[1].isOriginal).toBe(false);
+    expect(res.totalWastedBytes).toBe(200 * 1024);
+
+    // Large file detected cleanly
+    expect(res.largeFiles.length).toBe(1);
+    expect(res.largeFiles[0].path).toBe(largePath);
+
+    // Trash selected copy cleanly
+    const trashed: string[] = [];
+    const cleanRes = await trashAnalyzedFiles({
+      paths: [copyPath],
+      trashItemFn: async (p) => {
+        trashed.push(p);
+      },
+    });
+    expect(cleanRes.cleanedCount).toBe(1);
+    expect(cleanRes.freedBytes).toBe(200 * 1024);
+    expect(trashed).toEqual([copyPath]);
+  });
+
+  it('finds stale 30+ day node_modules folders, skips fresh projects, and enforces node_modules-only deletion', async () => {
+    const projectsRoot = path.join(tmpRoot, 'Projects');
+    const oldProj = path.join(projectsRoot, 'legacy-app');
+    const oldNm = path.join(oldProj, 'node_modules');
+    const freshProj = path.join(projectsRoot, 'active-app');
+    const freshNm = path.join(freshProj, 'node_modules');
+
+    await fs.mkdir(oldNm, { recursive: true });
+    await fs.writeFile(path.join(oldProj, 'package.json'), '{"name":"legacy"}');
+    await fs.writeFile(path.join(oldNm, 'bundle.js'), Buffer.alloc(4096));
+
+    const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+    await fs.utimes(path.join(oldProj, 'package.json'), sixtyDaysAgo, sixtyDaysAgo);
+    await fs.utimes(oldNm, sixtyDaysAgo, sixtyDaysAgo);
+
+    await fs.mkdir(freshNm, { recursive: true });
+    await fs.writeFile(path.join(freshProj, 'package.json'), '{"name":"active"}');
+    await fs.writeFile(path.join(freshNm, 'bundle.js'), Buffer.alloc(4096));
+
+    const scan = await scanStaleNodeModules({ rootPath: projectsRoot, minDays: 30 });
+    expect(scan.entries.length).toBe(1);
+    expect(scan.entries[0].projectName).toBe('legacy-app');
+    expect(scan.entries[0].daysUntouched).toBeGreaterThanOrEqual(59);
+    expect(scan.entries[0].sizeBytes).toBe(4096);
+
+    // Cleaning refuses non-node_modules directories and permanently removes valid stale node_modules
+    const clean = await cleanStaleNodeModules({
+      paths: [oldNm, oldProj],
+      mode: 'permanent',
+      trashItemFn: async () => {},
+    });
+    expect(clean.cleanedCount).toBe(1);
+    expect(clean.failedCount).toBe(1);
+    await expect(fs.access(oldNm)).rejects.toThrow();
+    await expect(fs.access(oldProj)).resolves.toBeUndefined();
+  });
+
+  it('validates Steam _CommonRedist allowlist and persists/exports Light & Dark theme preference', async () => {
+    expect(
+      isSafeSteamRedistPath('C:\\Program Files (x86)\\Steam\\steamapps\\common\\CS2\\_CommonRedist\\DirectX\\setup.exe')
+    ).toBe(true);
+    expect(isSafeSteamRedistPath('C:\\Program Files (x86)\\Steam\\steam.exe')).toBe(false);
+    expect(isProtectedPath('C:\\Program Files (x86)\\Steam\\steam.exe')).toBe(true);
+
+    const updated = await updateAppSettings({ theme: 'light' });
+    expect(updated.theme).toBe('light');
+
+    const loaded = await loadUserData();
+    const exported = buildPortableBackup(loaded, '1.8.0');
+    expect(exported.settings.theme).toBe('light');
+
+    const validated = parseAndValidateBackup(JSON.stringify(exported));
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.payload.settings.theme).toBe('light');
+    }
+  });
+});
+
+describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcut resolver', () => {
+  let tmpRoot: string;
+
+  beforeEach(async () => {
+    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-v181-'));
+    setDataDir(path.join(tmpRoot, 'userdata'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it('evaluates rich CustomFolderRule criteria (glob, regex, minAgeDays, minSizeMb, AND logic)', async () => {
+    const nowMs = Date.parse('2026-12-09T12:00:00Z');
+    const oldMs = nowMs - 45 * 86_400_000;
+    const recentMs = nowMs - 5 * 86_400_000;
+    const MB = 1024 * 1024;
+
+    const invoiceRule = {
+      id: 'r-inv',
+      folderName: 'Faturalar',
+      extensions: ['pdf'],
+      namePattern: 'Fatura*',
+      enabled: true,
+    };
+    expect(
+      matchesCustomFolderRule({ name: 'Fatura_2026_12.pdf', ext: 'pdf', sizeBytes: 12000, mtimeMs: recentMs }, invoiceRule, nowMs)
+    ).toBe(true);
+    expect(
+      matchesCustomFolderRule({ name: 'Fatura_2026_12.docx', ext: 'docx', sizeBytes: 12000, mtimeMs: recentMs }, invoiceRule, nowMs)
+    ).toBe(false);
+    expect(
+      matchesCustomFolderRule({ name: 'Sozlesme.pdf', ext: 'pdf', sizeBytes: 12000, mtimeMs: recentMs }, invoiceRule, nowMs)
+    ).toBe(false);
+
+    const screenshotRegexRule = {
+      id: 'r-ss',
+      folderName: 'Ekran_Goruntuleri',
+      extensions: [],
+      namePattern: '/^IMG_2026_\\d+/i',
+      enabled: true,
+    };
+    expect(
+      matchesCustomFolderRule({ name: 'IMG_2026_0042.png', ext: 'png', sizeBytes: 50000, mtimeMs: recentMs }, screenshotRegexRule, nowMs)
+    ).toBe(true);
+    expect(
+      matchesCustomFolderRule({ name: 'photo_2025.png', ext: 'png', sizeBytes: 50000, mtimeMs: recentMs }, screenshotRegexRule, nowMs)
+    ).toBe(false);
+
+    const archiveAgeRule = {
+      id: 'r-old',
+      folderName: 'Arsiv',
+      extensions: [],
+      minAgeDays: 30,
+      enabled: true,
+    };
+    expect(
+      matchesCustomFolderRule({ name: 'notes.txt', ext: 'txt', sizeBytes: 500, mtimeMs: oldMs }, archiveAgeRule, nowMs)
+    ).toBe(true);
+    expect(
+      matchesCustomFolderRule({ name: 'notes.txt', ext: 'txt', sizeBytes: 500, mtimeMs: recentMs }, archiveAgeRule, nowMs)
+    ).toBe(false);
+
+    const bigFileRule = {
+      id: 'r-big',
+      folderName: 'Buyuk_Dosyalar',
+      extensions: [],
+      minSizeMb: 500,
+      enabled: true,
+    };
+    expect(
+      matchesCustomFolderRule({ name: 'backup.iso', ext: 'iso', sizeBytes: 600 * MB, mtimeMs: recentMs }, bigFileRule, nowMs)
+    ).toBe(true);
+    expect(
+      matchesCustomFolderRule({ name: 'small.iso', ext: 'iso', sizeBytes: 120 * MB, mtimeMs: recentMs }, bigFileRule, nowMs)
+    ).toBe(false);
+
+    // Disabled or empty rule never matches
+    expect(
+      matchesCustomFolderRule({ name: 'a.txt', ext: 'txt', sizeBytes: 10, mtimeMs: oldMs }, {
+        id: 'r-empty',
+        folderName: 'Empty',
+        extensions: [],
+        enabled: true,
+      }, nowMs)
+    ).toBe(false);
+    expect(
+      matchesCustomFolderRule({ name: 'Fatura_1.pdf', ext: 'pdf', sizeBytes: 10, mtimeMs: oldMs }, {
+        ...invoiceRule,
+        enabled: false,
+      }, nowMs)
+    ).toBe(false);
+
+    // End-to-end buildFolderPlan using rich rules on disk
+    const inbox = path.join(tmpRoot, 'inbox');
+    await fs.mkdir(inbox, { recursive: true });
+    await fs.writeFile(path.join(inbox, 'Fatura_Aralik.pdf'), 'pdf');
+    await fs.writeFile(path.join(inbox, 'old_report.txt'), 'old');
+    const oldDate = new Date(Date.now() - 45 * 86_400_000);
+    await fs.utimes(path.join(inbox, 'old_report.txt'), oldDate, oldDate);
+
+    const plan = await buildFolderPlan(inbox, {
+      mode: 'custom-rules',
+      includeSubfolders: false,
+      groupRareExtensions: false,
+      prefixNumbers: false,
+      customRules: [invoiceRule, archiveAgeRule],
+    });
+    const faturaMove = plan.moves.find((m) => m.fileName === 'Fatura_Aralik.pdf');
+    const oldMove = plan.moves.find((m) => m.fileName === 'old_report.txt');
+    expect(faturaMove?.bucket).toBe('Faturalar');
+    expect(oldMove?.bucket).toBe('Arsiv');
+  });
+
+  it('builds PcHealthSummary detecting 60+ day unused >500 MB apps, high-impact startups, and junk bytes', () => {
+    const nowMs = Date.parse('2026-12-09T12:00:00Z');
+    const MB = 1024 * 1024;
+    const GB = 1024 * MB;
+
+    const baseApp = {
+      publisher: 'Vendor',
+      version: '1.0',
+      category: 'games' as const,
+      categoryAuto: 'games' as const,
+      categoryOverridden: false,
+      source: 'registry' as const,
+      launchTarget: 'C:\\Games\\BigGame\\biggame.exe',
+      launchType: 'exe' as const,
+      canUninstall: true,
+      isGame: true,
+      isFavorite: false,
+    };
+
+    const summary = buildPcHealthSummary({
+      nowMs,
+      lastJunkCleanedAt: '2026-12-01T10:00:00Z',
+      apps: [
+        { ...baseApp, id: 'app-unused-huge', name: 'Forgotten RPG', sizeBytes: 12 * GB, installLocation: 'C:\\Games\\ForgottenRPG' },
+        { ...baseApp, id: 'app-active', name: 'Active Game', sizeBytes: 20 * GB, launchTarget: 'C:\\Games\\Active\\active.exe', installLocation: 'C:\\Games\\Active' },
+        { ...baseApp, id: 'app-small', name: 'Tiny Tool', sizeBytes: 80 * MB, launchTarget: 'C:\\Tools\\tiny.exe', installLocation: 'C:\\Tools\\Tiny' },
+        { ...baseApp, id: 'app-critical', name: 'GPU Driver', sizeBytes: 2 * GB, systemCriticalLevel: 'critical', launchTarget: 'C:\\Drivers\\gpu.exe' },
+      ],
+      usageItems: [
+        {
+          key: 'active',
+          processName: 'active.exe',
+          displayName: 'Active Game',
+          category: 'games',
+          executablePath: 'C:\\Games\\Active\\active.exe',
+          activeSeconds: 7200,
+          runningSeconds: 9000,
+          avgRamBytes: 512 * MB,
+          peakRamBytes: 1 * GB,
+          avgCpuPct: 12,
+          avgGpuPct: 45,
+          liveRamBytes: 512 * MB,
+          liveCpuPct: 10,
+          liveGpuPct: 40,
+          storageBytes: 20 * GB,
+          isRunningNow: true,
+          isForegroundNow: false,
+          lastSeenAt: new Date(nowMs - 60_000).toISOString(),
+        },
+        {
+          key: 'forgottenrpg',
+          processName: 'biggame.exe',
+          displayName: 'Forgotten RPG',
+          category: 'games',
+          executablePath: 'C:\\Games\\ForgottenRPG\\biggame.exe',
+          activeSeconds: 600,
+          runningSeconds: 600,
+          avgRamBytes: 400 * MB,
+          peakRamBytes: 600 * MB,
+          avgCpuPct: 5,
+          avgGpuPct: 20,
+          liveRamBytes: 0,
+          liveCpuPct: 0,
+          liveGpuPct: 0,
+          storageBytes: 12 * GB,
+          isRunningNow: false,
+          isForegroundNow: false,
+          lastSeenAt: new Date(nowMs - 90 * 86_400_000).toISOString(),
+        },
+      ],
+      startupApps: [
+        {
+          id: 'st-1',
+          name: 'Heavy Launcher',
+          command: 'C:\\Launcher\\app.exe',
+          targetPath: 'C:\\Launcher\\app.exe',
+          publisher: 'Launcher Co',
+          scope: 'hkcu-run',
+          enabled: true,
+          impact: 'high',
+          canToggle: true,
+          canDelete: true,
+        },
+        {
+          id: 'st-2',
+          name: 'Disabled Heavy',
+          command: 'C:\\Old\\app.exe',
+          targetPath: 'C:\\Old\\app.exe',
+          publisher: 'Old Co',
+          scope: 'hkcu-run',
+          enabled: false,
+          impact: 'high',
+          canToggle: true,
+          canDelete: true,
+        },
+      ],
+      junkScan: {
+        scannedAt: new Date(nowMs).toISOString(),
+        totalReclaimableBytes: 3 * GB,
+        totalFileCount: 150,
+        categories: [
+          {
+            id: 'user-temp',
+            name: 'User Temp',
+            description: 'Temp',
+            risk: 'safe',
+            defaultSelected: true,
+            group: 'standard',
+            totalSizeBytes: 2.5 * GB,
+            fileCount: 100,
+            paths: [],
+            sampleFiles: [],
+          },
+          {
+            id: 'dev-caches',
+            name: 'Dev Caches',
+            description: 'Dev',
+            risk: 'review',
+            defaultSelected: false,
+            group: 'developer',
+            totalSizeBytes: 500 * MB,
+            fileCount: 50,
+            paths: [],
+            sampleFiles: [],
+          },
+        ],
+      },
+    });
+
+    expect(summary.unusedHeavyApps.length).toBe(1);
+    expect(summary.unusedHeavyApps[0].id).toBe('app-unused-huge');
+    expect(summary.unusedHeavyApps[0].daysSinceUsed).toBe(90);
+    expect(summary.unusedHeavyTotalBytes).toBe(12 * GB);
+    expect(summary.highImpactStartupApps.length).toBe(1);
+    expect(summary.highImpactStartupApps[0].name).toBe('Heavy Launcher');
+    // Standard junk excludes developer/gamer opt-in groups
+    expect(summary.pendingJunkBytes).toBe(2.5 * GB);
+    expect(summary.status).toBe('warning');
+  });
+
+  it('normalizes Turkish characters safely, resolves .url targets, and round-trips v1.8.1 backup fields', async () => {
+    expect(normalizeTurkishSearch('İSTANBUL Şehir Işık')).toBe('istanbul şehir ışık');
+    expect(normalizeTurkishSearch('KAPSÜL')).toBe('kapsül');
+
+    const urlFile = path.join(tmpRoot, 'game.url');
+    await fs.writeFile(urlFile, '[InternetShortcut]\r\nURL=steam://rungameid/730\r\n', 'utf-8');
+    expect(await readUrlShortcutTarget(urlFile)).toBe('steam://rungameid/730');
+    expect((await resolveShortcutTargetsBatch([])).size).toBe(0);
+
+    await updateAppSettings({ globalPaletteShortcut: true });
+    await saveCustomFolderRules([
+      {
+        id: 'rich-1',
+        folderName: 'Faturalar',
+        extensions: ['pdf'],
+        namePattern: 'Fatura*',
+        minAgeDays: 30,
+        minSizeMb: 2.5,
+        enabled: true,
+      },
+    ]);
+    const loaded = await loadUserData();
+    const exported = buildPortableBackup(loaded, '1.8.1');
+    expect(exported.settings.globalPaletteShortcut).toBe(true);
+    expect(exported.customFolderRules[0].namePattern).toBe('Fatura*');
+    expect(exported.customFolderRules[0].minAgeDays).toBe(30);
+    expect(exported.customFolderRules[0].minSizeMb).toBe(2.5);
+
+    const parsed = parseAndValidateBackup(JSON.stringify(exported));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.payload.settings.globalPaletteShortcut).toBe(true);
+      expect(parsed.payload.customFolderRules[0].namePattern).toBe('Fatura*');
+      expect(parsed.payload.customFolderRules[0].minAgeDays).toBe(30);
+      expect(parsed.payload.customFolderRules[0].minSizeMb).toBe(2.5);
+    }
+  });
+
+  it('persists, reorders, resets, and exports palettePinnedApps for Command Palette frequent apps', async () => {
+    const initial = await loadUserData();
+    expect(initial.palettePinnedApps).toBeNull();
+
+    const saved = await savePalettePinnedApps(['app-vscode', 'app-chrome', 'app-vscode', 'app-discord']);
+    expect(saved).toEqual(['app-vscode', 'app-chrome', 'app-discord']);
+
+    const reloaded = await loadUserData();
+    expect(reloaded.palettePinnedApps).toEqual(['app-vscode', 'app-chrome', 'app-discord']);
+
+    const exported = buildPortableBackup(reloaded, '1.8.2');
+    expect(exported.palettePinnedApps).toEqual(['app-vscode', 'app-chrome', 'app-discord']);
+
+    const validated = parseAndValidateBackup(JSON.stringify(exported));
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.payload.palettePinnedApps).toEqual(['app-vscode', 'app-chrome', 'app-discord']);
+    }
+
+    // Reset back to automatic usage mode
+    const reset = await savePalettePinnedApps(null);
+    expect(reset).toBeNull();
+    expect((await loadUserData()).palettePinnedApps).toBeNull();
   });
 });

@@ -163,6 +163,9 @@ export interface CustomFolderRule {
   id: string;
   folderName: string;
   extensions: string[]; // lowercase without dot e.g. ['psd', 'fig']
+  namePattern?: string; // optional glob/wildcard or /regex/ e.g. 'Fatura*', '*Screenshot*'
+  minAgeDays?: number; // optional minimum file age in days e.g. 30
+  minSizeMb?: number; // optional minimum file size in MB e.g. 500
   enabled: boolean;
 }
 
@@ -211,7 +214,17 @@ export type JunkCategoryId =
   | 'thumbnail-cache'
   | 'crash-dumps'
   | 'old-installers'
-  | 'empty-folders';
+  | 'empty-folders'
+  | 'dev-caches'
+  | 'gamer-caches';
+
+export type JunkCategoryGroup = 'standard' | 'developer' | 'gamer';
+
+export interface JunkSubBreakdown {
+  label: string;
+  sizeBytes: number;
+  fileCount: number;
+}
 
 export interface JunkFileEntry {
   path: string;
@@ -223,6 +236,7 @@ export interface JunkFileEntry {
 
 export interface JunkCategoryScan {
   id: JunkCategoryId;
+  group?: JunkCategoryGroup;
   title: string;
   description: string;
   risk: 'safe' | 'review';
@@ -231,6 +245,7 @@ export interface JunkCategoryScan {
   totalSizeBytes: number;
   sampleFiles: JunkFileEntry[];
   allPaths: string[];
+  breakdown?: JunkSubBreakdown[];
   accessNote?: string;
 }
 
@@ -519,13 +534,16 @@ export interface BulkRenameResult {
   errors: Array<{ path: string; message: string }>;
 }
 
-// Settings, Language, Live Auto-Watch & About Types
+// Settings, Language, Theme, Live Auto-Watch & About Types
 export type AppLanguage = 'tr' | 'en';
+
+export type AppTheme = 'dark' | 'light' | 'system';
 
 export type FolderAutoWatchMode = 'smart-category' | 'custom-rules' | 'by-extension';
 
 export interface AppSettings {
   language: AppLanguage;
+  theme: AppTheme;
   autoWatchDesktop: boolean;
   autoWatchDelayMs: number;
   autoWatchFolder: boolean;
@@ -540,6 +558,7 @@ export interface AppSettings {
   defaultCleanMode: 'trash' | 'permanent';
   autoCheckUpdates: boolean;
   skippedUpdateVersion: string | null;
+  globalPaletteShortcut?: boolean;
 }
 
 // Auto-Updater Types (Optional, User-Controlled)
@@ -655,6 +674,7 @@ export interface AntiScrambleStatus {
 
 export interface PortableAppSettings {
   language: AppLanguage;
+  theme: AppTheme;
   autoWatchDesktop: boolean;
   autoWatchDelayMs: number;
   autoWatchFolder: boolean;
@@ -665,6 +685,7 @@ export interface PortableAppSettings {
   launchAtStartup: boolean;
   defaultCleanMode: 'trash' | 'permanent';
   autoCheckUpdates: boolean;
+  globalPaletteShortcut?: boolean;
 }
 
 export interface KapsulBackupPayload {
@@ -675,6 +696,7 @@ export interface KapsulBackupPayload {
   customFolderRules: CustomFolderRule[];
   categoryOverrides: Record<string, AppCategoryId>;
   favorites: string[];
+  palettePinnedApps?: string[] | null;
   savedZoneProfiles: NamedZoneProfile[];
 }
 
@@ -786,6 +808,165 @@ export interface DesktopGroupsState {
   contextMenuEnabled: boolean;
   groups: DesktopGroupWindow[];
 }
+
+// v1.8.0: WinGet App Updater (Official Microsoft Package Manager)
+export interface WingetUpgradeItem {
+  id: string;
+  name: string;
+  currentVersion: string;
+  availableVersion: string;
+  source: string;
+}
+
+export interface WingetCheckResult {
+  available: boolean;
+  wingetVersion?: string;
+  upgrades: WingetUpgradeItem[];
+  checkedAt: string;
+  error?: string;
+}
+
+export interface WingetUpgradeProgress {
+  activeId: string;
+  activeName: string;
+  completed: number;
+  total: number;
+  status: 'running' | 'success' | 'failed';
+  message?: string;
+}
+
+export interface WingetUpgradeResult {
+  ok: boolean;
+  id: string;
+  name: string;
+  message?: string;
+}
+
+export interface WingetBatchUpgradeResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  cancelled?: boolean;
+  results: WingetUpgradeResult[];
+}
+
+// v1.8.0: Post-Uninstall Safe Leftover Scanner
+export type LeftoverRootKind = 'appdata' | 'localappdata' | 'programdata' | 'install-location';
+
+export interface LeftoverCandidate {
+  path: string;
+  name: string;
+  rootKind: LeftoverRootKind;
+  sizeBytes: number;
+  fileCount: number;
+  confidence: 'high' | 'medium';
+  reason: string;
+}
+
+export interface LeftoverScanResult {
+  appName: string;
+  candidates: LeftoverCandidate[];
+  totalSizeBytes: number;
+  scannedAt: string;
+  durationMs: number;
+}
+
+export interface LeftoverCleanResult {
+  cleanedCount: number;
+  failedCount: number;
+  freedBytes: number;
+  errors: Array<{ path: string; message: string }>;
+}
+
+// v1.8.0: 3-Stage Duplicate & Large File Disk Analyzer
+export interface DuplicateFileItem {
+  path: string;
+  name: string;
+  directory: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  createdAt: string;
+  isOriginal: boolean;
+}
+
+export interface DuplicateGroup {
+  hash: string;
+  sizeBytes: number;
+  wastedBytes: number;
+  files: DuplicateFileItem[];
+}
+
+export interface LargeFileItem {
+  path: string;
+  name: string;
+  directory: string;
+  extension: string;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+export interface DiskAnalysisResult {
+  roots: string[];
+  duplicateGroups: DuplicateGroup[];
+  largeFiles: LargeFileItem[];
+  totalScannedFiles: number;
+  stage1Candidates: number;
+  stage2Candidates: number;
+  totalWastedBytes: number;
+  totalLargeBytes: number;
+  scannedAt: string;
+  durationMs: number;
+}
+
+export interface DiskCleanResult {
+  cleanedCount: number;
+  failedCount: number;
+  freedBytes: number;
+  errors: Array<{ path: string; message: string }>;
+}
+
+// v1.8.0: Stale node_modules Hunter
+export interface StaleNodeModulesEntry {
+  path: string;
+  projectName: string;
+  projectPath: string;
+  sizeBytes: number;
+  fileCount: number;
+  daysUntouched: number;
+  lastModifiedAt: string;
+}
+
+export interface StaleNodeModulesScanResult {
+  rootPath: string;
+  minDays: number;
+  entries: StaleNodeModulesEntry[];
+  totalSizeBytes: number;
+  scannedAt: string;
+  durationMs: number;
+}
+
+// v1.8.1: PC Health Summary & Unused App Radar
+export interface UnusedHeavyAppEntry {
+  id: string;
+  name: string;
+  publisher: string;
+  sizeBytes: number;
+  daysSinceUsed: number | null; // null = never opened while tracking
+  category: AppCategoryId;
+}
+
+export interface PcHealthSummary {
+  status: 'good' | 'attention' | 'warning';
+  unusedHeavyApps: UnusedHeavyAppEntry[];
+  unusedHeavyTotalBytes: number;
+  highImpactStartupApps: Array<{ id: string; name: string; scope: StartupScope }>;
+  pendingJunkBytes: number;
+  pendingJunkFiles: number;
+  lastJunkCleanedAt: string | null;
+  computedAt: string;
+}
+
+
 
 
 

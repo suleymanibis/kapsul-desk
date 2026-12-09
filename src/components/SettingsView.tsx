@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react';
 import {
+  Command,
   Download,
   ExternalLink,
   FolderOpen,
@@ -6,18 +8,23 @@ import {
   HardDriveDownload,
   HardDriveUpload,
   Lock,
+  Monitor,
+  Moon,
+  Palette,
   Power,
   Radar,
   RefreshCw,
   RotateCcw,
   Shield,
   Sparkles,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import type {
   AntiScrambleStatus,
   AppLanguage,
   AppSettings,
+  AppTheme,
   AutoWatchStatus,
   FolderAutoWatchMode,
   FolderAutoWatchStatus,
@@ -72,6 +79,37 @@ export function SettingsView({
         </div>
       </div>
 
+      {/* Appearance & Theme */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Palette size={16} color="var(--accent-primary)" />
+            <h3>{t('secTheme')}</h3>
+          </div>
+          <div className="segmented">
+            {(
+              [
+                { id: 'dark', label: t('themeDark'), icon: <Moon size={13} /> },
+                { id: 'light', label: t('themeLight'), icon: <Sun size={13} /> },
+                { id: 'system', label: t('themeSystem'), icon: <Monitor size={13} /> },
+              ] as Array<{ id: AppTheme; label: string; icon: ReactNode }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                className={(settings.theme || 'dark') === opt.id ? 'active' : ''}
+                onClick={() => void onUpdateSettings({ theme: opt.id })}
+              >
+                {opt.icon}
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {t('secThemeDesc')}
+        </p>
+      </div>
+
       {/* Language */}
       <div className="panel">
         <div className="panel-head">
@@ -86,7 +124,7 @@ export function SettingsView({
                 className={settings.language === code ? 'active' : ''}
                 onClick={() => void onUpdateSettings({ language: code })}
               >
-                {code === 'tr' ? 'Türkçe (TR)' : 'English (EN)'}
+                {code === 'tr' ? 'Türkçe' : 'English'}
               </button>
             ))}
           </div>
@@ -94,6 +132,32 @@ export function SettingsView({
         <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
           {t('secLanguageDesc')}
         </p>
+      </div>
+
+      {/* Global Command Palette Shortcut */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Command size={16} color="var(--accent-primary)" />
+            <h3>{t('secPaletteShortcut')}</h3>
+          </div>
+          <span className={`risk-pill ${settings.globalPaletteShortcut ? 'safe' : 'review'}`}>
+            {settings.globalPaletteShortcut ? 'Alt + Space' : 'Ctrl + K'}
+          </span>
+        </div>
+        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {lang === 'en'
+            ? 'Press Ctrl+K anywhere inside Kapsül to launch apps, switch desktop profiles, or run quick actions. Enable Alt+Space to summon it globally across Windows.'
+            : 'Kapsül içinde her yerden Ctrl+K ile uygulama başlat, masaüstü profili değiştir veya hızlı işlem çalıştır. Windows genelinde çağırmak için Alt+Space kısayolunu açabilirsin.'}
+        </p>
+        <label className="toggle-label">
+          <input
+            type="checkbox"
+            checked={Boolean(settings.globalPaletteShortcut)}
+            onChange={(e) => void onUpdateSettings({ globalPaletteShortcut: e.target.checked })}
+          />
+          {t('toggleAltSpaceShortcut')}
+        </label>
       </div>
 
       {/* Live Desktop Auto-Watch */}
@@ -154,7 +218,7 @@ export function SettingsView({
                       {ev.iconName}
                     </span>
                     <span className="mono" style={{ fontSize: 11, color: 'var(--accent-amber-bright)' }}>
-                      {ev.zoneTitle} ({ev.x}, {ev.y}) · {formatRelativeTime(ev.timestamp, lang)}
+                      {ev.zoneTitle} · {ev.x},{ev.y} · {formatRelativeTime(ev.timestamp, lang)}
                     </span>
                   </div>
                 ))}
@@ -320,7 +384,7 @@ export function SettingsView({
                   : updateState?.status === 'downloaded'
                     ? t('updateReadyPill')
                     : updateState?.status === 'up-to-date' && updateState.pendingStoreVersion
-                      ? `${t('updateStorePendingPill')} (v${updateState.pendingStoreVersion})`
+                      ? `${t('updateStorePendingPill')} · v${updateState.pendingStoreVersion}`
                       : updateState?.status === 'up-to-date'
                         ? `v${updateState.currentVersion}`
                         : updateState?.status === 'error'
@@ -365,13 +429,14 @@ export function SettingsView({
                     }
                   >
                     <ExternalLink size={13} />
-                    {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"} (v
-                    {updateState.release.version})
+                    {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+                    <span className="btn-count">v{updateState.release.version}</span>
                   </button>
                 ) : updateState.release.downloadUrl ? (
                   <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
                     <Download size={13} />
-                    {t('updateNowBtn')} (v{updateState.release.version})
+                    {t('updateNowBtn')}
+                    <span className="btn-count">v{updateState.release.version}</span>
                   </button>
                 ) : (
                   <button
@@ -391,7 +456,8 @@ export function SettingsView({
             {updateState?.status === 'downloaded' && updateState.release && (
               <button className="btn btn-sm btn-primary" onClick={() => void onInstallUpdate()}>
                 <RotateCcw size={13} />
-                {t('updateInstallRestartBtn')} (v{updateState.release.version})
+                {t('updateInstallRestartBtn')}
+                <span className="btn-count">v{updateState.release.version}</span>
               </button>
             )}
           </div>

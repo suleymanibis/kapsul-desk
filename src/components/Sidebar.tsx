@@ -48,7 +48,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'desktop' ? 'active' : ''}`}
             onClick={() => onSelectTab('desktop')}
           >
-            <MonitorCog size={17} />
+            <span className="nav-icon-wrap"><MonitorCog size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabDesktop')}</span>
               <span className="nav-item-sub">{t('tabDesktopSub')}</span>
@@ -60,7 +60,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'folder' ? 'active' : ''}`}
             onClick={() => onSelectTab('folder')}
           >
-            <FolderTree size={17} />
+            <span className="nav-icon-wrap"><FolderTree size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabFolder')}</span>
               <span className="nav-item-sub">{t('tabFolderSub')}</span>
@@ -71,7 +71,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'apps' ? 'active' : ''}`}
             onClick={() => onSelectTab('apps')}
           >
-            <LayoutGrid size={17} />
+            <span className="nav-icon-wrap"><LayoutGrid size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabApps')}</span>
               <span className="nav-item-sub">{t('tabAppsSub')}</span>
@@ -83,7 +83,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'cleaner' ? 'active' : ''}`}
             onClick={() => onSelectTab('cleaner')}
           >
-            <Trash2 size={17} />
+            <span className="nav-icon-wrap"><Trash2 size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabCleaner')}</span>
               <span className="nav-item-sub">{t('tabCleanerSub')}</span>
@@ -97,7 +97,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'startup' ? 'active' : ''}`}
             onClick={() => onSelectTab('startup')}
           >
-            <Rocket size={17} />
+            <span className="nav-icon-wrap"><Rocket size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabStartup')}</span>
               <span className="nav-item-sub">{t('tabStartupSub')}</span>
@@ -108,7 +108,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'usage' ? 'active' : ''}`}
             onClick={() => onSelectTab('usage')}
           >
-            <Activity size={17} />
+            <span className="nav-icon-wrap"><Activity size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabUsage')}</span>
               <span className="nav-item-sub">{t('tabUsageSub')}</span>
@@ -124,7 +124,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
             onClick={() => onSelectTab('settings')}
           >
-            <Settings size={17} />
+            <span className="nav-icon-wrap"><Settings size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabSettings')}</span>
               <span className="nav-item-sub">{t('tabSettingsSub')}</span>
@@ -135,7 +135,7 @@ export function Sidebar({
             className={`nav-item ${activeTab === 'about' ? 'active' : ''}`}
             onClick={() => onSelectTab('about')}
           >
-            <Info size={17} />
+            <span className="nav-icon-wrap"><Info size={15} /></span>
             <div className="nav-item-text">
               <span className="nav-item-title">{t('tabAbout')}</span>
               <span className="nav-item-sub">{t('tabAboutSub')}</span>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import type {
   AntiScrambleStatus,
@@ -6,6 +6,8 @@ import type {
   AppLanguage,
   AppScanResult,
   AppSettings,
+  AppTheme,
+  AppUsageSummary,
   AutoWatchStatus,
   DesktopAnalyzeResult,
   FolderAutoWatchStatus,
@@ -13,6 +15,8 @@ import type {
   InstalledApp,
   JunkCleanResult,
   JunkScanResult,
+  NamedZoneProfile,
+  PcHealthSummary,
   SystemTelemetry,
   UndoResult,
   UpdateState,
@@ -20,7 +24,8 @@ import type {
 import { APP_CATEGORIES } from '@shared/categories';
 import { I18nProvider } from './i18n';
 import { TitleBar, type ActiveTab } from './components/TitleBar';
-import { Sidebar } from './components/Sidebar';
+import { HomeHub } from './components/HomeHub';
+import { FloatingDock } from './components/FloatingDock';
 import { AppsView } from './components/AppsView';
 import { DesktopView } from './components/DesktopView';
 import { FolderOrganizerView } from './components/FolderOrganizerView';
@@ -30,6 +35,7 @@ import { UsageView } from './components/UsageView';
 import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { UpdateBanner, UpdateModal } from './components/UpdateBanner';
+import { CommandPalette, type CommandPaletteQuickAction } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { formatBytes } from './utils/format';
 
@@ -40,6 +46,7 @@ interface ToastState {
 
 const INITIAL_SETTINGS: AppSettings = {
   language: 'tr',
+  theme: 'dark',
   autoWatchDesktop: false,
   autoWatchDelayMs: 2000,
   autoWatchFolder: false,
@@ -54,11 +61,21 @@ const INITIAL_SETTINGS: AppSettings = {
   defaultCleanMode: 'trash',
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
+  globalPaletteShortcut: false,
 };
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('desktop');
-  const [globalQuery, setGlobalQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteEditFrequent, setPaletteEditFrequent] = useState(false);
+  const [palettePinnedIds, setPalettePinnedIds] = useState<string[] | null>(null);
+  const [usageSnapshotItems, setUsageSnapshotItems] = useState<AppUsageSummary[]>([]);
+  const [savedProfiles, setSavedProfiles] = useState<NamedZoneProfile[]>([]);
+  const [healthSummary, setHealthSummary] = useState<PcHealthSummary | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [folderJumpPath, setFolderJumpPath] = useState<string | null>(null);
+  const [appsInitialFilter, setAppsInitialFilter] = useState<'all' | 'unused-heavy' | null>(null);
+  const [wingetCheckNonce, setWingetCheckNonce] = useState(0);
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
   const [watchStatus, setWatchStatus] = useState<AutoWatchStatus | null>(null);
@@ -74,6 +91,7 @@ export function App() {
 
   const [junkScan, setJunkScan] = useState<JunkScanResult | null>(null);
   const [junkLoading, setJunkLoading] = useState(false);
+  const junkAutoScannedRef = useRef(false);
 
   const [history, setHistory] = useState<HistoryTransaction[]>([]);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -81,8 +99,33 @@ export function App() {
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  );
 
   const lang = settings.language;
+  const resolvedTheme: 'dark' | 'light' =
+    settings.theme === 'system'
+      ? systemPrefersDark
+        ? 'dark'
+        : 'light'
+      : settings.theme === 'light'
+        ? 'light'
+        : 'dark';
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const listener = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', listener);
+    return () => mq.removeEventListener('change', listener);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+  }, [resolvedTheme]);
 
   const showToast = useCallback((message: string, kind: 'success' | 'error' = 'success') => {
     setToast({ message, kind });
@@ -117,6 +160,27 @@ export function App() {
       setTelemetry(t);
     } catch {
       // ignore
+    }
+  }, []);
+
+  const loadProfiles = useCallback(async () => {
+    try {
+      const list = await window.kapsul.zones.listProfiles();
+      setSavedProfiles(list);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const loadHealthSummary = useCallback(async (forceJunkScan = false) => {
+    setHealthLoading(true);
+    try {
+      const summary = await window.kapsul.health.getSummary(forceJunkScan);
+      setHealthSummary(summary);
+    } catch {
+      // ignore
+    } finally {
+      setHealthLoading(false);
     }
   }, []);
 
@@ -180,9 +244,21 @@ export function App() {
     void loadSettingsAndWatch();
     void loadTelemetry();
     void loadHistory();
+    void loadProfiles();
     void scanApps();
     void analyzeDesktop();
     window.kapsul.updater.getState().then(setUpdateState).catch(() => {});
+    window.kapsul.palette.getPinnedApps().then(setPalettePinnedIds).catch(() => {});
+    window.kapsul.usage
+      .snapshot('7d')
+      .then((snap) => setUsageSnapshotItems(snap.items ?? []))
+      .catch(() => {});
+
+    const unsubPalette = window.kapsul.palette.onOpen(() => {
+      void loadProfiles();
+      setPaletteEditFrequent(false);
+      setPaletteOpen(true);
+    });
 
     const unsubWatch = window.kapsul.autowatch.onEvent((ev) => {
       void loadSettingsAndWatch();
@@ -209,8 +285,9 @@ export function App() {
     });
     const unsubProfileSwitched = window.kapsul.zones.onProfileSwitched((info) => {
       void loadSettingsAndWatch();
+      void loadProfiles();
       if (info.profileName) {
-        showToast(`${info.profileName} (${info.positionedCount ?? 0})`);
+        showToast(`${info.profileName} · ${info.positionedCount ?? 0}`);
       }
     });
     const unsubSettings = window.kapsul.settings.onChanged(() => {
@@ -226,6 +303,7 @@ export function App() {
 
     return () => {
       clearInterval(telemetryInterval);
+      unsubPalette();
       unsubWatch();
       unsubFolderWatch();
       unsubAntiScramble();
@@ -233,10 +311,19 @@ export function App() {
       unsubSettings();
       unsubUpdater();
     };
-  }, [loadSettingsAndWatch, loadTelemetry, loadHistory, scanApps, analyzeDesktop, showToast]);
+  }, [loadSettingsAndWatch, loadTelemetry, loadHistory, loadProfiles, scanApps, analyzeDesktop, showToast]);
+
+  const healthAutoLoadedRef = useRef(false);
+  useEffect(() => {
+    if (activeTab === 'usage' && !healthSummary && !healthLoading && !healthAutoLoadedRef.current) {
+      healthAutoLoadedRef.current = true;
+      void loadHealthSummary(false);
+    }
+  }, [activeTab, healthSummary, healthLoading, loadHealthSummary]);
 
   useEffect(() => {
-    if (activeTab === 'cleaner' && !junkScan && !junkLoading) {
+    if (activeTab === 'cleaner' && !junkScan && !junkLoading && !junkAutoScannedRef.current) {
+      junkAutoScannedRef.current = true;
       void scanJunk();
     }
   }, [activeTab, junkScan, junkLoading, scanJunk]);
@@ -344,10 +431,58 @@ export function App() {
     void handleUpdateSettings({ language: nextLang });
   };
 
-  const handleGlobalSearch = (q: string) => {
-    setGlobalQuery(q);
-    if (q.trim() && activeTab !== 'apps') {
-      setActiveTab('apps');
+  const handleSetTheme = (nextTheme: AppTheme) => {
+    void handleUpdateSettings({ theme: nextTheme });
+  };
+
+  const handleApplyPaletteProfile = async (profileId: string) => {
+    const res = await window.kapsul.zones.applyProfile(profileId);
+    if (res.ok && res.profileName) {
+      showToast(
+        lang === 'en'
+          ? `Switched to "${res.profileName}" profile.`
+          : `"${res.profileName}" profiline geçildi.`
+      );
+    } else if (res.error) {
+      showToast(res.error, 'error');
+    }
+  };
+
+  const handlePaletteQuickAction = async (action: CommandPaletteQuickAction) => {
+    switch (action) {
+      case 'organize-downloads':
+        if (telemetry?.quickPaths.downloads) {
+          setFolderJumpPath(telemetry.quickPaths.downloads);
+        }
+        setActiveTab('folder');
+        break;
+      case 'clean-temp':
+        setActiveTab('cleaner');
+        void scanJunk();
+        break;
+      case 'open-startup':
+        setActiveTab('startup');
+        break;
+      case 'toggle-theme':
+        handleSetTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+        break;
+      case 'check-winget':
+        setActiveTab('apps');
+        setWingetCheckNonce((n) => n + 1);
+        break;
+      case 'new-desktop-group':
+        try {
+          const res = await window.kapsul.groups.create();
+          showToast(
+            lang === 'en'
+              ? `Created desktop group "${res.group.title}".`
+              : `"${res.group.title}" grup penceresi eklendi.`
+          );
+          setActiveTab('desktop');
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Error', 'error');
+        }
+        break;
     }
   };
 
@@ -366,7 +501,9 @@ export function App() {
     }
   };
 
-  const handleUninstallApp = async (app: InstalledApp) => {
+  const handleUninstallApp = async (
+    app: InstalledApp
+  ): Promise<{ ok: boolean; method: 'registry' | 'steam' | 'uwp' | 'settings'; waited?: boolean }> => {
     const res = await window.kapsul.apps.uninstall({
       name: app.name,
       launchType: app.launchType,
@@ -375,7 +512,7 @@ export function App() {
       steamAppId: app.steamAppId,
     });
     if (res.ok) {
-      if (res.method === 'uwp') {
+      if (res.method === 'uwp' || res.waited) {
         await scanApps();
         showToast(lang === 'en' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
       } else if (res.method === 'settings') {
@@ -397,6 +534,7 @@ export function App() {
         'error'
       );
     }
+    return { ok: res.ok, method: res.method, waited: res.waited };
   };
 
   const handleChangeCategory = async (appId: string, category: AppCategoryId | null) => {
@@ -610,56 +748,141 @@ export function App() {
     );
   };
 
+  const handleSavePinnedApps = useCallback(
+    async (ids: string[] | null) => {
+      setPalettePinnedIds(ids);
+      try {
+        const saved = await window.kapsul.palette.savePinnedApps(ids);
+        setPalettePinnedIds(saved);
+      } catch {
+        // keep optimistic local state
+      }
+    },
+    []
+  );
+
+  const frequentApps = useMemo<InstalledApp[]>(() => {
+    const allApps = appScan?.apps ?? [];
+    if (allApps.length === 0) return [];
+    const byId = new Map(allApps.map((a) => [a.id, a]));
+
+    if (palettePinnedIds !== null) {
+      return palettePinnedIds
+        .map((id) => byId.get(id))
+        .filter((a): a is InstalledApp => Boolean(a));
+    }
+
+    // Automatic mode: rank by 7-day active/running usage + favorites
+    const usageScoreByName = new Map<string, number>();
+    const usageScoreByExe = new Map<string, number>();
+    for (const u of usageSnapshotItems) {
+      const score = u.activeSeconds * 2 + u.runningSeconds + (u.isRunningNow ? 300 : 0);
+      if (score <= 0) continue;
+      const dn = u.displayName.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '').trim();
+      if (dn) usageScoreByName.set(dn, Math.max(usageScoreByName.get(dn) ?? 0, score));
+      const exe = (u.executablePath || '').toLowerCase();
+      if (exe) usageScoreByExe.set(exe, Math.max(usageScoreByExe.get(exe) ?? 0, score));
+    }
+
+    return [...allApps]
+      .map((app) => {
+        const dn = app.name.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '').trim();
+        const exe = (app.launchTarget || '').toLowerCase();
+        const uScore = Math.max(usageScoreByExe.get(exe) ?? 0, usageScoreByName.get(dn) ?? 0);
+        const total = uScore + (app.isFavorite ? 100_000 : 0);
+        return { app, total };
+      })
+      .sort((a, b) => b.total - a.total || a.app.name.localeCompare(b.app.name))
+      .slice(0, 6)
+      .map((x) => x.app);
+  }, [appScan, palettePinnedIds, usageSnapshotItems]);
+
+  const lastPaletteRefreshRef = useRef(0);
+
+  const openCommandPalette = useCallback(
+    (editFrequent = false) => {
+      setPaletteEditFrequent(editFrequent);
+      setPaletteOpen(true);
+
+      // Refresh profiles & 7d usage lazily if stale (>30s) so palette opens at 0ms
+      const now = Date.now();
+      if (now - lastPaletteRefreshRef.current > 30_000) {
+        lastPaletteRefreshRef.current = now;
+        setTimeout(() => {
+          void loadProfiles();
+          window.kapsul.usage
+            .snapshot('7d')
+            .then((snap) => setUsageSnapshotItems(snap.items ?? []))
+            .catch(() => {});
+        }, 120);
+      }
+    },
+    [loadProfiles]
+  );
+
   return (
     <I18nProvider lang={settings.language} setLang={handleSetLang}>
       <div className="app-shell">
         <TitleBar
           activeTab={activeTab}
-          globalQuery={globalQuery}
-          onGlobalQueryChange={handleGlobalSearch}
+          onGoHome={() => setActiveTab('home')}
+          onOpenPalette={() => openCommandPalette(false)}
           updateState={updateState}
           onOpenUpdateModal={() => setUpdateModalOpen(true)}
+          resolvedTheme={resolvedTheme}
+          onToggleTheme={handleSetTheme}
         />
 
         <div className="workspace-body">
-          <Sidebar
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
-            appCount={appScan?.stats.total ?? 0}
-            desktopItemCount={desktopData?.userItemCount ?? 0}
-            reclaimableBytes={junkScan ? junkScan.totalReclaimableBytes : null}
-            autoWatchRunning={Boolean(watchStatus?.running || folderWatchStatus?.running)}
-            telemetry={telemetry}
-          />
-
           <main className="stage">
-            {updateState && (
-              <UpdateBanner
-                state={updateState}
-                dismissed={Boolean(
-                  updateState.release && dismissedUpdateVersion === updateState.release.version
-                )}
-                onDismiss={() => setDismissedUpdateVersion(updateState.release?.version ?? '__dismissed__')}
-                onDownload={() => void handleDownloadUpdate()}
-                onCancelDownload={() => void handleCancelDownload()}
-                onInstall={() => void handleInstallUpdate()}
-                onOpenModal={() => setUpdateModalOpen(true)}
-              />
-            )}
+            <div className="stage-inner" key={activeTab}>
+              {updateState && (
+                <UpdateBanner
+                  state={updateState}
+                  dismissed={Boolean(
+                    updateState.release && dismissedUpdateVersion === updateState.release.version
+                  )}
+                  onDismiss={() => setDismissedUpdateVersion(updateState.release?.version ?? '__dismissed__')}
+                  onDownload={() => void handleDownloadUpdate()}
+                  onCancelDownload={() => void handleCancelDownload()}
+                  onInstall={() => void handleInstallUpdate()}
+                  onOpenModal={() => setUpdateModalOpen(true)}
+                />
+              )}
 
-            <ErrorBoundary key={activeTab} lang={lang}>
-            {activeTab === 'apps' && (
+              <ErrorBoundary key={activeTab} lang={lang}>
+                {activeTab === 'home' && (
+                  <HomeHub
+                    onSelectTab={setActiveTab}
+                    onOpenPalette={openCommandPalette}
+                    onLaunchApp={(app) => void handleLaunchApp(app)}
+                    appCount={appScan?.stats.total ?? 0}
+                    desktopItemCount={desktopData?.userItemCount ?? 0}
+                    reclaimableBytes={junkScan ? junkScan.totalReclaimableBytes : null}
+                    autoWatchRunning={Boolean(watchStatus?.running || folderWatchStatus?.running)}
+                    telemetry={telemetry}
+                    healthSummary={healthSummary}
+                    frequentApps={frequentApps}
+                    icons={icons}
+                  />
+                )}
+
+                {activeTab === 'apps' && (
               <AppsView
                 scanResult={appScan}
                 icons={icons}
                 loading={appsLoading}
-                searchQuery={globalQuery}
+                unusedHeavyIds={healthSummary?.unusedHeavyApps.map((a) => a.id) ?? []}
+                initialFilter={appsInitialFilter}
+                onClearInitialFilter={() => setAppsInitialFilter(null)}
+                wingetCheckNonce={wingetCheckNonce}
                 onRescan={scanApps}
                 onLaunch={handleLaunchApp}
                 onUninstall={handleUninstallApp}
                 onOpenFolder={handleOpenAppFolder}
                 onChangeCategory={handleChangeCategory}
                 onToggleFavorite={handleToggleFavorite}
+                onToast={handleSimpleToast}
               />
             )}
 
@@ -685,6 +908,8 @@ export function App() {
                 history={history}
                 settings={settings}
                 folderWatchStatus={folderWatchStatus}
+                initialFolderPath={folderJumpPath}
+                onConsumeInitialFolder={() => setFolderJumpPath(null)}
                 onUpdateSettings={handleUpdateSettings}
                 onApplyComplete={handleApplyToast}
                 onUndo={handleUndo}
@@ -696,9 +921,11 @@ export function App() {
                 scanResult={junkScan}
                 defaultMode={settings.defaultCleanMode}
                 loading={junkLoading}
+                telemetry={telemetry}
                 onScan={scanJunk}
                 onCleaned={handleCleaned}
                 onError={handleCleanerError}
+                onToast={handleSimpleToast}
               />
             )}
 
@@ -711,6 +938,15 @@ export function App() {
 
             {activeTab === 'usage' && (
               <UsageView
+                healthSummary={healthSummary}
+                healthLoading={healthLoading}
+                onRefreshHealth={() => void loadHealthSummary(true)}
+                onOpenApps={(filterUnused) => {
+                  setAppsInitialFilter(filterUnused ? 'unused-heavy' : 'all');
+                  setActiveTab('apps');
+                }}
+                onOpenStartup={() => setActiveTab('startup')}
+                onOpenCleaner={() => setActiveTab('cleaner')}
                 onToast={handleSimpleToast}
               />
             )}
@@ -744,9 +980,35 @@ export function App() {
                 onOpenUpdateModal={() => setUpdateModalOpen(true)}
               />
             )}
-            </ErrorBoundary>
+              </ErrorBoundary>
+            </div>
           </main>
+
+          <FloatingDock activeTab={activeTab} onSelectTab={setActiveTab} />
         </div>
+
+        {paletteOpen && (
+          <CommandPalette
+            open={paletteOpen}
+            initialEditFrequent={paletteEditFrequent}
+            lang={lang}
+            apps={appScan?.apps ?? []}
+            frequentApps={frequentApps}
+            isCustomFrequent={palettePinnedIds !== null}
+            icons={icons}
+            profiles={savedProfiles}
+            resolvedTheme={resolvedTheme}
+            onClose={() => {
+              setPaletteOpen(false);
+              setPaletteEditFrequent(false);
+            }}
+            onLaunchApp={(app) => void handleLaunchApp(app)}
+            onSavePinnedApps={(ids) => void handleSavePinnedApps(ids)}
+            onApplyProfile={(profileId) => void handleApplyPaletteProfile(profileId)}
+            onNavigate={setActiveTab}
+            onQuickAction={(act) => void handlePaletteQuickAction(act)}
+          />
+        )}
 
         {updateState && (
           <UpdateModal

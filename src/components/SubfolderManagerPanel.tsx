@@ -21,7 +21,7 @@ import type {
   SubfolderEntry,
 } from '@shared/types';
 import { SUBFOLDER_GROUP_I18N, useI18n } from '../i18n';
-import { formatBytes } from '../utils/format';
+import { formatBytes, normalizeTurkishSearch } from '../utils/format';
 
 interface SubfolderManagerPanelProps {
   folderPath: string;
@@ -41,9 +41,6 @@ const GROUP_COLORS: Record<SubfolderCategoryGroup, string> = {
 };
 
 type ToolDrawer = 'none' | 'move' | 'bulk-rename' | 'auto-group';
-
-const normalizeSearch = (value: string) =>
-  value.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
 
 export function SubfolderManagerPanel({
   folderPath,
@@ -120,12 +117,12 @@ export function SubfolderManagerPanel({
   }, [loadSubfolders, refreshKey]);
 
   const filteredSubfolders = useMemo(() => {
-    const q = normalizeSearch(filterText.trim());
+    const q = normalizeTurkishSearch(filterText.trim());
     if (!q) return subfolders;
     return subfolders.filter(
       (s) =>
-        normalizeSearch(s.name).includes(q) ||
-        normalizeSearch(groupText[s.dominantGroup]).includes(q)
+        normalizeTurkishSearch(s.name).includes(q) ||
+        normalizeTurkishSearch(groupText[s.dominantGroup]).includes(q)
     );
   }, [subfolders, filterText, groupText]);
 
@@ -287,8 +284,8 @@ export function SubfolderManagerPanel({
       if (clean === '.' || clean === '..' || /[<>:"/\\|?*\x00-\x1f]/.test(clean)) {
         await onChanged(
           lang === 'en'
-            ? 'Invalid folder name (cannot contain / \\ : * ? " < > | or ..).'
-            : 'Geçersiz klasör adı (/ \\ : * ? " < > | veya .. kullanılamaz).',
+            ? 'Invalid folder name. Special path characters are not allowed.'
+            : 'Geçersiz klasör adı. Özel yol karakterleri kullanılamaz.',
           true
         );
         return;
@@ -320,8 +317,8 @@ export function SubfolderManagerPanel({
             ? `Moved ${res.movedCount} folders, ${res.failedCount} failed.`
             : `${res.movedCount} klasör taşındı, ${res.failedCount} klasörde hata oluştu.`
           : lang === 'en'
-            ? `Moved ${res.movedCount} subfolders into destination (Undo available).`
-            : `${res.movedCount} alt klasör hedef klasöre taşındı (Geri alınabilir).`,
+            ? `Moved ${res.movedCount} subfolders into destination.`
+            : `${res.movedCount} alt klasör hedef klasöre taşındı.`,
         res.failedCount > 0
       );
     } catch (err) {
@@ -348,8 +345,8 @@ export function SubfolderManagerPanel({
             ? `Renamed ${res.renamedCount} folders, ${res.failedCount} failed.`
             : `${res.renamedCount} klasör yeniden adlandırıldı, ${res.failedCount} başarısız.`
           : lang === 'en'
-            ? `Renamed ${res.renamedCount} subfolders (Undo available).`
-            : `${res.renamedCount} alt klasör yeniden adlandırıldı (Geri alınabilir).`,
+            ? `Renamed ${res.renamedCount} subfolders.`
+            : `${res.renamedCount} alt klasör yeniden adlandırıldı.`,
         res.failedCount > 0
       );
     } catch (err) {
@@ -367,7 +364,7 @@ export function SubfolderManagerPanel({
     try {
       const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
       const res = await window.kapsul.folder.apply({
-        label: `${lang === 'en' ? 'Subfolder Auto-Group' : 'Alt Klasör Gruplama'} (${folderName})`,
+        label: `${lang === 'en' ? 'Subfolder Auto-Group' : 'Alt Klasör Gruplama'} · ${folderName}`,
         rootPath: autoPlan.rootPath,
         moves: autoPlan.moves,
       });
@@ -381,7 +378,7 @@ export function SubfolderManagerPanel({
             : `${res.movedCount} alt klasör gruplandı, ${res.failedCount} başarısız.`
           : lang === 'en'
             ? `Grouped ${res.movedCount} subfolders into ${activeBucketCount} categories.`
-            : `${res.movedCount} alt klasör ${activeBucketCount} kategori grubuna taşındı (Geri alınabilir).`,
+            : `${res.movedCount} alt klasör ${activeBucketCount} kategori grubuna taşındı.`,
         res.failedCount > 0
       );
     } catch (err) {
@@ -425,7 +422,8 @@ export function SubfolderManagerPanel({
             onClick={() => setDrawer(drawer === 'move' ? 'none' : 'move')}
           >
             <FolderInput size={13} />
-            {t('moveToOtherBtn')} ({selectedPaths.size})
+            {t('moveToOtherBtn')}
+            <span className="btn-count">{selectedPaths.size}</span>
           </button>
           <button
             className={`btn btn-sm ${drawer === 'bulk-rename' ? 'btn-primary' : ''}`}
@@ -449,9 +447,10 @@ export function SubfolderManagerPanel({
       {drawer === 'move' && selectedPaths.size > 0 && (
         <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
           <div className="panel-head">
-            <h3>
-              {t('moveSelectedTitle')} ({selectedPaths.size})
-            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h3>{t('moveSelectedTitle')}</h3>
+              <span className="nav-badge">{selectedPaths.size}</span>
+            </div>
             <button className="icon-btn" onClick={() => setDrawer('none')}>
               <X size={14} />
             </button>
@@ -490,7 +489,7 @@ export function SubfolderManagerPanel({
                 ) : (
                   siblingCandidates.map((s) => (
                     <option key={s.fullPath} value={s.fullPath}>
-                      {s.name} ({s.fileCount} {t('filesWord')})
+                      {s.name} · {s.fileCount} {t('filesWord')}
                     </option>
                   ))
                 )}
@@ -524,7 +523,8 @@ export function SubfolderManagerPanel({
 
             <button className="btn btn-sm btn-primary" disabled={busy} onClick={handleMoveSelected}>
               <Play size={12} fill="currentColor" />
-              {t('moveBtn')} ({selectedPaths.size})
+              {t('moveBtn')}
+              <span className="btn-count">{selectedPaths.size}</span>
             </button>
           </div>
         </div>
@@ -533,9 +533,10 @@ export function SubfolderManagerPanel({
       {drawer === 'bulk-rename' && (
         <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
           <div className="panel-head">
-            <h3>
-              {t('bulkRenameTitle')} ({targetFoldersForBulk.length})
-            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h3>{t('bulkRenameTitle')}</h3>
+              <span className="nav-badge">{targetFoldersForBulk.length}</span>
+            </div>
             <button className="icon-btn" onClick={() => setDrawer('none')}>
               <X size={14} />
             </button>
@@ -663,7 +664,8 @@ export function SubfolderManagerPanel({
               onClick={handleApplyBulkRename}
             >
               <Play size={12} fill="currentColor" />
-              {t('applyBulkRenameBtn')} ({changedRenameCount})
+              {t('applyBulkRenameBtn')}
+              <span className="btn-count">{changedRenameCount}</span>
             </button>
           </div>
         </div>
@@ -672,9 +674,10 @@ export function SubfolderManagerPanel({
       {drawer === 'auto-group' && autoPlan && (
         <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
           <div className="panel-head">
-            <h3>
-              {t('autoGroupHeading')} ({autoPlan.moves.filter((m) => m.enabled).length})
-            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h3>{t('autoGroupHeading')}</h3>
+              <span className="nav-badge">{autoPlan.moves.filter((m) => m.enabled).length}</span>
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <label className="toggle-label">
                 <input
@@ -741,7 +744,8 @@ export function SubfolderManagerPanel({
                   onClick={handleApplyAutoGroup}
                 >
                   <Play size={12} fill="currentColor" />
-                  {t('groupSubfoldersBtn')} ({autoPlan.moves.filter((m) => m.enabled).length})
+                  {t('groupSubfoldersBtn')}
+                  <span className="btn-count">{autoPlan.moves.filter((m) => m.enabled).length}</span>
                 </button>
               </div>
             </>
@@ -751,9 +755,10 @@ export function SubfolderManagerPanel({
 
       <div className="panel">
         <div className="panel-head">
-          <h3>
-            {t('subfoldersHeading')} ({subfolders.length})
-          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h3>{t('subfoldersHeading')}</h3>
+            <span className="nav-badge">{subfolders.length}</span>
+          </div>
           <input
             className="text-input"
             style={{ width: 220 }}

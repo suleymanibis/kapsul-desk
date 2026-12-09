@@ -1,5 +1,6 @@
 import type {
   AppCategoryId,
+  AppTheme,
   CustomFolderRule,
   DesktopZoneDef,
   FolderAutoWatchMode,
@@ -77,10 +78,13 @@ function sanitizeStyleForExport(style: ZoneVisualStyle): ZoneVisualStyle {
   };
 }
 
+const VALID_APP_THEMES = new Set<AppTheme>(['dark', 'light', 'system']);
+
 export function buildPortableBackup(data: PersistedUserData, appVersion: string): KapsulBackupPayload {
   const s = data.settings;
   const portableSettings: PortableAppSettings = {
     language: s.language === 'en' ? 'en' : 'tr',
+    theme: VALID_APP_THEMES.has(s.theme) ? s.theme : 'dark',
     autoWatchDesktop: Boolean(s.autoWatchDesktop),
     autoWatchDelayMs: Math.max(800, Math.min(8000, Number(s.autoWatchDelayMs) || 2000)),
     autoWatchFolder: Boolean(s.autoWatchFolder),
@@ -93,6 +97,7 @@ export function buildPortableBackup(data: PersistedUserData, appVersion: string)
     launchAtStartup: Boolean(s.launchAtStartup),
     defaultCleanMode: s.defaultCleanMode === 'permanent' ? 'permanent' : 'trash',
     autoCheckUpdates: Boolean(s.autoCheckUpdates),
+    globalPaletteShortcut: Boolean(s.globalPaletteShortcut),
   };
 
   return {
@@ -100,14 +105,28 @@ export function buildPortableBackup(data: PersistedUserData, appVersion: string)
     appVersion,
     exportedAt: new Date().toISOString(),
     settings: portableSettings,
-    customFolderRules: data.customFolderRules.map((r) => ({
-      id: r.id,
-      folderName: r.folderName,
-      extensions: [...r.extensions],
-      enabled: Boolean(r.enabled),
-    })),
+    customFolderRules: data.customFolderRules.map((r) => {
+      const rule: CustomFolderRule = {
+        id: r.id,
+        folderName: r.folderName,
+        extensions: [...r.extensions],
+        enabled: Boolean(r.enabled),
+      };
+      const pattern = typeof r.namePattern === 'string' ? r.namePattern.trim().slice(0, 120) : '';
+      if (pattern) rule.namePattern = pattern;
+      if (typeof r.minAgeDays === 'number' && Number.isFinite(r.minAgeDays) && r.minAgeDays > 0) {
+        rule.minAgeDays = Math.min(36500, Math.round(r.minAgeDays));
+      }
+      if (typeof r.minSizeMb === 'number' && Number.isFinite(r.minSizeMb) && r.minSizeMb > 0) {
+        rule.minSizeMb = Math.min(1048576, Math.round(r.minSizeMb * 100) / 100);
+      }
+      return rule;
+    }),
     categoryOverrides: { ...data.categoryOverrides },
     favorites: Array.from(new Set(data.favorites)),
+    palettePinnedApps: Array.isArray(data.palettePinnedApps)
+      ? Array.from(new Set(data.palettePinnedApps)).slice(0, 24)
+      : null,
     savedZoneProfiles: data.savedZoneProfiles.map((p) => ({
       id: p.id,
       name: p.name,
@@ -203,6 +222,10 @@ export function parseAndValidateBackup(
   const rs = parsed.settings;
   const settings: PortableAppSettings = {
     language: rs.language === 'en' ? 'en' : 'tr',
+    theme:
+      typeof rs.theme === 'string' && VALID_APP_THEMES.has(rs.theme as AppTheme)
+        ? (rs.theme as AppTheme)
+        : DEFAULT_SETTINGS.theme,
     autoWatchDesktop:
       typeof rs.autoWatchDesktop === 'boolean'
         ? rs.autoWatchDesktop
@@ -239,6 +262,10 @@ export function parseAndValidateBackup(
       typeof rs.autoCheckUpdates === 'boolean'
         ? rs.autoCheckUpdates
         : DEFAULT_SETTINGS.autoCheckUpdates,
+    globalPaletteShortcut:
+      typeof rs.globalPaletteShortcut === 'boolean'
+        ? rs.globalPaletteShortcut
+        : Boolean(DEFAULT_SETTINGS.globalPaletteShortcut),
   };
 
   if (!Array.isArray(parsed.customFolderRules)) {
@@ -262,12 +289,32 @@ export function parseAndValidateBackup(
           )
         )
       : [];
-    customFolderRules.push({
+    const rule: CustomFolderRule = {
       id,
       folderName,
       extensions,
       enabled: typeof rawRule.enabled === 'boolean' ? rawRule.enabled : true,
-    });
+    };
+    const namePattern =
+      typeof rawRule.namePattern === 'string' ? rawRule.namePattern.trim().slice(0, 120) : '';
+    if (namePattern) {
+      rule.namePattern = namePattern;
+    }
+    if (
+      typeof rawRule.minAgeDays === 'number' &&
+      Number.isFinite(rawRule.minAgeDays) &&
+      rawRule.minAgeDays > 0
+    ) {
+      rule.minAgeDays = Math.min(36500, Math.round(rawRule.minAgeDays));
+    }
+    if (
+      typeof rawRule.minSizeMb === 'number' &&
+      Number.isFinite(rawRule.minSizeMb) &&
+      rawRule.minSizeMb > 0
+    ) {
+      rule.minSizeMb = Math.min(1048576, Math.round(rawRule.minSizeMb * 100) / 100);
+    }
+    customFolderRules.push(rule);
   }
 
   if (!isRecord(parsed.categoryOverrides)) {
@@ -287,6 +334,19 @@ export function parseAndValidateBackup(
   const favorites = Array.from(
     new Set(parsed.favorites.filter((f): f is string => typeof f === 'string' && f.trim().length > 0))
   ).slice(0, 500);
+
+  let palettePinnedApps: string[] | null | undefined;
+  if (parsed.palettePinnedApps === null) {
+    palettePinnedApps = null;
+  } else if (Array.isArray(parsed.palettePinnedApps)) {
+    palettePinnedApps = Array.from(
+      new Set(
+        parsed.palettePinnedApps.filter(
+          (id): id is string => typeof id === 'string' && id.trim().length > 0
+        )
+      )
+    ).slice(0, 24);
+  }
 
   if (parsed.savedZoneProfiles !== undefined && !Array.isArray(parsed.savedZoneProfiles)) {
     return { ok: false, error: 'savedZoneProfiles alanı dizi olmalıdır.' };
@@ -359,6 +419,7 @@ export function parseAndValidateBackup(
       customFolderRules,
       categoryOverrides,
       favorites,
+      ...(palettePinnedApps !== undefined ? { palettePinnedApps } : {}),
       savedZoneProfiles,
     },
   };

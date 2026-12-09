@@ -11,6 +11,7 @@ import type {
   JunkCleanResult,
   JunkFileEntry,
   JunkScanResult,
+  JunkSubBreakdown,
 } from '../../shared/types';
 import { getDataDir } from './storageService';
 import { getKnownWindowsPaths } from './windowsPaths';
@@ -41,6 +42,11 @@ function getProtectedPrefixes(): string[] {
       'c:\\recovery',
     ])
   );
+}
+
+export function isSafeSteamRedistPath(targetPath: string): boolean {
+  const normalized = path.resolve(targetPath).toLowerCase();
+  return /\\steamapps\\common\\[^\\]+\\_commonredist(?:\\|$)/i.test(normalized);
 }
 
 export function isProtectedPath(targetPath: string): boolean {
@@ -238,6 +244,204 @@ async function findEmptySubfolders(dirs: string[]): Promise<JunkFileEntry[]> {
   return empty;
 }
 
+async function scanDeveloperCaches(): Promise<{
+  entries: JunkFileEntry[];
+  breakdown: JunkSubBreakdown[];
+}> {
+  const home = os.homedir();
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+
+  const targets: Array<{ label: string; dirs: string[]; maxDepth: number }> = [
+    {
+      label: 'npm',
+      dirs: [path.join(localAppData, 'npm-cache'), path.join(appData, 'npm-cache')],
+      maxDepth: 5,
+    },
+    {
+      label: 'pnpm',
+      dirs: [path.join(localAppData, 'pnpm', 'store'), path.join(localAppData, 'pnpm-store')],
+      maxDepth: 5,
+    },
+    {
+      label: 'Yarn',
+      dirs: [path.join(localAppData, 'Yarn', 'Cache')],
+      maxDepth: 4,
+    },
+    {
+      label: 'pip',
+      dirs: [path.join(localAppData, 'pip', 'Cache')],
+      maxDepth: 5,
+    },
+    {
+      label: 'NuGet',
+      dirs: [
+        path.join(home, '.nuget', 'packages'),
+        path.join(localAppData, 'NuGet', 'v3-cache'),
+      ],
+      maxDepth: 5,
+    },
+    {
+      label: 'Gradle',
+      dirs: [path.join(home, '.gradle', 'caches')],
+      maxDepth: 5,
+    },
+    {
+      label: 'Cargo',
+      dirs: [
+        path.join(home, '.cargo', 'registry', 'cache'),
+        path.join(home, '.cargo', 'registry', 'src'),
+      ],
+      maxDepth: 4,
+    },
+  ];
+
+  const results = await Promise.all(
+    targets.map(async (t) => {
+      const walked = await Promise.all(
+        t.dirs.map((d) => walkFilesSafe(d, { maxDepth: t.maxDepth }))
+      );
+      const entries = walked.flatMap((w) => w.entries);
+      return {
+        label: t.label,
+        entries,
+        sizeBytes: entries.reduce((sum, e) => sum + e.sizeBytes, 0),
+      };
+    })
+  );
+
+  const breakdown: JunkSubBreakdown[] = results
+    .filter((r) => r.entries.length > 0)
+    .map((r) => ({
+      label: r.label,
+      sizeBytes: r.sizeBytes,
+      fileCount: r.entries.length,
+    }))
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
+
+  return {
+    entries: results.flatMap((r) => r.entries),
+    breakdown,
+  };
+}
+
+async function discoverSteamCommonRedistDirs(): Promise<string[]> {
+  const steamCandidates = [
+    path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Steam'),
+    'D:\\Steam',
+    'D:\\SteamLibrary',
+    'E:\\SteamLibrary',
+  ];
+
+  const libraryRoots = new Set<string>();
+  for (const base of steamCandidates) {
+    try {
+      await fs.access(path.join(base, 'steamapps'));
+      libraryRoots.add(base);
+      const vdfPath = path.join(base, 'steamapps', 'libraryfolders.vdf');
+      const raw = await fs.readFile(vdfPath, 'utf-8').catch(() => '');
+      const rx = /"path"\s+"([^"]+)"/gi;
+      let m: RegExpExecArray | null;
+      while ((m = rx.exec(raw)) !== null) {
+        const libPath = m[1].replace(/\\\\/g, '\\');
+        if (libPath) libraryRoots.add(libPath);
+      }
+    } catch {
+      // not present
+    }
+  }
+
+  const redistDirs: string[] = [];
+  for (const lib of libraryRoots) {
+    const commonDir = path.join(lib, 'steamapps', 'common');
+    let games;
+    try {
+      games = await fs.readdir(commonDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const g of games) {
+      if (!g.isDirectory()) continue;
+      const redistPath = path.join(commonDir, g.name, '_CommonRedist');
+      try {
+        const st = await fs.stat(redistPath);
+        if (st.isDirectory()) redistDirs.push(redistPath);
+      } catch {
+        // no _CommonRedist
+      }
+    }
+  }
+
+  return redistDirs;
+}
+
+async function scanGamerCaches(): Promise<{
+  entries: JunkFileEntry[];
+  breakdown: JunkSubBreakdown[];
+}> {
+  const home = os.homedir();
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const localLow = path.join(home, 'AppData', 'LocalLow');
+
+  const steamRedistDirs = await discoverSteamCommonRedistDirs();
+
+  const targets: Array<{ label: string; dirs: string[]; maxDepth: number }> = [
+    {
+      label: 'NVIDIA DX/GLCache',
+      dirs: [
+        path.join(localAppData, 'NVIDIA', 'DXCache'),
+        path.join(localAppData, 'NVIDIA', 'GLCache'),
+        path.join(localLow, 'NVIDIA', 'PerDriverVersion', 'DXCache'),
+        path.join(localAppData, 'NVIDIA Corporation', 'NV_Cache'),
+      ],
+      maxDepth: 3,
+    },
+    {
+      label: 'AMD DxCache',
+      dirs: [
+        path.join(localAppData, 'AMD', 'DxCache'),
+        path.join(localAppData, 'AMD', 'GLCache'),
+        path.join(localAppData, 'AMD', 'VkCache'),
+      ],
+      maxDepth: 3,
+    },
+    {
+      label: 'Steam _CommonRedist',
+      dirs: steamRedistDirs,
+      maxDepth: 5,
+    },
+  ];
+
+  const results = await Promise.all(
+    targets.map(async (t) => {
+      const walked = await Promise.all(
+        t.dirs.map((d) => walkFilesSafe(d, { maxDepth: t.maxDepth }))
+      );
+      const entries = walked.flatMap((w) => w.entries);
+      return {
+        label: t.label,
+        entries,
+        sizeBytes: entries.reduce((sum, e) => sum + e.sizeBytes, 0),
+      };
+    })
+  );
+
+  const breakdown: JunkSubBreakdown[] = results
+    .filter((r) => r.entries.length > 0)
+    .map((r) => ({
+      label: r.label,
+      sizeBytes: r.sizeBytes,
+      fileCount: r.entries.length,
+    }))
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
+
+  return {
+    entries: results.flatMap((r) => r.entries),
+    breakdown,
+  };
+}
+
 interface InternalCategoryRecord {
   scan: JunkCategoryScan;
   entries: JunkFileEntry[];
@@ -293,6 +497,8 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     d3dRes,
     oldInstallersRes,
     emptyDirs,
+    devCacheRes,
+    gamerCacheRes,
   ] = await Promise.all([
     walkFilesSafe(userTemp, { minAgeMs: ONE_DAY_MS, maxDepth: 4 }),
     walkFilesSafe(winTemp, { minAgeMs: ONE_DAY_MS, maxDepth: 3 }),
@@ -310,12 +516,15 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
       filter: (name) => /\.(exe|msi|msix|msp)$/i.test(name),
     }),
     findEmptySubfolders([downloadsDir, desktopDir]),
+    scanDeveloperCaches(),
+    scanGamerCaches(),
   ]);
 
   const records: InternalCategoryRecord[] = [
     summarizeCategory(
       {
         id: 'user-temp',
+        group: 'standard',
         title: 'Kullanıcı Geçici Dosyaları (%TEMP%)',
         description: '24 saatten eski geçici uygulama dosyaları. Aktif çalışan dosyalar atlanır.',
         risk: 'safe',
@@ -326,6 +535,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     summarizeCategory(
       {
         id: 'browser-cache',
+        group: 'standard',
         title: 'Tarayıcı Önbellekleri',
         description: 'Chrome, Edge, Brave, Opera ve Firefox disk önbelleği. Oturumlar, çerezler ve yer imleri korunur.',
         risk: 'safe',
@@ -336,6 +546,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     {
       scan: {
         id: 'recycle-bin',
+        group: 'standard',
         title: 'Geri Dönüşüm Kutusu',
         description: 'Silinmiş ve Geri Dönüşüm Kutusunda bekleyen tüm öğeler.',
         risk: 'safe',
@@ -350,6 +561,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     summarizeCategory(
       {
         id: 'windows-temp',
+        group: 'standard',
         title: 'Windows Sistem Temp',
         description: 'C:\\Windows\\Temp klasöründeki 24 saatten eski geçici sistem dosyaları.',
         risk: 'safe',
@@ -361,6 +573,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     summarizeCategory(
       {
         id: 'crash-dumps',
+        group: 'standard',
         title: 'Çökme Dökümleri & Shader Önbelleği',
         description: 'CrashDumps ve eski Direct3D shader önbellek dosyaları.',
         risk: 'safe',
@@ -371,6 +584,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     summarizeCategory(
       {
         id: 'thumbnail-cache',
+        group: 'standard',
         title: 'Küçük Resim Önbelleği',
         description: 'Windows Gezgini thumbcache veritabanları (Windows otomatik yeniden oluşturur).',
         risk: 'safe',
@@ -381,6 +595,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     summarizeCategory(
       {
         id: 'old-installers',
+        group: 'standard',
         title: 'Eski Kurulum Dosyaları (İndirilenler)',
         description: 'İndirilenler klasöründe 30 günden eski .exe / .msi kurulum paketleri.',
         risk: 'review',
@@ -391,12 +606,39 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
     summarizeCategory(
       {
         id: 'empty-folders',
+        group: 'standard',
         title: 'Boş Klasörler',
         description: 'Masaüstü ve İndirilenler içindeki tamamen boş alt klasörler.',
         risk: 'review',
         defaultSelected: false,
       },
       emptyDirs
+    ),
+    summarizeCategory(
+      {
+        id: 'dev-caches',
+        group: 'developer',
+        title: 'Geliştirici Paket Önbellekleri',
+        description:
+          'npm, pnpm, Yarn, pip, NuGet, Gradle ve Cargo paket önbellekleri (yeniden indirilebilir, opsiyonel).',
+        risk: 'review',
+        defaultSelected: false,
+        breakdown: devCacheRes.breakdown,
+      },
+      devCacheRes.entries
+    ),
+    summarizeCategory(
+      {
+        id: 'gamer-caches',
+        group: 'gamer',
+        title: 'Oyuncu Shader & Redist Önbellekleri',
+        description:
+          'NVIDIA DXCache/GLCache, AMD DxCache ve Steam _CommonRedist kurulum kalıntıları (opsiyonel).',
+        risk: 'review',
+        defaultSelected: false,
+        breakdown: gamerCacheRes.breakdown,
+      },
+      gamerCacheRes.entries
     ),
   ];
 
@@ -580,7 +822,8 @@ export async function cleanSelectedJunk(params: {
 
     const safeEntries: JunkFileEntry[] = [];
     for (const entry of rec.entries) {
-      if (isProtectedPath(entry.path)) {
+      const allowedRedist = catId === 'gamer-caches' && isSafeSteamRedistPath(entry.path);
+      if (isProtectedPath(entry.path) && !allowedRedist) {
         skippedFiles++;
         processedFiles++;
         errors.push({ path: entry.path, message: 'Korumalı sistem yolu atlandı.' });
@@ -678,10 +921,12 @@ export async function cleanSelectedJunk(params: {
         summarizeCategory(
           {
             id: rec.scan.id,
+            group: rec.scan.group,
             title: rec.scan.title,
             description: rec.scan.description,
             risk: rec.scan.risk,
             defaultSelected: rec.scan.defaultSelected,
+            breakdown: rec.scan.breakdown,
           },
           remaining,
           rec.scan.accessNote

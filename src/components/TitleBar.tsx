@@ -1,9 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUpCircle, CheckCircle2, Minus, RefreshCw, Search, Square, Copy, X } from 'lucide-react';
-import type { UpdateState } from '@shared/types';
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpCircle,
+  CheckCircle2,
+  Copy,
+  Minus,
+  Moon,
+  RefreshCw,
+  Search,
+  Square,
+  Sun,
+  X,
+} from 'lucide-react';
+import type { AppTheme, UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
 
 export type ActiveTab =
+  | 'home'
   | 'apps'
   | 'desktop'
   | 'folder'
@@ -15,26 +28,28 @@ export type ActiveTab =
 
 interface TitleBarProps {
   activeTab: ActiveTab;
-  globalQuery: string;
-  onGlobalQueryChange: (q: string) => void;
-  onFocusSearch?: () => void;
+  onGoHome: () => void;
+  onOpenPalette: () => void;
   updateState?: UpdateState | null;
   onOpenUpdateModal?: () => void;
+  resolvedTheme: 'dark' | 'light';
+  onToggleTheme: (next: AppTheme) => void;
 }
 
 export function TitleBar({
   activeTab,
-  globalQuery,
-  onGlobalQueryChange,
-  onFocusSearch,
+  onGoHome,
+  onOpenPalette,
   updateState,
   onOpenUpdateModal,
+  resolvedTheme,
+  onToggleTheme,
 }: TitleBarProps) {
   const { lang, setLang, t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const tabTitles: Record<ActiveTab, string> = {
+    home: lang === 'en' ? 'Main Menu' : 'Ana Menü',
     apps: t('titleApps'),
     desktop: t('titleDesktop'),
     folder: t('titleFolder'),
@@ -52,9 +67,7 @@ export function TitleBar({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
-        onFocusSearch?.();
+        onOpenPalette();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -62,28 +75,72 @@ export function TitleBar({
       unsub?.();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onFocusSearch]);
+  }, [onOpenPalette]);
 
   return (
     <header className="titlebar">
       <div className="titlebar-left">
-        <div className="brand-mark">K</div>
-        <span className="brand-title">{t('appBrand')}</span>
-        <span className="brand-sep">/</span>
-        <span className="brand-section">{tabTitles[activeTab]}</span>
+        <button
+          type="button"
+          className="brand-btn"
+          onClick={onGoHome}
+          title={lang === 'en' ? 'Main Menu' : 'Ana Menü'}
+        >
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="3" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.95" />
+              <rect x="13" y="3" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.65" />
+              <rect x="3" y="13" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.65" />
+              <rect x="13" y="13" width="8" height="8" rx="4" fill="currentColor" />
+            </svg>
+          </div>
+          <span className="brand-title">{t('appBrand')}</span>
+        </button>
+        {activeTab !== 'home' ? (
+          <>
+            <button
+              type="button"
+              className="titlebar-home-pill"
+              onClick={onGoHome}
+            >
+              <ArrowLeft size={13} />
+              <span>{lang === 'en' ? 'Main Menu' : 'Ana Menü'}</span>
+            </button>
+            <span className="brand-sep">/</span>
+            <span className="brand-section">{tabTitles[activeTab]}</span>
+          </>
+        ) : (
+          <>
+            <span className="brand-sep">/</span>
+            <span className="brand-section">{tabTitles.home}</span>
+          </>
+        )}
       </div>
 
-      <div className="titlebar-search">
+      <button
+        type="button"
+        className="titlebar-search palette-trigger"
+        onClick={onOpenPalette}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          height: 34,
+          padding: '0 66px 0 36px',
+          borderRadius: 999,
+          border: '1px solid var(--border-hairline)',
+          background: 'var(--bg-inset)',
+          color: 'var(--ink-muted)',
+          fontSize: 12.5,
+          textAlign: 'left',
+          cursor: 'pointer',
+        }}
+      >
         <Search size={14} className="titlebar-search-icon" />
-        <input
-          ref={inputRef}
-          type="text"
-          value={globalQuery}
-          onChange={(e) => onGlobalQueryChange(e.target.value)}
-          placeholder={t('searchPlaceholder')}
-        />
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {t('searchPlaceholder')}
+        </span>
         <span className="titlebar-kbd">Ctrl K</span>
-      </div>
+      </button>
 
       <div className="titlebar-right">
         {updateState?.release &&
@@ -114,14 +171,34 @@ export function TitleBar({
             </button>
           )}
 
+        <button
+          type="button"
+          className="theme-toggle-btn"
+          title={resolvedTheme === 'dark' ? t('switchToLightTitle') : t('switchToDarkTitle')}
+          onClick={() => onToggleTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+        >
+          {resolvedTheme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+          <span>
+            {resolvedTheme === 'dark'
+              ? lang === 'en'
+                ? 'Light'
+                : 'Açık'
+              : lang === 'en'
+                ? 'Dark'
+                : 'Koyu'}
+          </span>
+        </button>
+
         <div className="lang-pill" title={t('secLanguage')}>
           <button
+            type="button"
             className={lang === 'tr' ? 'active' : ''}
             onClick={() => setLang('tr')}
           >
             TR
           </button>
           <button
+            type="button"
             className={lang === 'en' ? 'active' : ''}
             onClick={() => setLang('en')}
           >

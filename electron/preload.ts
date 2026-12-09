@@ -26,6 +26,8 @@ import type {
   DesktopZoneDef,
   DesktopZoneRestoreResult,
   DesktopZoneSnapshot,
+  DiskAnalysisResult,
+  DiskCleanResult,
   FolderAnalyzeOptions,
   FolderAutoWatchEvent,
   FolderAutoWatchStatus,
@@ -36,12 +38,16 @@ import type {
   JunkCleanProgress,
   JunkCleanResult,
   JunkScanResult,
+  LeftoverCleanResult,
+  LeftoverScanResult,
   LiveDesktopState,
   NamedZoneProfile,
   OrganizePlan,
   OrganizePlanOptions,
+  PcHealthSummary,
   PlannedMove,
   RuntimeAboutInfo,
+  StaleNodeModulesScanResult,
   StartupAppEntry,
   SubfolderEntry,
   SystemDesktopIconId,
@@ -50,6 +56,10 @@ import type {
   UpdateState,
   UsageRange,
   UsageSnapshot,
+  WingetBatchUpgradeResult,
+  WingetCheckResult,
+  WingetUpgradeProgress,
+  WingetUpgradeResult,
   ZoneLayoutPlan,
   ZonePatternId,
   ZoneVisualStyle,
@@ -86,8 +96,32 @@ const kapsulApi = {
       ipcRenderer.invoke('apps:toggleFavorite', appId),
     uninstall: (
       target: Pick<InstalledApp, 'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'>
-    ): Promise<{ ok: boolean; method: 'registry' | 'steam' | 'uwp' | 'settings'; message?: string }> =>
+    ): Promise<{ ok: boolean; method: 'registry' | 'steam' | 'uwp' | 'settings'; waited?: boolean; message?: string }> =>
       ipcRenderer.invoke('apps:uninstall', target),
+    scanLeftovers: (target: {
+      name: string;
+      publisher?: string;
+      installLocation?: string;
+    }): Promise<LeftoverScanResult> => ipcRenderer.invoke('apps:scanLeftovers', target),
+    cleanLeftovers: (payload: {
+      paths: string[];
+      allowedInstallLocation?: string;
+    }): Promise<LeftoverCleanResult> => ipcRenderer.invoke('apps:cleanLeftovers', payload),
+  },
+  winget: {
+    availability: (): Promise<{ available: boolean; version?: string }> =>
+      ipcRenderer.invoke('winget:availability'),
+    check: (): Promise<WingetCheckResult> => ipcRenderer.invoke('winget:check'),
+    upgrade: (id: string, name?: string): Promise<WingetUpgradeResult> =>
+      ipcRenderer.invoke('winget:upgrade', id, name),
+    upgradeAll: (packages: Array<{ id: string; name: string }>): Promise<WingetBatchUpgradeResult> =>
+      ipcRenderer.invoke('winget:upgradeAll', packages),
+    cancel: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('winget:cancel'),
+    onProgress: (cb: (progress: WingetUpgradeProgress) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, p: WingetUpgradeProgress) => cb(p);
+      ipcRenderer.on('winget:progress', listener);
+      return () => ipcRenderer.removeListener('winget:progress', listener);
+    },
   },
   desktop: {
     analyze: (): Promise<DesktopAnalyzeResult> => ipcRenderer.invoke('desktop:analyze'),
@@ -293,6 +327,23 @@ const kapsulApi = {
       return () => ipcRenderer.removeListener('junk:progress', listener);
     },
   },
+  disk: {
+    analyze: (options: {
+      roots: string[];
+      minDuplicateBytes?: number;
+      minLargeFileBytes?: number;
+    }): Promise<DiskAnalysisResult> => ipcRenderer.invoke('disk:analyze', options),
+    trashFiles: (paths: string[]): Promise<DiskCleanResult> =>
+      ipcRenderer.invoke('disk:trashFiles', paths),
+    scanNodeModules: (options: {
+      rootPath: string;
+      minDays?: number;
+    }): Promise<StaleNodeModulesScanResult> => ipcRenderer.invoke('disk:scanNodeModules', options),
+    cleanNodeModules: (payload: {
+      paths: string[];
+      mode: 'trash' | 'permanent';
+    }): Promise<DiskCleanResult> => ipcRenderer.invoke('disk:cleanNodeModules', payload),
+  },
   startup: {
     list: (): Promise<StartupAppEntry[]> => ipcRenderer.invoke('startup:list'),
     toggle: (
@@ -309,6 +360,20 @@ const kapsulApi = {
     snapshot: (range: UsageRange): Promise<UsageSnapshot> => ipcRenderer.invoke('usage:snapshot', range),
     sampleNow: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('usage:sampleNow'),
     reset: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('usage:reset'),
+  },
+  health: {
+    getSummary: (forceJunkScan?: boolean): Promise<PcHealthSummary> =>
+      ipcRenderer.invoke('health:getSummary', Boolean(forceJunkScan)),
+  },
+  palette: {
+    getPinnedApps: (): Promise<string[] | null> => ipcRenderer.invoke('palette:getPinnedApps'),
+    savePinnedApps: (appIds: string[] | null): Promise<string[] | null> =>
+      ipcRenderer.invoke('palette:savePinnedApps', appIds),
+    onOpen: (cb: () => void): (() => void) => {
+      const listener = () => cb();
+      ipcRenderer.on('palette:open', listener);
+      return () => ipcRenderer.removeListener('palette:open', listener);
+    },
   },
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),

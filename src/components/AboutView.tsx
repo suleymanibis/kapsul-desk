@@ -51,8 +51,13 @@ export function AboutView({
       {/* Brand Hero */}
       <div className="panel about-hero">
         <div className="about-hero-left">
-          <div className="brand-mark" style={{ width: 52, height: 52, fontSize: 24, borderRadius: 12 }}>
-            K
+          <div className="brand-mark" style={{ width: 52, height: 52, borderRadius: 14 }}>
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="3" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.95" />
+              <rect x="13" y="3" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.65" />
+              <rect x="3" y="13" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.65" />
+              <rect x="13" y="13" width="8" height="8" rx="4" fill="currentColor" />
+            </svg>
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -69,11 +74,11 @@ export function AboutView({
                 {updateState.status === 'checking'
                   ? t('updateCheckingBtn')
                   : updateState.status === 'available' && updateState.release
-                    ? `${t('updateStatusAvailable')} (v${updateState.release.version})`
+                    ? `${t('updateStatusAvailable')} · v${updateState.release.version}`
                     : updateState.status === 'downloading'
                       ? `${t('updateStatusDownloading')} ${updateState.percent}%`
                       : updateState.status === 'downloaded' && updateState.release
-                        ? `${t('updateStatusDownloaded')} (v${updateState.release.version})`
+                        ? `${t('updateStatusDownloaded')} · v${updateState.release.version}`
                         : updateState.status === 'up-to-date' && updateState.pendingStoreVersion
                           ? `v${updateState.pendingStoreVersion} · ${t('updateStorePendingPill')}`
                           : updateState.status === 'up-to-date'
@@ -94,12 +99,14 @@ export function AboutView({
                   onClick={() => openUrl('ms-windows-store://pdp/?productid=9NHKP673L85Z')}
                 >
                   <ExternalLink size={13} />
-                  {lang === 'en' ? 'Update in Store' : "Store'da Güncelle"} (v{updateState.release.version})
+                  {lang === 'en' ? 'Update in Store' : "Store'da Güncelle"}
+                  <span className="btn-count">v{updateState.release.version}</span>
                 </button>
               ) : updateState.release.downloadUrl ? (
                 <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
                   <Download size={13} />
-                  {t('updateNowBtn')} (v{updateState.release.version})
+                  {t('updateNowBtn')}
+                  <span className="btn-count">v{updateState.release.version}</span>
                 </button>
               ) : (
                 <button
@@ -117,7 +124,8 @@ export function AboutView({
           ) : updateState?.status === 'downloaded' && updateState.release ? (
             <button className="btn btn-sm btn-primary" onClick={() => void onInstallUpdate()}>
               <RotateCcw size={13} />
-              {t('updateInstallRestartBtn')} (v{updateState.release.version})
+              {t('updateInstallRestartBtn')}
+              <span className="btn-count">v{updateState.release.version}</span>
             </button>
           ) : (
             <button

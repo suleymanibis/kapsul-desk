@@ -1,8 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import type {
   AppCategoryId,
   DesktopAnalyzeResult,
@@ -14,9 +12,8 @@ import type {
 } from '../../shared/types';
 import { DESKTOP_PATTERNS } from '../../shared/categories';
 import { categorizeApp, categorizeFileExtension } from './categorizer';
+import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from './shortcutResolver';
 import { getKnownWindowsPaths } from './windowsPaths';
-
-const execFileAsync = promisify(execFile);
 
 const IGNORED_DESKTOP_NAMES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
 
@@ -58,53 +55,6 @@ export function getDesktopPaths(): { userDesktop: string; publicDesktop: string 
   return { userDesktop, publicDesktop };
 }
 
-async function resolveShortcutTargets(lnkPaths: string[]): Promise<Record<string, string>> {
-  if (lnkPaths.length === 0) return {};
-  const merged: Record<string, string> = {};
-  const BATCH_SIZE = 40;
-  for (let i = 0; i < lnkPaths.length; i += BATCH_SIZE) {
-    const batch = lnkPaths.slice(i, i + BATCH_SIZE);
-    try {
-      const escapedList = batch.map((p) => `'${p.replace(/'/g, "''")}'`).join(',');
-      const psScript = `
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$wsh = New-Object -ComObject WScript.Shell
-$out = @{}
-foreach ($p in @(${escapedList})) {
-  try {
-    $sc = $wsh.CreateShortcut($p)
-    $out[$p] = [string]$sc.TargetPath
-  } catch {}
-}
-$out | ConvertTo-Json -Compress
-`;
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-        { maxBuffer: 5 * 1024 * 1024, timeout: 12000, windowsHide: true }
-      );
-      const trimmed = stdout.trim();
-      if (trimmed) {
-        const parsed = JSON.parse(trimmed) as Record<string, string>;
-        Object.assign(merged, parsed);
-      }
-    } catch {
-      // continue remaining batches
-    }
-  }
-  return merged;
-}
-
-async function readUrlShortcutTarget(urlFilePath: string): Promise<string> {
-  try {
-    const content = await fs.readFile(urlFilePath, 'utf-8');
-    const match = /^URL=(.+)$/im.exec(content);
-    return match ? match[1].trim() : '';
-  } catch {
-    return '';
-  }
-}
-
 async function readDesktopDir(dirPath: string, isPublicDesktop: boolean): Promise<DesktopItem[]> {
   let entries;
   try {
@@ -141,11 +91,11 @@ async function readDesktopDir(dirPath: string, isPublicDesktop: boolean): Promis
     }
   }
 
-  const lnkTargets = await resolveShortcutTargets(lnkPaths);
+  const lnkTargets = await resolveShortcutTargetsBatch(lnkPaths);
 
   for (const item of items) {
     if (item.extension === 'lnk') {
-      item.shortcutTarget = lnkTargets[item.fullPath] || '';
+      item.shortcutTarget = lnkTargets.get(item.fullPath) || '';
     } else if (item.extension === 'url') {
       item.shortcutTarget = await readUrlShortcutTarget(item.fullPath);
     }

@@ -32,12 +32,15 @@ import type {
 import { useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 import { SubfolderManagerPanel } from './SubfolderManagerPanel';
+import { ConfirmModal } from './ConfirmModal';
 
 interface FolderOrganizerViewProps {
   telemetry: SystemTelemetry | null;
   history: HistoryTransaction[];
   settings: AppSettings;
   folderWatchStatus: FolderAutoWatchStatus | null;
+  initialFolderPath?: string | null;
+  onConsumeInitialFolder?: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onApplyComplete: (msg: string, isError?: boolean) => void;
   onUndo: (txId: string) => Promise<UndoResult | null>;
@@ -56,6 +59,8 @@ export function FolderOrganizerView({
   history,
   settings,
   folderWatchStatus,
+  initialFolderPath,
+  onConsumeInitialFolder,
   onUpdateSettings,
   onApplyComplete,
   onUndo,
@@ -80,6 +85,14 @@ export function FolderOrganizerView({
   const statsReqRef = useRef(0);
   const planReqRef = useRef(0);
   const rulesLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (initialFolderPath) {
+      setFolderPath(initialFolderPath);
+      setSection('files');
+      onConsumeInitialFolder?.();
+    }
+  }, [initialFolderPath, onConsumeInitialFolder]);
 
   const modes: Array<{ id: FolderMode; label: string }> = [
     { id: 'smart-category', label: t('modeSmartCat') },
@@ -372,7 +385,7 @@ export function FolderOrganizerView({
                       gap: 10,
                       padding: '4px 8px',
                       borderRadius: 6,
-                      background: 'rgba(0,0,0,0.22)',
+                      background: 'var(--bg-inset)',
                     }}
                   >
                     <span className="mono" style={{ color: 'var(--ink-primary)' }} title={err.path}>
@@ -594,14 +607,16 @@ export function FolderOrganizerView({
             onClick={() => setSection('files')}
           >
             <FileStack size={13} />
-            {t('secFileCategorize')} ({stats?.totalFiles ?? 0})
+            {t('secFileCategorize')}
+            <span className="seg-count">{stats?.totalFiles ?? 0}</span>
           </button>
           <button
             className={section === 'subfolders' ? 'active' : ''}
             onClick={() => setSection('subfolders')}
           >
             <FolderTree size={13} />
-            {t('secSubfolders')} ({stats?.totalFolders ?? 0})
+            {t('secSubfolders')}
+            <span className="seg-count">{stats?.totalFolders ?? 0}</span>
           </button>
         </div>
 
@@ -686,62 +701,118 @@ export function FolderOrganizerView({
                   </button>
                 </div>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                 {customRules.map((rule) => (
-                  <div className="rule-row" key={rule.id}>
-                    <input
-                      type="checkbox"
-                      checked={rule.enabled}
-                      style={{ accentColor: 'var(--accent-amber)' }}
-                      onChange={(e) =>
-                        setCustomRules(
-                          customRules.map((r) =>
-                            r.id === rule.id ? { ...r, enabled: e.target.checked } : r
+                  <div className="rich-rule-card" key={rule.id}>
+                    <div className="rich-rule-top">
+                      <input
+                        type="checkbox"
+                        checked={rule.enabled}
+                        style={{ accentColor: 'var(--accent-primary)' }}
+                        onChange={(e) =>
+                          setCustomRules(
+                            customRules.map((r) =>
+                              r.id === rule.id ? { ...r, enabled: e.target.checked } : r
+                            )
                           )
-                        )
-                      }
-                    />
-                    <input
-                      className="text-input"
-                      value={rule.folderName}
-                      placeholder={t('colTargetFolder')}
-                      onChange={(e) =>
-                        setCustomRules(
-                          customRules.map((r) =>
-                            r.id === rule.id ? { ...r, folderName: e.target.value } : r
+                        }
+                      />
+                      <input
+                        className="text-input"
+                        value={rule.folderName}
+                        placeholder={t('colTargetFolder')}
+                        onChange={(e) =>
+                          setCustomRules(
+                            customRules.map((r) =>
+                              r.id === rule.id ? { ...r, folderName: e.target.value } : r
+                            )
                           )
-                        )
-                      }
-                    />
-                    <input
-                      className="text-input mono"
-                      value={rawExtInputs[rule.id] ?? rule.extensions.join(', ')}
-                      placeholder="psd, fig, svg"
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setRawExtInputs((prev) => ({ ...prev, [rule.id]: raw }));
-                        const parsed = raw
-                          .split(',')
-                          .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
-                          .filter(Boolean);
-                        setCustomRules((prev) =>
-                          prev.map((r) => (r.id === rule.id ? { ...r, extensions: parsed } : r))
-                        );
-                      }}
-                    />
-                    <button
-                      className="icon-btn"
-                      onClick={() => {
-                        setCustomRules((prev) => prev.filter((r) => r.id !== rule.id));
-                        setRawExtInputs((prev) => {
-                          const next = { ...prev };
-                          delete next[rule.id];
-                          return next;
-                        });
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                        }
+                      />
+                      <input
+                        className="text-input mono"
+                        value={rawExtInputs[rule.id] ?? rule.extensions.join(', ')}
+                        placeholder={lang === 'en' ? 'Extensions: pdf, docx, zip' : 'Uzantılar: pdf, docx, zip'}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setRawExtInputs((prev) => ({ ...prev, [rule.id]: raw }));
+                          const parsed = raw
+                            .split(',')
+                            .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
+                            .filter(Boolean);
+                          setCustomRules((prev) =>
+                            prev.map((r) => (r.id === rule.id ? { ...r, extensions: parsed } : r))
+                          );
+                        }}
+                      />
+                      <button
+                        className="icon-btn"
+                        onClick={() => {
+                          setCustomRules((prev) => prev.filter((r) => r.id !== rule.id));
+                          setRawExtInputs((prev) => {
+                            const next = { ...prev };
+                            delete next[rule.id];
+                            return next;
+                          });
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    <div className="rich-rule-extra">
+                      <input
+                        className="text-input mono"
+                        value={rule.namePattern ?? ''}
+                        placeholder={
+                          lang === 'en'
+                            ? 'Name pattern: Invoice*, *Screenshot*'
+                            : 'Ad kalıbı: Fatura*, *Screenshot*'
+                        }
+                        onChange={(e) =>
+                          setCustomRules(
+                            customRules.map((r) =>
+                              r.id === rule.id
+                                ? { ...r, namePattern: e.target.value || undefined }
+                                : r
+                            )
+                          )
+                        }
+                      />
+                      <input
+                        className="text-input mono"
+                        type="number"
+                        min={0}
+                        value={rule.minAgeDays ?? ''}
+                        placeholder={lang === 'en' ? 'Min age days' : 'Min. yaş gün'}
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          setCustomRules(
+                            customRules.map((r) =>
+                              r.id === rule.id
+                                ? { ...r, minAgeDays: n > 0 ? Math.round(n) : undefined }
+                                : r
+                            )
+                          );
+                        }}
+                      />
+                      <input
+                        className="text-input mono"
+                        type="number"
+                        min={0}
+                        value={rule.minSizeMb ?? ''}
+                        placeholder={lang === 'en' ? 'Min size MB' : 'Min. boyut MB'}
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          setCustomRules(
+                            customRules.map((r) =>
+                              r.id === rule.id
+                                ? { ...r, minSizeMb: n > 0 ? n : undefined }
+                                : r
+                            )
+                          );
+                        }}
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
@@ -756,9 +827,8 @@ export function FolderOrganizerView({
                 <div className="blueprint-topbar">
                   <div className="blueprint-label">
                     <Folder size={14} />
-                    <span>
-                      {t('folderBucketsHeading')} ({activeBuckets.length})
-                    </span>
+                    <span>{t('folderBucketsHeading')}</span>
+                    <span className="nav-badge">{activeBuckets.length}</span>
                   </div>
                   <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
                     {activeMoves.length} {t('filesWord')} {t('toMoveWord')}
@@ -793,9 +863,12 @@ export function FolderOrganizerView({
 
               <div className="panel">
                 <div className="panel-head">
-                  <h3>
-                    {t('fileMoveDetailsHeading')} ({activeMoves.length} / {plan.moves.length})
-                  </h3>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <h3>{t('fileMoveDetailsHeading')}</h3>
+                    <span className="nav-badge">
+                      {activeMoves.length} / {plan.moves.length}
+                    </span>
+                  </div>
                 </div>
                 <div className="plan-table-wrap">
                   <table className="plan-table">
@@ -905,36 +978,31 @@ export function FolderOrganizerView({
         </div>
       )}
 
-      {confirmOpen && (
-        <div className="modal-backdrop" onClick={() => setConfirmOpen(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <h3>{t('modalFolderTitle')}</h3>
-            <p>
-              {lang === 'en' ? (
-                <>
-                  <strong>{activeMoves.length}</strong> files in{' '}
-                  <span className="mono">{folderPath}</span> will be moved into{' '}
-                  <strong>{activeBuckets.length}</strong> subfolders. Fully reversible with Undo.
-                </>
-              ) : (
-                <>
-                  <strong>{activeMoves.length}</strong> dosya{' '}
-                  <span className="mono">{folderPath}</span> içinde{' '}
-                  <strong>{activeBuckets.length}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
-                </>
-              )}
-            </p>
-            <div className="modal-actions">
-              <button className="btn" onClick={() => setConfirmOpen(false)}>
-                {t('cancelBtn')}
-              </button>
-              <button className="btn btn-primary" onClick={handleApply}>
-                {t('modalFolderConfirm')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        open={confirmOpen}
+        title={t('modalFolderTitle')}
+        description={
+          lang === 'en' ? (
+            <>
+              <strong>{activeMoves.length}</strong> files in{' '}
+              <span className="mono">{folderPath}</span> will be moved into{' '}
+              <strong>{activeBuckets.length}</strong> subfolders. Fully reversible with Undo.
+            </>
+          ) : (
+            <>
+              <strong>{activeMoves.length}</strong> dosya{' '}
+              <span className="mono">{folderPath}</span> içinde{' '}
+              <strong>{activeBuckets.length}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
+            </>
+          )
+        }
+        variant="primary"
+        confirmLabel={t('modalFolderConfirm')}
+        cancelLabel={t('cancelBtn')}
+        busy={applying}
+        onConfirm={() => void handleApply()}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 }

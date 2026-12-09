@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -83,6 +83,21 @@ import {
 } from './services/subfolderManager';
 import { applyPlannedMoves, undoHistoryTransaction } from './services/moveExecutor';
 import { cancelJunkClean, cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
+import {
+  cancelWingetBatchUpgrade,
+  checkWingetAvailability,
+  checkWingetUpgrades,
+  upgradeWingetPackage,
+  upgradeWingetPackagesBatch,
+} from './services/wingetUpdater';
+import { cleanLeftoverPaths, scanAppLeftovers } from './services/leftoverScanner';
+import {
+  analyzeDuplicatesAndLargeFiles,
+  cleanStaleNodeModules,
+  scanStaleNodeModules,
+  trashAnalyzedFiles,
+} from './services/diskAnalyzer';
+import { buildPcHealthSummary } from './services/pcHealthService';
 import { addStartupApp, listStartupApps, removeStartupApp, toggleStartupApp } from './services/startupManager';
 import { usageTracker } from './services/usageTracker';
 import { appUpdater } from './services/appUpdater';
@@ -93,6 +108,8 @@ import {
   getDataDir,
   listSavedZoneProfiles,
   loadUserData,
+  recordLastJunkCleanedAt,
+  savePalettePinnedApps,
   resetCategoryOverrides,
   saveCustomFolderRules,
   saveNamedZoneProfile,
@@ -113,7 +130,30 @@ let currentDesktopGroupsEnabled = false;
 let currentLanguage: 'tr' | 'en' = 'tr';
 let cachedSavedProfiles: NamedZoneProfile[] = [];
 let cachedActiveProfileId: string | null = null;
+let lastJunkScanCache: Awaited<ReturnType<typeof scanJunkFiles>> | null = null;
 let updateCheckInterval: NodeJS.Timeout | null = null;
+
+function syncGlobalPaletteShortcut(enabled: boolean): void {
+  if (process.env.KAPSUL_SMOKE_TEST === '1') return;
+  try {
+    globalShortcut.unregister('Alt+Space');
+  } catch {
+    // ignore
+  }
+  if (!enabled) return;
+  try {
+    globalShortcut.register('Alt+Space', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        safeSend('palette:open');
+      }
+    });
+  } catch {
+    // ignore if Alt+Space is claimed by another tool
+  }
+}
 const isAutostartLaunch = process.argv.includes('--autostart');
 const isNewGroupLaunch = process.argv.includes('--new-desktop-group');
 const UPDATE_POLL_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -489,7 +529,7 @@ function createWindow(): void {
     height: 860,
     minWidth: 1080,
     minHeight: 700,
-    backgroundColor: '#0c0d10',
+    backgroundColor: '#070708',
     icon: iconPath,
     frame: false,
     titleBarStyle: 'hidden',
@@ -569,9 +609,11 @@ function createWindow(): void {
 
 function registerIpcHandlers(): void {
   // Window controls
-  ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+  ipcMain.handle('window:minimize', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
+  });
   ipcMain.handle('window:maximize', () => {
-    if (!mainWindow) return false;
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
     if (mainWindow.isMaximized()) {
       mainWindow.unmaximize();
       return false;
@@ -579,8 +621,12 @@ function registerIpcHandlers(): void {
     mainWindow.maximize();
     return true;
   });
-  ipcMain.handle('window:close', () => mainWindow?.close());
-  ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
+  ipcMain.handle('window:close', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+  });
+  ipcMain.handle('window:isMaximized', () =>
+    mainWindow && !mainWindow.isDestroyed() ? mainWindow.isMaximized() : false
+  );
 
   // System telemetry
   ipcMain.handle('system:getTelemetry', async () => getSystemTelemetry());
@@ -598,6 +644,36 @@ function registerIpcHandlers(): void {
       target: Pick<InstalledApp, 'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'>
     ) => uninstallApplication(target)
   );
+  ipcMain.handle(
+    'apps:scanLeftovers',
+    async (_event, target: { name: string; publisher?: string; installLocation?: string }) =>
+      scanAppLeftovers(target)
+  );
+  ipcMain.handle(
+    'apps:cleanLeftovers',
+    async (_event, payload: { paths: string[]; allowedInstallLocation?: string }) =>
+      cleanLeftoverPaths({
+        paths: payload.paths,
+        allowedInstallLocation: payload.allowedInstallLocation,
+        trashItemFn: (targetPath) => shell.trashItem(targetPath),
+      })
+  );
+
+  // WinGet App Updater (Official Microsoft Package Manager)
+  ipcMain.handle('winget:availability', async () => checkWingetAvailability());
+  ipcMain.handle('winget:check', async () => checkWingetUpgrades());
+  ipcMain.handle('winget:upgrade', async (_event, id: string, name?: string) =>
+    upgradeWingetPackage(id, name)
+  );
+  ipcMain.handle('winget:upgradeAll', async (_event, packages: Array<{ id: string; name: string }>) =>
+    upgradeWingetPackagesBatch(packages, (progress) => {
+      safeSend('winget:progress', progress);
+    })
+  );
+  ipcMain.handle('winget:cancel', async () => {
+    cancelWingetBatchUpgrade();
+    return { ok: true };
+  });
   ipcMain.handle(
     'apps:getIcons',
     async (_event, items: Array<{ id: string; iconPath?: string }>, forceRefresh = false) =>
@@ -1072,21 +1148,81 @@ function registerIpcHandlers(): void {
   ipcMain.handle('history:undo', async (_event, transactionId: string) => undoHistoryTransaction(transactionId));
 
   // Junk Cleaner (Fast Parallel + Live Progress + Cancel)
-  ipcMain.handle('junk:scan', async () => scanJunkFiles());
+  ipcMain.handle('junk:scan', async () => {
+    const res = await scanJunkFiles();
+    lastJunkScanCache = res;
+    return res;
+  });
   ipcMain.handle('junk:cancel', async () => {
     cancelJunkClean();
     return { ok: true };
   });
   ipcMain.handle(
     'junk:clean',
-    async (_event, payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }) =>
-      cleanSelectedJunk({
+    async (_event, payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }) => {
+      const res = await cleanSelectedJunk({
         categoryIds: payload.categoryIds,
         mode: payload.mode,
         trashItemFn: (targetPath) => shell.trashItem(targetPath),
         onProgress: (progress) => {
           safeSend('junk:progress', progress);
         },
+      });
+      if (res.cleanedFiles > 0) {
+        await recordLastJunkCleanedAt();
+      }
+      return res;
+    }
+  );
+
+  // PC Health Summary & Unused App Radar
+  ipcMain.handle('health:getSummary', async (_event, forceJunkScan = false) => {
+    const [data, appsRes, startupApps, usageSnap] = await Promise.all([
+      loadUserData(),
+      scanInstalledApps(),
+      listStartupApps().catch(() => []),
+      Promise.resolve(usageTracker.getSnapshot('all')),
+    ]);
+    let junkScan = lastJunkScanCache;
+    if (!junkScan || forceJunkScan) {
+      junkScan = await scanJunkFiles().catch(() => lastJunkScanCache);
+      if (junkScan) lastJunkScanCache = junkScan;
+    }
+    return buildPcHealthSummary({
+      apps: appsRes.apps,
+      usageItems: usageSnap.items,
+      startupApps,
+      junkScan,
+      lastJunkCleanedAt: data.lastJunkCleanedAt ?? null,
+    });
+  });
+
+  // Disk Analyzer (3-Stage Duplicates, Large Files & Stale node_modules Hunter)
+  ipcMain.handle(
+    'disk:analyze',
+    async (
+      _event,
+      options: { roots: string[]; minDuplicateBytes?: number; minLargeFileBytes?: number }
+    ) => analyzeDuplicatesAndLargeFiles(options)
+  );
+  ipcMain.handle('disk:trashFiles', async (_event, paths: string[]) =>
+    trashAnalyzedFiles({
+      paths,
+      trashItemFn: (targetPath) => shell.trashItem(targetPath),
+    })
+  );
+  ipcMain.handle(
+    'disk:scanNodeModules',
+    async (_event, options: { rootPath: string; minDays?: number }) =>
+      scanStaleNodeModules(options)
+  );
+  ipcMain.handle(
+    'disk:cleanNodeModules',
+    async (_event, payload: { paths: string[]; mode: 'trash' | 'permanent' }) =>
+      cleanStaleNodeModules({
+        paths: payload.paths,
+        mode: payload.mode,
+        trashItemFn: (targetPath) => shell.trashItem(targetPath),
       })
   );
 
@@ -1135,6 +1271,14 @@ function registerIpcHandlers(): void {
     currentLanguage = updated.language;
     currentMinimizeToTray = updated.minimizeToTray;
     currentAutoCheckUpdates = updated.autoCheckUpdates;
+
+    if (patch.theme !== undefined && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(updated.theme === 'light' ? '#f7f7f8' : '#070708');
+    }
+
+    if (patch.globalPaletteShortcut !== undefined) {
+      syncGlobalPaletteShortcut(Boolean(updated.globalPaletteShortcut));
+    }
 
     if (patch.autoWatchDelayMs !== undefined) {
       desktopAutoWatcher.setDelayMs(updated.autoWatchDelayMs);
@@ -1323,6 +1467,15 @@ function registerIpcHandlers(): void {
     }
   });
 
+  // Command Palette Frequent / Pinned Apps
+  ipcMain.handle('palette:getPinnedApps', async () => {
+    const data = await loadUserData();
+    return data.palettePinnedApps;
+  });
+  ipcMain.handle('palette:savePinnedApps', async (_event, appIds: string[] | null) =>
+    savePalettePinnedApps(appIds)
+  );
+
   ipcMain.handle('about:getInfo', async () => ({
     appVersion: app.getVersion(),
     electronVersion: process.versions.electron,
@@ -1464,6 +1617,9 @@ app.whenReady().then(async () => {
       if (res) antiScrambleGuard.handleDisplayMetricsChanged(res, { topologyChanged: true });
     });
 
+    if (data.settings.globalPaletteShortcut) {
+      syncGlobalPaletteShortcut(true);
+    }
     usageTracker.start();
   }
 
@@ -1493,6 +1649,11 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  try {
+    globalShortcut.unregisterAll();
+  } catch {
+    // ignore
+  }
   if (updateCheckInterval) {
     clearInterval(updateCheckInterval);
     updateCheckInterval = null;

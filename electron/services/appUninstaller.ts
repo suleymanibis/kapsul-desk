@@ -171,32 +171,36 @@ function tokenizeWinArgs(argStr: string): string[] {
 export async function uninstallApplication(app: Pick<
   InstalledApp,
   'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'
->): Promise<{ ok: boolean; method: 'registry' | 'steam' | 'uwp' | 'settings'; message?: string }> {
+>): Promise<{ ok: boolean; method: 'registry' | 'steam' | 'uwp' | 'settings'; waited?: boolean; message?: string }> {
   // 1. Steam native uninstall URI (strictly numeric app ID)
   if (app.steamAppId && /^\d+$/.test(app.steamAppId.trim())) {
     await shell.openExternal(`steam://uninstall/${app.steamAppId.trim()}`);
-    return { ok: true, method: 'steam' };
+    return { ok: true, method: 'steam', waited: false };
   }
 
-  // 2. Standard Win32 Registry UninstallString
+  // 2. Standard Win32 Registry UninstallString (waits for uninstaller exit so leftover scan triggers right after)
   if (app.uninstallString) {
     const parsed = parseUninstallCommand(app.uninstallString);
     if (parsed && parsed.file) {
       try {
-        // Use PowerShell Start-Process so Windows UAC elevation prompts cleanly when required
         const fileEsc = parsed.file.replace(/'/g, "''");
         const argsEsc = parsed.args.replace(/'/g, "''");
         const psCmd = parsed.args
-          ? `Start-Process -FilePath '${fileEsc}' -ArgumentList '${argsEsc}'`
-          : `Start-Process -FilePath '${fileEsc}'`;
+          ? `Start-Process -FilePath '${fileEsc}' -ArgumentList '${argsEsc}' -Wait`
+          : `Start-Process -FilePath '${fileEsc}' -Wait`;
         await execFileAsync(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
-          { timeout: 15000, windowsHide: true }
+          { timeout: 10 * 60 * 1000, windowsHide: true }
         );
-        return { ok: true, method: 'registry' };
+        return { ok: true, method: 'registry', waited: true };
       } catch (err) {
-        // Safe direct spawn without shell splitting on spaces in file path
+        const errMsg = err instanceof Error ? err.message : String(err);
+        // Do not retry if user explicitly cancelled UAC prompt
+        if (/canceled by the user|kullanıcı tarafından iptal|1223/i.test(errMsg)) {
+          return { ok: false, method: 'registry', message: 'Kaldırma işlemi kullanıcı tarafından iptal edildi.' };
+        }
+        // Safe direct spawn fallback without shell splitting on spaces in file path
         try {
           const child = spawn(parsed.file, parsed.args ? tokenizeWinArgs(parsed.args) : [], {
             detached: true,
@@ -204,12 +208,12 @@ export async function uninstallApplication(app: Pick<
             shell: false,
           });
           child.unref();
-          return { ok: true, method: 'registry' };
+          return { ok: true, method: 'registry', waited: false };
         } catch {
           return {
             ok: false,
             method: 'registry',
-            message: err instanceof Error ? err.message : String(err),
+            message: errMsg,
           };
         }
       }

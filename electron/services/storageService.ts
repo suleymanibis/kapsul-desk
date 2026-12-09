@@ -22,6 +22,7 @@ import type {
 export interface PersistedUserData {
   categoryOverrides: Record<string, AppCategoryId>;
   favorites: string[];
+  palettePinnedApps: string[] | null;
   customFolderRules: CustomFolderRule[];
   history: HistoryTransaction[];
   zoneSnapshots: DesktopZoneSnapshot[];
@@ -31,10 +32,12 @@ export interface PersistedUserData {
   desktopGroups: DesktopGroupWindow[];
   autoWatchEvents: AutoWatchEvent[];
   folderWatchEvents: FolderAutoWatchEvent[];
+  lastJunkCleanedAt?: string | null;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   language: 'tr',
+  theme: 'dark',
   autoWatchDesktop: false,
   autoWatchDelayMs: 2000,
   autoWatchFolder: false,
@@ -49,6 +52,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultCleanMode: 'trash',
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
+  globalPaletteShortcut: false,
 };
 
 const DEFAULT_CUSTOM_RULES: CustomFolderRule[] = [
@@ -81,6 +85,7 @@ const DEFAULT_CUSTOM_RULES: CustomFolderRule[] = [
 const DEFAULT_DATA: PersistedUserData = {
   categoryOverrides: {},
   favorites: [],
+  palettePinnedApps: null,
   customFolderRules: DEFAULT_CUSTOM_RULES,
   history: [],
   zoneSnapshots: [],
@@ -90,6 +95,7 @@ const DEFAULT_DATA: PersistedUserData = {
   desktopGroups: [],
   autoWatchEvents: [],
   folderWatchEvents: [],
+  lastJunkCleanedAt: null,
 };
 
 let customDataDir: string | null = null;
@@ -126,6 +132,13 @@ export async function loadUserData(): Promise<PersistedUserData> {
     return {
       categoryOverrides: parsed.categoryOverrides ?? {},
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      palettePinnedApps: Array.isArray(parsed.palettePinnedApps)
+        ? Array.from(
+            new Set(
+              parsed.palettePinnedApps.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            )
+          ).slice(0, 24)
+        : null,
       customFolderRules:
         Array.isArray(parsed.customFolderRules) && parsed.customFolderRules.length > 0
           ? parsed.customFolderRules
@@ -138,12 +151,17 @@ export async function loadUserData(): Promise<PersistedUserData> {
       desktopGroups: Array.isArray(parsed.desktopGroups) ? parsed.desktopGroups : [],
       autoWatchEvents: Array.isArray(parsed.autoWatchEvents) ? parsed.autoWatchEvents : [],
       folderWatchEvents: Array.isArray(parsed.folderWatchEvents) ? parsed.folderWatchEvents : [],
+      lastJunkCleanedAt:
+        typeof parsed.lastJunkCleanedAt === 'string' && parsed.lastJunkCleanedAt.trim()
+          ? parsed.lastJunkCleanedAt
+          : null,
     };
   } catch {
     return {
       ...DEFAULT_DATA,
       categoryOverrides: {},
       favorites: [],
+      palettePinnedApps: null,
       customFolderRules: DEFAULT_CUSTOM_RULES.map((r) => ({ ...r, extensions: [...r.extensions] })),
       history: [],
       zoneSnapshots: [],
@@ -153,6 +171,7 @@ export async function loadUserData(): Promise<PersistedUserData> {
       desktopGroups: [],
       autoWatchEvents: [],
       folderWatchEvents: [],
+      lastJunkCleanedAt: null,
     };
   }
 }
@@ -354,6 +373,11 @@ export async function applyImportedBackup(payload: KapsulBackupPayload): Promise
     }));
     data.categoryOverrides = { ...payload.categoryOverrides };
     data.favorites = [...payload.favorites];
+    if (payload.palettePinnedApps !== undefined) {
+      data.palettePinnedApps = Array.isArray(payload.palettePinnedApps)
+        ? Array.from(new Set(payload.palettePinnedApps)).slice(0, 24)
+        : null;
+    }
     data.savedZoneProfiles = payload.savedZoneProfiles.map((p) => ({
       ...p,
       zones: p.zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] })),
@@ -403,6 +427,30 @@ export async function updateDesktopGroups(
 export async function clearHistoryLog(): Promise<void> {
   await mutateUserData((data) => {
     data.history = [];
+  });
+}
+
+export async function recordLastJunkCleanedAt(iso?: string): Promise<void> {
+  const timestamp =
+    typeof iso === 'string' && iso.trim() && !Number.isNaN(Date.parse(iso))
+      ? iso
+      : new Date().toISOString();
+  await mutateUserData((data) => {
+    data.lastJunkCleanedAt = timestamp;
+  });
+}
+
+export async function savePalettePinnedApps(appIds: string[] | null): Promise<string[] | null> {
+  return mutateUserData((data) => {
+    if (appIds === null) {
+      data.palettePinnedApps = null;
+      return null;
+    }
+    const clean = Array.from(
+      new Set(appIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))
+    ).slice(0, 24);
+    data.palettePinnedApps = clean;
+    return clean;
   });
 }
 

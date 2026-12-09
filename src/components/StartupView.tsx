@@ -10,15 +10,13 @@ import {
 } from 'lucide-react';
 import type { InstalledApp, StartupAppEntry, StartupScope } from '@shared/types';
 import { useI18n } from '../i18n';
-import { getInitials } from '../utils/format';
+import { getInitials, normalizeTurkishSearch } from '../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 interface StartupViewProps {
   installedApps: InstalledApp[];
   onToast: (msg: string, isError?: boolean) => void;
 }
-
-const normalizeSearch = (value: string) =>
-  value.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
 
 export function StartupView({ installedApps, onToast }: StartupViewProps) {
   const { lang, t } = useI18n();
@@ -28,6 +26,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
   const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmDeleteItem, setConfirmDeleteItem] = useState<StartupAppEntry | null>(null);
 
   // Add Modal
   const [addOpen, setAddOpen] = useState(false);
@@ -175,7 +174,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
   };
 
   const addableInstalledApps = useMemo(() => {
-    const q = normalizeSearch(appSearch.trim());
+    const q = normalizeTurkishSearch(appSearch.trim());
     return installedApps
       .filter(
         (a) =>
@@ -186,22 +185,22 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
       .filter(
         (a) =>
           !q ||
-          normalizeSearch(a.name).includes(q) ||
-          normalizeSearch(a.publisher).includes(q)
+          normalizeTurkishSearch(a.name).includes(q) ||
+          normalizeTurkishSearch(a.publisher).includes(q)
       )
       .slice(0, 40);
   }, [installedApps, appSearch]);
 
   const filtered = useMemo(() => {
-    const q = normalizeSearch(query.trim());
+    const q = normalizeTurkishSearch(query.trim());
     return items.filter((item) => {
       if (filter === 'enabled' && !item.enabled) return false;
       if (filter === 'disabled' && item.enabled) return false;
       if (!q) return true;
       return (
-        normalizeSearch(item.name).includes(q) ||
-        normalizeSearch(item.publisher).includes(q) ||
-        normalizeSearch(item.targetPath).includes(q)
+        normalizeTurkishSearch(item.name).includes(q) ||
+        normalizeTurkishSearch(item.publisher).includes(q) ||
+        normalizeTurkishSearch(item.targetPath).includes(q)
       );
     });
   }, [items, filter, query]);
@@ -261,13 +260,16 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
       <div className="toolbar-row">
         <div className="segmented">
           <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>
-            {t('startupFilterAll')} ({items.length})
+            {t('startupFilterAll')}
+            <span className="seg-count">{items.length}</span>
           </button>
           <button className={filter === 'enabled' ? 'active' : ''} onClick={() => setFilter('enabled')}>
-            {t('startupFilterEnabled')} ({enabledCount})
+            {t('startupFilterEnabled')}
+            <span className="seg-count">{enabledCount}</span>
           </button>
           <button className={filter === 'disabled' ? 'active' : ''} onClick={() => setFilter('disabled')}>
-            {t('startupFilterDisabled')} ({disabledCount})
+            {t('startupFilterDisabled')}
+            <span className="seg-count">{disabledCount}</span>
           </button>
         </div>
 
@@ -346,7 +348,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
                         className="icon-btn"
                         title={t('startupDeleteTitle')}
                         disabled={busyId === item.id}
-                        onClick={() => void handleDelete(item)}
+                        onClick={() => setConfirmDeleteItem(item)}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -486,6 +488,30 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteItem)}
+        title={t('startupDeleteTitle')}
+        description={
+          confirmDeleteItem
+            ? lang === 'en'
+              ? `Remove "${confirmDeleteItem.name}" from Windows startup? The application itself will remain installed.`
+              : `"${confirmDeleteItem.name}" Windows başlangıç listesinden kaldırılsın mı? Uygulama bilgisayarda kurulu kalmaya devam eder.`
+            : undefined
+        }
+        confirmLabel={lang === 'en' ? 'Remove' : 'Kaldır'}
+        cancelLabel={t('cancelBtn')}
+        variant="danger"
+        busy={Boolean(confirmDeleteItem && busyId === confirmDeleteItem.id)}
+        confirmIcon={<Trash2 size={13} />}
+        onConfirm={() => {
+          if (!confirmDeleteItem) return;
+          const target = confirmDeleteItem;
+          setConfirmDeleteItem(null);
+          void handleDelete(target);
+        }}
+        onCancel={() => setConfirmDeleteItem(null)}
+      />
     </div>
   );
 }

@@ -167,23 +167,27 @@ export function DesktopGroupsStudio({
               title={
                 isAtGroupLimit
                   ? lang === 'en'
-                    ? `Limit reached (${MAX_DESKTOP_GROUPS}/${MAX_DESKTOP_GROUPS})`
-                    : `Maksimum limit (${MAX_DESKTOP_GROUPS}/${MAX_DESKTOP_GROUPS})`
+                    ? `Limit reached: ${MAX_DESKTOP_GROUPS}`
+                    : `Maksimum sınır: ${MAX_DESKTOP_GROUPS}`
                   : undefined
               }
               onClick={() => void handleCreateGroup()}
             >
               <Plus size={13} />
-              {t('groupsAddBtn')} ({state.groups.length}/{MAX_DESKTOP_GROUPS})
+              <span>{t('groupsAddBtn')}</span>
+              <span className="btn-count">
+                {state.groups.length}/{MAX_DESKTOP_GROUPS}
+              </span>
             </button>
             {totalVaulted > 0 && (
               <button
-                className="btn btn-sm"
+                className="btn btn-sm btn-soft"
                 disabled={busy}
                 onClick={() => void handleRestoreAll()}
               >
                 <RotateCcw size={13} />
-                {t('groupsRestoreAllBtn')} ({totalVaulted})
+                <span>{t('groupsRestoreAllBtn')}</span>
+                <span className="btn-count">{totalVaulted}</span>
               </button>
             )}
           </div>
@@ -281,9 +285,15 @@ export function DesktopGroupsStudio({
       {/* Active Floating Group Windows List */}
       <div className="panel">
         <div className="panel-head">
-          <h3>
-            {t('groupsActiveListHeading')} ({state.groups.length} · {totalItems} {t('itemsWord')})
-          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h3>{t('groupsActiveListHeading')}</h3>
+            <span className="nav-badge">{state.groups.length}</span>
+            {totalItems > 0 && (
+              <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                {totalItems} {t('itemsWord')}
+              </span>
+            )}
+          </div>
           <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
             {t('groupsDirectEditHint')}
           </span>

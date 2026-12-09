@@ -35,6 +35,7 @@ import type {
 } from '@shared/types';
 import { getLocalizedZonePatterns, SEMANTIC_GROUP_I18N, useI18n } from '../i18n';
 import { formatRelativeTime } from '../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 interface DesktopZonesStudioProps {
   settings: AppSettings;
@@ -120,15 +121,6 @@ export function DesktopZonesStudio({
       })
     );
   }, [lang, localizedPatterns, patternId]);
-
-  useEffect(() => {
-    if (!confirmOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmOpen]);
 
   const loadDesktopAndSnapshots = useCallback(async () => {
     setLoading(true);
@@ -1041,7 +1033,7 @@ export function DesktopZonesStudio({
               <div className="history-row" key={ev.id} style={{ padding: '7px 11px' }}>
                 <span style={{ fontWeight: 500, fontSize: 12.5 }}>{ev.iconName}</span>
                 <span className="mono" style={{ fontSize: 11, color: 'var(--accent-amber-bright)' }}>
-                  {ev.zoneTitle} ({ev.x}, {ev.y}) · {formatRelativeTime(ev.timestamp, lang)}
+                  {ev.zoneTitle} · {ev.x},{ev.y} · {formatRelativeTime(ev.timestamp, lang)}
                 </span>
               </div>
             ))}
@@ -1053,9 +1045,10 @@ export function DesktopZonesStudio({
       {liveState && liveState.icons.length > 0 && plan && (
         <div className="panel">
           <div className="panel-head">
-            <h3>
-              {t('iconAssignHeading')} ({liveState.icons.length} {t('itemsWord')})
-            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h3>{t('iconAssignHeading')}</h3>
+              <span className="nav-badge">{liveState.icons.length}</span>
+            </div>
             <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{t('iconAssignHint')}</span>
           </div>
           <div className="plan-table-wrap">
@@ -1142,43 +1135,35 @@ export function DesktopZonesStudio({
         </div>
       )}
 
-      {confirmOpen && (
-        <div className="modal-backdrop" onClick={() => setConfirmOpen(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-              <AlertTriangle size={18} color="var(--accent-amber)" />
-              <h3 style={{ margin: 0 }}>{t('modalZonesTitle')}</h3>
-            </div>
-            <p>
-              {lang === 'en' ? (
-                <>
-                  No files will be moved into folders. Your current wallpaper and all icon coordinates are backed up automatically.
-                  {style.applyWallpaper && ' Labeled zone wallpaper will be applied.'}
-                  {style.applyIconPositions &&
-                    ` ${plan?.placements.length ?? 0} desktop icons will be aligned into their zones.`}
-                  {' '}You can restore your original desktop anytime in one click.
-                </>
-              ) : (
-                <>
-                  Hiçbir dosya klasöre taşınmaz; mevcut duvar kağıdın ve tüm ikon koordinatların otomatik yedeklenir.
-                  {style.applyWallpaper && ' Etiketli bölge arkaplanı uygulanacak.'}
-                  {style.applyIconPositions &&
-                    ` ${plan?.placements.length ?? 0} masaüstü ikonu kendi bölgelerine yerleştirilecek.`}
-                  {' '}İstediğin zaman tek tıkla <strong>Eski Masaüstüne Dön</strong> yapabilirsin.
-                </>
-              )}
-            </p>
-            <div className="modal-actions">
-              <button className="btn" onClick={() => setConfirmOpen(false)}>
-                {t('cancelBtn')}
-              </button>
-              <button className="btn btn-primary" onClick={handleApply}>
-                {t('confirmApplyBtn')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        open={confirmOpen}
+        title={t('modalZonesTitle')}
+        description={
+          lang === 'en' ? (
+            <>
+              No files will be moved into folders. Your current wallpaper and all icon coordinates are backed up automatically.
+              {style.applyWallpaper && ' Labeled zone wallpaper will be applied.'}
+              {style.applyIconPositions &&
+                ` ${plan?.placements.length ?? 0} desktop icons will be aligned into their zones.`}
+              {' '}You can restore your original desktop anytime in one click.
+            </>
+          ) : (
+            <>
+              Hiçbir dosya klasöre taşınmaz; mevcut duvar kağıdın ve tüm ikon koordinatların otomatik yedeklenir.
+              {style.applyWallpaper && ' Etiketli bölge arkaplanı uygulanacak.'}
+              {style.applyIconPositions &&
+                ` ${plan?.placements.length ?? 0} masaüstü ikonu kendi bölgelerine yerleştirilecek.`}
+              {' '}İstediğin zaman tek tıkla <strong>Geri Yükle</strong> yapabilirsin.
+            </>
+          )
+        }
+        confirmLabel={t('confirmApplyBtn')}
+        cancelLabel={t('cancelBtn')}
+        variant="primary"
+        busy={applying}
+        onConfirm={() => void handleApply()}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 }

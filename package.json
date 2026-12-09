@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.7.0",
+  "version": "1.8.4",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
   "main": "dist-electron/electron/main.js",
@@ -72,7 +72,7 @@
       "publisher": "CN=05ADAFF0-D3E1-4A6B-8530-E6143C840426",
       "publisherDisplayName": "Suleyman Ibis",
       "displayName": "Kapsül",
-      "backgroundColor": "#0B0D14",
+      "backgroundColor": "#070708",
       "languages": [
         "tr-TR",
         "en-US"
@@ -93,11 +93,11 @@
     "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
-    "electron": "^35.2.0",
-    "electron-builder": "^26.18.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.1",
     "typescript": "^5.8.3",
-    "vite": "^6.3.3",
-    "vitest": "^3.1.2",
+    "vite": "^6.4.6",
+    "vitest": "^5.1.2",
     "wait-on": "^8.0.3"
   }
 }

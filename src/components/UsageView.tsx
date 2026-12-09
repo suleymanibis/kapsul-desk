@@ -1,17 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Cpu, HardDrive, MemoryStick, RefreshCw, RotateCcw } from 'lucide-react';
-import type { UsageRange, UsageSnapshot } from '@shared/types';
+import { Activity, Cpu, HardDrive, MemoryStick, RefreshCw, RotateCcw } from 'lucide-react';
+import type { PcHealthSummary, UsageRange, UsageSnapshot } from '@shared/types';
 import { CATEGORY_MAP } from '@shared/categories';
 import { CATEGORY_I18N, useI18n } from '../i18n';
 import { formatBytes, formatDuration, getInitials } from '../utils/format';
+import { ConfirmModal } from './ConfirmModal';
+import { PcHealthSummaryCard } from './PcHealthSummaryCard';
 
 interface UsageViewProps {
+  healthSummary: PcHealthSummary | null;
+  healthLoading: boolean;
+  onRefreshHealth: () => void;
+  onOpenApps: (filterHeavyUnused?: boolean) => void;
+  onOpenStartup: () => void;
+  onOpenCleaner: () => void;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
 type SortKey = 'active' | 'ram' | 'cpu' | 'gpu' | 'storage';
 
-export function UsageView({ onToast }: UsageViewProps) {
+export function UsageView({
+  healthSummary,
+  healthLoading,
+  onRefreshHealth,
+  onOpenApps,
+  onOpenStartup,
+  onOpenCleaner,
+  onToast,
+}: UsageViewProps) {
   const { lang, t } = useI18n();
   const catText = CATEGORY_I18N[lang];
 
@@ -54,15 +70,6 @@ export function UsageView({ onToast }: UsageViewProps) {
     }, 8000);
     return () => clearInterval(timer);
   }, [range, loadSnapshot]);
-
-  useEffect(() => {
-    if (!confirmResetOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmResetOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmResetOpen]);
 
   const handleSampleNow = async () => {
     setLoading(true);
@@ -126,7 +133,7 @@ export function UsageView({ onToast }: UsageViewProps) {
           <p>{t('usageDesc')}</p>
         </div>
         <div className="page-actions">
-          <button className="btn" onClick={handleSampleNow} disabled={loading}>
+          <button className="btn btn-soft" onClick={handleSampleNow} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
             {t('usageRefreshBtn')}
           </button>
@@ -136,6 +143,16 @@ export function UsageView({ onToast }: UsageViewProps) {
           </button>
         </div>
       </div>
+
+      <PcHealthSummaryCard
+        summary={healthSummary}
+        loading={healthLoading}
+        lang={lang}
+        onRefresh={onRefreshHealth}
+        onOpenApps={onOpenApps}
+        onOpenStartup={onOpenStartup}
+        onOpenCleaner={onOpenCleaner}
+      />
 
       <div className="kpi-strip">
         <div className="kpi-card">
@@ -179,7 +196,7 @@ export function UsageView({ onToast }: UsageViewProps) {
           <span className="kpi-value" style={{ fontSize: 20 }}>
             {snapshot ? `${snapshot.liveTotalCpuPct}% / ${snapshot.liveTotalGpuPct}%` : '—'}
           </span>
-          <span className="kpi-sub">CPU / GPU (WDDM)</span>
+          <span className="kpi-sub">CPU / GPU</span>
         </div>
       </div>
 
@@ -256,7 +273,7 @@ export function UsageView({ onToast }: UsageViewProps) {
         </div>
       )}
 
-      {/* Detailed Telemetry Table */}
+      {/* Clean Visual App Activity List */}
       {sortedItems.length === 0 ? (
         <div className="empty-state">
           <Activity size={26} color="var(--accent-amber)" />
@@ -264,125 +281,147 @@ export function UsageView({ onToast }: UsageViewProps) {
         </div>
       ) : (
         <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
-          <div className="plan-table-wrap" style={{ maxHeight: 480, border: 'none' }}>
-            <table className="plan-table">
-              <thead>
-                <tr>
-                  <th>{t('colApp')}</th>
-                  <th>{t('colActiveTime')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('colAvgRam')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('colAvgCpu')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('colAvgGpu')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('colStorage')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedItems.map((item) => {
-                  const catMeta = CATEGORY_MAP[item.category];
-                  return (
-                    <tr key={item.key}>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                          <div className="app-icon-box" style={{ width: 28, height: 28, fontSize: 11, borderRadius: 6 }}>
-                            {icons[item.key] ? (
-                              <img src={icons[item.key]} alt="" style={{ width: 20, height: 20 }} />
-                            ) : (
-                              getInitials(item.displayName)
-                            )}
-                          </div>
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <span style={{ color: 'var(--ink-primary)', fontWeight: 600 }}>
-                                {item.displayName}
-                              </span>
-                              {item.isForegroundNow ? (
-                                <span className="risk-pill safe">{t('usageFocusBadge')}</span>
-                              ) : item.isRunningNow ? (
-                                <span className="app-badge" style={{ color: '#86efac', borderColor: 'rgba(34,197,94,0.35)' }}>
-                                  {t('usageLiveBadge')}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                              {catText[item.category]?.shortLabel || item.category}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td>
-                        <div className="mono" style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>
-                          {formatDuration(item.activeSeconds, lang)}
-                        </div>
-                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                          {t('usageOpenLabel')}: {formatDuration(item.runningSeconds, lang)}
-                        </div>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="mono" style={{ color: 'var(--ink-primary)' }}>
-                          {formatBytes(item.avgRamBytes)}
-                        </div>
-                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                          {t('usagePeakLabel')}: {formatBytes(item.peakRamBytes)}
-                        </div>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="mono" style={{ color: item.avgCpuPct > 25 ? 'var(--accent-amber-bright)' : 'var(--ink-primary)' }}>
-                          {item.avgCpuPct.toFixed(1)}%
-                        </div>
-                        {item.isRunningNow && (
-                          <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                            {item.liveCpuPct.toFixed(1)}%
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="mono" style={{ color: item.avgGpuPct > 20 ? '#e879f9' : 'var(--ink-primary)' }}>
-                          {item.avgGpuPct.toFixed(1)}%
-                        </div>
-                        {item.isRunningNow && (
-                          <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                            {item.liveGpuPct.toFixed(1)}%
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <span className="mono" style={{ color: catMeta?.accent || 'var(--ink-secondary)' }}>
-                          {item.storageBytes > 0 ? formatBytes(item.storageBytes) : '—'}
+          <div className="usage-feed-head">
+            <span>{t('colApp')}</span>
+            <span>{t('colActiveTime')}</span>
+            <span>{lang === 'en' ? 'Resources' : 'Kaynak Kullanımı'}</span>
+            <span style={{ textAlign: 'right' }}>{t('colStorage')}</span>
+          </div>
+          <div className="usage-feed" style={{ maxHeight: 460, overflowY: 'auto' }}>
+            {sortedItems.map((item) => {
+              const catMeta = CATEGORY_MAP[item.category];
+              const accent = catMeta?.accent || 'var(--accent-primary)';
+              const durationScore = item.activeSeconds > 0 ? item.activeSeconds : item.runningSeconds;
+              const pct = Math.max(4, Math.round((durationScore / maxBarScore) * 100));
+              const cpuRounded = Math.round(item.avgCpuPct);
+              const gpuRounded = Math.round(item.avgGpuPct);
+              const ramTooltip = `${t('usagePeakLabel')}: ${formatBytes(item.peakRamBytes)}`;
+              const timeTooltip = `${t('usageOpenLabel')}: ${formatDuration(item.runningSeconds, lang)}`;
+
+              return (
+                <div className="usage-feed-row" key={item.key}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <div
+                      className="app-icon-box"
+                      style={{ width: 34, height: 34, fontSize: 11.5, borderRadius: 10 }}
+                    >
+                      {icons[item.key] ? (
+                        <img src={icons[item.key]} alt="" style={{ width: 22, height: 22 }} />
+                      ) : (
+                        getInitials(item.displayName)
+                      )}
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        <span
+                          style={{
+                            color: 'var(--ink-primary)',
+                            fontWeight: 600,
+                            fontSize: 13.5,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                          title={item.displayName}
+                        >
+                          {item.displayName}
                         </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        {item.isForegroundNow ? (
+                          <span className="risk-pill safe">{t('usageFocusBadge')}</span>
+                        ) : item.isRunningNow ? (
+                          <span
+                            className="app-badge"
+                            style={{
+                              color: 'var(--status-safe-ink)',
+                              borderColor: 'var(--status-safe-border)',
+                              background: 'var(--status-safe-dim)',
+                              borderRadius: 999,
+                            }}
+                          >
+                            {t('usageLiveBadge')}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        {catText[item.category]?.shortLabel || item.category}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="usage-time-cell" title={timeTooltip}>
+                    <span
+                      className="mono"
+                      style={{ color: 'var(--ink-primary)', fontWeight: 600, fontSize: 12.5 }}
+                    >
+                      {formatDuration(durationScore, lang)}
+                    </span>
+                    <div className="meter-track" style={{ height: 5 }}>
+                      <div className="meter-fill" style={{ width: `${pct}%`, background: accent }} />
+                    </div>
+                  </div>
+
+                  <div className="usage-metrics-cell">
+                    <span className="usage-metric-chip" title={ramTooltip}>
+                      RAM <strong>{formatBytes(item.avgRamBytes)}</strong>
+                    </span>
+                    <span
+                      className={`usage-metric-chip ${item.avgCpuPct > 25 ? 'hot' : ''}`}
+                      title={
+                        item.isRunningNow
+                          ? `CPU ${item.liveCpuPct.toFixed(1)}%`
+                          : undefined
+                      }
+                    >
+                      CPU <strong>{cpuRounded}%</strong>
+                    </span>
+                    {item.avgGpuPct >= 1 && (
+                      <span
+                        className="usage-metric-chip gpu"
+                        title={
+                          item.isRunningNow
+                            ? `GPU ${item.liveGpuPct.toFixed(1)}%`
+                            : undefined
+                        }
+                      >
+                        GPU <strong>{gpuRounded}%</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ textAlign: 'right' }}>
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: item.storageBytes > 0 ? 'var(--ink-secondary)' : 'var(--ink-muted)',
+                      }}
+                    >
+                      {item.storageBytes > 0 ? formatBytes(item.storageBytes) : '—'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
 
-      {confirmResetOpen && (
-        <div className="modal-backdrop" onClick={() => setConfirmResetOpen(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 8 }}>
-              <AlertTriangle size={18} color="var(--accent-amber)" />
-              <h3 style={{ margin: 0 }}>{t('usageResetBtn')}</h3>
-            </div>
-            <p>
-              {lang === 'en'
-                ? 'All recorded app usage durations and RAM/CPU/GPU averages will be cleared permanently.'
-                : 'Kaydedilmiş tüm uygulama kullanım süreleri ile RAM/CPU/GPU ortalamaları kalıcı olarak sıfırlanacak.'}
-            </p>
-            <div className="modal-actions">
-              <button className="btn" onClick={() => setConfirmResetOpen(false)}>
-                {t('cancelBtn')}
-              </button>
-              <button className="btn btn-danger" onClick={() => void handleReset()}>
-                <RotateCcw size={13} />
-                {t('usageResetBtn')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        open={confirmResetOpen}
+        title={t('usageResetBtn')}
+        description={
+          lang === 'en'
+            ? 'All recorded app usage durations and RAM/CPU/GPU averages will be cleared permanently.'
+            : 'Kaydedilmiş tüm uygulama kullanım süreleri ile RAM/CPU/GPU ortalamaları kalıcı olarak sıfırlanacak.'
+        }
+        confirmLabel={t('usageResetBtn')}
+        cancelLabel={t('cancelBtn')}
+        variant="danger"
+        confirmIcon={<RotateCcw size={13} />}
+        onConfirm={() => void handleReset()}
+        onCancel={() => setConfirmResetOpen(false)}
+      />
     </div>
   );
 }
