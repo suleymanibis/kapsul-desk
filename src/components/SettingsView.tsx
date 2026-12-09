@@ -3,6 +3,9 @@ import {
   ExternalLink,
   FolderOpen,
   Globe,
+  HardDriveDownload,
+  HardDriveUpload,
+  Lock,
   Power,
   Radar,
   RefreshCw,
@@ -11,15 +14,28 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { AppLanguage, AppSettings, AutoWatchStatus, UpdateState } from '@shared/types';
+import type {
+  AntiScrambleStatus,
+  AppLanguage,
+  AppSettings,
+  AutoWatchStatus,
+  FolderAutoWatchMode,
+  FolderAutoWatchStatus,
+  UpdateState,
+} from '@shared/types';
 import { useI18n } from '../i18n';
 import { formatRelativeTime } from '../utils/format';
 
 interface SettingsViewProps {
   settings: AppSettings;
   watchStatus: AutoWatchStatus | null;
+  folderWatchStatus: FolderAutoWatchStatus | null;
+  antiScrambleStatus: AntiScrambleStatus | null;
   updateState: UpdateState | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onRestoreIconsNow: () => Promise<void>;
+  onExportBackup: () => Promise<void>;
+  onImportBackup: () => Promise<void>;
   onResetOverrides: () => Promise<void>;
   onClearHistory: () => Promise<void>;
   onCheckUpdates: () => Promise<void>;
@@ -31,8 +47,13 @@ interface SettingsViewProps {
 export function SettingsView({
   settings,
   watchStatus,
+  folderWatchStatus,
+  antiScrambleStatus,
   updateState,
   onUpdateSettings,
+  onRestoreIconsNow,
+  onExportBackup,
+  onImportBackup,
   onResetOverrides,
   onClearHistory,
   onCheckUpdates,
@@ -140,6 +161,108 @@ export function SettingsView({
               </div>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Downloads / Folder Auto-Watch */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Radar size={16} color={folderWatchStatus?.running ? 'var(--status-safe)' : 'var(--accent-amber)'} />
+            <h3>{t('secFolderAutoWatch')}</h3>
+          </div>
+          <span className={`risk-pill ${folderWatchStatus?.running ? 'safe' : 'review'}`}>
+            {folderWatchStatus?.running ? t('onLabel') : t('offLabel')}
+          </span>
+        </div>
+        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {t('secFolderAutoWatchDesc')}
+        </p>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <label className="toggle-label">
+            <input
+              type="checkbox"
+              checked={settings.autoWatchFolder}
+              onChange={(e) => void onUpdateSettings({ autoWatchFolder: e.target.checked })}
+            />
+            {t('toggleFolderAutoWatch')}
+          </label>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              {t('folderWatchTargetLabel')}: {folderWatchStatus?.watchedDir || 'Downloads'}
+            </span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                className="btn btn-sm"
+                onClick={async () => {
+                  const picked = await window.kapsul.folder.pick();
+                  if (picked) await onUpdateSettings({ autoWatchFolderPath: picked });
+                }}
+              >
+                <FolderOpen size={13} />
+                {t('pickFolderBtn')}
+              </button>
+              <div className="segmented">
+                {(
+                  [
+                    { id: 'smart-category', label: t('modeSmartCat') },
+                    { id: 'custom-rules', label: t('modeCustomRules') },
+                    { id: 'by-extension', label: t('modeByExt') },
+                  ] as Array<{ id: FolderAutoWatchMode; label: string }>
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    className={settings.autoWatchFolderMode === m.id ? 'active' : ''}
+                    onClick={() => void onUpdateSettings({ autoWatchFolderMode: m.id })}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Icon Anti-Scramble Lock */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Lock size={16} color={settings.antiScrambleDesktop ? 'var(--status-info)' : 'var(--ink-muted)'} />
+            <h3>{t('secAntiScramble')}</h3>
+          </div>
+          <span className={`risk-pill ${settings.antiScrambleDesktop ? 'safe' : 'review'}`}>
+            {settings.antiScrambleDesktop ? t('onLabel') : t('offLabel')}
+          </span>
+        </div>
+        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {t('secAntiScrambleDesc')}
+        </p>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <label className="toggle-label">
+            <input
+              type="checkbox"
+              checked={settings.antiScrambleDesktop}
+              onChange={(e) => void onUpdateSettings({ antiScrambleDesktop: e.target.checked })}
+            />
+            {t('toggleAntiScramble')}
+          </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              {antiScrambleStatus?.lockedResolution
+                ? `${antiScrambleStatus.lockedResolution.width}x${antiScrambleStatus.lockedResolution.height}`
+                : '—'}
+              {antiScrambleStatus && antiScrambleStatus.restoreCount > 0
+                ? ` · ${antiScrambleStatus.restoreCount}x`
+                : ''}
+            </span>
+            <button className="btn btn-sm" onClick={() => void onRestoreIconsNow()}>
+              <RotateCcw size={13} />
+              {t('antiScrambleSnapNowBtn')}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -308,6 +431,29 @@ export function SettingsView({
               {t('modePermShort')}
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Portable JSON Backup (Export / Import) */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <HardDriveDownload size={16} color="var(--accent-amber)" />
+            <h3>{t('secBackupRestore')}</h3>
+          </div>
+        </div>
+        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {t('secBackupRestoreDesc')}
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-sm btn-primary" onClick={() => void onExportBackup()}>
+            <HardDriveUpload size={13} />
+            {t('exportBackupBtn')}
+          </button>
+          <button className="btn btn-sm" onClick={() => void onImportBackup()}>
+            <HardDriveDownload size={13} />
+            {t('importBackupBtn')}
+          </button>
         </div>
       </div>
 

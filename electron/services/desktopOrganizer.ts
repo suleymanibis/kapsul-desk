@@ -60,9 +60,13 @@ export function getDesktopPaths(): { userDesktop: string; publicDesktop: string 
 
 async function resolveShortcutTargets(lnkPaths: string[]): Promise<Record<string, string>> {
   if (lnkPaths.length === 0) return {};
-  try {
-    const escapedList = lnkPaths.map((p) => `'${p.replace(/'/g, "''")}'`).join(',');
-    const psScript = `
+  const merged: Record<string, string> = {};
+  const BATCH_SIZE = 40;
+  for (let i = 0; i < lnkPaths.length; i += BATCH_SIZE) {
+    const batch = lnkPaths.slice(i, i + BATCH_SIZE);
+    try {
+      const escapedList = batch.map((p) => `'${p.replace(/'/g, "''")}'`).join(',');
+      const psScript = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $wsh = New-Object -ComObject WScript.Shell
 $out = @{}
@@ -74,17 +78,21 @@ foreach ($p in @(${escapedList})) {
 }
 $out | ConvertTo-Json -Compress
 `;
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
-      { maxBuffer: 5 * 1024 * 1024, timeout: 12000, windowsHide: true }
-    );
-    const trimmed = stdout.trim();
-    if (!trimmed) return {};
-    return JSON.parse(trimmed) as Record<string, string>;
-  } catch {
-    return {};
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+        { maxBuffer: 5 * 1024 * 1024, timeout: 12000, windowsHide: true }
+      );
+      const trimmed = stdout.trim();
+      if (trimmed) {
+        const parsed = JSON.parse(trimmed) as Record<string, string>;
+        Object.assign(merged, parsed);
+      }
+    } catch {
+      // continue remaining batches
+    }
   }
+  return merged;
 }
 
 async function readUrlShortcutTarget(urlFilePath: string): Promise<string> {

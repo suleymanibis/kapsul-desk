@@ -614,9 +614,13 @@ ${bodyPs}
 
 async function resolveShortcutTargetsMap(lnkPaths: string[]): Promise<Record<string, string>> {
   if (lnkPaths.length === 0) return {};
-  try {
-    const escaped = lnkPaths.map((p) => `'${p.replace(/'/g, "''")}'`).join(',');
-    const ps = `
+  const merged: Record<string, string> = {};
+  const BATCH_SIZE = 40;
+  for (let i = 0; i < lnkPaths.length; i += BATCH_SIZE) {
+    const batch = lnkPaths.slice(i, i + BATCH_SIZE);
+    try {
+      const escaped = batch.map((p) => `'${p.replace(/'/g, "''")}'`).join(',');
+      const ps = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $wsh = New-Object -ComObject WScript.Shell
 $map = @{}
@@ -625,15 +629,18 @@ foreach ($p in @(${escaped})) {
 }
 $map | ConvertTo-Json -Compress
 `;
-    const { stdout } = await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
-      { timeout: 10000, windowsHide: true }
-    );
-    return JSON.parse(stdout.trim() || '{}') as Record<string, string>;
-  } catch {
-    return {};
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps],
+        { timeout: 10000, windowsHide: true }
+      );
+      const parsed = JSON.parse(stdout.trim() || '{}') as Record<string, string>;
+      Object.assign(merged, parsed);
+    } catch {
+      // continue remaining batches
+    }
   }
+  return merged;
 }
 
 async function readUrlTarget(urlPath: string): Promise<string> {
@@ -846,6 +853,8 @@ export async function getImagePreviewDataUrl(imagePath: string): Promise<string 
 
 export async function applyDesktopZoneLayout(params: {
   label: string;
+  profileId?: string | null;
+  profileName?: string | null;
   patternId?: import('../../shared/types').ZonePatternId;
   zones: DesktopZoneDef[];
   style: ZoneVisualStyle;
@@ -962,9 +971,14 @@ if ($p.applyIconPositions -and @($p.placements).Count -gt 0) {
   }
 
   await saveActiveZoneProfile({
+    profileId: params.profileId ?? null,
+    profileName: params.profileName ?? null,
     patternId: params.patternId ?? 'command-quad',
     zones: params.zones,
+    style: params.style,
     manualOverrides: params.manualOverrides,
+    screenWidth: liveState.screenWidth,
+    screenHeight: liveState.screenHeight,
     updatedAt: new Date().toISOString(),
   });
 
@@ -1005,6 +1019,43 @@ $cnt = [KapsulDesktopBridge]::PositionIcons($paths, $names, $xs, $ys, $true, $fa
   } finally {
     await fs.rm(payloadFile, { force: true }).catch(() => {});
   }
+}
+
+/**
+ * Lightweight icon-only re-apply used by Anti-Scramble after display resolution / game / RDP changes.
+ * Repositions icons using activeZoneProfile (or falls back to latest snapshot coordinates) without
+ * re-rendering wallpaper or creating duplicate snapshots.
+ */
+export async function reapplyActiveZoneIconPositions(): Promise<{
+  restoredIcons: number;
+  reason?: string;
+}> {
+  const data = await loadUserData();
+  if (data.activeZoneProfile && data.activeZoneProfile.zones.length > 0) {
+    const liveState = await readLiveDesktopState();
+    const plan = computeZoneLayoutPlan(
+      liveState,
+      data.activeZoneProfile.zones,
+      data.activeZoneProfile.manualOverrides ?? {}
+    );
+    const placed = await positionSpecificIcons(
+      plan.placements.map((p) => ({
+        parsingPath: p.parsingPath,
+        name: p.name,
+        x: p.x,
+        y: p.y,
+      }))
+    );
+    return { restoredIcons: placed, reason: 'active-profile' };
+  }
+
+  const latestSnap = data.zoneSnapshots.find((s) => !s.restored) ?? data.zoneSnapshots[0];
+  if (latestSnap && latestSnap.icons.length > 0) {
+    const placed = await positionSpecificIcons(latestSnap.icons);
+    return { restoredIcons: placed, reason: 'latest-snapshot' };
+  }
+
+  return { restoredIcons: 0, reason: 'no-layout' };
 }
 
 export async function restoreDesktopZoneSnapshot(snapshotId: string): Promise<{

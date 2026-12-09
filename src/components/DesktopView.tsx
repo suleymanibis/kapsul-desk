@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Folder,
@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type {
+  AntiScrambleStatus,
   AppSettings,
   AutoWatchStatus,
   DesktopAnalyzeResult,
@@ -30,9 +31,11 @@ interface DesktopViewProps {
   history: HistoryTransaction[];
   settings: AppSettings;
   watchStatus: AutoWatchStatus | null;
+  antiScrambleStatus: AntiScrambleStatus | null;
   loading: boolean;
   onRefresh: () => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onRestoreIconsNow: () => Promise<void>;
   onApplyComplete: (msg: string, isError?: boolean) => void;
   onUndo: (txId: string) => Promise<unknown>;
 }
@@ -42,9 +45,11 @@ export function DesktopView({
   history,
   settings,
   watchStatus,
+  antiScrambleStatus,
   loading,
   onRefresh,
   onUpdateSettings,
+  onRestoreIconsNow,
   onApplyComplete,
   onUndo,
 }: DesktopViewProps) {
@@ -80,7 +85,30 @@ export function DesktopView({
     };
   }, [desktopData, patternId, options]);
 
-  const activeMoves = plan?.moves.filter((m) => m.enabled) ?? [];
+  useEffect(() => {
+    if (!confirmOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmOpen]);
+
+  const activeMoves = useMemo(() => plan?.moves.filter((m) => m.enabled) ?? [], [plan]);
+  const activeBuckets = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; items: string[] }>();
+    for (const m of activeMoves) {
+      const entry = map.get(m.bucket) ?? { name: m.bucket, count: 0, items: [] };
+      entry.count += 1;
+      entry.items.push(m.fileName);
+      map.set(m.bucket, entry);
+    }
+    return Array.from(map.values());
+  }, [activeMoves]);
+  const activeTotalSizeBytes = useMemo(
+    () => activeMoves.reduce((sum, m) => sum + m.sizeBytes, 0),
+    [activeMoves]
+  );
   const desktopHistory = history.filter((h) => h.kind === 'desktop').slice(0, 6);
   const selectedPatternMeta = DESKTOP_PATTERNS.find((p) => p.id === patternId) ?? DESKTOP_PATTERNS[0];
   const selectedPatLabel = patText[selectedPatternMeta.id].name;
@@ -184,7 +212,9 @@ export function DesktopView({
         <DesktopZonesStudio
           settings={settings}
           watchStatus={watchStatus}
+          antiScrambleStatus={antiScrambleStatus}
           onUpdateSettings={onUpdateSettings}
+          onRestoreIconsNow={onRestoreIconsNow}
           onToast={onApplyComplete}
         />
       ) : (
@@ -262,14 +292,14 @@ export function DesktopView({
               </span>
             </div>
 
-            {!plan || plan.buckets.length === 0 ? (
+            {!plan || activeBuckets.length === 0 ? (
               <div className="empty-state" style={{ padding: '26px 16px' }}>
                 <CheckCircle2 size={22} color="var(--status-safe)" />
                 <div>{t('desktopCleanMsg')}</div>
               </div>
             ) : (
               <div className="blueprint-zones">
-                {plan.buckets.map((bucket) => (
+                {activeBuckets.map((bucket) => (
                   <div className="blueprint-zone" key={bucket.name}>
                     <div className="blueprint-zone-head">
                       <div className="blueprint-zone-name" title={bucket.name}>
@@ -306,7 +336,7 @@ export function DesktopView({
                   </h3>
                 </div>
                 <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                  {t('totalWord')} {formatBytes(plan.totalSizeBytes)}
+                  {t('totalWord')} {formatBytes(activeTotalSizeBytes)}
                 </span>
               </div>
               <div className="plan-table-wrap">

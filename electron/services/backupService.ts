@@ -1,0 +1,365 @@
+import type {
+  AppCategoryId,
+  CustomFolderRule,
+  DesktopZoneDef,
+  FolderAutoWatchMode,
+  KapsulBackupPayload,
+  NamedZoneProfile,
+  PortableAppSettings,
+  SemanticDesktopGroup,
+  ZonePatternId,
+  ZoneVisualStyle,
+  ZoneWallpaperTheme,
+} from '../../shared/types';
+import { DEFAULT_SETTINGS, type PersistedUserData } from './storageService';
+
+const VALID_CATEGORIES = new Set<AppCategoryId>([
+  'dev',
+  'browsers',
+  'games',
+  'creative',
+  'communication',
+  'productivity',
+  'security',
+  'utilities',
+  'other',
+]);
+
+const VALID_PATTERNS = new Set<ZonePatternId>([
+  'command-quad',
+  'dev-workbench',
+  'gamer-arena',
+  'edge-minimal',
+  'six-deck',
+]);
+
+const VALID_THEMES = new Set<ZoneWallpaperTheme>([
+  'current-wallpaper',
+  'obsidian-grid',
+  'midnight-slate',
+  'amber-studio',
+  'custom-image',
+]);
+
+const VALID_WATCH_MODES = new Set<FolderAutoWatchMode>([
+  'smart-category',
+  'custom-rules',
+  'by-extension',
+]);
+
+const VALID_SEMANTIC_GROUPS = new Set<SemanticDesktopGroup>([
+  'dev',
+  'browsers',
+  'games',
+  'creative',
+  'communication',
+  'productivity',
+  'security',
+  'utilities',
+  'other',
+  'folders',
+  'documents',
+  'media',
+  'system',
+  'misc',
+]);
+
+function sanitizeStyleForExport(style: ZoneVisualStyle): ZoneVisualStyle {
+  // Never export machine-specific local wallpaper file paths
+  const isCustom = style.theme === 'custom-image';
+  return {
+    theme: isCustom ? 'current-wallpaper' : style.theme,
+    panelOpacity: Math.max(0.35, Math.min(0.92, Number(style.panelOpacity) || 0.72)),
+    showSubtitles: Boolean(style.showSubtitles),
+    showGridOverlay: Boolean(style.showGridOverlay),
+    applyWallpaper: Boolean(style.applyWallpaper),
+    applyIconPositions: Boolean(style.applyIconPositions),
+  };
+}
+
+export function buildPortableBackup(data: PersistedUserData, appVersion: string): KapsulBackupPayload {
+  const s = data.settings;
+  const portableSettings: PortableAppSettings = {
+    language: s.language === 'en' ? 'en' : 'tr',
+    autoWatchDesktop: Boolean(s.autoWatchDesktop),
+    autoWatchDelayMs: Math.max(800, Math.min(8000, Number(s.autoWatchDelayMs) || 2000)),
+    autoWatchFolder: Boolean(s.autoWatchFolder),
+    autoWatchFolderMode: VALID_WATCH_MODES.has(s.autoWatchFolderMode)
+      ? s.autoWatchFolderMode
+      : 'smart-category',
+    autoWatchFolderPrefixNumbers: Boolean(s.autoWatchFolderPrefixNumbers),
+    antiScrambleDesktop: Boolean(s.antiScrambleDesktop),
+    minimizeToTray: Boolean(s.minimizeToTray),
+    launchAtStartup: Boolean(s.launchAtStartup),
+    defaultCleanMode: s.defaultCleanMode === 'permanent' ? 'permanent' : 'trash',
+    autoCheckUpdates: Boolean(s.autoCheckUpdates),
+  };
+
+  return {
+    schemaVersion: 1,
+    appVersion,
+    exportedAt: new Date().toISOString(),
+    settings: portableSettings,
+    customFolderRules: data.customFolderRules.map((r) => ({
+      id: r.id,
+      folderName: r.folderName,
+      extensions: [...r.extensions],
+      enabled: Boolean(r.enabled),
+    })),
+    categoryOverrides: { ...data.categoryOverrides },
+    favorites: Array.from(new Set(data.favorites)),
+    savedZoneProfiles: data.savedZoneProfiles.map((p) => ({
+      id: p.id,
+      name: p.name,
+      patternId: p.patternId,
+      zones: p.zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] })),
+      style: sanitizeStyleForExport(p.style),
+      // Keep only non-path icon name overrides to stay machine-portable
+      manualOverrides: Object.fromEntries(
+        Object.entries(p.manualOverrides ?? {}).filter(
+          ([k, v]) => typeof k === 'string' && typeof v === 'string' && !/^[a-z]:\\/i.test(k)
+        )
+      ),
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    })),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateZoneDef(raw: unknown): DesktopZoneDef | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.id !== 'string' || !raw.id.trim()) return null;
+  if (typeof raw.title !== 'string') return null;
+  const xPct = Number(raw.xPct);
+  const yPct = Number(raw.yPct);
+  const wPct = Number(raw.wPct);
+  const hPct = Number(raw.hPct);
+  if (
+    !Number.isFinite(xPct) ||
+    !Number.isFinite(yPct) ||
+    !Number.isFinite(wPct) ||
+    !Number.isFinite(hPct) ||
+    xPct < 0 ||
+    yPct < 0 ||
+    wPct <= 0 ||
+    hPct <= 0 ||
+    xPct + wPct > 105 ||
+    yPct + hPct > 105
+  ) {
+    return null;
+  }
+  const matchGroups = Array.isArray(raw.matchGroups)
+    ? raw.matchGroups.filter(
+        (g): g is SemanticDesktopGroup =>
+          typeof g === 'string' && VALID_SEMANTIC_GROUPS.has(g as SemanticDesktopGroup)
+      )
+    : [];
+  return {
+    id: raw.id.trim().slice(0, 64),
+    title: raw.title.slice(0, 64),
+    subtitle: typeof raw.subtitle === 'string' ? raw.subtitle.slice(0, 120) : '',
+    accent:
+      typeof raw.accent === 'string' && /^#[0-9a-f]{6}$/i.test(raw.accent)
+        ? raw.accent
+        : '#38bdf8',
+    xPct,
+    yPct,
+    wPct,
+    hPct,
+    matchGroups,
+    isFallback: raw.isFallback ? true : undefined,
+  };
+}
+
+export function parseAndValidateBackup(
+  rawJson: string
+): { ok: true; payload: KapsulBackupPayload } | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: 'Geçersiz JSON dosyası.' };
+  }
+
+  if (!isRecord(parsed)) {
+    return { ok: false, error: 'Yedek dosyası geçerli bir nesne değil.' };
+  }
+
+  if (parsed.schemaVersion !== 1) {
+    return {
+      ok: false,
+      error: `Desteklenmeyen yedek şema sürümü: ${String(parsed.schemaVersion ?? 'yok')}.`,
+    };
+  }
+
+  if (!isRecord(parsed.settings)) {
+    return { ok: false, error: 'Yedek dosyasında settings alanı eksik veya geçersiz.' };
+  }
+
+  const rs = parsed.settings;
+  const settings: PortableAppSettings = {
+    language: rs.language === 'en' ? 'en' : 'tr',
+    autoWatchDesktop:
+      typeof rs.autoWatchDesktop === 'boolean'
+        ? rs.autoWatchDesktop
+        : DEFAULT_SETTINGS.autoWatchDesktop,
+    autoWatchDelayMs:
+      typeof rs.autoWatchDelayMs === 'number' && Number.isFinite(rs.autoWatchDelayMs)
+        ? Math.max(800, Math.min(8000, Math.round(rs.autoWatchDelayMs)))
+        : DEFAULT_SETTINGS.autoWatchDelayMs,
+    autoWatchFolder:
+      typeof rs.autoWatchFolder === 'boolean'
+        ? rs.autoWatchFolder
+        : DEFAULT_SETTINGS.autoWatchFolder,
+    autoWatchFolderMode:
+      typeof rs.autoWatchFolderMode === 'string' &&
+      VALID_WATCH_MODES.has(rs.autoWatchFolderMode as FolderAutoWatchMode)
+        ? (rs.autoWatchFolderMode as FolderAutoWatchMode)
+        : DEFAULT_SETTINGS.autoWatchFolderMode,
+    autoWatchFolderPrefixNumbers:
+      typeof rs.autoWatchFolderPrefixNumbers === 'boolean'
+        ? rs.autoWatchFolderPrefixNumbers
+        : DEFAULT_SETTINGS.autoWatchFolderPrefixNumbers,
+    antiScrambleDesktop:
+      typeof rs.antiScrambleDesktop === 'boolean'
+        ? rs.antiScrambleDesktop
+        : DEFAULT_SETTINGS.antiScrambleDesktop,
+    minimizeToTray:
+      typeof rs.minimizeToTray === 'boolean' ? rs.minimizeToTray : DEFAULT_SETTINGS.minimizeToTray,
+    launchAtStartup:
+      typeof rs.launchAtStartup === 'boolean'
+        ? rs.launchAtStartup
+        : DEFAULT_SETTINGS.launchAtStartup,
+    defaultCleanMode: rs.defaultCleanMode === 'permanent' ? 'permanent' : 'trash',
+    autoCheckUpdates:
+      typeof rs.autoCheckUpdates === 'boolean'
+        ? rs.autoCheckUpdates
+        : DEFAULT_SETTINGS.autoCheckUpdates,
+  };
+
+  if (!Array.isArray(parsed.customFolderRules)) {
+    return { ok: false, error: 'customFolderRules alanı dizi olmalıdır.' };
+  }
+
+  const customFolderRules: CustomFolderRule[] = [];
+  for (const rawRule of parsed.customFolderRules.slice(0, 100)) {
+    if (!isRecord(rawRule)) continue;
+    const id = typeof rawRule.id === 'string' && rawRule.id.trim() ? rawRule.id.trim() : `rule-${customFolderRules.length + 1}`;
+    const folderName =
+      typeof rawRule.folderName === 'string' ? rawRule.folderName.trim().slice(0, 80) : '';
+    if (!folderName) continue;
+    const extensions = Array.isArray(rawRule.extensions)
+      ? Array.from(
+          new Set(
+            rawRule.extensions
+              .filter((e): e is string => typeof e === 'string')
+              .map((e) => e.trim().toLowerCase().replace(/^\./, ''))
+              .filter((e) => e.length > 0 && e.length <= 20)
+          )
+        )
+      : [];
+    customFolderRules.push({
+      id,
+      folderName,
+      extensions,
+      enabled: typeof rawRule.enabled === 'boolean' ? rawRule.enabled : true,
+    });
+  }
+
+  if (!isRecord(parsed.categoryOverrides)) {
+    return { ok: false, error: 'categoryOverrides alanı nesne olmalıdır.' };
+  }
+
+  const categoryOverrides: Record<string, AppCategoryId> = {};
+  for (const [k, v] of Object.entries(parsed.categoryOverrides)) {
+    if (typeof v === 'string' && VALID_CATEGORIES.has(v as AppCategoryId)) {
+      categoryOverrides[k] = v as AppCategoryId;
+    }
+  }
+
+  if (!Array.isArray(parsed.favorites)) {
+    return { ok: false, error: 'favorites alanı dizi olmalıdır.' };
+  }
+  const favorites = Array.from(
+    new Set(parsed.favorites.filter((f): f is string => typeof f === 'string' && f.trim().length > 0))
+  ).slice(0, 500);
+
+  if (parsed.savedZoneProfiles !== undefined && !Array.isArray(parsed.savedZoneProfiles)) {
+    return { ok: false, error: 'savedZoneProfiles alanı dizi olmalıdır.' };
+  }
+
+  const savedZoneProfiles: NamedZoneProfile[] = [];
+  for (const rawProf of (parsed.savedZoneProfiles ?? []).slice(0, 20)) {
+    if (!isRecord(rawProf)) continue;
+    const name = typeof rawProf.name === 'string' ? rawProf.name.trim().slice(0, 48) : '';
+    const patternId =
+      typeof rawProf.patternId === 'string' && VALID_PATTERNS.has(rawProf.patternId as ZonePatternId)
+        ? (rawProf.patternId as ZonePatternId)
+        : null;
+    if (!name || !patternId || !Array.isArray(rawProf.zones)) continue;
+    const zones = rawProf.zones
+      .map(validateZoneDef)
+      .filter((z): z is DesktopZoneDef => z !== null);
+    if (zones.length === 0) continue;
+
+    const rawStyle = isRecord(rawProf.style) ? rawProf.style : {};
+    const theme =
+      typeof rawStyle.theme === 'string' && VALID_THEMES.has(rawStyle.theme as ZoneWallpaperTheme)
+        ? (rawStyle.theme as ZoneWallpaperTheme)
+        : 'current-wallpaper';
+    const style = sanitizeStyleForExport({
+      theme,
+      panelOpacity: typeof rawStyle.panelOpacity === 'number' ? rawStyle.panelOpacity : 0.72,
+      showSubtitles: typeof rawStyle.showSubtitles === 'boolean' ? rawStyle.showSubtitles : true,
+      showGridOverlay:
+        typeof rawStyle.showGridOverlay === 'boolean' ? rawStyle.showGridOverlay : true,
+      applyWallpaper:
+        typeof rawStyle.applyWallpaper === 'boolean' ? rawStyle.applyWallpaper : true,
+      applyIconPositions:
+        typeof rawStyle.applyIconPositions === 'boolean' ? rawStyle.applyIconPositions : true,
+    });
+
+    const manualOverrides: Record<string, string> = {};
+    if (isRecord(rawProf.manualOverrides)) {
+      const validZoneIds = new Set(zones.map((z) => z.id));
+      for (const [k, v] of Object.entries(rawProf.manualOverrides)) {
+        if (typeof v === 'string' && validZoneIds.has(v) && !/^[a-z]:\\/i.test(k)) {
+          manualOverrides[k] = v;
+        }
+      }
+    }
+
+    const now = new Date().toISOString();
+    savedZoneProfiles.push({
+      id:
+        typeof rawProf.id === 'string' && rawProf.id.trim()
+          ? rawProf.id.trim().slice(0, 64)
+          : `zprof-imp-${savedZoneProfiles.length + 1}`,
+      name,
+      patternId,
+      zones,
+      style,
+      manualOverrides,
+      createdAt: typeof rawProf.createdAt === 'string' ? rawProf.createdAt : now,
+      updatedAt: typeof rawProf.updatedAt === 'string' ? rawProf.updatedAt : now,
+    });
+  }
+
+  return {
+    ok: true,
+    payload: {
+      schemaVersion: 1,
+      appVersion: typeof parsed.appVersion === 'string' ? parsed.appVersion : 'unknown',
+      exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+      settings,
+      customFolderRules,
+      categoryOverrides,
+      favorites,
+      savedZoneProfiles,
+    },
+  };
+}

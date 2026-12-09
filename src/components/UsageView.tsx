@@ -55,6 +55,15 @@ export function UsageView({ onToast }: UsageViewProps) {
     return () => clearInterval(timer);
   }, [range, loadSnapshot]);
 
+  useEffect(() => {
+    if (!confirmResetOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmResetOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmResetOpen]);
+
   const handleSampleNow = async () => {
     setLoading(true);
     try {

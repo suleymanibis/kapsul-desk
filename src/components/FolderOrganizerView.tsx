@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
@@ -11,12 +11,17 @@ import {
   History,
   Play,
   Plus,
+  Radar,
   RotateCcw,
   Save,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type {
+  AppSettings,
   CustomFolderRule,
+  FolderAutoWatchMode,
+  FolderAutoWatchStatus,
   FolderMode,
   FolderStats,
   HistoryTransaction,
@@ -31,6 +36,9 @@ import { SubfolderManagerPanel } from './SubfolderManagerPanel';
 interface FolderOrganizerViewProps {
   telemetry: SystemTelemetry | null;
   history: HistoryTransaction[];
+  settings: AppSettings;
+  folderWatchStatus: FolderAutoWatchStatus | null;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onApplyComplete: (msg: string, isError?: boolean) => void;
   onUndo: (txId: string) => Promise<UndoResult | null>;
 }
@@ -46,6 +54,9 @@ interface FolderOpSummary {
 export function FolderOrganizerView({
   telemetry,
   history,
+  settings,
+  folderWatchStatus,
+  onUpdateSettings,
   onApplyComplete,
   onUndo,
 }: FolderOrganizerViewProps) {
@@ -58,6 +69,7 @@ export function FolderOrganizerView({
   const [groupRareExtensions, setGroupRareExtensions] = useState(true);
   const [prefixNumbers, setPrefixNumbers] = useState(false);
   const [customRules, setCustomRules] = useState<CustomFolderRule[]>([]);
+  const [debouncedCustomRules, setDebouncedCustomRules] = useState<CustomFolderRule[]>([]);
   const [rawExtInputs, setRawExtInputs] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<FolderStats | null>(null);
   const [plan, setPlan] = useState<OrganizePlan | null>(null);
@@ -65,7 +77,9 @@ export function FolderOrganizerView({
   const [applying, setApplying] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [lastOpSummary, setLastOpSummary] = useState<FolderOpSummary | null>(null);
-  const analyzeReqRef = useRef(0);
+  const statsReqRef = useRef(0);
+  const planReqRef = useRef(0);
+  const rulesLoadedRef = useRef(false);
 
   const modes: Array<{ id: FolderMode; label: string }> = [
     { id: 'smart-category', label: t('modeSmartCat') },
@@ -79,59 +93,125 @@ export function FolderOrganizerView({
     window.kapsul.folder
       .getRules()
       .then((loaded) => {
+        rulesLoadedRef.current = true;
         setCustomRules(loaded);
+        setDebouncedCustomRules(loaded);
         setRawExtInputs(Object.fromEntries(loaded.map((r) => [r.id, r.extensions.join(', ')])));
       })
       .catch(() => {});
   }, []);
 
-  const analyzeTarget = useCallback(
+  useEffect(() => {
+    if (!rulesLoadedRef.current) return;
+    const timer = setTimeout(() => {
+      setDebouncedCustomRules(customRules);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [customRules]);
+
+  useEffect(() => {
+    if (!confirmOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmOpen]);
+
+  const loadFolderStats = useCallback(
     async (target: string) => {
       if (!target) return;
-      const reqId = ++analyzeReqRef.current;
+      const reqId = ++statsReqRef.current;
+      try {
+        const s = await window.kapsul.folder.stats(target, includeSubfolders);
+        if (reqId !== statsReqRef.current) return;
+        setStats(s);
+      } catch (err) {
+        if (reqId !== statsReqRef.current) return;
+        onApplyComplete(
+          err instanceof Error ? err.message : lang === 'en' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
+          true
+        );
+      }
+    },
+    [includeSubfolders, onApplyComplete, lang]
+  );
+
+  const effectiveRules = mode === 'custom-rules' ? debouncedCustomRules : undefined;
+
+  const loadFolderPlan = useCallback(
+    async (target: string) => {
+      if (!target) return;
+      const reqId = ++planReqRef.current;
       setLoading(true);
       try {
-        const [s, p] = await Promise.all([
-          window.kapsul.folder.stats(target, includeSubfolders),
-          window.kapsul.folder.plan(target, {
-            mode,
-            includeSubfolders,
-            groupRareExtensions,
-            prefixNumbers,
-            customRules,
-          }),
-        ]);
-        if (reqId !== analyzeReqRef.current) return;
-        setStats(s);
+        const p = await window.kapsul.folder.plan(target, {
+          mode,
+          includeSubfolders,
+          groupRareExtensions,
+          prefixNumbers,
+          customRules: effectiveRules,
+        });
+        if (reqId !== planReqRef.current) return;
         setPlan(p);
       } catch (err) {
-        if (reqId !== analyzeReqRef.current) return;
+        if (reqId !== planReqRef.current) return;
         onApplyComplete(
           err instanceof Error ? err.message : lang === 'en' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
           true
         );
       } finally {
-        if (reqId === analyzeReqRef.current) {
+        if (reqId === planReqRef.current) {
           setLoading(false);
         }
       }
     },
-    [includeSubfolders, mode, groupRareExtensions, prefixNumbers, customRules, onApplyComplete, lang]
+    [includeSubfolders, mode, groupRareExtensions, prefixNumbers, effectiveRules, onApplyComplete, lang]
+  );
+
+  const analyzeTarget = useCallback(
+    async (target: string) => {
+      if (!target) return;
+      await Promise.all([loadFolderStats(target), loadFolderPlan(target)]);
+    },
+    [loadFolderStats, loadFolderPlan]
   );
 
   useEffect(() => {
     if (folderPath) {
-      void analyzeTarget(folderPath);
+      void loadFolderStats(folderPath);
     }
-  }, [folderPath, analyzeTarget]);
+  }, [folderPath, loadFolderStats]);
+
+  useEffect(() => {
+    if (folderPath) {
+      void loadFolderPlan(folderPath);
+    }
+  }, [folderPath, loadFolderPlan]);
 
   const handlePickFolder = async () => {
     const picked = await window.kapsul.folder.pick();
     if (picked) setFolderPath(picked);
   };
 
-  const activeMoves = plan?.moves.filter((m) => m.enabled) ?? [];
+  const activeMoves = useMemo(() => plan?.moves.filter((m) => m.enabled) ?? [], [plan]);
+  const activeBuckets = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; items: string[] }>();
+    for (const m of activeMoves) {
+      const entry = map.get(m.bucket) ?? { name: m.bucket, count: 0, items: [] };
+      entry.count += 1;
+      entry.items.push(m.fileName);
+      map.set(m.bucket, entry);
+    }
+    return Array.from(map.values());
+  }, [activeMoves]);
   const folderHistory = history.filter((h) => h.kind === 'folder').slice(0, 6);
+
+  const canGoParent = useMemo(() => {
+    if (!folderPath) return false;
+    const cleaned = folderPath.replace(/[\\/]+$/, '');
+    return Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/')) > 2;
+  }, [folderPath]);
 
   const toggleMove = (id: string) => {
     if (!plan) return;
@@ -158,6 +238,7 @@ export function FolderOrganizerView({
         failedCount: res.failedCount,
         errors: res.errors,
       });
+      const appliedBucketCount = activeBuckets.length;
       await analyzeTarget(folderPath);
       onApplyComplete(
         res.failedCount > 0
@@ -165,8 +246,8 @@ export function FolderOrganizerView({
             ? `Categorized ${res.movedCount} files, skipped ${res.failedCount}.`
             : `${res.movedCount} dosya kategorilendi, ${res.failedCount} dosya atlandı.`
           : lang === 'en'
-            ? `Organized ${res.movedCount} files into ${plan.buckets.length} subfolders.`
-            : `${res.movedCount} dosya ${plan.buckets.length} alt klasöre kategorilendi.`
+            ? `Organized ${res.movedCount} files into ${appliedBucketCount} subfolders.`
+            : `${res.movedCount} dosya ${appliedBucketCount} alt klasöre kategorilendi.`
       );
     } catch (err) {
       onApplyComplete(
@@ -220,7 +301,7 @@ export function FolderOrganizerView({
           </button>
           {folderPath && (
             <>
-              <button className="btn" onClick={handleGoParent} title={t('upFolderBtn')}>
+              <button className="btn" onClick={handleGoParent} disabled={!canGoParent} title={t('upFolderBtn')}>
                 <ArrowUp size={14} />
                 {t('upFolderBtn')}
               </button>
@@ -389,6 +470,118 @@ export function FolderOrganizerView({
                 </div>
               </>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* Downloads / Folder Auto-Watch Control Card */}
+      <div
+        className="panel"
+        style={{
+          borderColor: folderWatchStatus?.running ? 'rgba(34, 197, 94, 0.4)' : undefined,
+        }}
+      >
+        <div className="panel-head" style={{ marginBottom: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Radar
+              size={15}
+              color={folderWatchStatus?.running ? 'var(--status-safe)' : 'var(--accent-amber)'}
+            />
+            <h3>{t('secFolderAutoWatch')}</h3>
+            <span className={`risk-pill ${folderWatchStatus?.running ? 'safe' : 'review'}`}>
+              {folderWatchStatus?.running ? t('onLabel') : t('offLabel')}
+            </span>
+          </div>
+          <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
+            <input
+              type="checkbox"
+              checked={settings.autoWatchFolder}
+              onChange={(e) => void onUpdateSettings({ autoWatchFolder: e.target.checked })}
+            />
+            {t('toggleFolderAutoWatch')}
+          </label>
+        </div>
+
+        <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-secondary)' }}>
+          {t('secFolderAutoWatchDesc')}
+        </p>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--accent-amber-bright)' }}>
+              {t('folderWatchTargetLabel')}: {folderWatchStatus?.watchedDir || telemetry?.quickPaths.downloads || 'Downloads'}
+            </span>
+            {folderPath &&
+              folderPath.toLowerCase() !==
+                (folderWatchStatus?.watchedDir || telemetry?.quickPaths.downloads || '').toLowerCase() && (
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void onUpdateSettings({ autoWatchFolderPath: folderPath })}
+                >
+                  {t('folderWatchUseCurrentBtn')}
+                </button>
+              )}
+            {settings.autoWatchFolderPath && (
+              <button
+                className="btn btn-sm"
+                onClick={() => void onUpdateSettings({ autoWatchFolderPath: '' })}
+              >
+                {t('folderWatchResetDownloadsBtn')}
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div className="segmented">
+              {(
+                [
+                  { id: 'smart-category', label: t('modeSmartCat') },
+                  { id: 'custom-rules', label: t('modeCustomRules') },
+                  { id: 'by-extension', label: t('modeByExt') },
+                ] as Array<{ id: FolderAutoWatchMode; label: string }>
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  className={settings.autoWatchFolderMode === m.id ? 'active' : ''}
+                  onClick={() => void onUpdateSettings({ autoWatchFolderMode: m.id })}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <label className="toggle-label" style={{ fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={settings.autoWatchFolderPrefixNumbers}
+                onChange={(e) =>
+                  void onUpdateSettings({ autoWatchFolderPrefixNumbers: e.target.checked })
+                }
+              />
+              01_
+            </label>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: 'var(--ink-muted)' }}>
+          <ShieldCheck size={13} color="var(--status-safe)" />
+          <span>{t('folderWatchSafetyBadge')}</span>
+        </div>
+
+        {folderWatchStatus && folderWatchStatus.recentEvents.length > 0 && (
+          <div style={{ marginTop: 10 }}>
+            <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 5 }}>
+              {t('folderWatchRecentTitle').toUpperCase()}
+            </div>
+            <div className="history-list">
+              {folderWatchStatus.recentEvents.slice(0, 4).map((ev) => (
+                <div className="history-row" key={ev.id} style={{ padding: '6px 10px' }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 500 }}>{ev.fileName}</span>
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--accent-amber-bright)' }}>
+                    {ev.targetBucket}/ · {formatRelativeTime(ev.timestamp, lang)}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -564,7 +757,7 @@ export function FolderOrganizerView({
                   <div className="blueprint-label">
                     <Folder size={14} />
                     <span>
-                      {t('folderBucketsHeading')} ({plan.buckets.length})
+                      {t('folderBucketsHeading')} ({activeBuckets.length})
                     </span>
                   </div>
                   <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
@@ -572,7 +765,7 @@ export function FolderOrganizerView({
                   </span>
                 </div>
                 <div className="blueprint-zones">
-                  {plan.buckets.map((bucket) => (
+                  {activeBuckets.map((bucket) => (
                     <div className="blueprint-zone" key={bucket.name}>
                       <div className="blueprint-zone-head">
                         <div className="blueprint-zone-name">
@@ -721,13 +914,13 @@ export function FolderOrganizerView({
                 <>
                   <strong>{activeMoves.length}</strong> files in{' '}
                   <span className="mono">{folderPath}</span> will be moved into{' '}
-                  <strong>{plan?.buckets.length}</strong> subfolders. Fully reversible with Undo.
+                  <strong>{activeBuckets.length}</strong> subfolders. Fully reversible with Undo.
                 </>
               ) : (
                 <>
                   <strong>{activeMoves.length}</strong> dosya{' '}
                   <span className="mono">{folderPath}</span> içinde{' '}
-                  <strong>{plan?.buckets.length}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
+                  <strong>{activeBuckets.length}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
                 </>
               )}
             </p>

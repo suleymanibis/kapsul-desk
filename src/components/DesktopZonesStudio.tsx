@@ -2,26 +2,32 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import {
   AlertTriangle,
   AppWindow,
+  Bookmark,
   ChevronDown,
   ChevronRight,
   Folder,
   History,
   Image as ImageIcon,
+  Lock,
   Monitor,
   Play,
   Radar,
   RefreshCw,
   RotateCcw,
+  Save,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import type {
+  AntiScrambleStatus,
   AppSettings,
   AutoWatchStatus,
   DesktopZoneDef,
   DesktopZoneRestoreResult,
   DesktopZoneSnapshot,
   LiveDesktopState,
+  NamedZoneProfile,
   ZoneLayoutPlan,
   ZonePatternId,
   ZoneVisualStyle,
@@ -33,7 +39,9 @@ import { formatRelativeTime } from '../utils/format';
 interface DesktopZonesStudioProps {
   settings: AppSettings;
   watchStatus: AutoWatchStatus | null;
+  antiScrambleStatus: AntiScrambleStatus | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onRestoreIconsNow: () => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
@@ -42,7 +50,9 @@ const ACCENT_SWATCHES = ['#38bdf8', '#f59e0b', '#f43f5e', '#34d399', '#e879f9', 
 export function DesktopZonesStudio({
   settings,
   watchStatus,
+  antiScrambleStatus,
   onUpdateSettings,
+  onRestoreIconsNow,
   onToast,
 }: DesktopZonesStudioProps) {
   const { lang, t } = useI18n();
@@ -76,36 +86,83 @@ export function DesktopZonesStudio({
 
   const [plan, setPlan] = useState<ZoneLayoutPlan | null>(null);
   const [snapshots, setSnapshots] = useState<DesktopZoneSnapshot[]>([]);
+  const [savedProfiles, setSavedProfiles] = useState<NamedZoneProfile[]>([]);
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
+  const [profileNameInput, setProfileNameInput] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [lastRestoreReport, setLastRestoreReport] = useState<DesktopZoneRestoreResult | null>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const prevLangRef = useRef(lang);
+  const restoredProfileRef = useRef(false);
 
-  // Sync default zone headers when language switches
+  // Sync unmodified default zone titles/subtitles when language switches (preserve custom user titles)
   useEffect(() => {
-    const pat = localizedPatterns.find((p) => p.id === patternId) ?? localizedPatterns[0];
+    if (prevLangRef.current === lang) return;
+    const prevLocalized = getLocalizedZonePatterns(prevLangRef.current);
+    prevLangRef.current = lang;
+    const prevPat = prevLocalized.find((p) => p.id === patternId);
+    const nextPat = localizedPatterns.find((p) => p.id === patternId);
+    if (!nextPat) return;
     setZones((prev) =>
-      pat.zones.map((z) => {
-        const cur = prev.find((p) => p.id === z.id);
+      prev.map((cur) => {
+        const prevDef = prevPat?.zones.find((z) => z.id === cur.id);
+        const nextDef = nextPat.zones.find((z) => z.id === cur.id);
+        if (!nextDef) return cur;
         return {
-          ...z,
-          accent: cur?.accent ?? z.accent,
-          matchGroups: [...z.matchGroups],
+          ...cur,
+          title: !prevDef || cur.title === prevDef.title ? nextDef.title : cur.title,
+          subtitle: !prevDef || cur.subtitle === prevDef.subtitle ? nextDef.subtitle : cur.subtitle,
         };
       })
     );
-  }, [localizedPatterns, patternId]);
+  }, [lang, localizedPatterns, patternId]);
+
+  useEffect(() => {
+    if (!confirmOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmOpen]);
 
   const loadDesktopAndSnapshots = useCallback(async () => {
     setLoading(true);
     try {
-      const [st, snaps] = await Promise.all([
+      const shouldRestoreProfile = !restoredProfileRef.current;
+      const [st, snaps, profiles, activeProfile] = await Promise.all([
         window.kapsul.zones.readState(),
         window.kapsul.zones.snapshots(),
+        window.kapsul.zones.listProfiles().catch(() => [] as NamedZoneProfile[]),
+        shouldRestoreProfile
+          ? window.kapsul.zones.getActiveProfile().catch(() => null)
+          : Promise.resolve(null),
       ]);
       setLiveState(st);
       setSnapshots(snaps);
+      setSavedProfiles(profiles);
+
+      if (shouldRestoreProfile) {
+        restoredProfileRef.current = true;
+        if (activeProfile && activeProfile.zones && activeProfile.zones.length > 0) {
+          setPatternId(activeProfile.patternId);
+          const clonedZones = activeProfile.zones.map((z) => ({
+            ...z,
+            matchGroups: [...z.matchGroups],
+          }));
+          setZones(clonedZones);
+          setSelectedZoneId(clonedZones[0]?.id ?? '');
+          setManualOverrides(activeProfile.manualOverrides ?? {});
+          setActiveProfileId(activeProfile.profileId ?? null);
+          if (activeProfile.style) {
+            setStyle(activeProfile.style);
+          }
+        }
+      }
 
       const iconReq = st.icons
         .filter((i) => i.parsingPath && !i.isSystemIcon)
@@ -130,6 +187,14 @@ export function DesktopZonesStudio({
 
   useEffect(() => {
     void loadDesktopAndSnapshots();
+    const unsub = window.kapsul.zones.onProfileSwitched((info) => {
+      if (info.profileId !== undefined) {
+        setActiveProfileId(info.profileId ?? null);
+      }
+      restoredProfileRef.current = false;
+      void loadDesktopAndSnapshots();
+    });
+    return () => unsub();
   }, [loadDesktopAndSnapshots]);
 
   useEffect(() => {
@@ -163,6 +228,79 @@ export function DesktopZonesStudio({
     setZones(cloned);
     setSelectedZoneId(cloned[0]?.id ?? '');
     setManualOverrides({});
+    setActiveProfileId(null);
+  };
+
+  const handleSaveProfile = async () => {
+    const clean = profileNameInput.trim();
+    if (!clean) return;
+    setSavingProfile(true);
+    try {
+      const res = await window.kapsul.zones.saveProfile({
+        name: clean,
+        patternId,
+        zones,
+        style,
+        manualOverrides,
+      });
+      setSavedProfiles(res.profiles);
+      setActiveProfileId(res.profile.id);
+      setProfileNameInput('');
+      onToast(
+        lang === 'en'
+          ? `Saved desktop profile "${res.profile.name}".`
+          : `"${res.profile.name}" masaüstü profili kaydedildi.`
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Failed to save profile.' : 'Profil kaydedilemedi.',
+        true
+      );
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleLoadProfileIntoEditor = (prof: NamedZoneProfile) => {
+    setActiveProfileId(prof.id);
+    setPatternId(prof.patternId);
+    const cloned = prof.zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] }));
+    setZones(cloned);
+    setSelectedZoneId(cloned[0]?.id ?? '');
+    setManualOverrides({ ...(prof.manualOverrides ?? {}) });
+    setStyle({ ...prof.style });
+    setProfileNameInput(prof.name);
+  };
+
+  const handleQuickApplyProfile = async (prof: NamedZoneProfile) => {
+    handleLoadProfileIntoEditor(prof);
+    setSwitchingProfileId(prof.id);
+    try {
+      const res = await window.kapsul.zones.applyProfile(prof.id);
+      if (res.ok) {
+        await loadDesktopAndSnapshots();
+        onToast(
+          lang === 'en'
+            ? `Switched to "${prof.name}" profile (${res.positionedCount ?? 0} icons placed).`
+            : `"${prof.name}" profiline geçildi (${res.positionedCount ?? 0} ikon yerleştirildi).`
+        );
+      } else {
+        onToast(res.error || 'Error', true);
+      }
+    } finally {
+      setSwitchingProfileId(null);
+    }
+  };
+
+  const handleDeleteProfile = async (profileId: string, name: string) => {
+    const next = await window.kapsul.zones.deleteProfile(profileId);
+    setSavedProfiles(next);
+    if (activeProfileId === profileId) setActiveProfileId(null);
+    onToast(
+      lang === 'en'
+        ? `Deleted profile "${name}".`
+        : `"${name}" profili silindi.`
+    );
   };
 
   const handlePickCustomImage = async () => {
@@ -188,8 +326,13 @@ export function DesktopZonesStudio({
     setApplying(true);
     try {
       const patMeta = localizedPatterns.find((p) => p.id === patternId);
+      const activeNamed = savedProfiles.find((p) => p.id === activeProfileId);
       const res = await window.kapsul.zones.apply({
-        label: `${lang === 'en' ? 'Visual Zones' : 'Görsel Bölgeler'}: ${patMeta?.name ?? 'Custom'}`,
+        label: activeNamed
+          ? `${lang === 'en' ? 'Profile' : 'Profil'}: ${activeNamed.name}`
+          : `${lang === 'en' ? 'Visual Zones' : 'Görsel Bölgeler'}: ${patMeta?.name ?? 'Custom'}`,
+        profileId: activeNamed?.id ?? null,
+        profileName: activeNamed?.name ?? null,
         patternId,
         zones,
         style,
@@ -371,6 +514,125 @@ export function DesktopZonesStudio({
             </div>
           </button>
         ))}
+      </div>
+
+      {/* Named Desktop Profiles Strip (Work / Gaming / Focus / Presentation + Tray sync) */}
+      <div className="panel" style={{ marginBottom: 12, padding: '12px 14px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+            marginBottom: savedProfiles.length > 0 ? 10 : 6,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Bookmark size={14} color="var(--accent-amber)" />
+            <strong style={{ fontSize: 13 }}>{t('secZoneProfiles')}</strong>
+            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              ({savedProfiles.length})
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {(lang === 'en' ? ['Work', 'Gaming', 'Focus', 'Presentation'] : ['İş', 'Oyun', 'Odak', 'Sunum']).map(
+              (preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => setProfileNameInput(preset)}
+                >
+                  {preset}
+                </button>
+              )
+            )}
+            <input
+              className="text-input"
+              style={{ width: 195, height: 28, fontSize: 12 }}
+              placeholder={t('zoneProfilePlaceholder')}
+              value={profileNameInput}
+              onChange={(e) => setProfileNameInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleSaveProfile();
+              }}
+            />
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!profileNameInput.trim() || savingProfile}
+              onClick={() => void handleSaveProfile()}
+            >
+              <Save size={12} />
+              {t('zoneProfileSaveBtn')}
+            </button>
+          </div>
+        </div>
+
+        {savedProfiles.length > 0 ? (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {savedProfiles.map((prof) => {
+              const isCurrent = activeProfileId === prof.id;
+              return (
+                <div
+                  key={prof.id}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 8px 4px 10px',
+                    borderRadius: 8,
+                    border: `1px solid ${isCurrent ? 'var(--accent-amber)' : 'var(--border-subtle)'}`,
+                    background: isCurrent ? 'rgba(245, 158, 11, 0.12)' : 'rgba(255,255,255,0.03)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'var(--ink-primary)',
+                      fontSize: 12,
+                      fontWeight: isCurrent ? 600 : 500,
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                    onClick={() => handleLoadProfileIntoEditor(prof)}
+                  >
+                    {prof.name}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '2px 7px', fontSize: 11 }}
+                    disabled={switchingProfileId === prof.id || applying}
+                    onClick={() => void handleQuickApplyProfile(prof)}
+                  >
+                    <Play size={10} fill="currentColor" />
+                    {switchingProfileId === prof.id ? '...' : t('zoneProfileApplyBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={t('zoneProfileDeleteTitle')}
+                    onClick={() => void handleDeleteProfile(prof.id, prof.name)}
+                    style={{ width: 22, height: 22 }}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{t('zoneProfileEmptyHint')}</div>
+        )}
+        {savedProfiles.length > 0 && (
+          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 7 }}>
+            {t('zoneProfileTrayHint')}
+          </div>
+        )}
       </div>
 
       {/* Step 2: Primary Action Bar (Apply + Restore side-by-side) */}
@@ -672,6 +934,50 @@ export function DesktopZonesStudio({
                     ? 'Closing the window exits Kapsül completely. Enable "Minimize to tray" in Settings for continuous background watch.'
                     : 'Pencereyi kapatmak uygulamadan tamamen çıkar. Sürekli arka plan takibi için Ayarlar > "Sistem tepsisine küçült" aç.'}
               </div>
+            </div>
+          </div>
+
+          {/* Icon Anti-Scramble Lock (Game / RDP / Monitor change protection) */}
+          <div
+            className="panel"
+            style={{
+              marginBottom: 12,
+              borderColor: settings.antiScrambleDesktop ? 'rgba(56, 189, 248, 0.4)' : undefined,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Lock
+                  size={15}
+                  color={settings.antiScrambleDesktop ? 'var(--status-info)' : 'var(--ink-muted)'}
+                />
+                <h3 style={{ margin: 0, fontSize: 13.5 }}>{t('secAntiScramble')}</h3>
+              </div>
+              <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={settings.antiScrambleDesktop}
+                  onChange={(e) => void onUpdateSettings({ antiScrambleDesktop: e.target.checked })}
+                />
+                {settings.antiScrambleDesktop ? t('onLabel') : t('offLabel')}
+              </label>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginBottom: 8 }}>
+              {t('secAntiScrambleDesc')}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                {antiScrambleStatus?.lockedResolution
+                  ? `${t('antiScrambleLockedLabel')}: ${antiScrambleStatus.lockedResolution.width}x${antiScrambleStatus.lockedResolution.height}`
+                  : '—'}
+                {antiScrambleStatus && antiScrambleStatus.restoreCount > 0
+                  ? ` · ${t('antiScrambleRestoresLabel')}: ${antiScrambleStatus.restoreCount}`
+                  : ''}
+              </span>
+              <button className="btn btn-sm" onClick={() => void onRestoreIconsNow()}>
+                <RotateCcw size={12} />
+                {t('antiScrambleSnapNowBtn')}
+              </button>
             </div>
           </div>
 

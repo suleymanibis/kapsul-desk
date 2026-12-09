@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  ActiveZoneProfile,
   AddStartupAppInput,
+  AntiScrambleStatus,
   AppCategoryId,
   AppScanResult,
   AppSettings,
@@ -8,6 +10,8 @@ import type {
   ApplyZoneLayoutResult,
   AutoWatchEvent,
   AutoWatchStatus,
+  BackupExportResult,
+  BackupImportResult,
   BulkRenameOptions,
   BulkRenamePreviewItem,
   BulkRenameResult,
@@ -19,6 +23,8 @@ import type {
   DesktopZoneRestoreResult,
   DesktopZoneSnapshot,
   FolderAnalyzeOptions,
+  FolderAutoWatchEvent,
+  FolderAutoWatchStatus,
   FolderStats,
   HistoryTransaction,
   InstalledApp,
@@ -27,6 +33,7 @@ import type {
   JunkCleanResult,
   JunkScanResult,
   LiveDesktopState,
+  NamedZoneProfile,
   OrganizePlan,
   OrganizePlanOptions,
   PlannedMove,
@@ -95,12 +102,42 @@ const kapsulApi = {
     }): Promise<ZoneLayoutPlan> => ipcRenderer.invoke('zones:plan', payload),
     apply: (payload: {
       label: string;
+      profileId?: string | null;
+      profileName?: string | null;
       patternId?: ZonePatternId;
       zones: DesktopZoneDef[];
       style: ZoneVisualStyle;
       manualOverrides: Record<string, string>;
     }): Promise<ApplyZoneLayoutResult> => ipcRenderer.invoke('zones:apply', payload),
     snapshots: (): Promise<DesktopZoneSnapshot[]> => ipcRenderer.invoke('zones:snapshots'),
+    getActiveProfile: (): Promise<ActiveZoneProfile | null> =>
+      ipcRenderer.invoke('zones:getActiveProfile'),
+    listProfiles: (): Promise<NamedZoneProfile[]> => ipcRenderer.invoke('zones:listProfiles'),
+    saveProfile: (input: {
+      id?: string;
+      name: string;
+      patternId: ZonePatternId;
+      zones: DesktopZoneDef[];
+      style: ZoneVisualStyle;
+      manualOverrides: Record<string, string>;
+    }): Promise<{ profile: NamedZoneProfile; profiles: NamedZoneProfile[] }> =>
+      ipcRenderer.invoke('zones:saveProfile', input),
+    deleteProfile: (profileId: string): Promise<NamedZoneProfile[]> =>
+      ipcRenderer.invoke('zones:deleteProfile', profileId),
+    applyProfile: (
+      profileId: string
+    ): Promise<{ ok: boolean; profileName?: string; positionedCount?: number; error?: string }> =>
+      ipcRenderer.invoke('zones:applyProfile', profileId),
+    onProfileSwitched: (
+      cb: (info: { profileId?: string | null; profileName?: string; positionedCount?: number; imported?: boolean }) => void
+    ): (() => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        info: { profileId?: string | null; profileName?: string; positionedCount?: number; imported?: boolean }
+      ) => cb(info);
+      ipcRenderer.on('zones:profile-switched', listener);
+      return () => ipcRenderer.removeListener('zones:profile-switched', listener);
+    },
     restore: (snapshotId: string): Promise<DesktopZoneRestoreResult> =>
       ipcRenderer.invoke('zones:restore', snapshotId),
     pickImage: (): Promise<{ path: string; previewDataUrl: string | null } | null> =>
@@ -197,6 +234,30 @@ const kapsulApi = {
       ipcRenderer.on('autowatch:event', listener);
       return () => ipcRenderer.removeListener('autowatch:event', listener);
     },
+  },
+  folderwatch: {
+    status: (): Promise<FolderAutoWatchStatus> => ipcRenderer.invoke('folderwatch:status'),
+    onEvent: (cb: (events: FolderAutoWatchEvent[]) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, events: FolderAutoWatchEvent[]) => cb(events);
+      ipcRenderer.on('folderwatch:event', listener);
+      return () => ipcRenderer.removeListener('folderwatch:event', listener);
+    },
+  },
+  antiscramble: {
+    status: (): Promise<AntiScrambleStatus> => ipcRenderer.invoke('antiscramble:status'),
+    restoreNow: (): Promise<{ restoredIcons: number }> => ipcRenderer.invoke('antiscramble:restoreNow'),
+    onRestored: (cb: (info: { restoredIcons: number; timestamp: string }) => void): (() => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        info: { restoredIcons: number; timestamp: string }
+      ) => cb(info);
+      ipcRenderer.on('antiscramble:restored', listener);
+      return () => ipcRenderer.removeListener('antiscramble:restored', listener);
+    },
+  },
+  backup: {
+    exportJson: (): Promise<BackupExportResult> => ipcRenderer.invoke('backup:export'),
+    importJson: (): Promise<BackupImportResult> => ipcRenderer.invoke('backup:import'),
   },
   about: {
     getInfo: (): Promise<RuntimeAboutInfo> => ipcRenderer.invoke('about:getInfo'),

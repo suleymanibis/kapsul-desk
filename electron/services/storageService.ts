@@ -8,8 +8,14 @@ import type {
   AppSettings,
   AutoWatchEvent,
   CustomFolderRule,
+  DesktopZoneDef,
   DesktopZoneSnapshot,
+  FolderAutoWatchEvent,
   HistoryTransaction,
+  KapsulBackupPayload,
+  NamedZoneProfile,
+  ZonePatternId,
+  ZoneVisualStyle,
 } from '../../shared/types';
 
 export interface PersistedUserData {
@@ -20,13 +26,20 @@ export interface PersistedUserData {
   zoneSnapshots: DesktopZoneSnapshot[];
   settings: AppSettings;
   activeZoneProfile: ActiveZoneProfile | null;
+  savedZoneProfiles: NamedZoneProfile[];
   autoWatchEvents: AutoWatchEvent[];
+  folderWatchEvents: FolderAutoWatchEvent[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   language: 'tr',
   autoWatchDesktop: false,
   autoWatchDelayMs: 2000,
+  autoWatchFolder: false,
+  autoWatchFolderPath: '',
+  autoWatchFolderMode: 'smart-category',
+  autoWatchFolderPrefixNumbers: false,
+  antiScrambleDesktop: false,
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
@@ -69,7 +82,9 @@ const DEFAULT_DATA: PersistedUserData = {
   zoneSnapshots: [],
   settings: DEFAULT_SETTINGS,
   activeZoneProfile: null,
+  savedZoneProfiles: [],
   autoWatchEvents: [],
+  folderWatchEvents: [],
 };
 
 let customDataDir: string | null = null;
@@ -114,7 +129,9 @@ export async function loadUserData(): Promise<PersistedUserData> {
       zoneSnapshots: Array.isArray(parsed.zoneSnapshots) ? parsed.zoneSnapshots : [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
       activeZoneProfile: parsed.activeZoneProfile ?? null,
+      savedZoneProfiles: Array.isArray(parsed.savedZoneProfiles) ? parsed.savedZoneProfiles : [],
       autoWatchEvents: Array.isArray(parsed.autoWatchEvents) ? parsed.autoWatchEvents : [],
+      folderWatchEvents: Array.isArray(parsed.folderWatchEvents) ? parsed.folderWatchEvents : [],
     };
   } catch {
     return {
@@ -126,7 +143,9 @@ export async function loadUserData(): Promise<PersistedUserData> {
       zoneSnapshots: [],
       settings: { ...DEFAULT_SETTINGS },
       activeZoneProfile: null,
+      savedZoneProfiles: [],
       autoWatchEvents: [],
+      folderWatchEvents: [],
     };
   }
 }
@@ -229,6 +248,112 @@ export async function updateAppSettings(patch: Partial<AppSettings>): Promise<Ap
 export async function saveActiveZoneProfile(profile: ActiveZoneProfile): Promise<void> {
   await mutateUserData((data) => {
     data.activeZoneProfile = profile;
+  });
+}
+
+export async function listSavedZoneProfiles(): Promise<NamedZoneProfile[]> {
+  const data = await loadUserData();
+  return data.savedZoneProfiles;
+}
+
+export async function saveNamedZoneProfile(input: {
+  id?: string;
+  name: string;
+  patternId: ZonePatternId;
+  zones: DesktopZoneDef[];
+  style: ZoneVisualStyle;
+  manualOverrides: Record<string, string>;
+}): Promise<{ profile: NamedZoneProfile; profiles: NamedZoneProfile[] }> {
+  const cleanName = input.name.trim().slice(0, 48);
+  if (!cleanName) {
+    throw new Error('Profil adı boş olamaz.');
+  }
+  return mutateUserData((data) => {
+    const now = new Date().toISOString();
+    const normName = (s: string) => s.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
+    const existingById = input.id ? data.savedZoneProfiles.find((p) => p.id === input.id) : undefined;
+    const existingByName = !existingById
+      ? data.savedZoneProfiles.find((p) => normName(p.name) === normName(cleanName))
+      : undefined;
+    const target = existingById ?? existingByName;
+
+    const clonedZones = input.zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] }));
+    const clonedStyle: ZoneVisualStyle = { ...input.style };
+    const clonedOverrides: Record<string, string> = { ...input.manualOverrides };
+
+    if (target) {
+      target.name = cleanName;
+      target.patternId = input.patternId;
+      target.zones = clonedZones;
+      target.style = clonedStyle;
+      target.manualOverrides = clonedOverrides;
+      target.updatedAt = now;
+      return { profile: target, profiles: data.savedZoneProfiles };
+    }
+
+    const created: NamedZoneProfile = {
+      id: `zprof-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      name: cleanName,
+      patternId: input.patternId,
+      zones: clonedZones,
+      style: clonedStyle,
+      manualOverrides: clonedOverrides,
+      createdAt: now,
+      updatedAt: now,
+    };
+    data.savedZoneProfiles = [created, ...data.savedZoneProfiles].slice(0, 20);
+    return { profile: created, profiles: data.savedZoneProfiles };
+  });
+}
+
+export async function deleteNamedZoneProfile(profileId: string): Promise<NamedZoneProfile[]> {
+  return mutateUserData((data) => {
+    data.savedZoneProfiles = data.savedZoneProfiles.filter((p) => p.id !== profileId);
+    if (data.activeZoneProfile?.profileId === profileId) {
+      data.activeZoneProfile = {
+        ...data.activeZoneProfile,
+        profileId: null,
+        profileName: null,
+      };
+    }
+    return data.savedZoneProfiles;
+  });
+}
+
+export async function appendFolderWatchEventsBatch(
+  events: FolderAutoWatchEvent[]
+): Promise<FolderAutoWatchEvent[]> {
+  if (events.length === 0) {
+    return (await loadUserData()).folderWatchEvents;
+  }
+  return mutateUserData((data) => {
+    data.folderWatchEvents = [...events.slice().reverse(), ...data.folderWatchEvents].slice(0, 30);
+    return data.folderWatchEvents;
+  });
+}
+
+export async function applyImportedBackup(payload: KapsulBackupPayload): Promise<PersistedUserData> {
+  return mutateUserData((data) => {
+    data.settings = {
+      ...data.settings,
+      ...payload.settings,
+      // Explicitly keep machine-specific settings intact
+      autoWatchFolderPath: data.settings.autoWatchFolderPath,
+      skippedUpdateVersion: data.settings.skippedUpdateVersion,
+    };
+    data.customFolderRules = payload.customFolderRules.map((r) => ({
+      ...r,
+      extensions: [...r.extensions],
+    }));
+    data.categoryOverrides = { ...payload.categoryOverrides };
+    data.favorites = [...payload.favorites];
+    data.savedZoneProfiles = payload.savedZoneProfiles.map((p) => ({
+      ...p,
+      zones: p.zones.map((z) => ({ ...z, matchGroups: [...z.matchGroups] })),
+      style: { ...p.style },
+      manualOverrides: { ...p.manualOverrides },
+    }));
+    return data;
   });
 }
 

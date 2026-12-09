@@ -17,6 +17,9 @@ interface StartupViewProps {
   onToast: (msg: string, isError?: boolean) => void;
 }
 
+const normalizeSearch = (value: string) =>
+  value.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
+
 export function StartupView({ installedApps, onToast }: StartupViewProps) {
   const { lang, t } = useI18n();
   const [items, setItems] = useState<StartupAppEntry[]>([]);
@@ -59,6 +62,15 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
   useEffect(() => {
     void loadStartup();
   }, [loadStartup]);
+
+  useEffect(() => {
+    if (!addOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !adding) setAddOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [addOpen, adding]);
 
   const scopeLabel = (scope: StartupScope) => {
     switch (scope) {
@@ -163,7 +175,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
   };
 
   const addableInstalledApps = useMemo(() => {
-    const q = appSearch.trim().toLowerCase();
+    const q = normalizeSearch(appSearch.trim());
     return installedApps
       .filter(
         (a) =>
@@ -171,20 +183,25 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
           a.launchTarget &&
           /\.(exe|lnk|bat|cmd)$/i.test(a.launchTarget)
       )
-      .filter((a) => !q || a.name.toLowerCase().includes(q) || a.publisher.toLowerCase().includes(q))
+      .filter(
+        (a) =>
+          !q ||
+          normalizeSearch(a.name).includes(q) ||
+          normalizeSearch(a.publisher).includes(q)
+      )
       .slice(0, 40);
   }, [installedApps, appSearch]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearch(query.trim());
     return items.filter((item) => {
       if (filter === 'enabled' && !item.enabled) return false;
       if (filter === 'disabled' && item.enabled) return false;
       if (!q) return true;
       return (
-        item.name.toLowerCase().includes(q) ||
-        item.publisher.toLowerCase().includes(q) ||
-        item.targetPath.toLowerCase().includes(q)
+        normalizeSearch(item.name).includes(q) ||
+        normalizeSearch(item.publisher).includes(q) ||
+        normalizeSearch(item.targetPath).includes(q)
       );
     });
   }, [items, filter, query]);
@@ -338,6 +355,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
                     <button
                       className={`switch-pill ${item.enabled ? 'on' : 'off'}`}
                       disabled={busyId === item.id}
+                      title={!item.canToggle ? t('startupAdminNote') : undefined}
                       onClick={() => void handleToggle(item)}
                     >
                       <Power size={12} />

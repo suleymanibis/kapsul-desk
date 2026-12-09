@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -6,6 +6,8 @@ import type {
   AddStartupAppInput,
   AppCategoryId,
   AppSettings,
+  BackupExportResult,
+  BackupImportResult,
   BulkRenameOptions,
   CustomFolderRule,
   DesktopItem,
@@ -15,6 +17,7 @@ import type {
   InstalledApp,
   JunkCategoryId,
   LiveDesktopState,
+  NamedZoneProfile,
   OrganizePlanOptions,
   PlannedMove,
   StartupAppEntry,
@@ -31,10 +34,14 @@ import {
   applyDesktopZoneLayout,
   getImagePreviewDataUrl,
   readLiveDesktopState,
+  reapplyActiveZoneIconPositions,
   restoreDesktopZoneSnapshot,
 } from './services/desktopZoneEngine';
 import { computeZoneLayoutPlan } from './services/zonePlanner';
 import { desktopAutoWatcher } from './services/desktopWatcher';
+import { folderAutoWatcher } from './services/folderWatcher';
+import { antiScrambleGuard } from './services/antiScrambleGuard';
+import { buildPortableBackup, parseAndValidateBackup } from './services/backupService';
 import { analyzeFolderStats, buildFolderPlan } from './services/folderOrganizer';
 import {
   buildSubfolderAutoGroupPlan,
@@ -50,11 +57,15 @@ import { addStartupApp, listStartupApps, removeStartupApp, toggleStartupApp } fr
 import { usageTracker } from './services/usageTracker';
 import { appUpdater } from './services/appUpdater';
 import {
+  applyImportedBackup,
   clearHistoryLog,
+  deleteNamedZoneProfile,
   getDataDir,
+  listSavedZoneProfiles,
   loadUserData,
   resetCategoryOverrides,
   saveCustomFolderRules,
+  saveNamedZoneProfile,
   setAppCategoryOverride,
   setDataDir,
   toggleAppFavorite,
@@ -68,9 +79,33 @@ let isQuitting = false;
 let currentMinimizeToTray = false;
 let currentAutoCheckUpdates = true;
 let currentLanguage: 'tr' | 'en' = 'tr';
+let cachedSavedProfiles: NamedZoneProfile[] = [];
+let cachedActiveProfileId: string | null = null;
 let updateCheckInterval: NodeJS.Timeout | null = null;
 const isAutostartLaunch = process.argv.includes('--autostart');
 const UPDATE_POLL_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+function getPhysicalPrimaryResolution(): { width: number; height: number } | null {
+  try {
+    const primary = screen.getPrimaryDisplay();
+    if (!primary) return null;
+    const scale = primary.scaleFactor || 1;
+    return {
+      width: Math.round(primary.size.width * scale),
+      height: Math.round(primary.size.height * scale),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function shouldKeepTray(settings?: AppSettings): boolean {
+  const minTray = settings ? settings.minimizeToTray : currentMinimizeToTray;
+  const watchDesk = settings ? settings.autoWatchDesktop : desktopAutoWatcher.isRunning();
+  const watchDir = settings ? settings.autoWatchFolder : folderAutoWatcher.isRunning();
+  const antiScr = settings ? settings.antiScrambleDesktop : antiScrambleGuard.getStatus().enabled;
+  return Boolean(minTray || watchDesk || watchDir || antiScr);
+}
 
 function safeSend(channel: string, ...args: unknown[]): void {
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
@@ -100,11 +135,53 @@ function getAppIconPath(): string {
     : path.join(__dirname, '..', '..', 'build', 'icon.png');
 }
 
+async function applyNamedProfileById(profileId: string): Promise<{
+  ok: boolean;
+  profileName?: string;
+  positionedCount?: number;
+  error?: string;
+}> {
+  const profiles = await listSavedZoneProfiles();
+  const target = profiles.find((p) => p.id === profileId);
+  if (!target) {
+    return { ok: false, error: 'Kayıtlı masaüstü profili bulunamadı.' };
+  }
+  try {
+    const res = await applyDesktopZoneLayout({
+      label: `${currentLanguage === 'en' ? 'Profile' : 'Profil'}: ${target.name}`,
+      profileId: target.id,
+      profileName: target.name,
+      patternId: target.patternId,
+      zones: target.zones,
+      style: target.style,
+      manualOverrides: target.manualOverrides,
+    });
+    cachedActiveProfileId = target.id;
+    const updatedData = await loadUserData();
+    if (updatedData.activeZoneProfile?.screenWidth && updatedData.activeZoneProfile?.screenHeight) {
+      antiScrambleGuard.setExpectedResolution({
+        width: updatedData.activeZoneProfile.screenWidth,
+        height: updatedData.activeZoneProfile.screenHeight,
+      });
+    }
+    updateTrayMenu();
+    safeSend('zones:profile-switched', {
+      profileId: target.id,
+      profileName: target.name,
+      positionedCount: res.positionedCount,
+    });
+    return { ok: true, profileName: target.name, positionedCount: res.positionedCount };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 function updateTrayMenu(): void {
   if (!tray) return;
   const isEn = currentLanguage === 'en';
-  const watching = desktopAutoWatcher.isRunning();
-  const menu = Menu.buildFromTemplate([
+  const watchingDesktop = desktopAutoWatcher.isRunning();
+  const watchingFolder = folderAutoWatcher.isRunning();
+  const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: isEn ? 'Open Kapsül' : 'Kapsül Penceresini Aç',
       click: () => {
@@ -112,15 +189,51 @@ function updateTrayMenu(): void {
         mainWindow?.focus();
       },
     },
+  ];
+
+  if (cachedSavedProfiles.length > 0) {
+    template.push({
+      label: isEn ? 'Switch Desktop Profile' : 'Masaüstü Profili Değiştir',
+      submenu: cachedSavedProfiles.map((p) => ({
+        label: p.name,
+        type: 'radio' as const,
+        checked: p.id === cachedActiveProfileId,
+        click: () => {
+          void applyNamedProfileById(p.id);
+        },
+      })),
+    });
+  }
+
+  template.push(
+    { type: 'separator' },
     {
       label: isEn
-        ? `Desktop Auto-Watch: ${watching ? 'ON' : 'OFF'}`
-        : `Otomatik Masaüstü İzleyici: ${watching ? 'AÇIK' : 'KAPALI'}`,
+        ? `Desktop Auto-Watch: ${watchingDesktop ? 'ON' : 'OFF'}`
+        : `Masaüstü İzleyici: ${watchingDesktop ? 'AÇIK' : 'KAPALI'}`,
       click: async () => {
         const next = !desktopAutoWatcher.isRunning();
         await updateAppSettings({ autoWatchDesktop: next });
         if (next) await desktopAutoWatcher.start();
         else desktopAutoWatcher.stop();
+        updateTrayMenu();
+        safeSend('settings:changed');
+      },
+    },
+    {
+      label: isEn
+        ? `Folder Auto-Watch: ${watchingFolder ? 'ON' : 'OFF'}`
+        : `İndirilenler Gözcüsü: ${watchingFolder ? 'AÇIK' : 'KAPALI'}`,
+      click: async () => {
+        const next = !folderAutoWatcher.isRunning();
+        const updated = await updateAppSettings({ autoWatchFolder: next });
+        await folderAutoWatcher.configure({
+          enabled: updated.autoWatchFolder,
+          targetPath: updated.autoWatchFolderPath,
+          mode: updated.autoWatchFolderMode,
+          prefixNumbers: updated.autoWatchFolderPrefixNumbers,
+          delayMs: updated.autoWatchDelayMs,
+        });
         updateTrayMenu();
         safeSend('settings:changed');
       },
@@ -131,10 +244,14 @@ function updateTrayMenu(): void {
       click: () => {
         isQuitting = true;
         desktopAutoWatcher.stop();
+        folderAutoWatcher.stop();
+        antiScrambleGuard.cancelPending();
         app.quit();
       },
-    },
-  ]);
+    }
+  );
+
+  const menu = Menu.buildFromTemplate(template);
   tray.setContextMenu(menu);
 }
 
@@ -375,17 +492,71 @@ function registerIpcHandlers(): void {
       _event,
       payload: {
         label: string;
+        profileId?: string | null;
+        profileName?: string | null;
         patternId?: ZonePatternId;
         zones: DesktopZoneDef[];
         style: ZoneVisualStyle;
         manualOverrides: Record<string, string>;
       }
-    ) => applyDesktopZoneLayout(payload)
+    ) => {
+      const res = await applyDesktopZoneLayout(payload);
+      cachedActiveProfileId = payload.profileId ?? null;
+      const updated = await loadUserData();
+      if (updated.activeZoneProfile?.screenWidth && updated.activeZoneProfile?.screenHeight) {
+        antiScrambleGuard.setExpectedResolution({
+          width: updated.activeZoneProfile.screenWidth,
+          height: updated.activeZoneProfile.screenHeight,
+        });
+      }
+      updateTrayMenu();
+      return res;
+    }
   );
   ipcMain.handle('zones:snapshots', async () => {
     const data = await loadUserData();
     return data.zoneSnapshots;
   });
+  ipcMain.handle('zones:getActiveProfile', async () => {
+    const data = await loadUserData();
+    return data.activeZoneProfile;
+  });
+  ipcMain.handle('zones:listProfiles', async () => {
+    const profiles = await listSavedZoneProfiles();
+    cachedSavedProfiles = profiles;
+    return profiles;
+  });
+  ipcMain.handle(
+    'zones:saveProfile',
+    async (
+      _event,
+      input: {
+        id?: string;
+        name: string;
+        patternId: ZonePatternId;
+        zones: DesktopZoneDef[];
+        style: ZoneVisualStyle;
+        manualOverrides: Record<string, string>;
+      }
+    ) => {
+      const res = await saveNamedZoneProfile(input);
+      cachedSavedProfiles = res.profiles;
+      updateTrayMenu();
+      return res;
+    }
+  );
+  ipcMain.handle('zones:deleteProfile', async (_event, profileId: string) => {
+    const profiles = await deleteNamedZoneProfile(profileId);
+    cachedSavedProfiles = profiles;
+    if (cachedActiveProfileId === profileId) {
+      cachedActiveProfileId = null;
+    }
+    updateTrayMenu();
+    return profiles;
+  });
+  ipcMain.handle('zones:applyProfile', async (_event, profileId: string) =>
+    applyNamedProfileById(profileId)
+  );
   ipcMain.handle('zones:restore', async (_event, snapshotId: string) =>
     restoreDesktopZoneSnapshot(snapshotId)
   );
@@ -574,7 +745,38 @@ function registerIpcHandlers(): void {
       desktopAutoWatcher.stop();
     }
 
-    if (updated.minimizeToTray || updated.autoWatchDesktop) {
+    if (
+      patch.autoWatchFolder !== undefined ||
+      patch.autoWatchFolderPath !== undefined ||
+      patch.autoWatchFolderMode !== undefined ||
+      patch.autoWatchFolderPrefixNumbers !== undefined ||
+      patch.autoWatchDelayMs !== undefined
+    ) {
+      await folderAutoWatcher.configure({
+        enabled: updated.autoWatchFolder,
+        targetPath: updated.autoWatchFolderPath,
+        mode: updated.autoWatchFolderMode,
+        prefixNumbers: updated.autoWatchFolderPrefixNumbers,
+        delayMs: updated.autoWatchDelayMs,
+      });
+    }
+
+    if (patch.antiScrambleDesktop !== undefined) {
+      const data = await loadUserData();
+      const lockedRes =
+        data.activeZoneProfile?.screenWidth && data.activeZoneProfile?.screenHeight
+          ? {
+              width: data.activeZoneProfile.screenWidth,
+              height: data.activeZoneProfile.screenHeight,
+            }
+          : getPhysicalPrimaryResolution();
+      antiScrambleGuard.configure({
+        enabled: updated.antiScrambleDesktop,
+        lockedResolution: lockedRes,
+      });
+    }
+
+    if (shouldKeepTray(updated)) {
       ensureTray();
     } else {
       destroyTray();
@@ -607,6 +809,90 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('autowatch:status', async () => desktopAutoWatcher.getStatus());
+  ipcMain.handle('folderwatch:status', async () => folderAutoWatcher.getStatus());
+  ipcMain.handle('antiscramble:status', async () => antiScrambleGuard.getStatus());
+  ipcMain.handle('antiscramble:restoreNow', async () => antiScrambleGuard.triggerRestore());
+
+  // Portable JSON Backup (Export / Import)
+  ipcMain.handle('backup:export', async (): Promise<BackupExportResult> => {
+    if (!mainWindow) return { ok: false, error: 'Pencere hazır değil.' };
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: currentLanguage === 'en' ? 'Export Kapsül Profile Backup' : 'Kapsül Profil Yedeğini Dışa Aktar',
+      defaultPath: `kapsul-profile-${dateStamp}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) {
+      return { ok: false, canceled: true };
+    }
+    try {
+      const data = await loadUserData();
+      const payload = buildPortableBackup(data, app.getVersion());
+      await fs.writeFile(res.filePath, JSON.stringify(payload, null, 2), 'utf-8');
+      return { ok: true, filePath: res.filePath };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('backup:import', async (): Promise<BackupImportResult> => {
+    if (!mainWindow) return { ok: false, error: 'Pencere hazır değil.' };
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: currentLanguage === 'en' ? 'Import Kapsül Profile Backup' : 'Kapsül Profil Yedeğini İçe Aktar',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    try {
+      const raw = await fs.readFile(res.filePaths[0], 'utf-8');
+      const validated = parseAndValidateBackup(raw);
+      if (!validated.ok) {
+        return { ok: false, error: validated.error };
+      }
+      const nextData = await applyImportedBackup(validated.payload);
+      currentLanguage = nextData.settings.language;
+      currentMinimizeToTray = nextData.settings.minimizeToTray;
+      currentAutoCheckUpdates = nextData.settings.autoCheckUpdates;
+      cachedSavedProfiles = nextData.savedZoneProfiles;
+      desktopAutoWatcher.setDelayMs(nextData.settings.autoWatchDelayMs);
+
+      if (nextData.settings.autoWatchDesktop) await desktopAutoWatcher.start();
+      else desktopAutoWatcher.stop();
+
+      await folderAutoWatcher.configure({
+        enabled: nextData.settings.autoWatchFolder,
+        targetPath: nextData.settings.autoWatchFolderPath,
+        mode: nextData.settings.autoWatchFolderMode,
+        prefixNumbers: nextData.settings.autoWatchFolderPrefixNumbers,
+        delayMs: nextData.settings.autoWatchDelayMs,
+      });
+
+      antiScrambleGuard.configure({
+        enabled: nextData.settings.antiScrambleDesktop,
+      });
+
+      if (shouldKeepTray(nextData.settings)) ensureTray();
+      else destroyTray();
+      updateTrayMenu();
+
+      safeSend('settings:changed');
+      safeSend('zones:profile-switched', { profileId: cachedActiveProfileId, imported: true });
+
+      return {
+        ok: true,
+        summary: {
+          rulesCount: validated.payload.customFolderRules.length,
+          overridesCount: Object.keys(validated.payload.categoryOverrides).length,
+          favoritesCount: validated.payload.favorites.length,
+          profilesCount: validated.payload.savedZoneProfiles.length,
+        },
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
 
   ipcMain.handle('about:getInfo', async () => ({
     appVersion: app.getVersion(),
@@ -651,6 +937,8 @@ app.whenReady().then(async () => {
   currentLanguage = data.settings.language;
   currentMinimizeToTray = data.settings.minimizeToTray;
   currentAutoCheckUpdates = data.settings.autoCheckUpdates;
+  cachedSavedProfiles = data.savedZoneProfiles;
+  cachedActiveProfileId = data.activeZoneProfile?.profileId ?? null;
   desktopAutoWatcher.setDelayMs(data.settings.autoWatchDelayMs);
 
   appUpdater.init({
@@ -664,6 +952,8 @@ app.whenReady().then(async () => {
         updateCheckInterval = null;
       }
       desktopAutoWatcher.stop();
+      folderAutoWatcher.stop();
+      antiScrambleGuard.cancelPending();
       usageTracker.stop();
       destroyTray();
       app.quit();
@@ -677,14 +967,62 @@ app.whenReady().then(async () => {
     safeSend('autowatch:event', ev);
   });
 
-  if (data.settings.autoWatchDesktop && process.env.KAPSUL_SMOKE_TEST !== '1') {
-    await desktopAutoWatcher.start();
-    ensureTray();
-  } else if (data.settings.minimizeToTray && process.env.KAPSUL_SMOKE_TEST !== '1') {
-    ensureTray();
-  }
+  folderAutoWatcher.onEvents((events) => {
+    safeSend('folderwatch:event', events);
+  });
+
+  antiScrambleGuard.configure({
+    enabled: data.settings.antiScrambleDesktop,
+    lockedResolution:
+      data.activeZoneProfile?.screenWidth && data.activeZoneProfile?.screenHeight
+        ? {
+            width: data.activeZoneProfile.screenWidth,
+            height: data.activeZoneProfile.screenHeight,
+          }
+        : getPhysicalPrimaryResolution(),
+    debounceMs: 1500,
+    restoreFn: () => reapplyActiveZoneIconPositions(),
+  });
+  antiScrambleGuard.onRestored((info) => {
+    safeSend('antiscramble:restored', info);
+  });
 
   if (process.env.KAPSUL_SMOKE_TEST !== '1') {
+    if (data.settings.autoWatchDesktop) {
+      await desktopAutoWatcher.start();
+    }
+    if (data.settings.autoWatchFolder) {
+      await folderAutoWatcher.configure({
+        enabled: true,
+        targetPath: data.settings.autoWatchFolderPath,
+        mode: data.settings.autoWatchFolderMode,
+        prefixNumbers: data.settings.autoWatchFolderPrefixNumbers,
+        delayMs: data.settings.autoWatchDelayMs,
+      });
+    }
+    if (shouldKeepTray(data.settings)) {
+      ensureTray();
+    }
+
+    screen.on('display-metrics-changed', (_event, _display, changedMetrics) => {
+      if (
+        changedMetrics.includes('bounds') ||
+        changedMetrics.includes('workArea') ||
+        changedMetrics.includes('scaleFactor')
+      ) {
+        const res = getPhysicalPrimaryResolution();
+        if (res) antiScrambleGuard.handleDisplayMetricsChanged(res);
+      }
+    });
+    screen.on('display-added', () => {
+      const res = getPhysicalPrimaryResolution();
+      if (res) antiScrambleGuard.handleDisplayMetricsChanged(res, { topologyChanged: true });
+    });
+    screen.on('display-removed', () => {
+      const res = getPhysicalPrimaryResolution();
+      if (res) antiScrambleGuard.handleDisplayMetricsChanged(res, { topologyChanged: true });
+    });
+
     usageTracker.start();
   }
 
@@ -720,6 +1058,8 @@ app.on('before-quit', () => {
   }
   appUpdater.cancelDownload();
   desktopAutoWatcher.stop();
+  folderAutoWatcher.stop();
+  antiScrambleGuard.cancelPending();
   usageTracker.stop();
 });
 

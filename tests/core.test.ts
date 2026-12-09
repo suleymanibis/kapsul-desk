@@ -6,7 +6,23 @@ import { categorizeApp, categorizeFileExtension } from '../electron/services/cat
 import { buildDesktopPlan } from '../electron/services/desktopOrganizer';
 import { analyzeFolderStats, buildFolderPlan } from '../electron/services/folderOrganizer';
 import { applyPlannedMoves, undoHistoryTransaction } from '../electron/services/moveExecutor';
-import { setDataDir, loadUserData, updateAppSettings, appendAutoWatchEvent, saveActiveZoneProfile, toggleAppFavorite } from '../electron/services/storageService';
+import {
+  setDataDir,
+  loadUserData,
+  updateAppSettings,
+  appendAutoWatchEvent,
+  saveActiveZoneProfile,
+  toggleAppFavorite,
+  saveNamedZoneProfile,
+  listSavedZoneProfiles,
+  deleteNamedZoneProfile,
+  applyImportedBackup,
+  saveCustomFolderRules,
+  setAppCategoryOverride,
+} from '../electron/services/storageService';
+import { FolderAutoWatcher, isIncompleteDownloadFile } from '../electron/services/folderWatcher';
+import { AntiScrambleGuard } from '../electron/services/antiScrambleGuard';
+import { buildPortableBackup, parseAndValidateBackup } from '../electron/services/backupService';
 import { isProtectedPath } from '../electron/services/junkCleaner';
 import { classifySystemCriticality, parseUninstallCommand } from '../electron/services/appUninstaller';
 import { addStartupApp, estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
@@ -1200,5 +1216,263 @@ describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', ()
     expect(blockListOrder.length).toBe(4);
     const reassembled = Buffer.concat(blockListOrder.map((id) => receivedBlocks.get(id)!));
     expect(reassembled.equals(rawBlob)).toBe(true);
+  });
+
+  it('categorizes RocketDock as utility (not game) and respects SystemRoot in isProtectedPath', () => {
+    const rocketDock = categorizeApp({ name: 'RocketDock', publisher: 'Punk Labs' });
+    expect(rocketDock.category).toBe('utilities');
+    expect(rocketDock.isGame).toBe(false);
+
+    const prevRoot = process.env.SystemRoot;
+    const prevDrive = process.env.SystemDrive;
+    try {
+      process.env.SystemRoot = 'D:\\Windows';
+      process.env.SystemDrive = 'D:';
+      expect(isProtectedPath('D:\\Windows\\System32\\drivers\\etc\\hosts')).toBe(true);
+      expect(isProtectedPath('D:\\Program Files\\SomeApp\\app.exe')).toBe(true);
+      expect(isProtectedPath('C:\\Windows\\System32\\cmd.exe')).toBe(true);
+      expect(isProtectedPath(path.join(tmpDir, 'safe-cache.tmp'))).toBe(false);
+    } finally {
+      if (prevRoot === undefined) delete process.env.SystemRoot;
+      else process.env.SystemRoot = prevRoot;
+      if (prevDrive === undefined) delete process.env.SystemDrive;
+      else process.env.SystemDrive = prevDrive;
+    }
+  });
+
+  it('persists and restores activeZoneProfile with custom titles and manualOverrides', async () => {
+    const customZones = ZONE_PATTERNS[1].zones.map((z, idx) => ({
+      ...z,
+      title: idx === 0 ? 'Özel Çalışma Alanım' : z.title,
+      accent: idx === 0 ? '#34d399' : z.accent,
+    }));
+    await saveActiveZoneProfile({
+      patternId: 'dev-workbench',
+      zones: customZones,
+      manualOverrides: { 'C:\\Users\\Test\\Desktop\\Notes.txt': customZones[0].id },
+      updatedAt: '2026-12-09T12:00:00.000Z',
+    });
+
+    const loaded = await loadUserData();
+    expect(loaded.activeZoneProfile).not.toBeNull();
+    expect(loaded.activeZoneProfile?.patternId).toBe('dev-workbench');
+    expect(loaded.activeZoneProfile?.zones[0]?.title).toBe('Özel Çalışma Alanım');
+    expect(loaded.activeZoneProfile?.zones[0]?.accent).toBe('#34d399');
+    expect(loaded.activeZoneProfile?.manualOverrides['C:\\Users\\Test\\Desktop\\Notes.txt']).toBe(
+      customZones[0].id
+    );
+  });
+
+  it('skips incomplete browser downloads and auto-sorts finished files with full Undo in FolderAutoWatcher', async () => {
+    expect(isIncompleteDownloadFile('report.pdf.crdownload')).toBe(true);
+    expect(isIncompleteDownloadFile('video.mp4.part')).toBe(true);
+    expect(isIncompleteDownloadFile('installer.tmp')).toBe(true);
+    expect(isIncompleteDownloadFile('bundle.opdownload')).toBe(true);
+    expect(isIncompleteDownloadFile('~$budget.xlsx')).toBe(true);
+    expect(isIncompleteDownloadFile('report.pdf')).toBe(false);
+    expect(isIncompleteDownloadFile('Kapsul-Setup.exe')).toBe(false);
+
+    const watchDir = path.join(tmpDir, 'watch-downloads');
+    await fs.mkdir(watchDir, { recursive: true });
+
+    const watcher = new FolderAutoWatcher();
+    const receivedEvents: Array<{ fileName: string; targetBucket: string; transactionId: string }> = [];
+    watcher.onEvents((evs) => {
+      for (const e of evs) receivedEvents.push(e);
+    });
+
+    await watcher.configure({
+      enabled: true,
+      targetPath: watchDir,
+      mode: 'smart-category',
+      prefixNumbers: false,
+      delayMs: 120,
+      stabilityCheckMs: 60,
+    });
+
+    try {
+      // 1. Write partial browser download -> must NOT be moved
+      const partialFile = path.join(watchDir, 'fatura.pdf.crdownload');
+      await fs.writeFile(partialFile, 'downloading...', 'utf-8');
+      await new Promise((r) => setTimeout(r, 320));
+      await expect(fs.access(partialFile)).resolves.toBeUndefined();
+      expect(receivedEvents.length).toBe(0);
+
+      // 2. Finish download by renaming to final .pdf -> must auto-sort to Belgeler/ and log Undo
+      const finalFile = path.join(watchDir, 'fatura.pdf');
+      await fs.rename(partialFile, finalFile);
+
+      const deadline = Date.now() + 4000;
+      while (receivedEvents.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      expect(receivedEvents.length).toBe(1);
+      expect(receivedEvents[0].fileName).toBe('fatura.pdf');
+      expect(receivedEvents[0].targetBucket).toBe('Belgeler');
+      const movedPath = path.join(watchDir, 'Belgeler', 'fatura.pdf');
+      await expect(fs.access(movedPath)).resolves.toBeUndefined();
+
+      // 3. Undo transaction restores file back to watchDir
+      const undoRes = await undoHistoryTransaction(receivedEvents[0].transactionId);
+      expect(undoRes.restoredCount).toBe(1);
+      await expect(fs.access(finalFile)).resolves.toBeUndefined();
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it('triggers AntiScrambleGuard restore after fullscreen game resolution drop returns to normal', async () => {
+    let restoreCalls = 0;
+    const restoredEvents: number[] = [];
+    const guard = new AntiScrambleGuard();
+    guard.configure({
+      enabled: true,
+      lockedResolution: { width: 1920, height: 1080 },
+      debounceMs: 60,
+      restoreFn: async () => {
+        restoreCalls++;
+        return { restoredIcons: 14, reason: 'active-profile' };
+      },
+    });
+    guard.onRestored((info) => restoredEvents.push(info.restoredIcons));
+
+    // Fullscreen game switches display to 1280x720 -> should NOT restore yet
+    guard.handleDisplayMetricsChanged({ width: 1280, height: 720 });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(restoreCalls).toBe(0);
+
+    // Game exits and display returns to 1920x1080 -> should restore once after settle delay
+    guard.handleDisplayMetricsChanged({ width: 1920, height: 1080 });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(restoreCalls).toBe(1);
+    expect(restoredEvents).toEqual([14]);
+    expect(guard.getStatus().restoreCount).toBe(1);
+    expect(guard.getStatus().lastRestoredAt).toBeTruthy();
+
+    // Monitor topology change at locked resolution also restores
+    guard.handleDisplayMetricsChanged({ width: 1920, height: 1080 }, { topologyChanged: true });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(restoreCalls).toBe(2);
+  });
+
+  it('saves, updates, lists and deletes Named Desktop Profiles cleanly', async () => {
+    const baseStyle = {
+      theme: 'current-wallpaper' as const,
+      panelOpacity: 0.72,
+      showSubtitles: true,
+      showGridOverlay: true,
+      applyWallpaper: true,
+      applyIconPositions: true,
+    };
+
+    const workRes = await saveNamedZoneProfile({
+      name: 'İş',
+      patternId: 'dev-workbench',
+      zones: ZONE_PATTERNS[1].zones,
+      style: baseStyle,
+      manualOverrides: { 'Code.lnk': ZONE_PATTERNS[1].zones[0].id },
+    });
+    expect(workRes.profiles.length).toBe(1);
+
+    const gameRes = await saveNamedZoneProfile({
+      name: 'Oyun',
+      patternId: 'gamer-arena',
+      zones: ZONE_PATTERNS[2].zones,
+      style: { ...baseStyle, theme: 'obsidian-grid' },
+      manualOverrides: {},
+    });
+    expect(gameRes.profiles.length).toBe(2);
+
+    // Upsert by same name updates instead of creating duplicates
+    const updatedWork = await saveNamedZoneProfile({
+      name: 'iş',
+      patternId: 'command-quad',
+      zones: ZONE_PATTERNS[0].zones,
+      style: baseStyle,
+      manualOverrides: {},
+    });
+    expect(updatedWork.profiles.length).toBe(2);
+    expect(updatedWork.profile.patternId).toBe('command-quad');
+
+    await saveActiveZoneProfile({
+      profileId: gameRes.profile.id,
+      profileName: 'Oyun',
+      patternId: 'gamer-arena',
+      zones: ZONE_PATTERNS[2].zones,
+      manualOverrides: {},
+      updatedAt: new Date().toISOString(),
+    });
+
+    const afterDelete = await deleteNamedZoneProfile(gameRes.profile.id);
+    expect(afterDelete.length).toBe(1);
+    expect((await listSavedZoneProfiles()).length).toBe(1);
+    expect((await loadUserData()).activeZoneProfile?.profileId).toBeNull();
+  });
+
+  it('exports portable JSON backup excluding machine paths and validates/imports cleanly', async () => {
+    await updateAppSettings({
+      language: 'en',
+      autoWatchFolder: true,
+      autoWatchFolderPath: 'D:\\MachineOnly\\Downloads',
+      autoWatchFolderMode: 'custom-rules',
+      antiScrambleDesktop: true,
+      skippedUpdateVersion: '9.9.9',
+    });
+    await setAppCategoryOverride('app-1', 'dev');
+    await toggleAppFavorite('app-1');
+    await saveCustomFolderRules([
+      { id: 'r1', folderName: 'Faturalar', extensions: ['pdf'], enabled: true },
+    ]);
+    await saveNamedZoneProfile({
+      name: 'Odak',
+      patternId: 'edge-minimal',
+      zones: ZONE_PATTERNS[3].zones,
+      style: {
+        theme: 'custom-image',
+        customImagePath: 'C:\\Users\\Secret\\Pictures\\wp.jpg',
+        panelOpacity: 0.65,
+        showSubtitles: false,
+        showGridOverlay: false,
+        applyWallpaper: true,
+        applyIconPositions: true,
+      },
+      manualOverrides: {
+        'C:\\Users\\Secret\\Desktop\\Foo.lnk': ZONE_PATTERNS[3].zones[0].id,
+        'Notes.txt': ZONE_PATTERNS[3].zones[0].id,
+      },
+    });
+
+    const exported = buildPortableBackup(await loadUserData(), '1.6.0');
+    const jsonText = JSON.stringify(exported);
+    expect(jsonText).not.toContain('MachineOnly');
+    expect(jsonText).not.toContain('Secret');
+    expect(exported.savedZoneProfiles[0].style.theme).toBe('current-wallpaper');
+    expect(exported.savedZoneProfiles[0].style.customImagePath).toBeUndefined();
+    expect(exported.savedZoneProfiles[0].manualOverrides).toEqual({
+      'Notes.txt': ZONE_PATTERNS[3].zones[0].id,
+    });
+
+    // Reject malformed/unsupported schema
+    expect(parseAndValidateBackup('{bad json').ok).toBe(false);
+    expect(parseAndValidateBackup(JSON.stringify({ schemaVersion: 99 })).ok).toBe(false);
+
+    // Import onto a different machine with its own folder path
+    const machine2Dir = path.join(tmpDir, 'machine2-state');
+    setDataDir(machine2Dir);
+    await updateAppSettings({ autoWatchFolderPath: 'E:\\OtherPC\\Downloads' });
+
+    const validated = parseAndValidateBackup(jsonText);
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      const merged = await applyImportedBackup(validated.payload);
+      expect(merged.settings.language).toBe('en');
+      expect(merged.settings.antiScrambleDesktop).toBe(true);
+      expect(merged.settings.autoWatchFolderPath).toBe('E:\\OtherPC\\Downloads');
+      expect(merged.customFolderRules[0].folderName).toBe('Faturalar');
+      expect(merged.categoryOverrides['app-1']).toBe('dev');
+      expect(merged.favorites).toContain('app-1');
+      expect(merged.savedZoneProfiles[0].name).toBe('Odak');
+    }
   });
 });

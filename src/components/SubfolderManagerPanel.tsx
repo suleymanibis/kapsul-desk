@@ -42,6 +42,9 @@ const GROUP_COLORS: Record<SubfolderCategoryGroup, string> = {
 
 type ToolDrawer = 'none' | 'move' | 'bulk-rename' | 'auto-group';
 
+const normalizeSearch = (value: string) =>
+  value.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
+
 export function SubfolderManagerPanel({
   folderPath,
   refreshKey,
@@ -117,12 +120,12 @@ export function SubfolderManagerPanel({
   }, [loadSubfolders, refreshKey]);
 
   const filteredSubfolders = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
+    const q = normalizeSearch(filterText.trim());
     if (!q) return subfolders;
     return subfolders.filter(
       (s) =>
-        s.name.toLowerCase().includes(q) ||
-        groupText[s.dominantGroup].toLowerCase().includes(q)
+        normalizeSearch(s.name).includes(q) ||
+        normalizeSearch(groupText[s.dominantGroup]).includes(q)
     );
   }, [subfolders, filterText, groupText]);
 
@@ -159,10 +162,16 @@ export function SubfolderManagerPanel({
       setAutoPlan(null);
       return;
     }
+    let cancelled = false;
     window.kapsul.subfolder
       .autoGroupPlan(folderPath, subfolders, autoPrefix)
-      .then(setAutoPlan)
+      .then((res) => {
+        if (!cancelled) setAutoPlan(res);
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [drawer, folderPath, subfolders, autoPrefix]);
 
   const siblingCandidates = useMemo(
@@ -171,7 +180,11 @@ export function SubfolderManagerPanel({
   );
 
   useEffect(() => {
-    if (siblingCandidates.length > 0 && !siblingCandidates.some((s) => s.fullPath === siblingTarget)) {
+    if (siblingCandidates.length === 0) {
+      if (siblingTarget !== '') setSiblingTarget('');
+      return;
+    }
+    if (!siblingCandidates.some((s) => s.fullPath === siblingTarget)) {
       setSiblingTarget(siblingCandidates[0].fullPath);
     }
   }, [siblingCandidates, siblingTarget]);
@@ -183,12 +196,18 @@ export function SubfolderManagerPanel({
     setSelectedPaths(next);
   };
 
+  const allFilteredSelected =
+    filteredSubfolders.length > 0 &&
+    filteredSubfolders.every((s) => selectedPaths.has(s.fullPath));
+
   const toggleSelectAll = () => {
-    if (selectedPaths.size === filteredSubfolders.length && filteredSubfolders.length > 0) {
-      setSelectedPaths(new Set());
+    const next = new Set(selectedPaths);
+    if (allFilteredSelected) {
+      for (const s of filteredSubfolders) next.delete(s.fullPath);
     } else {
-      setSelectedPaths(new Set(filteredSubfolders.map((s) => s.fullPath)));
+      for (const s of filteredSubfolders) next.add(s.fullPath);
     }
+    setSelectedPaths(next);
   };
 
   const startInlineRename = (item: SubfolderEntry) => {
@@ -274,7 +293,8 @@ export function SubfolderManagerPanel({
         );
         return;
       }
-      destinationDir = `${folderPath}\\${clean}`;
+      const baseDir = folderPath.replace(/[\\/]+$/, '');
+      destinationDir = `${baseDir}\\${clean}`;
     } else {
       destinationDir = browseTarget;
     }
@@ -351,12 +371,18 @@ export function SubfolderManagerPanel({
         rootPath: autoPlan.rootPath,
         moves: autoPlan.moves,
       });
+      const activeBucketCount = new Set(enabledMoves.map((m) => m.bucket)).size;
       setDrawer('none');
       await loadSubfolders();
       await onChanged(
-        lang === 'en'
-          ? `Grouped ${res.movedCount} subfolders into ${autoPlan.buckets.length} categories.`
-          : `${res.movedCount} alt klasör ${autoPlan.buckets.length} kategori grubuna taşındı (Geri alınabilir).`
+        res.failedCount > 0
+          ? lang === 'en'
+            ? `Grouped ${res.movedCount} subfolders, ${res.failedCount} failed.`
+            : `${res.movedCount} alt klasör gruplandı, ${res.failedCount} başarısız.`
+          : lang === 'en'
+            ? `Grouped ${res.movedCount} subfolders into ${activeBucketCount} categories.`
+            : `${res.movedCount} alt klasör ${activeBucketCount} kategori grubuna taşındı (Geri alınabilir).`,
+        res.failedCount > 0
       );
     } catch (err) {
       await onChanged(err instanceof Error ? err.message : 'Error', true);
@@ -753,10 +779,7 @@ export function SubfolderManagerPanel({
                   <th style={{ width: 34 }}>
                     <input
                       type="checkbox"
-                      checked={
-                        filteredSubfolders.length > 0 &&
-                        selectedPaths.size === filteredSubfolders.length
-                      }
+                      checked={allFilteredSelected}
                       onChange={toggleSelectAll}
                       style={{ accentColor: 'var(--accent-amber)' }}
                     />

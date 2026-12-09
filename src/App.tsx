@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import type {
+  AntiScrambleStatus,
   AppCategoryId,
   AppLanguage,
   AppScanResult,
   AppSettings,
   AutoWatchStatus,
   DesktopAnalyzeResult,
+  FolderAutoWatchStatus,
   HistoryTransaction,
   InstalledApp,
   JunkCleanResult,
@@ -40,6 +42,11 @@ const INITIAL_SETTINGS: AppSettings = {
   language: 'tr',
   autoWatchDesktop: false,
   autoWatchDelayMs: 2000,
+  autoWatchFolder: false,
+  autoWatchFolderPath: '',
+  autoWatchFolderMode: 'smart-category',
+  autoWatchFolderPrefixNumbers: false,
+  antiScrambleDesktop: false,
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
@@ -53,6 +60,8 @@ export function App() {
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
   const [watchStatus, setWatchStatus] = useState<AutoWatchStatus | null>(null);
+  const [folderWatchStatus, setFolderWatchStatus] = useState<FolderAutoWatchStatus | null>(null);
+  const [antiScrambleStatus, setAntiScrambleStatus] = useState<AntiScrambleStatus | null>(null);
 
   const [appScan, setAppScan] = useState<AppScanResult | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
@@ -85,12 +94,16 @@ export function App() {
 
   const loadSettingsAndWatch = useCallback(async () => {
     try {
-      const [s, ws] = await Promise.all([
+      const [s, ws, fws, anti] = await Promise.all([
         window.kapsul.settings.get(),
         window.kapsul.autowatch.status(),
+        window.kapsul.folderwatch.status(),
+        window.kapsul.antiscramble.status(),
       ]);
       setSettings(s);
       setWatchStatus(ws);
+      setFolderWatchStatus(fws);
+      setAntiScrambleStatus(anti);
     } catch {
       // ignore
     }
@@ -175,6 +188,29 @@ export function App() {
         `${ev.iconName} -> ${ev.zoneTitle}`
       );
     });
+    const unsubFolderWatch = window.kapsul.folderwatch.onEvent((events) => {
+      void loadSettingsAndWatch();
+      void loadHistory();
+      if (events.length === 1) {
+        showToast(`${events[0].fileName} -> ${events[0].targetBucket}/`);
+      } else if (events.length > 1) {
+        showToast(
+          `${events.length} ${events[0]?.targetBucket ? `-> ${events[0].targetBucket}/` : ''}`
+        );
+      }
+    });
+    const unsubAntiScramble = window.kapsul.antiscramble.onRestored((info) => {
+      void loadSettingsAndWatch();
+      showToast(
+        `Anti-Scramble: ${info.restoredIcons}`
+      );
+    });
+    const unsubProfileSwitched = window.kapsul.zones.onProfileSwitched((info) => {
+      void loadSettingsAndWatch();
+      if (info.profileName) {
+        showToast(`${info.profileName} (${info.positionedCount ?? 0})`);
+      }
+    });
     const unsubSettings = window.kapsul.settings.onChanged(() => {
       void loadSettingsAndWatch();
     });
@@ -189,6 +225,9 @@ export function App() {
     return () => {
       clearInterval(telemetryInterval);
       unsubWatch();
+      unsubFolderWatch();
+      unsubAntiScramble();
+      unsubProfileSwitched();
       unsubSettings();
       unsubUpdater();
     };
@@ -203,13 +242,86 @@ export function App() {
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
     const updated = await window.kapsul.settings.update(patch);
     setSettings(updated);
-    const ws = await window.kapsul.autowatch.status();
+    const [ws, fws, anti] = await Promise.all([
+      window.kapsul.autowatch.status(),
+      window.kapsul.folderwatch.status(),
+      window.kapsul.antiscramble.status(),
+    ]);
     setWatchStatus(ws);
+    setFolderWatchStatus(fws);
+    setAntiScrambleStatus(anti);
     if (patch.autoWatchDesktop !== undefined) {
       showToast(
         updated.language === 'en'
           ? `Desktop Auto-Watch ${updated.autoWatchDesktop ? 'enabled' : 'disabled'}.`
           : `Otomatik Masaüstü İzleyici ${updated.autoWatchDesktop ? 'açıldı' : 'kapatıldı'}.`
+      );
+    } else if (patch.autoWatchFolder !== undefined) {
+      showToast(
+        updated.language === 'en'
+          ? `Folder Auto-Watch ${updated.autoWatchFolder ? 'enabled' : 'disabled'}.`
+          : `İndirilenler / Klasör Gözcüsü ${updated.autoWatchFolder ? 'açıldı' : 'kapatıldı'}.`
+      );
+    } else if (patch.antiScrambleDesktop !== undefined) {
+      showToast(
+        updated.language === 'en'
+          ? `Icon Anti-Scramble Lock ${updated.antiScrambleDesktop ? 'enabled' : 'disabled'}.`
+          : `İkon Koruma Kilidi ${updated.antiScrambleDesktop ? 'açıldı' : 'kapatıldı'}.`
+      );
+    }
+  };
+
+  const handleRestoreIconsNow = async () => {
+    const res = await window.kapsul.antiscramble.restoreNow();
+    const anti = await window.kapsul.antiscramble.status();
+    setAntiScrambleStatus(anti);
+    if (res.restoredIcons > 0) {
+      showToast(
+        lang === 'en'
+          ? `Snapped ${res.restoredIcons} desktop icons back into place.`
+          : `${res.restoredIcons} masaüstü ikonu kayıtlı konumuna oturtuldu.`
+      );
+    } else {
+      showToast(
+        lang === 'en'
+          ? 'Apply a visual zone layout first so Kapsül knows your saved icon positions.'
+          : 'Kapsül ikon konumlarını kilitlemek için önce bir görsel bölge düzeni uygula.',
+        'error'
+      );
+    }
+  };
+
+  const handleExportBackup = async () => {
+    const res = await window.kapsul.backup.exportJson();
+    if (res.canceled) return;
+    if (res.ok) {
+      showToast(
+        lang === 'en'
+          ? `Profile backup exported to ${res.filePath}`
+          : `Profil yedeği dışa aktarıldı: ${res.filePath}`
+      );
+    } else {
+      showToast(
+        res.error || (lang === 'en' ? 'Export failed.' : 'Dışa aktarma başarısız.'),
+        'error'
+      );
+    }
+  };
+
+  const handleImportBackup = async () => {
+    const res = await window.kapsul.backup.importJson();
+    if (res.canceled) return;
+    if (res.ok && res.summary) {
+      await Promise.all([loadSettingsAndWatch(), scanApps(), loadHistory()]);
+      showToast(
+        lang === 'en'
+          ? `Imported ${res.summary.profilesCount} profiles, ${res.summary.rulesCount} rules, ${res.summary.overridesCount} overrides, ${res.summary.favoritesCount} favorites.`
+          : `${res.summary.profilesCount} profil, ${res.summary.rulesCount} kural, ${res.summary.overridesCount} kategori düzeltmesi ve ${res.summary.favoritesCount} favori içe aktarıldı.`
+      );
+    } else {
+      showToast(
+        res.error || (lang === 'en' ? 'Import failed.' : 'İçe aktarma başarısız.'),
+        'error'
       );
     }
   };
@@ -502,7 +614,7 @@ export function App() {
             appCount={appScan?.stats.total ?? 0}
             desktopItemCount={desktopData?.userItemCount ?? 0}
             reclaimableBytes={junkScan ? junkScan.totalReclaimableBytes : null}
-            autoWatchRunning={Boolean(watchStatus?.running)}
+            autoWatchRunning={Boolean(watchStatus?.running || folderWatchStatus?.running)}
             telemetry={telemetry}
           />
 
@@ -543,9 +655,11 @@ export function App() {
                 history={history}
                 settings={settings}
                 watchStatus={watchStatus}
+                antiScrambleStatus={antiScrambleStatus}
                 loading={desktopLoading}
                 onRefresh={handleDesktopRefresh}
                 onUpdateSettings={handleUpdateSettings}
+                onRestoreIconsNow={handleRestoreIconsNow}
                 onApplyComplete={handleApplyToast}
                 onUndo={handleUndo}
               />
@@ -555,6 +669,9 @@ export function App() {
               <FolderOrganizerView
                 telemetry={telemetry}
                 history={history}
+                settings={settings}
+                folderWatchStatus={folderWatchStatus}
+                onUpdateSettings={handleUpdateSettings}
                 onApplyComplete={handleApplyToast}
                 onUndo={handleUndo}
               />
@@ -588,8 +705,13 @@ export function App() {
               <SettingsView
                 settings={settings}
                 watchStatus={watchStatus}
+                folderWatchStatus={folderWatchStatus}
+                antiScrambleStatus={antiScrambleStatus}
                 updateState={updateState}
                 onUpdateSettings={handleUpdateSettings}
+                onRestoreIconsNow={handleRestoreIconsNow}
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
                 onResetOverrides={handleResetOverrides}
                 onClearHistory={handleClearHistory}
                 onCheckUpdates={handleCheckUpdates}

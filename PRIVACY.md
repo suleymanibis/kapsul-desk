@@ -1,6 +1,6 @@
 # Privacy Policy — Kapsül
 
-**Last Updated:** November 29, 2026  
+**Last Updated:** December 9, 2026  
 **Developer:** Süleyman İbiş  
 **Website:** https://suleymanibis.dev/apps/kapsul  
 **Source Code:** https://github.com/suleymanibis/kapsul-desk  
@@ -27,7 +27,9 @@ None of this data ever leaves your computer.
 Preferences, category overrides, undo history, desktop zone snapshots, and usage statistics are stored locally on your device in `%APPDATA%\kapsul-desk\kapsul-state` (`state.json`, `usage-stats.json`, and generated zone wallpapers). You can view, reset, or permanently delete this folder at any time from **Settings → Open Settings & Backup Folder** or by uninstalling Kapsül.
 
 ### 4. Optional Network Access (Update Checks)
-By default, Kapsül performs an optional, read-only HTTPS request to the public GitHub Releases API (`https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`) to check whether a newer version is available.
+By default, Kapsül performs optional, read-only HTTPS requests to check whether a newer version is available:
+- Public GitHub Releases API (`https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`) — and, when downloading a user-confirmed Setup/Portable update, the official GitHub Release binary and `SHA256SUMS.txt` checksum file.
+- Public Microsoft Store DisplayCatalog API (`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...`) — used in Microsoft Store builds to check whether the latest Store package has completed certification.
 - No personal data, hardware ID, or telemetry payload is sent.
 - Updating is always optional; you may disable automatic update checks at any time in **Settings → App Updates**.
 - External links (such as GitHub or `suleymanibis.dev`) only open in your default browser when you explicitly click them.
@@ -55,7 +57,7 @@ Kapsül'ün tüm özellikleri bilgisayarınızda **%100 yerel** olarak çalış�
 Ayarlar, geri alma (Undo) geçmişi, masaüstü bölge yedekleri ve kullanım istatistikleri yalnızca cihazınızda `%APPDATA%\kapsul-desk\kapsul-state` klasöründe saklanır. Bu verileri **Ayarlar** ekranından sıfırlayabilir veya klasörü doğrudan silebilirsiniz.
 
 ### 4. İsteğe Bağlı Ağ Erişimi (Güncelleme Kontrolü)
-Kapsül yalnızca yeni sürüm kontrolü için GitHub Releases API'sine (`api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`) salt okunur HTTPS isteği gönderir; kişisel veri veya cihaz kimliği iletmez. Bu kontrol **Ayarlar** üzerinden tamamen kapatılabilir.
+Kapsül yalnızca yeni sürüm kontrolü için herkese açık GitHub Releases API'sine (`api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`) ve Microsoft Store sürümlerinde sertifikasyon durumunu görmek için Microsoft Store DisplayCatalog API'sine (`displaycatalog.mp.microsoft.com`) salt okunur HTTPS isteği gönderir; kişisel veri, cihaz kimliği veya telemetri iletmez. Bu kontrol **Ayarlar** üzerinden tamamen kapatılabilir.
 
 ### 5. İletişim
 Gizlilik soruları veya destek için: **suleymanibis1091@gmail.com** · https://suleymanibis.dev/apps/kapsul · https://github.com/suleymanibis/kapsul-desk/issues

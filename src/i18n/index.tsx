@@ -836,6 +836,39 @@ const TR_STRINGS = {
   updateSha256Verified: 'SHA-256 doğrulandı',
   toggleAutoCheckUpdates: 'Açılışta yeni sürüm kontrolü yap (zorunlu değildir)',
   updateLastChecked: 'Son kontrol',
+
+  // v1.6.0 Features: Downloads Auto-Watch, Anti-Scramble, Named Profiles, JSON Backup
+  secFolderAutoWatch: 'İndirilenler / Klasör Otomatik Gözcüsü',
+  secFolderAutoWatchDesc:
+    'Seçili klasöre yeni gelen dosyaları seçtiğin moda göre otomatik alt klasöre taşır. Yarım indirmeler (.crdownload, .part, .tmp, .opdownload) bitene kadar atlanır; her taşıma Geri Al geçmişine kaydedilir.',
+  toggleFolderAutoWatch: 'Yeni dosyaları otomatik alt klasörlere düzenle',
+  folderWatchTargetLabel: 'İzlenen Klasör',
+  folderWatchUseCurrentBtn: 'Bu Klasörü İzle',
+  folderWatchResetDownloadsBtn: 'İndirilenler',
+  folderWatchSafetyBadge: 'Yarım indirme koruması + Geri Al destekli',
+  folderWatchRecentTitle: 'Son Otomatik Düzenlenen Dosyalar',
+
+  secAntiScramble: 'İkon Koruma Kilidi (Anti-Scramble)',
+  secAntiScrambleDesc:
+    'Tam ekran oyun, RDP veya monitör değişikliği sonrası ekran çözünürlüğü geri döndüğünde (1.5 sn gecikmeyle) masaüstü ikonlarını kayıtlı konumlarına otomatik geri oturtur.',
+  toggleAntiScramble: 'Çözünürlük / monitör değişiminde ikonları otomatik geri oturt',
+  antiScrambleLockedLabel: 'Kilitli çözünürlük',
+  antiScrambleRestoresLabel: 'Otomatik koruma',
+  antiScrambleSnapNowBtn: 'İkonları Şimdi Oturt',
+
+  secZoneProfiles: 'Masaüstü Profilleri',
+  zoneProfilePlaceholder: 'Profil adı (ör. İş, Oyun, Odak, Sunum)',
+  zoneProfileSaveBtn: 'Profili Kaydet',
+  zoneProfileApplyBtn: 'Uygula',
+  zoneProfileDeleteTitle: 'Profili sil',
+  zoneProfileTrayHint: 'Kayıtlı profiller Sistem Tepsisi sağ tık menüsünden tek tıkla değiştirilebilir.',
+  zoneProfileEmptyHint: 'Mevcut düzeni isimle kaydet (ör. İş veya Oyun), sonra tek tıkla veya Sistem Tepsisinden geçiş yap.',
+
+  secBackupRestore: 'Ayar & Kural Yedekleme (Taşınabilir JSON)',
+  secBackupRestoreDesc:
+    'Ayarlarını, özel klasör kurallarını, uygulama kategori düzeltmelerini, favorileri ve masaüstü profillerini şema doğrulamalı JSON olarak yedekle veya başka bir bilgisayara aktar. Makineye özel dosya yolları ve işlem geçmişi hariç tutulur.',
+  exportBackupBtn: 'Profili Dışa Aktar (.json)',
+  importBackupBtn: 'Profili İçe Aktar (.json)',
 };
 
 const EN_STRINGS: typeof TR_STRINGS = {
@@ -1269,6 +1302,39 @@ const EN_STRINGS: typeof TR_STRINGS = {
   updateSha256Verified: 'SHA-256 verified',
   toggleAutoCheckUpdates: 'Check for updates automatically on launch (never forced)',
   updateLastChecked: 'Last checked',
+
+  // v1.6.0 Features: Downloads Auto-Watch, Anti-Scramble, Named Profiles, JSON Backup
+  secFolderAutoWatch: 'Downloads / Folder Auto-Watch',
+  secFolderAutoWatchDesc:
+    'Automatically routes newly arriving files in the watched folder into subfolders using your chosen mode. Incomplete browser downloads (.crdownload, .part, .tmp, .opdownload) are skipped until finished; every move is logged for Undo.',
+  toggleFolderAutoWatch: 'Auto-organize newly arriving files into subfolders',
+  folderWatchTargetLabel: 'Watched Folder',
+  folderWatchUseCurrentBtn: 'Watch This Folder',
+  folderWatchResetDownloadsBtn: 'Downloads',
+  folderWatchSafetyBadge: 'Incomplete download guard + Undo history',
+  folderWatchRecentTitle: 'Recently Auto-Sorted Files',
+
+  secAntiScramble: 'Icon Anti-Scramble Lock',
+  secAntiScrambleDesc:
+    'Automatically snaps desktop icons back to their saved positions (after a 1.5s settle delay) whenever display resolution or monitor topology returns after fullscreen games, RDP, or monitor sleep.',
+  toggleAntiScramble: 'Auto-restore icon layout after display or game resolution changes',
+  antiScrambleLockedLabel: 'Locked resolution',
+  antiScrambleRestoresLabel: 'Auto-restores',
+  antiScrambleSnapNowBtn: 'Snap Icons Now',
+
+  secZoneProfiles: 'Desktop Profiles',
+  zoneProfilePlaceholder: 'Profile name (e.g. Work, Gaming, Focus, Presentation)',
+  zoneProfileSaveBtn: 'Save Profile',
+  zoneProfileApplyBtn: 'Apply',
+  zoneProfileDeleteTitle: 'Delete profile',
+  zoneProfileTrayHint: 'Saved profiles can also be switched in 1 click from the System Tray right-click menu.',
+  zoneProfileEmptyHint: 'Save this layout with a name (e.g. Work or Gaming) to switch anytime or from the System Tray.',
+
+  secBackupRestore: 'Settings & Rules Backup (Portable JSON)',
+  secBackupRestoreDesc:
+    'Export or import your portable preferences, custom folder rules, app category overrides, favorites, and desktop profiles as schema-validated JSON. Machine-specific file paths and history snapshots are excluded.',
+  exportBackupBtn: 'Export Profile (.json)',
+  importBackupBtn: 'Import Profile (.json)',
 };
 
 export type TranslationKeys = keyof typeof TR_STRINGS;

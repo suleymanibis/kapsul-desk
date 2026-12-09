@@ -20,22 +20,35 @@ const execFileAsync = promisify(execFile);
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const THIRTY_DAYS_MS = 30 * ONE_DAY_MS;
 
-const PROTECTED_PREFIXES = [
-  'c:\\windows\\system32',
-  'c:\\windows\\syswow64',
-  'c:\\windows\\winsxs',
-  'c:\\program files',
-  'c:\\program files (x86)',
-  'c:\\boot',
-  'c:\\recovery',
-];
+function getProtectedPrefixes(): string[] {
+  const sysRoot = (process.env.SystemRoot || 'C:\\Windows').toLowerCase().replace(/[\\/]+$/, '');
+  const sysDrive = (process.env.SystemDrive || 'C:').toLowerCase().replace(/[\\/]+$/, '');
+  return Array.from(
+    new Set([
+      `${sysRoot}\\system32`,
+      `${sysRoot}\\syswow64`,
+      `${sysRoot}\\winsxs`,
+      `${sysDrive}\\program files`,
+      `${sysDrive}\\program files (x86)`,
+      `${sysDrive}\\boot`,
+      `${sysDrive}\\recovery`,
+      'c:\\windows\\system32',
+      'c:\\windows\\syswow64',
+      'c:\\windows\\winsxs',
+      'c:\\program files',
+      'c:\\program files (x86)',
+      'c:\\boot',
+      'c:\\recovery',
+    ])
+  );
+}
 
 export function isProtectedPath(targetPath: string): boolean {
   const normalized = path.resolve(targetPath).toLowerCase();
   if (/^[a-z]:\\?$/.test(normalized)) return true;
   if (normalized === os.homedir().toLowerCase()) return true;
   if (normalized.includes('\\.git\\') || normalized.endsWith('\\.git')) return true;
-  for (const prefix of PROTECTED_PREFIXES) {
+  for (const prefix of getProtectedPrefixes()) {
     if (normalized === prefix || normalized.startsWith(prefix + '\\')) {
       return true;
     }
@@ -187,12 +200,10 @@ async function scanBrowserCaches(): Promise<JunkFileEntry[]> {
     // Firefox not installed
   }
 
-  const allEntries: JunkFileEntry[] = [];
-  for (const dir of cacheDirs) {
-    const { entries } = await walkFilesSafe(dir, { maxDepth: 3 });
-    allEntries.push(...entries);
-  }
-  return allEntries;
+  const walkResults = await Promise.all(
+    cacheDirs.map((dir) => walkFilesSafe(dir, { maxDepth: 3 }))
+  );
+  return walkResults.flatMap((res) => res.entries);
 }
 
 async function findEmptySubfolders(dirs: string[]): Promise<JunkFileEntry[]> {
@@ -265,7 +276,7 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
   const known = getKnownWindowsPaths();
   const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   const userTemp = process.env.TEMP || path.join(localAppData, 'Temp');
-  const winTemp = 'C:\\Windows\\Temp';
+  const winTemp = path.join(process.env.SystemRoot || 'C:\\Windows', 'Temp');
   const explorerDir = path.join(localAppData, 'Microsoft', 'Windows', 'Explorer');
   const crashDumpsDir = path.join(localAppData, 'CrashDumps');
   const d3dCacheDir = path.join(localAppData, 'D3DSCache');
@@ -545,6 +556,16 @@ export async function cleanSelectedJunk(params: {
           );
           cleanedFiles += rec.scan.fileCount;
           freedBytes += rec.scan.totalSizeBytes;
+          lastScanMap.set(catId, {
+            scan: {
+              ...rec.scan,
+              fileCount: 0,
+              totalSizeBytes: 0,
+              sampleFiles: [],
+              allPaths: [],
+            },
+            entries: [],
+          });
         } catch (err) {
           errors.push({
             path: 'Geri Dönüşüm Kutusu',
@@ -570,6 +591,8 @@ export async function cleanSelectedJunk(params: {
 
     if (safeEntries.length === 0) continue;
 
+    const cleanedPaths = new Set<string>();
+
     if (params.mode === 'permanent') {
       // High-throughput 48-way concurrent deletion using cached scan sizes (zero redundant fs.stat)
       const CONCURRENCY = 48;
@@ -586,6 +609,7 @@ export async function cleanSelectedJunk(params: {
             }
             cleanedFiles++;
             freedBytes += item.sizeBytes;
+            cleanedPaths.add(item.path);
           } catch {
             skippedFiles++;
           }
@@ -617,6 +641,7 @@ export async function cleanSelectedJunk(params: {
               } catch {
                 cleanedFiles++;
                 freedBytes += item.sizeBytes;
+                cleanedPaths.add(item.path);
               }
               processedFiles++;
             })
@@ -631,6 +656,7 @@ export async function cleanSelectedJunk(params: {
                 await params.trashItemFn(item.path);
                 cleanedFiles++;
                 freedBytes += item.sizeBytes;
+                cleanedPaths.add(item.path);
               } catch {
                 skippedFiles++;
               }
@@ -643,6 +669,24 @@ export async function cleanSelectedJunk(params: {
 
         emitProgress(catId, chunk[chunk.length - 1]?.name || '', true);
       }
+    }
+
+    if (cleanedPaths.size > 0) {
+      const remaining = rec.entries.filter((e) => !cleanedPaths.has(e.path));
+      lastScanMap.set(
+        catId,
+        summarizeCategory(
+          {
+            id: rec.scan.id,
+            title: rec.scan.title,
+            description: rec.scan.description,
+            risk: rec.scan.risk,
+            defaultSelected: rec.scan.defaultSelected,
+          },
+          remaining,
+          rec.scan.accessNote
+        )
+      );
     }
   }
 

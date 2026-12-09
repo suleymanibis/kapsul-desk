@@ -167,8 +167,8 @@ $menuDirs = @(
   "$env:AppData\\Microsoft\\Windows\\Start Menu\\Programs"
 )
 foreach ($dir in $menuDirs) {
-  if (Test-Path $dir) {
-    Get-ChildItem -Path $dir -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+  if (Test-Path -LiteralPath $dir) {
+    Get-ChildItem -LiteralPath $dir -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
       try {
         $sc = $wsh.CreateShortcut($_.FullName)
         $target = [string]$sc.TargetPath
@@ -524,7 +524,7 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
         installLocation: raw.installLocation || undefined,
         iconPath: raw.iconPath || (raw.launchType === 'lnk' || /\.exe$/i.test(raw.launchTarget) ? raw.launchTarget : undefined),
         sizeBytes: raw.sizeBytes,
-        isGame: finalCategory === 'games' || auto.isGame,
+        isGame: finalCategory === 'games',
         isFavorite: userData.favorites.includes(id),
         platformBadge: raw.platformBadge,
         uninstallString: raw.uninstallString,

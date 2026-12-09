@@ -522,10 +522,17 @@ export interface BulkRenameResult {
 // Settings, Language, Live Auto-Watch & About Types
 export type AppLanguage = 'tr' | 'en';
 
+export type FolderAutoWatchMode = 'smart-category' | 'custom-rules' | 'by-extension';
+
 export interface AppSettings {
   language: AppLanguage;
   autoWatchDesktop: boolean;
   autoWatchDelayMs: number;
+  autoWatchFolder: boolean;
+  autoWatchFolderPath: string;
+  autoWatchFolderMode: FolderAutoWatchMode;
+  autoWatchFolderPrefixNumbers: boolean;
+  antiScrambleDesktop: boolean;
   minimizeToTray: boolean;
   launchAtStartup: boolean;
   defaultCleanMode: 'trash' | 'permanent';
@@ -582,9 +589,25 @@ export interface UpdateState {
 }
 
 export interface ActiveZoneProfile {
+  profileId?: string | null;
+  profileName?: string | null;
   patternId: ZonePatternId;
   zones: DesktopZoneDef[];
+  style?: ZoneVisualStyle;
   manualOverrides: Record<string, string>;
+  screenWidth?: number;
+  screenHeight?: number;
+  updatedAt: string;
+}
+
+export interface NamedZoneProfile {
+  id: string;
+  name: string;
+  patternId: ZonePatternId;
+  zones: DesktopZoneDef[];
+  style: ZoneVisualStyle;
+  manualOverrides: Record<string, string>;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -602,6 +625,74 @@ export interface AutoWatchStatus {
   hasActiveProfile: boolean;
   watchedDir: string;
   recentEvents: AutoWatchEvent[];
+}
+
+export interface FolderAutoWatchEvent {
+  id: string;
+  timestamp: string;
+  fileName: string;
+  targetBucket: string;
+  folderPath: string;
+  transactionId: string;
+}
+
+export interface FolderAutoWatchStatus {
+  running: boolean;
+  watchedDir: string;
+  mode: FolderAutoWatchMode;
+  prefixNumbers: boolean;
+  recentEvents: FolderAutoWatchEvent[];
+}
+
+export interface AntiScrambleStatus {
+  enabled: boolean;
+  lockedResolution: { width: number; height: number } | null;
+  lastRestoredAt: string | null;
+  restoreCount: number;
+}
+
+export interface PortableAppSettings {
+  language: AppLanguage;
+  autoWatchDesktop: boolean;
+  autoWatchDelayMs: number;
+  autoWatchFolder: boolean;
+  autoWatchFolderMode: FolderAutoWatchMode;
+  autoWatchFolderPrefixNumbers: boolean;
+  antiScrambleDesktop: boolean;
+  minimizeToTray: boolean;
+  launchAtStartup: boolean;
+  defaultCleanMode: 'trash' | 'permanent';
+  autoCheckUpdates: boolean;
+}
+
+export interface KapsulBackupPayload {
+  schemaVersion: 1;
+  appVersion: string;
+  exportedAt: string;
+  settings: PortableAppSettings;
+  customFolderRules: CustomFolderRule[];
+  categoryOverrides: Record<string, AppCategoryId>;
+  favorites: string[];
+  savedZoneProfiles: NamedZoneProfile[];
+}
+
+export interface BackupExportResult {
+  ok: boolean;
+  canceled?: boolean;
+  filePath?: string;
+  error?: string;
+}
+
+export interface BackupImportResult {
+  ok: boolean;
+  canceled?: boolean;
+  error?: string;
+  summary?: {
+    rulesCount: number;
+    overridesCount: number;
+    favoritesCount: number;
+    profilesCount: number;
+  };
 }
 
 export interface RuntimeAboutInfo {
