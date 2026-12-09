@@ -10,6 +10,9 @@ import type {
   BackupImportResult,
   BulkRenameOptions,
   CustomFolderRule,
+  DesktopGroupRect,
+  DesktopGroupTemplateId,
+  DesktopGroupWindow,
   DesktopItem,
   DesktopPatternId,
   DesktopZoneDef,
@@ -22,6 +25,7 @@ import type {
   PlannedMove,
   StartupAppEntry,
   SubfolderEntry,
+  SystemDesktopIconId,
   UsageRange,
   ZonePatternId,
   ZoneVisualStyle,
@@ -42,6 +46,32 @@ import { desktopAutoWatcher } from './services/desktopWatcher';
 import { folderAutoWatcher } from './services/folderWatcher';
 import { antiScrambleGuard } from './services/antiScrambleGuard';
 import { buildPortableBackup, parseAndValidateBackup } from './services/backupService';
+import {
+  addItemsToDesktopGroup,
+  addSystemIconsToDesktopGroup,
+  applyDesktopGroupTemplate,
+  createDesktopGroup,
+  deleteDesktopGroup,
+  isPointOutsideAllGroups,
+  listDesktopGroups,
+  moveItemBetweenDesktopGroups,
+  refreshDesktopGroups,
+  removeItemFromDesktopGroup,
+  restoreAllVaultedDesktopItems,
+  updateDesktopGroupProps,
+} from './services/desktopGroupManager';
+import {
+  launchSystemDesktopIcon,
+  readVisibleSystemDesktopIcons,
+} from './services/systemDesktopIcons';
+import {
+  desktopWindowBridge,
+  extractNativeHwndDecimal,
+} from './services/desktopWindowBridge';
+import {
+  registerDesktopContextMenu,
+  unregisterDesktopContextMenu,
+} from './services/desktopContextMenu';
 import { analyzeFolderStats, buildFolderPlan } from './services/folderOrganizer';
 import {
   buildSubfolderAutoGroupPlan,
@@ -74,16 +104,35 @@ import {
 import { getSystemTelemetry } from './services/systemInfo';
 
 let mainWindow: BrowserWindow | null = null;
+let overlayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let currentMinimizeToTray = false;
 let currentAutoCheckUpdates = true;
+let currentDesktopGroupsEnabled = false;
 let currentLanguage: 'tr' | 'en' = 'tr';
 let cachedSavedProfiles: NamedZoneProfile[] = [];
 let cachedActiveProfileId: string | null = null;
 let updateCheckInterval: NodeJS.Timeout | null = null;
 const isAutostartLaunch = process.argv.includes('--autostart');
+const isNewGroupLaunch = process.argv.includes('--new-desktop-group');
 const UPDATE_POLL_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
+
+function getPrimaryWorkArea(): { x: number; y: number; width: number; height: number } {
+  try {
+    const primary = screen.getPrimaryDisplay();
+    if (primary) return { ...primary.workArea };
+  } catch {
+    // fallback
+  }
+  return { x: 0, y: 0, width: 1920, height: 1032 };
+}
+
+function getAppIcoPath(): string {
+  return app.isPackaged
+    ? process.execPath
+    : path.join(__dirname, '..', '..', 'build', 'icon.ico');
+}
 
 function getPhysicalPrimaryResolution(): { width: number; height: number } | null {
   try {
@@ -104,7 +153,132 @@ function shouldKeepTray(settings?: AppSettings): boolean {
   const watchDesk = settings ? settings.autoWatchDesktop : desktopAutoWatcher.isRunning();
   const watchDir = settings ? settings.autoWatchFolder : folderAutoWatcher.isRunning();
   const antiScr = settings ? settings.antiScrambleDesktop : antiScrambleGuard.getStatus().enabled;
-  return Boolean(minTray || watchDesk || watchDir || antiScr);
+  const grpEnabled = settings ? settings.desktopGroupsEnabled : currentDesktopGroupsEnabled;
+  return Boolean(minTray || watchDesk || watchDir || antiScr || grpEnabled);
+}
+
+function safeSendToOverlay(channel: string, ...args: unknown[]): void {
+  if (overlayWindow && !overlayWindow.isDestroyed() && !overlayWindow.webContents.isDestroyed()) {
+    overlayWindow.webContents.send(channel, ...args);
+  }
+}
+
+async function broadcastDesktopGroupsState(): Promise<void> {
+  const data = await loadUserData();
+  const state = {
+    enabled: data.settings.desktopGroupsEnabled,
+    contextMenuEnabled: data.settings.desktopContextMenuEnabled,
+    groups: data.desktopGroups,
+  };
+  safeSend('groups:changed', state);
+  safeSendToOverlay('groups:changed', state);
+}
+
+function ensureOverlayWindow(): void {
+  if (process.env.KAPSUL_SMOKE_TEST === '1') return;
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    const wa = getPrimaryWorkArea();
+    overlayWindow.setBounds(wa);
+    if (!overlayWindow.isVisible()) overlayWindow.showInactive();
+    desktopWindowBridge.sendToBottom();
+    return;
+  }
+
+  const wa = getPrimaryWorkArea();
+  overlayWindow = new BrowserWindow({
+    x: wa.x,
+    y: wa.y,
+    width: wa.width,
+    height: wa.height,
+    transparent: true,
+    frame: false,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    hasShadow: false,
+    focusable: true,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
+      backgroundThrottling: true,
+    },
+  });
+
+  overlayWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  overlayWindow.once('ready-to-show', () => {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    overlayWindow.showInactive();
+    const hwndDecimal = extractNativeHwndDecimal(overlayWindow.getNativeWindowHandle());
+    void desktopWindowBridge.attach(hwndDecimal);
+  });
+
+  overlayWindow.on('focus', () => {
+    desktopWindowBridge.sendToBottom();
+  });
+
+  overlayWindow.on('closed', () => {
+    desktopWindowBridge.detach();
+    overlayWindow = null;
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    void overlayWindow.loadURL(`${devUrl}#overlay`);
+  } else {
+    void overlayWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'), {
+      hash: 'overlay',
+    });
+  }
+}
+
+function destroyOverlayWindow(): void {
+  desktopWindowBridge.detach();
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.destroy();
+  }
+  overlayWindow = null;
+}
+
+async function spawnNewGroupAtCursor(): Promise<void> {
+  const workArea = getPrimaryWorkArea();
+  let cursor: { x: number; y: number } | undefined;
+  try {
+    cursor = screen.getCursorScreenPoint();
+  } catch {
+    cursor = undefined;
+  }
+
+  if (!currentDesktopGroupsEnabled) {
+    currentDesktopGroupsEnabled = true;
+    await updateAppSettings({ desktopGroupsEnabled: true });
+    safeSend('settings:changed');
+  }
+
+  try {
+    await createDesktopGroup({
+      x: cursor?.x,
+      y: cursor?.y,
+      workArea,
+      lang: currentLanguage,
+    });
+  } catch {
+    // Already at MAX_DESKTOP_GROUPS (5) — keep existing overlay visible without error
+    ensureOverlayWindow();
+    return;
+  }
+
+  ensureOverlayWindow();
+  ensureTray();
+  updateTrayMenu();
+  await broadcastDesktopGroupsState();
 }
 
 function safeSend(channel: string, ...args: unknown[]): void {
@@ -120,7 +294,11 @@ const hasSingleInstanceLock =
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    if (argv.includes('--new-desktop-group')) {
+      void spawnNewGroupAtCursor();
+      return;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -189,6 +367,27 @@ function updateTrayMenu(): void {
         mainWindow?.focus();
       },
     },
+    {
+      label: isEn ? 'Add New Desktop Group' : 'Yeni Masaüstü Grubu Ekle',
+      click: () => {
+        void spawnNewGroupAtCursor();
+      },
+    },
+    {
+      label: isEn
+        ? `Desktop Group Windows: ${currentDesktopGroupsEnabled ? 'ON' : 'OFF'}`
+        : `Masaüstü Grup Pencereleri: ${currentDesktopGroupsEnabled ? 'AÇIK' : 'KAPALI'}`,
+      click: async () => {
+        const next = !currentDesktopGroupsEnabled;
+        currentDesktopGroupsEnabled = next;
+        await updateAppSettings({ desktopGroupsEnabled: next });
+        if (next) ensureOverlayWindow();
+        else destroyOverlayWindow();
+        updateTrayMenu();
+        safeSend('settings:changed');
+        await broadcastDesktopGroupsState();
+      },
+    },
   ];
 
   if (cachedSavedProfiles.length > 0) {
@@ -246,6 +445,7 @@ function updateTrayMenu(): void {
         desktopAutoWatcher.stop();
         folderAutoWatcher.stop();
         antiScrambleGuard.cancelPending();
+        destroyOverlayWindow();
         app.quit();
       },
     }
@@ -303,7 +503,7 @@ function createWindow(): void {
   });
 
   mainWindow.on('close', (event) => {
-    if (!isQuitting && currentMinimizeToTray && process.env.KAPSUL_SMOKE_TEST !== '1') {
+    if (!isQuitting && shouldKeepTray() && process.env.KAPSUL_SMOKE_TEST !== '1') {
       event.preventDefault();
       ensureTray();
       mainWindow?.hide();
@@ -312,7 +512,7 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     if (process.env.KAPSUL_SMOKE_TEST === '1') return;
-    if (isAutostartLaunch && currentMinimizeToTray) {
+    if ((isAutostartLaunch || isNewGroupLaunch) && shouldKeepTray()) {
       ensureTray();
       return;
     }
@@ -331,11 +531,17 @@ function createWindow(): void {
   if (process.env.KAPSUL_SMOKE_TEST === '1') {
     mainWindow.webContents.once('did-finish-load', async () => {
       try {
-        const info = await mainWindow?.webContents.executeJavaScript(`({
-          hasApi: typeof window.kapsul === 'object' && typeof window.kapsul.apps?.scan === 'function' && typeof window.kapsul.updater?.check === 'function',
-          title: document.title,
-          rootChildren: document.getElementById('root')?.children.length ?? 0
-        })`);
+        const info = await mainWindow?.webContents.executeJavaScript(`(async () => {
+          const deadline = Date.now() + 3000;
+          while ((document.getElementById('root')?.children.length ?? 0) === 0 && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 30));
+          }
+          return {
+            hasApi: typeof window.kapsul === 'object' && typeof window.kapsul.apps?.scan === 'function' && typeof window.kapsul.groups?.create === 'function' && typeof window.kapsul.updater?.check === 'function',
+            title: document.title,
+            rootChildren: document.getElementById('root')?.children.length ?? 0
+          };
+        })()`);
         console.log('ELECTRON_SMOKE_OK:', JSON.stringify(info));
         app.exit(info?.hasApi && info?.rootChildren > 0 ? 0 : 1);
       } catch (err) {
@@ -392,8 +598,10 @@ function registerIpcHandlers(): void {
       target: Pick<InstalledApp, 'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'>
     ) => uninstallApplication(target)
   );
-  ipcMain.handle('apps:getIcons', async (_event, items: Array<{ id: string; iconPath?: string }>) =>
-    getFileIconsBatch(items)
+  ipcMain.handle(
+    'apps:getIcons',
+    async (_event, items: Array<{ id: string; iconPath?: string }>, forceRefresh = false) =>
+      getFileIconsBatch(items, forceRefresh)
   );
   ipcMain.handle('apps:launch', async (_event, target: Pick<InstalledApp, 'launchTarget' | 'launchType'>) => {
     if (!target.launchTarget) {
@@ -571,6 +779,199 @@ function registerIpcHandlers(): void {
     const imagePath = res.filePaths[0];
     const previewDataUrl = await getImagePreviewDataUrl(imagePath);
     return { path: imagePath, previewDataUrl };
+  });
+
+  // Floating Desktop Group Windows (Fences-Style Overlay)
+  ipcMain.handle('groups:getState', async () => {
+    const data = await loadUserData();
+    return {
+      enabled: data.settings.desktopGroupsEnabled,
+      contextMenuEnabled: data.settings.desktopContextMenuEnabled,
+      groups: data.desktopGroups,
+    };
+  });
+  ipcMain.handle(
+    'groups:create',
+    async (
+      _event,
+      params?: {
+        title?: string;
+        x?: number;
+        y?: number;
+        width?: number;
+        height?: number;
+        color?: string;
+        bgOpacity?: number;
+      }
+    ) => {
+      const res = await createDesktopGroup({
+        ...(params ?? {}),
+        workArea: getPrimaryWorkArea(),
+        lang: currentLanguage,
+      });
+      if (!currentDesktopGroupsEnabled) {
+        currentDesktopGroupsEnabled = true;
+        await updateAppSettings({ desktopGroupsEnabled: true });
+        ensureOverlayWindow();
+        ensureTray();
+        updateTrayMenu();
+        safeSend('settings:changed');
+      } else {
+        ensureOverlayWindow();
+      }
+      await broadcastDesktopGroupsState();
+      return res;
+    }
+  );
+  ipcMain.handle(
+    'groups:update',
+    async (
+      _event,
+      groupId: string,
+      patch: Partial<
+        Pick<
+          DesktopGroupWindow,
+          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+        >
+      >
+    ) => {
+      const groups = await updateDesktopGroupProps(groupId, patch);
+      await broadcastDesktopGroupsState();
+      return groups;
+    }
+  );
+  ipcMain.handle('groups:addItems', async (_event, groupId: string, filePaths: string[]) => {
+    const res = await addItemsToDesktopGroup(groupId, filePaths);
+    await broadcastDesktopGroupsState();
+    return res;
+  });
+  ipcMain.handle(
+    'groups:addSystemIcons',
+    async (_event, groupId: string, iconIds?: SystemDesktopIconId[]) => {
+      const ids = iconIds && iconIds.length > 0 ? iconIds : await readVisibleSystemDesktopIcons();
+      const res = await addSystemIconsToDesktopGroup(groupId, ids, {
+        lang: currentLanguage,
+        hideOnDesktop: true,
+      });
+      await broadcastDesktopGroupsState();
+      return res;
+    }
+  );
+  ipcMain.handle('groups:refresh', async () => {
+    const groups = await refreshDesktopGroups();
+    await broadcastDesktopGroupsState();
+    return groups;
+  });
+  ipcMain.handle('groups:removeItem', async (_event, groupId: string, itemId: string) => {
+    const res = await removeItemFromDesktopGroup(groupId, itemId);
+    await broadcastDesktopGroupsState();
+    return res;
+  });
+  ipcMain.handle('groups:dropOutToDesktop', async (_event, groupId: string, itemId: string) => {
+    const groups = await listDesktopGroups();
+    const workArea = getPrimaryWorkArea();
+    let cursor: { x: number; y: number };
+    try {
+      cursor = screen.getCursorScreenPoint();
+    } catch {
+      return { droppedToDesktop: false, restoredToDesktop: false, groups };
+    }
+    if (!isPointOutsideAllGroups(cursor, workArea, groups)) {
+      return { droppedToDesktop: false, restoredToDesktop: false, groups };
+    }
+    const res = await removeItemFromDesktopGroup(groupId, itemId);
+    await broadcastDesktopGroupsState();
+    return { droppedToDesktop: true, ...res };
+  });
+  ipcMain.handle(
+    'groups:moveItem',
+    async (
+      _event,
+      payload: { fromGroupId: string; toGroupId: string; itemId: string; targetIndex?: number }
+    ) => {
+      const groups = await moveItemBetweenDesktopGroups(payload);
+      await broadcastDesktopGroupsState();
+      return groups;
+    }
+  );
+  ipcMain.handle('groups:delete', async (_event, groupId: string) => {
+    const res = await deleteDesktopGroup(groupId);
+    await broadcastDesktopGroupsState();
+    return res;
+  });
+  ipcMain.handle('groups:restoreAll', async (_event, clearGroups?: boolean) => {
+    const res = await restoreAllVaultedDesktopItems({ clearGroups: Boolean(clearGroups) });
+    await broadcastDesktopGroupsState();
+    return res;
+  });
+  ipcMain.handle(
+    'groups:applyTemplate',
+    async (_event, templateId: DesktopGroupTemplateId, autoPopulateDesktop = true) => {
+      const res = await applyDesktopGroupTemplate({
+        templateId,
+        workArea: getPrimaryWorkArea(),
+        lang: currentLanguage,
+        autoPopulateDesktop,
+      });
+      if (!currentDesktopGroupsEnabled) {
+        currentDesktopGroupsEnabled = true;
+        await updateAppSettings({ desktopGroupsEnabled: true });
+        safeSend('settings:changed');
+      }
+      ensureOverlayWindow();
+      ensureTray();
+      updateTrayMenu();
+      await broadcastDesktopGroupsState();
+      return res;
+    }
+  );
+  ipcMain.handle('groups:openItem', async (_event, itemPath: string) => {
+    if (!itemPath) return { ok: false, error: 'Dosya yolu boş.' };
+    if (itemPath.startsWith('system://')) {
+      const sysId = itemPath.slice('system://'.length) as SystemDesktopIconId;
+      return launchSystemDesktopIcon(sysId);
+    }
+    try {
+      if (/\.url$/i.test(itemPath)) {
+        const raw = await fs.readFile(itemPath, 'utf-8').catch(() => '');
+        const match = /^URL=(.+)$/im.exec(raw);
+        if (match && /^https?:\/\/|^steam:\/\/|^com\.epicgames/i.test(match[1].trim())) {
+          await shell.openExternal(match[1].trim());
+          return { ok: true };
+        }
+      }
+      const errMsg = await shell.openPath(itemPath);
+      if (errMsg) return { ok: false, error: errMsg };
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle('groups:showItemInFolder', async (_event, itemPath: string) => {
+    if (!itemPath) return;
+    shell.showItemInFolder(itemPath);
+  });
+  ipcMain.on('groups:syncRegions', (_event, rects: DesktopGroupRect[]) => {
+    let scale = 1;
+    try {
+      scale = screen.getPrimaryDisplay().scaleFactor || 1;
+    } catch {
+      scale = 1;
+    }
+    desktopWindowBridge.setRegions(Array.isArray(rects) ? rects : [], scale);
+  });
+  ipcMain.on('groups:setInteractiveMode', (_event, full: boolean) => {
+    if (full) {
+      desktopWindowBridge.setFullInteractive();
+    } else {
+      desktopWindowBridge.sendToBottom();
+    }
+  });
+  ipcMain.on('groups:setFocusable', (_event, focusable: boolean) => {
+    desktopWindowBridge.setFocusable(Boolean(focusable));
+  });
+  ipcMain.on('groups:sendToBottom', () => {
+    desktopWindowBridge.sendToBottom();
   });
 
   // Folder Organizer
@@ -776,6 +1177,34 @@ function registerIpcHandlers(): void {
       });
     }
 
+    if (patch.desktopGroupsEnabled !== undefined) {
+      currentDesktopGroupsEnabled = updated.desktopGroupsEnabled;
+      if (updated.desktopGroupsEnabled) {
+        ensureOverlayWindow();
+      } else {
+        destroyOverlayWindow();
+      }
+      await broadcastDesktopGroupsState();
+    }
+
+    if (
+      patch.desktopContextMenuEnabled !== undefined ||
+      (patch.language !== undefined && updated.desktopContextMenuEnabled)
+    ) {
+      if (updated.desktopContextMenuEnabled) {
+        await registerDesktopContextMenu({
+          isPackaged: app.isPackaged,
+          execPath: process.execPath,
+          appPath: app.getAppPath(),
+          iconPath: getAppIcoPath(),
+          language: updated.language,
+        });
+      } else {
+        await unregisterDesktopContextMenu();
+      }
+      await broadcastDesktopGroupsState();
+    }
+
     if (shouldKeepTray(updated)) {
       ensureTray();
     } else {
@@ -937,6 +1366,7 @@ app.whenReady().then(async () => {
   currentLanguage = data.settings.language;
   currentMinimizeToTray = data.settings.minimizeToTray;
   currentAutoCheckUpdates = data.settings.autoCheckUpdates;
+  currentDesktopGroupsEnabled = data.settings.desktopGroupsEnabled;
   cachedSavedProfiles = data.savedZoneProfiles;
   cachedActiveProfileId = data.activeZoneProfile?.profileId ?? null;
   desktopAutoWatcher.setDelayMs(data.settings.autoWatchDelayMs);
@@ -954,6 +1384,7 @@ app.whenReady().then(async () => {
       desktopAutoWatcher.stop();
       folderAutoWatcher.stop();
       antiScrambleGuard.cancelPending();
+      destroyOverlayWindow();
       usageTracker.stop();
       destroyTray();
       app.quit();
@@ -1000,7 +1431,13 @@ app.whenReady().then(async () => {
         delayMs: data.settings.autoWatchDelayMs,
       });
     }
-    if (shouldKeepTray(data.settings)) {
+    if (data.settings.desktopGroupsEnabled) {
+      ensureOverlayWindow();
+    }
+    if (isNewGroupLaunch) {
+      await spawnNewGroupAtCursor();
+    }
+    if (shouldKeepTray(data.settings) || isNewGroupLaunch) {
       ensureTray();
     }
 
@@ -1010,6 +1447,10 @@ app.whenReady().then(async () => {
         changedMetrics.includes('workArea') ||
         changedMetrics.includes('scaleFactor')
       ) {
+        if (overlayWindow && !overlayWindow.isDestroyed()) {
+          overlayWindow.setBounds(getPrimaryWorkArea());
+          desktopWindowBridge.sendToBottom();
+        }
         const res = getPhysicalPrimaryResolution();
         if (res) antiScrambleGuard.handleDisplayMetricsChanged(res);
       }
@@ -1060,11 +1501,12 @@ app.on('before-quit', () => {
   desktopAutoWatcher.stop();
   folderAutoWatcher.stop();
   antiScrambleGuard.cancelPending();
+  destroyOverlayWindow();
   usageTracker.stop();
 });
 
 app.on('window-all-closed', () => {
-  if (isQuitting || (process.platform !== 'darwin' && !currentMinimizeToTray)) {
+  if (isQuitting || (process.platform !== 'darwin' && !shouldKeepTray())) {
     app.quit();
   }
 });

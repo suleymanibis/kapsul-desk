@@ -533,6 +533,8 @@ export interface AppSettings {
   autoWatchFolderMode: FolderAutoWatchMode;
   autoWatchFolderPrefixNumbers: boolean;
   antiScrambleDesktop: boolean;
+  desktopGroupsEnabled: boolean;
+  desktopContextMenuEnabled: boolean;
   minimizeToTray: boolean;
   launchAtStartup: boolean;
   defaultCleanMode: 'trash' | 'permanent';
@@ -701,6 +703,88 @@ export interface RuntimeAboutInfo {
   nodeVersion: string;
   chromeVersion: string;
   dataDir: string;
+}
+
+// Floating Desktop Group Windows (Fences-style Single-Overlay Architecture)
+export type DesktopGroupTemplateId =
+  | 'command-quad'
+  | 'dev-workbench'
+  | 'minimal-rails'
+  | 'gamer-arena'
+  | 'blank-starter';
+
+export type SystemDesktopIconId =
+  | 'this-pc'
+  | 'recycle-bin'
+  | 'control-panel'
+  | 'user-files'
+  | 'network';
+
+export interface DesktopGroupItem {
+  id: string;
+  name: string;
+  /** Current path on disk (vault path if vaulted, original path if reference, or shell URI if system) */
+  currentPath: string;
+  /** Original path on user Desktop (or CLSID for system desktop icons) so item restores 1:1 */
+  originalPath: string;
+  /** 'vaulted' = moved off Desktop; 'reference' = stays in place; 'system' = Windows shell icon */
+  storageMode: 'vaulted' | 'reference' | 'system';
+  systemIconId?: SystemDesktopIconId;
+  isDirectory: boolean;
+  extension: string;
+  addedAt: string;
+}
+
+export interface DesktopGroupWindow {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string; // hex accent/tint color e.g. '#38bdf8'
+  bgOpacity: number; // 0.15..0.95
+  locked: boolean;
+  collapsed: boolean;
+  items: DesktopGroupItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DesktopGroupTemplateDef {
+  id: DesktopGroupTemplateId;
+  nameTr: string;
+  nameEn: string;
+  taglineTr: string;
+  taglineEn: string;
+  recommended?: boolean;
+  groups: Array<{
+    titleTr: string;
+    titleEn: string;
+    color: string;
+    bgOpacity: number;
+    xPct: number;
+    yPct: number;
+    wPct: number;
+    hPct: number;
+    matchGroups: SemanticDesktopGroup[];
+    isFallback?: boolean;
+  }>;
+}
+
+export interface DesktopGroupRect {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius?: number;
+}
+
+export interface DesktopGroupsState {
+  enabled: boolean;
+  contextMenuEnabled: boolean;
+  groups: DesktopGroupWindow[];
 }
 
 

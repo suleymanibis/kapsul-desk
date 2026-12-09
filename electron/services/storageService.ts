@@ -8,6 +8,7 @@ import type {
   AppSettings,
   AutoWatchEvent,
   CustomFolderRule,
+  DesktopGroupWindow,
   DesktopZoneDef,
   DesktopZoneSnapshot,
   FolderAutoWatchEvent,
@@ -27,6 +28,7 @@ export interface PersistedUserData {
   settings: AppSettings;
   activeZoneProfile: ActiveZoneProfile | null;
   savedZoneProfiles: NamedZoneProfile[];
+  desktopGroups: DesktopGroupWindow[];
   autoWatchEvents: AutoWatchEvent[];
   folderWatchEvents: FolderAutoWatchEvent[];
 }
@@ -40,6 +42,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoWatchFolderMode: 'smart-category',
   autoWatchFolderPrefixNumbers: false,
   antiScrambleDesktop: false,
+  desktopGroupsEnabled: false,
+  desktopContextMenuEnabled: false,
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
@@ -83,6 +87,7 @@ const DEFAULT_DATA: PersistedUserData = {
   settings: DEFAULT_SETTINGS,
   activeZoneProfile: null,
   savedZoneProfiles: [],
+  desktopGroups: [],
   autoWatchEvents: [],
   folderWatchEvents: [],
 };
@@ -130,6 +135,7 @@ export async function loadUserData(): Promise<PersistedUserData> {
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
       activeZoneProfile: parsed.activeZoneProfile ?? null,
       savedZoneProfiles: Array.isArray(parsed.savedZoneProfiles) ? parsed.savedZoneProfiles : [],
+      desktopGroups: Array.isArray(parsed.desktopGroups) ? parsed.desktopGroups : [],
       autoWatchEvents: Array.isArray(parsed.autoWatchEvents) ? parsed.autoWatchEvents : [],
       folderWatchEvents: Array.isArray(parsed.folderWatchEvents) ? parsed.folderWatchEvents : [],
     };
@@ -144,6 +150,7 @@ export async function loadUserData(): Promise<PersistedUserData> {
       settings: { ...DEFAULT_SETTINGS },
       activeZoneProfile: null,
       savedZoneProfiles: [],
+      desktopGroups: [],
       autoWatchEvents: [],
       folderWatchEvents: [],
     };
@@ -374,6 +381,22 @@ export async function appendAutoWatchEventsBatch(events: AutoWatchEvent[]): Prom
 export async function resetCategoryOverrides(): Promise<void> {
   await mutateUserData((data) => {
     data.categoryOverrides = {};
+  });
+}
+
+export async function saveDesktopGroups(groups: DesktopGroupWindow[]): Promise<DesktopGroupWindow[]> {
+  return mutateUserData((data) => {
+    data.desktopGroups = groups;
+    return data.desktopGroups;
+  });
+}
+
+export async function updateDesktopGroups(
+  updater: (groups: DesktopGroupWindow[]) => DesktopGroupWindow[] | Promise<DesktopGroupWindow[]>
+): Promise<DesktopGroupWindow[]> {
+  return mutateUserData(async (data) => {
+    data.desktopGroups = await updater(data.desktopGroups);
+    return data.desktopGroups;
   });
 }
 

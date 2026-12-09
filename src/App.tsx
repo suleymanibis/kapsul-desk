@@ -47,6 +47,8 @@ const INITIAL_SETTINGS: AppSettings = {
   autoWatchFolderMode: 'smart-category',
   autoWatchFolderPrefixNumbers: false,
   antiScrambleDesktop: false,
+  desktopGroupsEnabled: false,
+  desktopContextMenuEnabled: false,
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
@@ -267,6 +269,18 @@ export function App() {
         updated.language === 'en'
           ? `Icon Anti-Scramble Lock ${updated.antiScrambleDesktop ? 'enabled' : 'disabled'}.`
           : `İkon Koruma Kilidi ${updated.antiScrambleDesktop ? 'açıldı' : 'kapatıldı'}.`
+      );
+    } else if (patch.desktopGroupsEnabled !== undefined) {
+      showToast(
+        updated.language === 'en'
+          ? `Desktop Group Windows ${updated.desktopGroupsEnabled ? 'enabled' : 'disabled'}.`
+          : `Masaüstü Grup Pencereleri ${updated.desktopGroupsEnabled ? 'açıldı' : 'kapatıldı'}.`
+      );
+    } else if (patch.desktopContextMenuEnabled !== undefined) {
+      showToast(
+        updated.language === 'en'
+          ? `Desktop right-click menu ${updated.desktopContextMenuEnabled ? 'registered' : 'removed'}.`
+          : `Masaüstü sağ tık menüsü ${updated.desktopContextMenuEnabled ? 'eklendi' : 'kaldırıldı'}.`
       );
     }
   };

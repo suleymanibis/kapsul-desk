@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   ActiveZoneProfile,
   AddStartupAppInput,
@@ -17,6 +17,10 @@ import type {
   BulkRenameResult,
   CustomFolderRule,
   DesktopAnalyzeResult,
+  DesktopGroupRect,
+  DesktopGroupsState,
+  DesktopGroupTemplateId,
+  DesktopGroupWindow,
   DesktopItem,
   DesktopPatternId,
   DesktopZoneDef,
@@ -40,6 +44,7 @@ import type {
   RuntimeAboutInfo,
   StartupAppEntry,
   SubfolderEntry,
+  SystemDesktopIconId,
   SystemTelemetry,
   UndoResult,
   UpdateState,
@@ -68,8 +73,10 @@ const kapsulApi = {
   },
   apps: {
     scan: (): Promise<AppScanResult> => ipcRenderer.invoke('apps:scan'),
-    getIcons: (items: Array<{ id: string; iconPath?: string }>): Promise<Record<string, string>> =>
-      ipcRenderer.invoke('apps:getIcons', items),
+    getIcons: (
+      items: Array<{ id: string; iconPath?: string }>,
+      forceRefresh?: boolean
+    ): Promise<Record<string, string>> => ipcRenderer.invoke('apps:getIcons', items, forceRefresh),
     launch: (target: Pick<InstalledApp, 'launchTarget' | 'launchType'>): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('apps:launch', target),
     openFolder: (targetPath: string): Promise<void> => ipcRenderer.invoke('apps:openFolder', targetPath),
@@ -142,6 +149,94 @@ const kapsulApi = {
       ipcRenderer.invoke('zones:restore', snapshotId),
     pickImage: (): Promise<{ path: string; previewDataUrl: string | null } | null> =>
       ipcRenderer.invoke('zones:pickImage'),
+  },
+  groups: {
+    getState: (): Promise<DesktopGroupsState> => ipcRenderer.invoke('groups:getState'),
+    create: (params?: {
+      title?: string;
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      color?: string;
+      bgOpacity?: number;
+    }): Promise<{ group: DesktopGroupWindow; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:create', params),
+    update: (
+      groupId: string,
+      patch: Partial<
+        Pick<
+          DesktopGroupWindow,
+          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+        >
+      >
+    ): Promise<DesktopGroupWindow[]> => ipcRenderer.invoke('groups:update', groupId, patch),
+    addItems: (
+      groupId: string,
+      filePaths: string[]
+    ): Promise<{ addedCount: number; skippedCount: number; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:addItems', groupId, filePaths),
+    addSystemIcons: (
+      groupId: string,
+      iconIds?: SystemDesktopIconId[]
+    ): Promise<{ addedCount: number; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:addSystemIcons', groupId, iconIds),
+    refresh: (): Promise<DesktopGroupWindow[]> => ipcRenderer.invoke('groups:refresh'),
+    removeItem: (
+      groupId: string,
+      itemId: string
+    ): Promise<{ restoredToDesktop: boolean; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:removeItem', groupId, itemId),
+    dropOutToDesktop: (
+      groupId: string,
+      itemId: string
+    ): Promise<{ droppedToDesktop: boolean; restoredToDesktop: boolean; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:dropOutToDesktop', groupId, itemId),
+    moveItem: (payload: {
+      fromGroupId: string;
+      toGroupId: string;
+      itemId: string;
+      targetIndex?: number;
+    }): Promise<DesktopGroupWindow[]> => ipcRenderer.invoke('groups:moveItem', payload),
+    delete: (groupId: string): Promise<{ restoredCount: number; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:delete', groupId),
+    restoreAll: (
+      clearGroups?: boolean
+    ): Promise<{ restoredCount: number; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:restoreAll', clearGroups),
+    applyTemplate: (
+      templateId: DesktopGroupTemplateId,
+      autoPopulateDesktop?: boolean
+    ): Promise<{ groups: DesktopGroupWindow[]; populatedCount: number }> =>
+      ipcRenderer.invoke('groups:applyTemplate', templateId, autoPopulateDesktop),
+    openItem: (itemPath: string): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('groups:openItem', itemPath),
+    showItemInFolder: (itemPath: string): Promise<void> =>
+      ipcRenderer.invoke('groups:showItemInFolder', itemPath),
+    syncRegions: (rects: DesktopGroupRect[]): void => {
+      ipcRenderer.send('groups:syncRegions', rects);
+    },
+    setInteractiveMode: (full: boolean): void => {
+      ipcRenderer.send('groups:setInteractiveMode', full);
+    },
+    setFocusable: (focusable: boolean): void => {
+      ipcRenderer.send('groups:setFocusable', focusable);
+    },
+    sendToBottom: (): void => {
+      ipcRenderer.send('groups:sendToBottom');
+    },
+    getPathForFile: (file: File): string => {
+      try {
+        return webUtils.getPathForFile(file) || '';
+      } catch {
+        return '';
+      }
+    },
+    onChanged: (cb: (state: DesktopGroupsState) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, s: DesktopGroupsState) => cb(s);
+      ipcRenderer.on('groups:changed', listener);
+      return () => ipcRenderer.removeListener('groups:changed', listener);
+    },
   },
   folder: {
     pick: (): Promise<string | null> => ipcRenderer.invoke('folder:pick'),

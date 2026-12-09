@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AppWindow,
   CheckCircle2,
   Folder,
   FolderOpen,
@@ -25,6 +26,7 @@ import { DESKTOP_PATTERNS } from '@shared/categories';
 import { DESKTOP_PATTERN_I18N, useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 import { DesktopZonesStudio } from './DesktopZonesStudio';
+import { DesktopGroupsStudio } from './DesktopGroupsStudio';
 
 interface DesktopViewProps {
   desktopData: DesktopAnalyzeResult | null;
@@ -55,7 +57,7 @@ export function DesktopView({
 }: DesktopViewProps) {
   const { lang, t } = useI18n();
   const patText = DESKTOP_PATTERN_I18N[lang];
-  const [subMode, setSubMode] = useState<'zones' | 'folders'>('zones');
+  const [subMode, setSubMode] = useState<'groups' | 'zones' | 'folders'>('groups');
   const [patternId, setPatternId] = useState<DesktopPatternId>('smart-categories');
   const [options, setOptions] = useState<OrganizePlanOptions>({
     keepShortcutsLoose: false,
@@ -161,10 +163,23 @@ export function DesktopView({
       <div className="page-header">
         <div className="page-title-block">
           <h1>{t('desktopHeading')}</h1>
-          <p>{subMode === 'zones' ? t('desktopDescZones') : t('desktopDescFolders')}</p>
+          <p>
+            {subMode === 'groups'
+              ? t('desktopDescGroups')
+              : subMode === 'zones'
+                ? t('desktopDescZones')
+                : t('desktopDescFolders')}
+          </p>
         </div>
         <div className="page-actions">
           <div className="segmented">
+            <button
+              className={subMode === 'groups' ? 'active' : ''}
+              onClick={() => setSubMode('groups')}
+            >
+              <AppWindow size={13} />
+              {t('modeGroups')}
+            </button>
             <button
               className={subMode === 'zones' ? 'active' : ''}
               onClick={() => setSubMode('zones')}
@@ -208,7 +223,13 @@ export function DesktopView({
         </div>
       </div>
 
-      {subMode === 'zones' ? (
+      {subMode === 'groups' ? (
+        <DesktopGroupsStudio
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onToast={onApplyComplete}
+        />
+      ) : subMode === 'zones' ? (
         <DesktopZonesStudio
           settings={settings}
           watchStatus={watchStatus}

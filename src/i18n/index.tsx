@@ -478,11 +478,14 @@ const TR_STRINGS = {
 
   // Desktop View
   desktopHeading: 'Masaüstü Düzenleyici',
+  desktopDescGroups:
+    'Masaüstünde şeffaf, sürükle-bırak destekli, katlanabilir ve kilitlenebilir grup pencereleri oluştur. Hiçbir uygulamanın önüne geçmez; tek ikon garantili.',
   desktopDescZones:
     'Dosyaları klasöre saklamadan masaüstünde etiketli görsel bölgeler oluştur ve tüm ikonları başlıklarına göre hizala.',
   desktopDescFolders:
     'Masaüstündeki dağınık dosyaları ve kısayolları hazır patternlere göre temiz klasörler altında topla.',
-  modeZones: 'Görsel Bölgeler (İkon Yerleşimi)',
+  modeGroups: 'Pencereler ile Düzenle',
+  modeZones: 'Arkaplan ile Düzenle',
   modeFolders: 'Klasörleme ile Düzenle',
   openDesktopBtn: 'Masaüstünü Aç',
   refreshBtn: 'Yenile',
@@ -869,6 +872,23 @@ const TR_STRINGS = {
     'Ayarlarını, özel klasör kurallarını, uygulama kategori düzeltmelerini, favorileri ve masaüstü profillerini şema doğrulamalı JSON olarak yedekle veya başka bir bilgisayara aktar. Makineye özel dosya yolları ve işlem geçmişi hariç tutulur.',
   exportBackupBtn: 'Profili Dışa Aktar (.json)',
   importBackupBtn: 'Profili İçe Aktar (.json)',
+
+  // v1.7.0 Floating Desktop Group Windows
+  groupsHeading: 'Masaüstü Grup Pencereleri',
+  groupsDesc:
+    'Masaüstüne sürükle-bırak destekli şeffaf pencereler ekle. Masaüstünden sürüklenen uygulama ve klasörler otomatik 1. sıraya oturur (tek ikon, silince veya çıkarınca masaüstüne geri döner).',
+  groupsEnableToggle: 'Pencere katmanını masaüstünde aktif et',
+  groupsAddBtn: 'Yeni Grup Penceresi',
+  groupsRestoreAllBtn: 'Tüm İkonları Masaüstüne Geri Koy',
+  groupsContextMenuToggle: 'Masaüstü sağ tık menüsüne "Yeni Kapsül Grubu Ekle" ekle',
+  groupsContextMenuHint: 'Yönetici izni gerekmez (HKCU) · Win11: Shift+Sağ Tık / Daha fazla seçenek + Tepsi menüsü',
+  groupsTemplatesHeading: 'Pencere Modu Hazır Şablonları',
+  groupsAutoPopulateOpt: 'Mevcut masaüstü ikonlarını şablona otomatik dağıt',
+  groupsActiveListHeading: 'Aktif Grup Pencereleri',
+  groupsDirectEditHint: 'Masaüstü üzerinden doğrudan taşıyabilir, boyutlandırabilir, kilitleyebilir ve katlayabilirsin.',
+  groupsEmptyTitle: 'Henüz masaüstü grup penceresi yok',
+  groupsEmptySub: 'Yukarıdan hazır bir şablon seç, "Yeni Grup Penceresi"ne tıkla veya masaüstünde sağ tıkla.',
+  groupsDeleteTitle: 'Grubu sil (tüm ikonlar masaüstüne geri döner)',
 };
 
 const EN_STRINGS: typeof TR_STRINGS = {
@@ -944,11 +964,14 @@ const EN_STRINGS: typeof TR_STRINGS = {
 
   // Desktop View
   desktopHeading: 'Desktop Organizer',
+  desktopDescGroups:
+    'Create translucent, collapsible, lockable desktop group windows with native drag-and-drop. Always stays behind apps with single-icon vaulting.',
   desktopDescZones:
     'Create labeled visual zones directly on your desktop and align all icons under their headers without hiding them in folders.',
   desktopDescFolders:
     'Group cluttered desktop files and shortcuts into clean folders using built-in layout patterns.',
-  modeZones: 'Visual Zones (Icon Placement)',
+  modeGroups: 'Window Groups',
+  modeZones: 'Wallpaper Zones',
   modeFolders: 'Organize Into Folders',
   openDesktopBtn: 'Open Desktop',
   refreshBtn: 'Refresh',
@@ -1335,6 +1358,23 @@ const EN_STRINGS: typeof TR_STRINGS = {
     'Export or import your portable preferences, custom folder rules, app category overrides, favorites, and desktop profiles as schema-validated JSON. Machine-specific file paths and history snapshots are excluded.',
   exportBackupBtn: 'Export Profile (.json)',
   importBackupBtn: 'Import Profile (.json)',
+
+  // v1.7.0 Floating Desktop Group Windows
+  groupsHeading: 'Desktop Group Windows',
+  groupsDesc:
+    'Place translucent drag-and-drop windows directly on your desktop. Dropped desktop apps and folders snap to slot #1 (single icon — safely restored to Desktop if removed or deleted).',
+  groupsEnableToggle: 'Enable desktop group windows overlay',
+  groupsAddBtn: 'New Group Window',
+  groupsRestoreAllBtn: 'Restore All Icons to Desktop',
+  groupsContextMenuToggle: 'Add "Add New Kapsül Group" to Desktop right-click menu',
+  groupsContextMenuHint: 'No admin required (HKCU) · Win11: Shift+Right-Click / Show more options + System Tray',
+  groupsTemplatesHeading: 'Default Window Templates',
+  groupsAutoPopulateOpt: 'Auto-sort existing desktop icons into template windows',
+  groupsActiveListHeading: 'Active Group Windows',
+  groupsDirectEditHint: 'Drag, resize, rename, lock, tint, or roll-up directly on your desktop.',
+  groupsEmptyTitle: 'No desktop group windows yet',
+  groupsEmptySub: 'Pick a template above, click "New Group Window", or right-click your desktop.',
+  groupsDeleteTitle: 'Delete group (restores all icons to Desktop)',
 };
 
 export type TranslationKeys = keyof typeof TR_STRINGS;

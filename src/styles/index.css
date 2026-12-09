@@ -1941,3 +1941,501 @@ select {
   font-size: 13px;
   color: var(--ink-primary);
 }
+
+/* ==========================================================================
+   Floating Desktop Group Windows Overlay (#overlay — Single Electron Layer)
+   ========================================================================== */
+html.kapsul-overlay-mode,
+body.kapsul-overlay-mode,
+body.kapsul-overlay-mode #root {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  background: transparent !important;
+  overflow: hidden !important;
+  user-select: none;
+}
+
+.kapsul-overlay-stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+}
+
+@keyframes dgWindowEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.93) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes dgItemPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.78) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes dgMenuIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes dgSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dg-window {
+  position: absolute;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  will-change: transform, height, opacity;
+  animation: dgWindowEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition:
+    height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    border-color 0.16s ease,
+    box-shadow 0.18s ease;
+}
+
+.dg-window.dragging {
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.dg-window.drop-active {
+  transform: scale(1.012);
+}
+
+.dg-window.closing {
+  opacity: 0 !important;
+  transform: scale(0.9) translateY(6px) !important;
+  pointer-events: none;
+}
+
+.dg-chevron {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: rotate(0deg);
+}
+
+.dg-chevron.expanded {
+  transform: rotate(180deg);
+}
+
+.dg-header {
+  height: 38px;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px 0 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  transition: border-color 0.2s ease;
+}
+
+.dg-window.collapsed .dg-header {
+  border-bottom-color: transparent;
+}
+
+.dg-accent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dg-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f3f5fa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.dg-title-edit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dg-title-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(8, 10, 16, 0.88);
+  color: #fff;
+  font-size: 12px;
+  font-family: var(--font-display);
+  outline: none;
+}
+
+.dg-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.62);
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.dg-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
+.dg-window:hover .dg-actions,
+.dg-window.collapsed .dg-actions {
+  opacity: 1;
+}
+
+.dg-icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(240, 244, 252, 0.85);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.dg-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.dg-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.dg-icon-btn.active {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fcd34d;
+}
+
+.dg-style-bar {
+  padding: 8px 10px;
+  background: rgba(9, 11, 16, 0.82);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  animation: dgSlideDown 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dg-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dg-swatch {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.dg-swatch:hover {
+  transform: scale(1.1);
+}
+
+.dg-swatch.active {
+  border-color: #fff;
+  transform: scale(1.15);
+}
+
+.dg-opacity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.dg-opacity-row input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent-amber);
+}
+
+.dg-delete-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+
+.dg-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.3);
+  color: #fff;
+}
+
+.dg-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 9px 14px;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dg-body.collapsed {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.dg-drop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  margin-bottom: 8px;
+  border-radius: 99px;
+  border: 1px dashed;
+  background: rgba(12, 15, 22, 0.75);
+  animation: dgSlideDown 0.14s ease both;
+}
+
+.dg-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.dg-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 99px;
+}
+
+.dg-empty {
+  height: 100%;
+  min-height: 82px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-align: center;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  color: rgba(226, 232, 240, 0.72);
+  font-size: 11.5px;
+}
+
+.dg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  gap: 8px 6px;
+  align-content: start;
+}
+
+.dg-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 5px 6px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #f4f6fb;
+  cursor: pointer;
+  animation: dgItemPopIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.15s ease;
+}
+
+.dg-item:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.16);
+  transform: translateY(-2px);
+}
+
+.dg-item:active {
+  transform: scale(0.95);
+}
+
+.dg-item.dragging-item {
+  opacity: 0.42;
+  transform: scale(0.92);
+}
+
+.dg-item.drop-before::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 99px;
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+}
+
+.dg-item.removing {
+  opacity: 0 !important;
+  transform: scale(0.72) !important;
+  pointer-events: none;
+}
+
+.dg-item-glyph {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dg-item-glyph img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+
+.dg-item-label {
+  width: 100%;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  color: #f3f6fc;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.dg-resize-handle {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  opacity: 0.45;
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    rgba(255, 255, 255, 0.45) 45%,
+    rgba(255, 255, 255, 0.45) 55%,
+    transparent 55%,
+    transparent 70%,
+    rgba(255, 255, 255, 0.45) 70%,
+    rgba(255, 255, 255, 0.45) 80%,
+    transparent 80%
+  );
+  transition: opacity 0.14s ease;
+}
+
+.dg-resize-handle:hover {
+  opacity: 0.95;
+}
+
+.dg-ctx-menu {
+  position: fixed;
+  width: 192px;
+  padding: 5px;
+  border-radius: 10px;
+  background: rgba(16, 19, 27, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 9999;
+  animation: dgMenuIn 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dg-ctx-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #eef2f8;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dg-ctx-menu button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.dg-ctx-menu button.danger {
+  color: #fca5a5;
+}
+
+.dg-ctx-menu button.danger:hover {
+  background: rgba(239, 68, 68, 0.2);
+}

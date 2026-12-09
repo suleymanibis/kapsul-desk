@@ -1,0 +1,1011 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppWindow,
+  Check,
+  ChevronDown,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  Lock,
+  Monitor,
+  Palette,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Unlock,
+  Upload,
+} from 'lucide-react';
+import type {
+  AppLanguage,
+  DesktopGroupItem,
+  DesktopGroupRect,
+  DesktopGroupWindow,
+  SystemDesktopIconId,
+} from '@shared/types';
+import { DESKTOP_GROUP_COLORS } from '@shared/groupTemplates';
+
+const HEADER_HEIGHT = 38;
+const MIN_WIDTH = 220;
+const MIN_HEIGHT = 150;
+const COLLAPSE_ANIM_MS = 240;
+const INTERNAL_DRAG_MIME = 'application/x-kapsul-group-item';
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return { r: 56, g: 189, b: 248 };
+  return {
+    r: parseInt(clean.slice(0, 2), 16) || 56,
+    g: parseInt(clean.slice(2, 4), 16) || 189,
+    b: parseInt(clean.slice(4, 6), 16) || 248,
+  };
+}
+
+function SystemIconGlyph({ id }: { id: SystemDesktopIconId }) {
+  switch (id) {
+    case 'this-pc':
+      return (
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="3" y="5" width="26" height="18" rx="3" fill="url(#pcGrad)" stroke="#7dd3fc" strokeWidth="1.2" />
+          <path d="M12 23h8l1.5 3.5h-11L12 23Z" fill="#94a3b8" />
+          <rect x="9" y="26.5" width="14" height="1.8" rx="0.9" fill="#cbd5e1" />
+          <defs>
+            <linearGradient id="pcGrad" x1="3" y1="5" x2="29" y2="23" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#38bdf8" />
+              <stop offset="1" stopColor="#1d4ed8" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
+    case 'recycle-bin':
+      return (
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M7 10h18l-1.8 17.5a2 2 0 0 1-2 1.8H10.8a2 2 0 0 1-2-1.8L7 10Z" fill="url(#binGrad)" stroke="#cbd5e1" strokeWidth="1.2" />
+          <rect x="5" y="7" width="22" height="3" rx="1.5" fill="#e2e8f0" />
+          <rect x="12" y="4.5" width="8" height="2.5" rx="1" fill="#94a3b8" />
+          <path d="M12 14v10M16 14v10M20 14v10" stroke="#e2e8f0" strokeWidth="1.4" strokeLinecap="round" opacity="0.85" />
+          <defs>
+            <linearGradient id="binGrad" x1="7" y1="10" x2="25" y2="29" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#94a3b8" />
+              <stop offset="1" stopColor="#475569" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
+    case 'control-panel':
+      return (
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="3" y="5" width="26" height="22" rx="3.5" fill="url(#cpGrad)" stroke="#93c5fd" strokeWidth="1.2" />
+          <rect x="6" y="9" width="20" height="3.2" rx="1" fill="#e0f2fe" opacity="0.9" />
+          <circle cx="11" cy="18.5" r="3" fill="#fbbf24" />
+          <rect x="16.5" y="16" width="9" height="2" rx="1" fill="#e0f2fe" />
+          <rect x="16.5" y="20" width="6.5" height="2" rx="1" fill="#bae6fd" />
+          <defs>
+            <linearGradient id="cpGrad" x1="3" y1="5" x2="29" y2="27" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#0284c7" />
+              <stop offset="1" stopColor="#1e3a8a" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
+    case 'user-files':
+      return (
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M3 9a2.5 2.5 0 0 1 2.5-2.5h7l2.5 2.5h11.5A2.5 2.5 0 0 1 29 11.5v13A2.5 2.5 0 0 1 26.5 27h-21A2.5 2.5 0 0 1 3 24.5V9Z" fill="url(#ufGrad)" stroke="#fcd34d" strokeWidth="1.1" />
+          <circle cx="16" cy="15.5" r="2.7" fill="#fef3c7" />
+          <path d="M11.2 22.8c.7-2.4 2.6-3.6 4.8-3.6s4.1 1.2 4.8 3.6" stroke="#fef3c7" strokeWidth="1.8" strokeLinecap="round" />
+          <defs>
+            <linearGradient id="ufGrad" x1="3" y1="7" x2="29" y2="27" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#f59e0b" />
+              <stop offset="1" stopColor="#b45309" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
+    case 'network':
+      return (
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="11" fill="url(#netGrad)" stroke="#6ee7b7" strokeWidth="1.2" />
+          <ellipse cx="16" cy="16" rx="5" ry="11" stroke="#d1fae5" strokeWidth="1.2" />
+          <path d="M5.5 13h21M5.5 19h21" stroke="#d1fae5" strokeWidth="1.2" />
+          <defs>
+            <linearGradient id="netGrad" x1="5" y1="5" x2="27" y2="27" gradientUnits="userSpaceOnUse">
+              <stop stopColor="#10b981" />
+              <stop offset="1" stopColor="#0f766e" />
+            </linearGradient>
+          </defs>
+        </svg>
+      );
+  }
+}
+
+interface DragInteraction {
+  kind: 'move' | 'resize';
+  groupId: string;
+  startClientX: number;
+  startClientY: number;
+  origX: number;
+  origY: number;
+  origW: number;
+  origH: number;
+  curX: number;
+  curY: number;
+  curW: number;
+  curH: number;
+}
+
+interface ItemContextMenuState {
+  groupId: string;
+  item: DesktopGroupItem;
+  x: number;
+  y: number;
+}
+
+interface GroupContextMenuState {
+  group: DesktopGroupWindow;
+  x: number;
+  y: number;
+}
+
+export function DesktopOverlayApp() {
+  const [groups, setGroups] = useState<DesktopGroupWindow[]>([]);
+  const groupsRef = useRef<DesktopGroupWindow[]>([]);
+  groupsRef.current = groups;
+
+  const [lang, setLang] = useState<AppLanguage>('tr');
+  const [icons, setIcons] = useState<Record<string, string>>({});
+  const iconsRef = useRef<Record<string, string>>({});
+  iconsRef.current = icons;
+
+  const [interaction, setInteraction] = useState<DragInteraction | null>(null);
+  const interactionRef = useRef<DragInteraction | null>(null);
+  interactionRef.current = interaction;
+
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const [styleOpenGroupId, setStyleOpenGroupId] = useState<string | null>(null);
+  const [dropHighlightGroupId, setDropHighlightGroupId] = useState<string | null>(null);
+  const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
+  const [dropBeforeItemId, setDropBeforeItemId] = useState<string | null>(null);
+  const [closingGroupIds, setClosingGroupIds] = useState<Set<string>>(new Set());
+  const [removingItemIds, setRemovingItemIds] = useState<Set<string>>(new Set());
+  const [itemMenu, setItemMenu] = useState<ItemContextMenuState | null>(null);
+  const [groupMenu, setGroupMenu] = useState<GroupContextMenuState | null>(null);
+
+  const internalDropHandledRef = useRef(false);
+  const dragCancelledByKeyRef = useRef(false);
+
+  // Track Escape key during internal item drag so pressing Escape never ejects item to Desktop
+  useEffect(() => {
+    if (!draggingItemId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        dragCancelledByKeyRef.current = true;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [draggingItemId]);
+
+  // Track previous collapsed states so Win32 SetWindowRgn shrinks AFTER roll-up CSS animation finishes
+  const prevCollapsedRef = useRef<Map<string, boolean>>(new Map());
+  const regionDelayTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.add('kapsul-overlay-mode');
+    document.body.classList.add('kapsul-overlay-mode');
+    return () => {
+      document.documentElement.classList.remove('kapsul-overlay-mode');
+      document.body.classList.remove('kapsul-overlay-mode');
+    };
+  }, []);
+
+  const hydrateIcons = useCallback(async (list: DesktopGroupWindow[], forceRefresh = false) => {
+    const req: Array<{ id: string; iconPath: string }> = [];
+    for (const g of list) {
+      for (const it of g.items) {
+        if (
+          it.storageMode !== 'system' &&
+          !it.isDirectory &&
+          it.currentPath &&
+          (forceRefresh || !iconsRef.current[it.currentPath])
+        ) {
+          req.push({ id: it.currentPath, iconPath: it.currentPath });
+        }
+      }
+    }
+    if (req.length === 0) return;
+    try {
+      const map = await window.kapsul.apps.getIcons(req, forceRefresh);
+      if (Object.keys(map).length > 0) {
+        setIcons((prev) => ({ ...prev, ...map }));
+      }
+    } catch {
+      // ignore icon lookup failure
+    }
+  }, []);
+
+  const handleRefreshGroup = useCallback(async () => {
+    const fresh = await window.kapsul.groups.refresh();
+    setGroups(fresh);
+    await hydrateIcons(fresh, true);
+  }, [hydrateIcons]);
+
+  useEffect(() => {
+    void window.kapsul.groups.getState().then((st) => {
+      setGroups(st.groups);
+      void hydrateIcons(st.groups);
+    });
+    void window.kapsul.settings.get().then((s) => setLang(s.language)).catch(() => {});
+
+    const unsubGroups = window.kapsul.groups.onChanged((st) => {
+      setGroups(st.groups);
+      void hydrateIcons(st.groups);
+    });
+    const unsubSettings = window.kapsul.settings.onChanged(() => {
+      void window.kapsul.settings.get().then((s) => setLang(s.language)).catch(() => {});
+    });
+    return () => {
+      unsubGroups();
+      unsubSettings();
+    };
+  }, [hydrateIcons]);
+
+  // Clamp all group coordinates safely inside current viewport so resolution changes never lose a window
+  const displayGroups = useMemo(() => {
+    const maxW = Math.max(400, window.innerWidth);
+    const maxH = Math.max(300, window.innerHeight);
+    return groups.map((g) => {
+      const raw =
+        interaction && interaction.groupId === g.id
+          ? {
+              ...g,
+              x: interaction.curX,
+              y: interaction.curY,
+              width: interaction.curW,
+              height: interaction.curH,
+            }
+          : g;
+      const clampedW = Math.min(raw.width, maxW - 16);
+      const clampedH = Math.min(raw.height, maxH - 16);
+      const effH = raw.collapsed ? HEADER_HEIGHT : clampedH;
+      const clampedX = Math.max(4, Math.min(maxW - clampedW - 4, raw.x));
+      const clampedY = Math.max(4, Math.min(maxH - effH - 4, raw.y));
+      return { ...raw, x: clampedX, y: clampedY, width: clampedW, height: clampedH };
+    });
+  }, [groups, interaction]);
+
+  // Transition-aware Win32 SetWindowRgn sync (never clips collapse roll-up mid-animation)
+  useEffect(() => {
+    if (interaction) return;
+    if (regionDelayTimerRef.current !== null) {
+      window.clearTimeout(regionDelayTimerRef.current);
+      regionDelayTimerRef.current = null;
+    }
+
+    let anyJustCollapsed = false;
+    for (const g of displayGroups) {
+      const prevCol = prevCollapsedRef.current.get(g.id);
+      if (prevCol === false && g.collapsed === true) {
+        anyJustCollapsed = true;
+      }
+      prevCollapsedRef.current.set(g.id, g.collapsed);
+    }
+
+    const buildRects = (): DesktopGroupRect[] => {
+      const rects: DesktopGroupRect[] = displayGroups.map((g) => ({
+        id: g.id,
+        x: g.x,
+        y: g.y,
+        width: g.width,
+        height: g.collapsed ? HEADER_HEIGHT : g.height,
+        radius: 14,
+      }));
+      if (itemMenu) {
+        rects.push({
+          id: '__ctx_menu',
+          x: itemMenu.x,
+          y: itemMenu.y,
+          width: 204,
+          height: 132,
+          radius: 10,
+        });
+      }
+      if (groupMenu) {
+        rects.push({
+          id: '__grp_ctx_menu',
+          x: groupMenu.x,
+          y: groupMenu.y,
+          width: 224,
+          height: 222,
+          radius: 10,
+        });
+      }
+      return rects;
+    };
+
+    if (anyJustCollapsed) {
+      regionDelayTimerRef.current = window.setTimeout(() => {
+        regionDelayTimerRef.current = null;
+        window.kapsul.groups.syncRegions(buildRects());
+      }, COLLAPSE_ANIM_MS + 20);
+    } else {
+      window.kapsul.groups.syncRegions(buildRects());
+    }
+
+    return () => {
+      if (regionDelayTimerRef.current !== null) {
+        window.clearTimeout(regionDelayTimerRef.current);
+        regionDelayTimerRef.current = null;
+      }
+    };
+  }, [displayGroups, interaction, itemMenu, groupMenu]);
+
+  // Close context menus on Escape or outside click
+  useEffect(() => {
+    if (!itemMenu && !groupMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setItemMenu(null);
+        setGroupMenu(null);
+      }
+    };
+    const onDown = () => {
+      setItemMenu(null);
+      setGroupMenu(null);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [itemMenu, groupMenu]);
+
+  // Pointer drag / resize lifecycle (reads groupsRef to avoid listener teardown mid-drag)
+  useEffect(() => {
+    if (!interaction) return;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = interactionRef.current;
+      if (!cur) return;
+      const dx = e.clientX - cur.startClientX;
+      const dy = e.clientY - cur.startClientY;
+      const maxW = window.innerWidth;
+      const maxH = window.innerHeight;
+
+      if (cur.kind === 'move') {
+        const group = groupsRef.current.find((g) => g.id === cur.groupId);
+        const effH = group?.collapsed ? HEADER_HEIGHT : cur.origH;
+        const nextX = Math.max(4, Math.min(maxW - cur.origW - 4, Math.round(cur.origX + dx)));
+        const nextY = Math.max(4, Math.min(maxH - effH - 4, Math.round(cur.origY + dy)));
+        setInteraction({ ...cur, curX: nextX, curY: nextY });
+      } else {
+        const nextW = Math.max(
+          MIN_WIDTH,
+          Math.min(maxW - cur.origX - 4, Math.round(cur.origW + dx))
+        );
+        const nextH = Math.max(
+          MIN_HEIGHT,
+          Math.min(maxH - cur.origY - 4, Math.round(cur.origH + dy))
+        );
+        setInteraction({ ...cur, curW: nextW, curH: nextH });
+      }
+    };
+
+    const onPointerUp = () => {
+      const cur = interactionRef.current;
+      setInteraction(null);
+      if (!cur) return;
+      const patch =
+        cur.kind === 'move'
+          ? { x: cur.curX, y: cur.curY }
+          : { width: cur.curW, height: cur.curH };
+      setGroups((prev) => prev.map((g) => (g.id === cur.groupId ? { ...g, ...patch } : g)));
+      void window.kapsul.groups.update(cur.groupId, patch);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [Boolean(interaction)]);
+
+  const startDragMove = (e: React.PointerEvent, group: DesktopGroupWindow) => {
+    if (e.button !== 0 || group.locked || editingGroupId === group.id) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
+    e.preventDefault();
+    setItemMenu(null);
+    setGroupMenu(null);
+    window.kapsul.groups.setInteractiveMode(true);
+    setInteraction({
+      kind: 'move',
+      groupId: group.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: group.x,
+      origY: group.y,
+      origW: group.width,
+      origH: group.height,
+      curX: group.x,
+      curY: group.y,
+      curW: group.width,
+      curH: group.height,
+    });
+  };
+
+  const startResize = (e: React.PointerEvent, group: DesktopGroupWindow) => {
+    if (e.button !== 0 || group.locked || group.collapsed) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setItemMenu(null);
+    setGroupMenu(null);
+    window.kapsul.groups.setInteractiveMode(true);
+    setInteraction({
+      kind: 'resize',
+      groupId: group.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: group.x,
+      origY: group.y,
+      origW: group.width,
+      origH: group.height,
+      curX: group.x,
+      curY: group.y,
+      curW: group.width,
+      curH: group.height,
+    });
+  };
+
+  const beginRename = (group: DesktopGroupWindow) => {
+    setGroupMenu(null);
+    setItemMenu(null);
+    setEditingGroupId(group.id);
+    setEditingTitle(group.title);
+    window.kapsul.groups.setFocusable(true);
+  };
+
+  const commitRename = async (group: DesktopGroupWindow) => {
+    const clean = editingTitle.trim();
+    setEditingGroupId(null);
+    window.kapsul.groups.setFocusable(false);
+    if (!clean || clean === group.title) return;
+    await window.kapsul.groups.update(group.id, { title: clean });
+  };
+
+  const animatedDeleteGroup = (groupId: string) => {
+    setStyleOpenGroupId(null);
+    setGroupMenu(null);
+    setClosingGroupIds((prev) => new Set(prev).add(groupId));
+    window.setTimeout(() => {
+      void window.kapsul.groups.delete(groupId).finally(() => {
+        setClosingGroupIds((prev) => {
+          const next = new Set(prev);
+          next.delete(groupId);
+          return next;
+        });
+      });
+    }, 180);
+  };
+
+  const animatedRemoveItem = (groupId: string, itemId: string) => {
+    setItemMenu(null);
+    setRemovingItemIds((prev) => new Set(prev).add(itemId));
+    window.setTimeout(() => {
+      void window.kapsul.groups.removeItem(groupId, itemId).finally(() => {
+        setRemovingItemIds((prev) => {
+          const next = new Set(prev);
+          next.delete(itemId);
+          return next;
+        });
+      });
+    }, 150);
+  };
+
+  const handleGroupDragOver = (e: React.DragEvent, groupId: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes(INTERNAL_DRAG_MIME) ? 'move' : 'copy';
+    if (dropHighlightGroupId !== groupId) {
+      setDropHighlightGroupId(groupId);
+    }
+  };
+
+  const handleGroupDrop = async (e: React.DragEvent, groupId: string, targetIndex?: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDropHighlightGroupId(null);
+    setDropBeforeItemId(null);
+    setDraggingItemId(null);
+
+    const internalRaw = e.dataTransfer.getData(INTERNAL_DRAG_MIME);
+    if (internalRaw) {
+      try {
+        const parsed = JSON.parse(internalRaw) as { fromGroupId: string; itemId: string };
+        if (parsed.fromGroupId && parsed.itemId) {
+          internalDropHandledRef.current = true;
+          await window.kapsul.groups.moveItem({
+            fromGroupId: parsed.fromGroupId,
+            toGroupId: groupId,
+            itemId: parsed.itemId,
+            targetIndex: targetIndex ?? 0,
+          });
+          return;
+        }
+      } catch {
+        // fall through to OS file drop
+      }
+    }
+
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length === 0) return;
+    const paths = files
+      .map((f) => window.kapsul.groups.getPathForFile(f))
+      .filter((p): p is string => Boolean(p && p.trim()));
+
+    if (paths.length > 0) {
+      await window.kapsul.groups.addItems(groupId, paths);
+    }
+  };
+
+  const isEn = lang === 'en';
+
+  return (
+    <div className="kapsul-overlay-stage">
+      {displayGroups.map((group) => {
+        const rgb = hexToRgb(group.color);
+        const isEditing = editingGroupId === group.id;
+        const isStyleOpen = styleOpenGroupId === group.id && !group.collapsed;
+        const isDropTarget = dropHighlightGroupId === group.id;
+        const isDragging = interaction?.groupId === group.id;
+        const isClosing = closingGroupIds.has(group.id);
+        const effectiveHeight = group.collapsed ? HEADER_HEIGHT : group.height;
+
+        return (
+          <section
+            key={group.id}
+            className={`dg-window ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''}`}
+            style={{
+              left: group.x,
+              top: group.y,
+              width: group.width,
+              height: effectiveHeight,
+              backgroundColor: `rgba(14, 17, 24, ${group.bgOpacity})`,
+              borderColor: isDropTarget
+                ? group.color
+                : `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Math.min(0.85, group.bgOpacity + 0.12)})`,
+              boxShadow: isDropTarget
+                ? `0 0 0 2px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.6), 0 14px 36px rgba(0,0,0,0.48)`
+                : '0 10px 28px rgba(0, 0, 0, 0.36)',
+            }}
+            onDragOver={(e) => handleGroupDragOver(e, group.id)}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                if (dropHighlightGroupId === group.id) setDropHighlightGroupId(null);
+                setDropBeforeItemId(null);
+              }
+            }}
+            onDrop={(e) => void handleGroupDrop(e, group.id, 0)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setItemMenu(null);
+              const mx = Math.min(window.innerWidth - 230, e.clientX);
+              const my = Math.min(window.innerHeight - 230, e.clientY);
+              setGroupMenu({ group, x: mx, y: my });
+            }}
+          >
+            {/* Header Strip */}
+            <header
+              className="dg-header"
+              style={{
+                borderTop: `2.5px solid ${group.color}`,
+                background: `linear-gradient(180deg, rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.18) 0%, rgba(14, 17, 24, 0.1) 100%)`,
+                cursor: group.locked ? 'default' : 'grab',
+              }}
+              onPointerDown={(e) => startDragMove(e, group)}
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('button, input')) return;
+                void window.kapsul.groups.update(group.id, { collapsed: !group.collapsed });
+              }}
+            >
+              <span className="dg-accent-dot" style={{ background: group.color }} />
+
+              {isEditing ? (
+                <div className="dg-title-edit">
+                  <input
+                    className="dg-title-input"
+                    value={editingTitle}
+                    autoFocus
+                    maxLength={48}
+                    onChange={(e) => setEditingTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void commitRename(group);
+                      if (e.key === 'Escape') {
+                        setEditingGroupId(null);
+                        window.kapsul.groups.setFocusable(false);
+                      }
+                    }}
+                    onBlur={() => void commitRename(group)}
+                  />
+                  <button
+                    type="button"
+                    className="dg-icon-btn"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => void commitRename(group)}
+                    title="OK"
+                  >
+                    <Check size={12} />
+                  </button>
+                </div>
+              ) : (
+                <span
+                  className="dg-title"
+                  title={group.title}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    beginRename(group);
+                  }}
+                >
+                  {group.title}
+                </span>
+              )}
+
+              <span className="dg-count">{group.items.length}</span>
+
+              <div className="dg-actions">
+                <button
+                  type="button"
+                  className="dg-icon-btn"
+                  title={isEn ? 'Rename group' : 'Grubu adlandır'}
+                  onClick={() => beginRename(group)}
+                >
+                  <Pencil size={11.5} />
+                </button>
+                <button
+                  type="button"
+                  className={`dg-icon-btn ${isStyleOpen ? 'active' : ''}`}
+                  title={isEn ? 'Color & Opacity' : 'Renk ve Şeffaflık'}
+                  onClick={() => {
+                    if (group.collapsed) {
+                      void window.kapsul.groups.update(group.id, { collapsed: false });
+                      setStyleOpenGroupId(group.id);
+                    } else {
+                      setStyleOpenGroupId(isStyleOpen ? null : group.id);
+                    }
+                  }}
+                >
+                  <Palette size={11.5} />
+                </button>
+                <button
+                  type="button"
+                  className={`dg-icon-btn ${group.locked ? 'active' : ''}`}
+                  title={
+                    group.locked
+                      ? isEn
+                        ? 'Unlock position & size'
+                        : 'Kilidi aç'
+                      : isEn
+                        ? 'Lock position & size'
+                        : 'Konum ve boyutu kilitle'
+                  }
+                  onClick={() => void window.kapsul.groups.update(group.id, { locked: !group.locked })}
+                >
+                  {group.locked ? <Lock size={11.5} /> : <Unlock size={11.5} />}
+                </button>
+                <button
+                  type="button"
+                  className="dg-icon-btn"
+                  title={
+                    group.collapsed
+                      ? isEn
+                        ? 'Expand group'
+                        : 'Pencereyi aç'
+                      : isEn
+                        ? 'Roll up (collapse to header)'
+                        : 'Pencereyi katla (sadece başlık)'
+                  }
+                  onClick={() => {
+                    setStyleOpenGroupId(null);
+                    void window.kapsul.groups.update(group.id, { collapsed: !group.collapsed });
+                  }}
+                >
+                  <ChevronDown
+                    size={13}
+                    className={`dg-chevron ${group.collapsed ? '' : 'expanded'}`}
+                  />
+                </button>
+              </div>
+            </header>
+
+            {/* Inline Style Drawer */}
+            {isStyleOpen && (
+              <div className="dg-style-bar">
+                <div className="dg-swatch-row">
+                  {DESKTOP_GROUP_COLORS.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      className={`dg-swatch ${group.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
+                      style={{ background: hex }}
+                      onClick={() => void window.kapsul.groups.update(group.id, { color: hex })}
+                      title={hex}
+                    />
+                  ))}
+                </div>
+                <div className="dg-opacity-row">
+                  <span>{isEn ? 'Opacity' : 'Şeffaflık'}</span>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={0.95}
+                    step={0.05}
+                    value={group.bgOpacity}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setGroups((prev) =>
+                        prev.map((g) => (g.id === group.id ? { ...g, bgOpacity: val } : g))
+                      );
+                    }}
+                    onPointerUp={(e) => {
+                      const val = Number((e.target as HTMLInputElement).value);
+                      void window.kapsul.groups.update(group.id, { bgOpacity: val });
+                    }}
+                  />
+                  <span className="mono">{Math.round(group.bgOpacity * 100)}%</span>
+                  <button
+                    type="button"
+                    className="dg-delete-btn"
+                    title={
+                      isEn
+                        ? 'Delete group (restores all icons to Desktop)'
+                        : 'Grubu sil (tüm ikonlar masaüstüne geri döner)'
+                    }
+                    onClick={() => animatedDeleteGroup(group.id)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Icon Grid Body (always mounted while expanding/collapsing for smooth roll-up animation) */}
+            <div className={`dg-body ${group.collapsed ? 'collapsed' : ''}`}>
+              {isDropTarget && !group.collapsed && (
+                <div className="dg-drop-pill" style={{ borderColor: group.color, color: group.color }}>
+                  <Upload size={11} />
+                  <span>{isEn ? 'Drop to add into slot #1' : '1. sıraya eklemek için bırak'}</span>
+                </div>
+              )}
+
+              {group.items.length === 0 ? (
+                <div className="dg-empty">
+                  <Upload size={18} style={{ color: group.color, opacity: 0.85 }} />
+                  <span>
+                    {isEn
+                      ? 'Drag apps, files or folders here'
+                      : 'Uygulama, dosya veya klasör sürükleyip bırak'}
+                  </span>
+                </div>
+              ) : (
+                <div className="dg-grid">
+                  {group.items.map((item, idx) => {
+                    const iconSrc = icons[item.currentPath];
+                    const isItemDragging = draggingItemId === item.id;
+                    const isDropBefore = dropBeforeItemId === item.id && draggingItemId !== item.id;
+                    const isRemoving = removingItemIds.has(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`dg-item ${isItemDragging ? 'dragging-item' : ''} ${isDropBefore ? 'drop-before' : ''} ${isRemoving ? 'removing' : ''}`}
+                        draggable
+                        title={item.name}
+                        onDragStart={(e) => {
+                          internalDropHandledRef.current = false;
+                          dragCancelledByKeyRef.current = false;
+                          setDraggingItemId(item.id);
+                          e.dataTransfer.setData(
+                            INTERNAL_DRAG_MIME,
+                            JSON.stringify({ fromGroupId: group.id, itemId: item.id })
+                          );
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragEnd={() => {
+                          const wasHandledInGroup = internalDropHandledRef.current;
+                          const wasCancelled = dragCancelledByKeyRef.current;
+                          setDraggingItemId(null);
+                          setDropBeforeItemId(null);
+                          setDropHighlightGroupId(null);
+                          if (!wasHandledInGroup && !wasCancelled) {
+                            // Dragged outside all group windows onto bare Desktop -> restore item to Desktop
+                            void window.kapsul.groups.dropOutToDesktop(group.id, item.id);
+                          }
+                        }}
+                        onDragOver={(e) => {
+                          if (e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (dropBeforeItemId !== item.id) setDropBeforeItemId(item.id);
+                            if (dropHighlightGroupId !== group.id) setDropHighlightGroupId(group.id);
+                          }
+                        }}
+                        onDrop={(e) => void handleGroupDrop(e, group.id, idx)}
+                        onDoubleClick={() => void window.kapsul.groups.openItem(item.currentPath)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setGroupMenu(null);
+                          const mx = Math.min(window.innerWidth - 210, e.clientX);
+                          const my = Math.min(window.innerHeight - 138, e.clientY);
+                          setItemMenu({ groupId: group.id, item, x: mx, y: my });
+                        }}
+                      >
+                        <div className="dg-item-glyph">
+                          {item.storageMode === 'system' && item.systemIconId ? (
+                            <SystemIconGlyph id={item.systemIconId} />
+                          ) : iconSrc ? (
+                            <img src={iconSrc} alt="" draggable={false} />
+                          ) : item.isDirectory ? (
+                            <Folder size={28} color="#f59e0b" />
+                          ) : (
+                            <AppWindow size={26} color={group.color} />
+                          )}
+                        </div>
+                        <span className="dg-item-label">{item.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Resize Grip */}
+            {!group.locked && !group.collapsed && (
+              <div
+                className="dg-resize-handle"
+                title={isEn ? 'Resize' : 'Boyutlandır'}
+                onPointerDown={(e) => startResize(e, group)}
+              />
+            )}
+          </section>
+        );
+      })}
+
+      {/* Group Right-Click Context Menu */}
+      {groupMenu && (
+        <div
+          className="dg-ctx-menu"
+          style={{ left: groupMenu.x, top: groupMenu.y, width: 220 }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setGroupMenu(null);
+              void handleRefreshGroup();
+            }}
+          >
+            <RefreshCw size={12} />
+            {isEn ? 'Refresh Icons' : 'Yenile'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = groupMenu.group;
+              setGroupMenu(null);
+              beginRename(target);
+            }}
+          >
+            <Pencil size={12} />
+            {isEn ? 'Rename Group' : 'İsimlendir'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const targetId = groupMenu.group.id;
+              setGroupMenu(null);
+              void window.kapsul.groups.addSystemIcons(targetId);
+            }}
+          >
+            <Monitor size={12} />
+            {isEn ? 'Pull System Icons Here' : 'Sistem İkonlarını Buraya Al'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = groupMenu.group;
+              setGroupMenu(null);
+              void window.kapsul.groups.update(target.id, { locked: !target.locked });
+            }}
+          >
+            {groupMenu.group.locked ? <Unlock size={12} /> : <Lock size={12} />}
+            {groupMenu.group.locked
+              ? isEn
+                ? 'Unlock Group'
+                : 'Kilidi Aç'
+              : isEn
+                ? 'Lock Group'
+                : 'Grubu Kilitle'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const target = groupMenu.group;
+              setGroupMenu(null);
+              void window.kapsul.groups.update(target.id, { collapsed: !target.collapsed });
+            }}
+          >
+            <ChevronDown size={12} className={`dg-chevron ${groupMenu.group.collapsed ? '' : 'expanded'}`} />
+            {groupMenu.group.collapsed
+              ? isEn
+                ? 'Expand Group'
+                : 'Pencereyi Aç'
+              : isEn
+                ? 'Roll Up (Collapse)'
+                : 'Pencereyi Katla'}
+          </button>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => animatedDeleteGroup(groupMenu.group.id)}
+          >
+            <Trash2 size={12} />
+            {isEn ? 'Remove Group (Restore Icons)' : 'Grubu Kaldır (İkonları Geri Koy)'}
+          </button>
+        </div>
+      )}
+
+      {/* Item Right-Click Context Menu */}
+      {itemMenu && (
+        <div
+          className="dg-ctx-menu"
+          style={{ left: itemMenu.x, top: itemMenu.y, width: 200 }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const target = itemMenu.item.currentPath;
+              setItemMenu(null);
+              void window.kapsul.groups.openItem(target);
+            }}
+          >
+            <ExternalLink size={12} />
+            {isEn ? 'Open' : 'Aç'}
+          </button>
+          {itemMenu.item.storageMode !== 'system' && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = itemMenu.item.currentPath;
+                setItemMenu(null);
+                void window.kapsul.groups.showItemInFolder(target);
+              }}
+            >
+              <FolderOpen size={12} />
+              {isEn ? 'Show in Folder' : 'Klasörde Göster'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="danger"
+            onClick={() => animatedRemoveItem(itemMenu.groupId, itemMenu.item.id)}
+          >
+            <RotateCcw size={12} />
+            {itemMenu.item.storageMode === 'vaulted' || itemMenu.item.storageMode === 'system'
+              ? isEn
+                ? 'Return to Desktop'
+                : 'Masaüstüne Geri Koy'
+              : isEn
+                ? 'Remove from Group'
+                : 'Gruptan Kaldır'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

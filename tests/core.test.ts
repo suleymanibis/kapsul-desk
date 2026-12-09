@@ -23,6 +23,22 @@ import {
 import { FolderAutoWatcher, isIncompleteDownloadFile } from '../electron/services/folderWatcher';
 import { AntiScrambleGuard } from '../electron/services/antiScrambleGuard';
 import { buildPortableBackup, parseAndValidateBackup } from '../electron/services/backupService';
+import {
+  addItemsToDesktopGroup,
+  addSystemIconsToDesktopGroup,
+  applyDesktopGroupTemplate,
+  createDesktopGroup,
+  deleteDesktopGroup,
+  isPointOutsideAllGroups,
+  moveItemBetweenDesktopGroups,
+  refreshDesktopGroups,
+  removeItemFromDesktopGroup,
+  restoreAllVaultedDesktopItems,
+  updateDesktopGroupProps,
+} from '../electron/services/desktopGroupManager';
+import { resolveVisibleSystemIconIds } from '../electron/services/systemDesktopIcons';
+import { formatRegionCommand } from '../electron/services/desktopWindowBridge';
+import { buildContextMenuCommand } from '../electron/services/desktopContextMenu';
 import { isProtectedPath } from '../electron/services/junkCleaner';
 import { classifySystemCriticality, parseUninstallCommand } from '../electron/services/appUninstaller';
 import { addStartupApp, estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
@@ -1474,5 +1490,218 @@ describe('Deep Debug Regression Suite (Concurrency, Windows NTFS, Security)', ()
       expect(merged.favorites).toContain('app-1');
       expect(merged.savedZoneProfiles[0].name).toBe('Odak');
     }
+  });
+
+  it('manages floating Desktop Group Windows with Fences single-icon vaulting, slot #1 insertion and zero-loss restore', async () => {
+    const fakeDesktop = path.join(tmpDir, 'fake-desktop');
+    const externalDir = path.join(tmpDir, 'external-files');
+    await fs.mkdir(fakeDesktop, { recursive: true });
+    await fs.mkdir(externalDir, { recursive: true });
+
+    const deskFile1 = path.join(fakeDesktop, 'Report.pdf');
+    const deskFile2 = path.join(fakeDesktop, 'Priority.txt');
+    const extFile = path.join(externalDir, 'External.exe');
+    await fs.writeFile(deskFile1, 'pdf-body', 'utf-8');
+    await fs.writeFile(deskFile2, 'top-priority', 'utf-8');
+    await fs.writeFile(extFile, 'binary', 'utf-8');
+
+    const workArea = { x: 0, y: 0, width: 1920, height: 1032 };
+    const { group: g1 } = await createDesktopGroup({ title: 'İşlerim', workArea, lang: 'tr' });
+    const { group: g2 } = await createDesktopGroup({ title: 'Araçlar', workArea, lang: 'tr' });
+
+    // Update lock, collapse, color, opacity
+    const updated = await updateDesktopGroupProps(g1.id, {
+      color: '#34d399',
+      bgOpacity: 0.45,
+      locked: true,
+      collapsed: true,
+    });
+    expect(updated.find((g) => g.id === g1.id)).toMatchObject({
+      color: '#34d399',
+      bgOpacity: 0.45,
+      locked: true,
+      collapsed: true,
+    });
+
+    // Drop deskFile1 + extFile into g1 -> deskFile1 vaulted (single icon), extFile reference
+    const add1 = await addItemsToDesktopGroup(g1.id, [deskFile1, extFile], {
+      userDesktopOverride: fakeDesktop,
+    });
+    expect(add1.addedCount).toBe(2);
+    await expect(fs.access(deskFile1)).rejects.toThrow(); // removed from desktop (vaulted)
+    await expect(fs.access(extFile)).resolves.toBeUndefined(); // external file stays in place
+
+    // Drop deskFile2 -> must snap into Grid Slot #1 (index 0) and auto-expand collapsed group
+    const add2 = await addItemsToDesktopGroup(g1.id, [deskFile2], {
+      userDesktopOverride: fakeDesktop,
+    });
+    const g1After = add2.groups.find((g) => g.id === g1.id)!;
+    expect(g1After.collapsed).toBe(false);
+    expect(g1After.items[0].name).toBe('Priority.txt');
+    expect(g1After.items[0].storageMode).toBe('vaulted');
+
+    // Move Priority.txt from g1 to g2
+    const movedItemId = g1After.items[0].id;
+    const afterTransfer = await moveItemBetweenDesktopGroups({
+      fromGroupId: g1.id,
+      toGroupId: g2.id,
+      itemId: movedItemId,
+      targetIndex: 0,
+    });
+    expect(afterTransfer.find((g) => g.id === g2.id)?.items[0]?.name).toBe('Priority.txt');
+
+    // Removing Report.pdf from g1 restores it back to Desktop
+    const reportItem = afterTransfer.find((g) => g.id === g1.id)!.items.find((i) => i.name === 'Report.pdf')!;
+    const remRes = await removeItemFromDesktopGroup(g1.id, reportItem.id);
+    expect(remRes.restoredToDesktop).toBe(true);
+    await expect(fs.access(deskFile1)).resolves.toBeUndefined();
+
+    // Deleting g2 restores Priority.txt back to Desktop automatically
+    const delRes = await deleteDesktopGroup(g2.id);
+    expect(delRes.restoredCount).toBe(1);
+    await expect(fs.access(deskFile2)).resolves.toBeUndefined();
+
+    // Enforce maximum 5 desktop group windows limit
+    await createDesktopGroup({ title: 'G2', workArea, lang: 'tr' });
+    await createDesktopGroup({ title: 'G3', workArea, lang: 'tr' });
+    await createDesktopGroup({ title: 'G4', workArea, lang: 'tr' });
+    await createDesktopGroup({ title: 'G5', workArea, lang: 'tr' });
+    await expect(createDesktopGroup({ title: 'G6', workArea, lang: 'tr' })).rejects.toThrow(/5/);
+  });
+
+  it('applies Desktop Group Template with auto-populate and restores all vaulted items cleanly', async () => {
+    const fakeDesktop = path.join(tmpDir, 'tpl-desktop');
+    await fs.mkdir(fakeDesktop, { recursive: true });
+    await fs.writeFile(path.join(fakeDesktop, 'Visual Studio Code.lnk'), 'lnk', 'utf-8');
+    await fs.writeFile(path.join(fakeDesktop, 'Notes.pdf'), 'pdf', 'utf-8');
+    await fs.writeFile(path.join(fakeDesktop, 'Counter-Strike 2.url'), 'URL=steam://rungameid/730', 'utf-8');
+
+    const res = await applyDesktopGroupTemplate({
+      templateId: 'command-quad',
+      workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+      lang: 'tr',
+      autoPopulateDesktop: true,
+      userDesktopOverride: fakeDesktop,
+    });
+    expect(res.groups.length).toBe(4);
+    expect(res.populatedCount).toBe(3);
+
+    // Desktop should be clean now (single icon inside windows)
+    expect((await fs.readdir(fakeDesktop)).length).toBe(0);
+
+    // Full 1-click restore returns every file to Desktop
+    const restored = await restoreAllVaultedDesktopItems({ clearGroups: true });
+    expect(restored.restoredCount).toBe(3);
+    expect(restored.groups.length).toBe(0);
+    expect((await fs.readdir(fakeDesktop)).length).toBe(3);
+  });
+
+  it('formats Win32 SetWindowRgn commands with DPI scaling and builds HKCU context menu commands', () => {
+    expect(formatRegionCommand([], 1.25)).toBe('RGN EMPTY');
+    expect(
+      formatRegionCommand(
+        [
+          { id: 'g1', x: 20, y: 40, width: 300, height: 200, radius: 14 },
+          { id: 'g2', x: 400, y: 40, width: 300, height: 38, radius: 14 },
+        ],
+        1.5
+      )
+    ).toBe('RGN 30,60,450,300,21;600,60,450,57,21');
+
+    expect(
+      buildContextMenuCommand({
+        isPackaged: true,
+        execPath: 'C:\\Program Files\\Kapsul\\Kapsul.exe',
+        appPath: 'C:\\unused',
+      })
+    ).toBe('"C:\\Program Files\\Kapsul\\Kapsul.exe" --new-desktop-group');
+
+    expect(
+      buildContextMenuCommand({
+        isPackaged: false,
+        execPath: 'C:\\repo\\node_modules\\electron\\dist\\electron.exe',
+        appPath: 'C:\\repo',
+      })
+    ).toBe('"C:\\repo\\node_modules\\electron\\dist\\electron.exe" "C:\\repo" --new-desktop-group');
+  });
+
+  it('handles Windows System Desktop Icons (This PC, Control Panel, Recycle Bin) and prunes dead refs on refresh', async () => {
+    // 1. Default registry resolution (Recycle Bin visible by default, This PC + Control Panel when 0)
+    expect(resolveVisibleSystemIconIds({})).toEqual(['recycle-bin']);
+    expect(
+      resolveVisibleSystemIconIds({
+        '{20D04FE0-3AEA-1069-A2D8-08002B30309D}': 0,
+        '{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}': 0,
+        '{645FF040-5081-101B-9F08-00AA002F954E}': 0,
+      })
+    ).toEqual(['this-pc', 'control-panel', 'recycle-bin']);
+    expect(
+      resolveVisibleSystemIconIds({
+        '{645FF040-5081-101B-9F08-00AA002F954E}': 1,
+      })
+    ).toEqual([]);
+
+    // 2. Template auto-populates Windows System Icons into 'system'-matching group
+    const fakeDesk = path.join(tmpDir, 'sys-tpl-desk');
+    const extDir = path.join(tmpDir, 'sys-ext');
+    await fs.mkdir(fakeDesk, { recursive: true });
+    await fs.mkdir(extDir, { recursive: true });
+
+    const res = await applyDesktopGroupTemplate({
+      templateId: 'command-quad',
+      workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+      lang: 'tr',
+      autoPopulateDesktop: true,
+      userDesktopOverride: fakeDesk,
+      systemIconsOverride: ['this-pc', 'control-panel', 'recycle-bin'],
+    });
+    expect(res.populatedCount).toBe(3);
+    const appsGroup = res.groups.find((g) => g.title === 'Uygulamalar')!;
+    expect(appsGroup.items.map((i) => i.systemIconId)).toEqual([
+      'this-pc',
+      'control-panel',
+      'recycle-bin',
+    ]);
+
+    // Deduplication prevents adding the same system icon twice
+    const dup = await addSystemIconsToDesktopGroup(appsGroup.id, ['this-pc'], {
+      lang: 'tr',
+      hideOnDesktop: false,
+    });
+    expect(dup.addedCount).toBe(0);
+
+    // 3. Refresh prunes deleted external reference files while preserving system icons
+    const tempExt = path.join(extDir, 'TempTool.exe');
+    await fs.writeFile(tempExt, 'bin', 'utf-8');
+    await addItemsToDesktopGroup(appsGroup.id, [tempExt], { userDesktopOverride: fakeDesk });
+    await fs.rm(tempExt, { force: true });
+
+    const refreshed = await refreshDesktopGroups();
+    const refreshedApps = refreshed.find((g) => g.id === appsGroup.id)!;
+    expect(refreshedApps.items.some((i) => i.name === 'TempTool.exe')).toBe(false);
+    expect(refreshedApps.items.length).toBe(3);
+
+    // 4. Deleting group counts system icons as restored
+    const del = await deleteDesktopGroup(appsGroup.id, { syncSystemRegistry: false });
+    expect(del.restoredCount).toBe(3);
+  });
+
+  it('detects drag-out-to-desktop drop coordinates accurately (respects collapsed headers and taskbar)', () => {
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    const sampleGroups = [
+      { x: 40, y: 40, width: 320, height: 280, collapsed: false },
+      { x: 500, y: 40, width: 320, height: 280, collapsed: true },
+    ];
+
+    // Inside expanded group -> NOT outside
+    expect(isPointOutsideAllGroups({ x: 150, y: 200 }, wa, sampleGroups)).toBe(false);
+    // Inside collapsed group's 38px header -> NOT outside
+    expect(isPointOutsideAllGroups({ x: 600, y: 60 }, wa, sampleGroups)).toBe(false);
+    // Below collapsed group's header (bare desktop space!) -> OUTSIDE (drop to desktop!)
+    expect(isPointOutsideAllGroups({ x: 600, y: 180 }, wa, sampleGroups)).toBe(true);
+    // Empty center of desktop -> OUTSIDE (drop to desktop!)
+    expect(isPointOutsideAllGroups({ x: 1000, y: 500 }, wa, sampleGroups)).toBe(true);
+    // On Windows taskbar below workArea -> NOT valid desktop drop
+    expect(isPointOutsideAllGroups({ x: 1000, y: 1060 }, wa, sampleGroups)).toBe(false);
   });
 });
