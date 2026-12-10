@@ -7,7 +7,7 @@ import {
   FolderOpen,
   Gamepad2,
   Grid2x2,
-  Layers,
+  List,
   Package,
   Play,
   RefreshCw,
@@ -54,7 +54,7 @@ interface AppsViewProps {
   onToast: (msg: string, isError?: boolean) => void;
 }
 
-type ViewMode = 'grouped' | 'grid';
+type ViewMode = 'list' | 'grid';
 type FilterMode = 'all' | 'games' | 'favorites' | 'updates' | 'unused-heavy';
 
 export function AppsView({
@@ -74,11 +74,13 @@ export function AppsView({
   onToast,
 }: AppsViewProps) {
   const { lang, t } = useI18n();
+  const isEn = lang === 'en';
   const catText = CATEGORY_I18N[lang];
   const [selectedCategory, setSelectedCategory] = useState<AppCategoryId | 'all'>('all');
-  const [viewMode, setViewMode] = useState<ViewMode>('grouped');
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [editingCatAppId, setEditingCatAppId] = useState<string | null>(null);
 
   // Uninstall & Post-Uninstall Safe Leftover Scanner State
   const [uninstallTarget, setUninstallTarget] = useState<InstalledApp | null>(null);
@@ -177,7 +179,7 @@ export function AppsView({
         onToast(t('wingetUpToDateToast'));
       } else {
         onToast(
-          lang === 'en'
+          isEn
             ? `Found ${res.upgrades.length} WinGet app updates.`
             : `${res.upgrades.length} uygulama güncellemesi bulundu.`
         );
@@ -198,15 +200,15 @@ export function AppsView({
       if (res.ok) {
         setWingetUpgrades((prev) => prev.filter((u) => u.id !== item.id));
         onToast(
-          lang === 'en'
+          isEn
             ? `Updated ${item.name} to ${item.availableVersion}.`
-            : `${item.name} -> ${item.availableVersion} güncellendi.`
+            : `${item.name} ${item.availableVersion} sürümüne güncellendi.`
         );
         onRescan();
       } else {
         onToast(
           res.message ||
-            (lang === 'en' ? `Could not update ${item.name}.` : `${item.name} güncellenemedi.`),
+            (isEn ? `Could not update ${item.name}.` : `${item.name} güncellenemedi.`),
           true
         );
       }
@@ -239,7 +241,7 @@ export function AppsView({
         onRescan();
       }
       onToast(
-        lang === 'en'
+        isEn
           ? `WinGet finished: ${res.succeeded} updated${res.failed > 0 ? `, ${res.failed} failed` : ''}${res.cancelled ? ' (stopped)' : ''}.`
           : `WinGet tamamlandı: ${res.succeeded} güncellendi${res.failed > 0 ? `, ${res.failed} başarısız` : ''}${res.cancelled ? ' (durduruldu)' : ''}.`,
         res.failed > 0 && res.succeeded === 0
@@ -259,7 +261,6 @@ export function AppsView({
       setUninstallTarget(null);
       setRiskAck(false);
       if (res.ok) {
-        // Offer Safe Leftover Scanner after uninstaller closes (never auto-deletes)
         setLeftoverTarget(target);
         setLeftoverResult(null);
         setSelectedLeftovers(new Set());
@@ -279,7 +280,6 @@ export function AppsView({
         installLocation: leftoverTarget.installLocation,
       });
       setLeftoverResult(res);
-      // Pre-check only high-confidence leftovers; user explicitly confirms before moving to Recycle Bin
       setSelectedLeftovers(
         new Set(res.candidates.filter((c) => c.confidence === 'high').map((c) => c.path))
       );
@@ -300,7 +300,7 @@ export function AppsView({
       });
       if (res.cleanedCount > 0) {
         onToast(
-          lang === 'en'
+          isEn
             ? `Moved ${res.cleanedCount} leftover folder(s) (${formatBytes(res.freedBytes)}) to Recycle Bin.`
             : `${res.cleanedCount} artık klasör (${formatBytes(res.freedBytes)}) Geri Dönüşüm Kutusuna taşındı.`
         );
@@ -317,7 +317,6 @@ export function AppsView({
 
   const apps = scanResult?.apps ?? [];
 
-  // Map WinGet upgrades onto installed app cards
   const { appUpgradeMap, unmatchedUpgrades } = useMemo(() => {
     const map = new Map<string, WingetUpgradeItem>();
     const usedIds = new Set<string>();
@@ -338,7 +337,7 @@ export function AppsView({
 
   const filteredApps = useMemo(() => {
     const q = normalizeTurkishSearch(searchQuery.trim());
-    return apps.filter((app) => {
+    const list = apps.filter((app) => {
       if (filterMode === 'games' && app.category !== 'games') return false;
       if (filterMode === 'favorites' && !app.isFavorite) return false;
       if (filterMode === 'updates' && !appUpgradeMap.has(app.id)) return false;
@@ -352,68 +351,104 @@ export function AppsView({
         normalizeTurkishSearch(app.platformBadge || '').includes(q)
       );
     });
-  }, [apps, filterMode, selectedCategory, searchQuery, catText, appUpgradeMap, unusedHeavySet]);
+    return list.sort((a, b) => {
+      const aUp = appUpgradeMap.has(a.id) ? 1 : 0;
+      const bUp = appUpgradeMap.has(b.id) ? 1 : 0;
+      if (aUp !== bUp) return bUp - aUp;
+      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+      return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en', { sensitivity: 'base' });
+    });
+  }, [apps, filterMode, selectedCategory, searchQuery, catText, appUpgradeMap, unusedHeavySet, lang]);
 
-  const groupedByCategory = useMemo(() => {
-    const map = new Map<AppCategoryId, InstalledApp[]>();
-    for (const app of filteredApps) {
-      const list = map.get(app.category) ?? [];
-      list.push(app);
-      map.set(app.category, list);
-    }
-    return APP_CATEGORIES.filter((cat) => (map.get(cat.id)?.length ?? 0) > 0).map((cat) => ({
-      meta: cat,
-      text: catText[cat.id],
-      items: map.get(cat.id) ?? [],
-    }));
-  }, [filteredApps, catText]);
-
-  const devCount = scanResult?.stats.byCategory.dev ?? 0;
-  const browserCount = scanResult?.stats.byCategory.browsers ?? 0;
   const gameCount = scanResult?.stats.games ?? 0;
+  const favCount = useMemo(() => apps.filter((a) => a.isFavorite).length, [apps]);
+  const availableCategories = useMemo(
+    () => APP_CATEGORIES.filter((cat) => (scanResult?.stats.byCategory[cat.id] ?? 0) > 0),
+    [scanResult]
+  );
 
-  const renderCard = (app: InstalledApp) => {
-    const catMeta = CATEGORY_MAP[app.category];
-    const iconSrc = icons[app.id];
-    const upgrade = appUpgradeMap.get(app.id);
-    const isUpdatingThis = upgrade ? upgradingIds.has(upgrade.id) || batchProgress?.activeId === upgrade.id : false;
+  const renderCategoryControl = (app: InstalledApp) => {
+    const catMeta = CATEGORY_MAP[app.category] ?? APP_CATEGORIES[0];
+    const catLabel = catText[app.category]?.shortLabel ?? app.category;
+    const isEditing = editingCatAppId === app.id;
 
-    const badgeClass =
-      app.platformBadge === 'Steam'
-        ? 'steam'
-        : app.platformBadge === 'Epic'
-          ? 'epic'
-          : app.platformBadge === 'Riot'
-            ? 'riot'
-            : '';
-
-    const publisherDisplay =
-      app.publisher === 'Bilinmeyen Yayıncı' && lang === 'en' ? 'Unknown Publisher' : app.publisher;
-
-    return (
-      <article className={`app-card ${upgrade ? 'has-update' : ''}`} key={app.id}>
-        <div className="app-card-top">
-          <div
-            className="app-icon-box"
-            style={{
-              borderColor: iconSrc ? undefined : `${catMeta.accent}44`,
-              color: catMeta.accent,
+    if (isEditing) {
+      return (
+        <div className="app-cat-inline">
+          <select
+            className="cat-select"
+            autoFocus
+            value={app.category}
+            title={t('changeCatTitle')}
+            onBlur={() => setEditingCatAppId(null)}
+            onChange={(e) => {
+              onChangeCategory(app.id, e.target.value as AppCategoryId);
+              setEditingCatAppId(null);
             }}
           >
-            {iconSrc ? <img src={iconSrc} alt={app.name} /> : getInitials(app.name)}
-          </div>
-          <div className="app-info">
-            <div className="app-name" title={app.name}>
+            {APP_CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>
+                {catText[c.id].label}
+              </option>
+            ))}
+          </select>
+          {app.categoryOverridden && (
+            <button
+              type="button"
+              className="icon-btn"
+              title={t('resetCatTitle')}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChangeCategory(app.id, null);
+                setEditingCatAppId(null);
+              }}
+            >
+              <RotateCcw size={12} />
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        className="app-cat-chip"
+        title={t('changeCatTitle')}
+        onClick={() => setEditingCatAppId(app.id)}
+      >
+        <span className="cat-dot" style={{ background: catMeta.accent, width: 6, height: 6 }} />
+        <span>{catLabel}</span>
+      </button>
+    );
+  };
+
+  const renderListRow = (app: InstalledApp) => {
+    const iconSrc = icons[app.id];
+    const upgrade = appUpgradeMap.get(app.id);
+    const isUpdatingThis = upgrade
+      ? upgradingIds.has(upgrade.id) || batchProgress?.activeId === upgrade.id
+      : false;
+    const publisherDisplay =
+      app.publisher === 'Bilinmeyen Yayıncı' && isEn ? 'Unknown Publisher' : app.publisher;
+    const hasFolder = Boolean(
+      app.installLocation || (app.launchType !== 'uri' && app.launchType !== 'uwp' && app.launchTarget)
+    );
+
+    return (
+      <div className={`app-row ${upgrade ? 'has-update' : ''}`} key={app.id}>
+        <div className="app-row-icon">
+          {iconSrc ? <img src={iconSrc} alt={app.name} /> : <span>{getInitials(app.name)}</span>}
+        </div>
+
+        <div className="app-row-main">
+          <div className="app-row-title-line">
+            <span className="app-row-name" title={app.name}>
               {app.name}
-            </div>
-            <div className="app-meta">
-              <span title={publisherDisplay}>{publisherDisplay}</span>
-              {app.version && <span className="mono">v{app.version}</span>}
-              {app.sizeBytes ? <span className="mono">{formatBytes(app.sizeBytes)}</span> : null}
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-            {app.platformBadge && <span className={`app-badge ${badgeClass}`}>{app.platformBadge}</span>}
+            </span>
+            {app.platformBadge && (
+              <span className="app-badge">{app.platformBadge}</span>
+            )}
             {app.systemCriticalLevel === 'critical' && (
               <span className="risk-pill danger" title={reasonText(app.systemCriticalReasonKey)}>
                 <ShieldAlert size={10} style={{ marginRight: 3, verticalAlign: -1 }} />
@@ -421,79 +456,150 @@ export function AppsView({
               </span>
             )}
           </div>
+          <div className="app-row-meta">
+            <span title={publisherDisplay}>{publisherDisplay}</span>
+            {app.version && <span className="mono">v{app.version}</span>}
+            {app.sizeBytes ? <span className="mono">{formatBytes(app.sizeBytes)}</span> : null}
+          </div>
+        </div>
+
+        <div className="app-row-cat">{renderCategoryControl(app)}</div>
+
+        <div className="app-row-actions">
+          {upgrade && (
+            <button
+              type="button"
+              className="btn btn-sm btn-soft app-row-update-btn"
+              title={`${upgrade.currentVersion} -> ${upgrade.availableVersion}`}
+              disabled={isUpdatingThis || batchUpdating}
+              onClick={() => void handleUpgradeSingle(upgrade)}
+            >
+              {isUpdatingThis ? <RefreshCw size={11} className="spin" /> : <Download size={11} />}
+              <span className="mono">{upgrade.availableVersion}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`icon-btn app-row-subtle-btn ${app.isFavorite ? 'fav-active visible' : ''}`}
+            title={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
+            onClick={() => onToggleFavorite(app.id)}
+          >
+            <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
+          </button>
+
+          {hasFolder && (
+            <button
+              type="button"
+              className="icon-btn app-row-subtle-btn"
+              title={t('openFolderTitle')}
+              onClick={() => onOpenFolder(app.installLocation || app.launchTarget)}
+            >
+              <FolderOpen size={14} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="icon-btn app-row-subtle-btn"
+            title={t('uninstallTitle')}
+            onClick={() => {
+              setRiskAck(false);
+              setUninstallTarget(app);
+            }}
+          >
+            <Trash2 size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm btn-primary app-launch-btn"
+            title={t('launchTitle')}
+            onClick={() => onLaunch(app)}
+            disabled={!app.launchTarget}
+          >
+            <Play size={10} fill="currentColor" />
+            {t('launchBtn')}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderGridCard = (app: InstalledApp) => {
+    const iconSrc = icons[app.id];
+    const upgrade = appUpgradeMap.get(app.id);
+    const isUpdatingThis = upgrade
+      ? upgradingIds.has(upgrade.id) || batchProgress?.activeId === upgrade.id
+      : false;
+    const publisherDisplay =
+      app.publisher === 'Bilinmeyen Yayıncı' && isEn ? 'Unknown Publisher' : app.publisher;
+    const hasFolder = Boolean(
+      app.installLocation || (app.launchType !== 'uri' && app.launchType !== 'uwp' && app.launchTarget)
+    );
+
+    return (
+      <article className={`app-card-v2 ${upgrade ? 'has-update' : ''}`} key={app.id}>
+        <div className="app-card-v2-top">
+          <div className="app-row-icon">
+            {iconSrc ? <img src={iconSrc} alt={app.name} /> : <span>{getInitials(app.name)}</span>}
+          </div>
+          <div className="app-info">
+            <div className="app-name" title={app.name}>
+              {app.name}
+            </div>
+            <div className="app-meta">
+              <span title={publisherDisplay}>{publisherDisplay}</span>
+              {app.sizeBytes ? <span className="mono">{formatBytes(app.sizeBytes)}</span> : null}
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`icon-btn ${app.isFavorite ? 'fav-active' : ''}`}
+            style={{ width: 28, height: 28 }}
+            title={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
+            onClick={() => onToggleFavorite(app.id)}
+          >
+            <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
+          </button>
         </div>
 
         {upgrade && (
           <div className="winget-update-row">
-            <span
-              className="winget-version-pill"
-              title={`${upgrade.id}: ${upgrade.currentVersion} -> ${upgrade.availableVersion}`}
-            >
-              <ArrowUpCircle size={13} style={{ flexShrink: 0 }} />
+            <span className="winget-version-pill">
+              <ArrowUpCircle size={12} style={{ flexShrink: 0 }} />
               <span>
-                {t('wingetBadgePrefix')}: {upgrade.currentVersion} &rarr; {upgrade.availableVersion}
+                {upgrade.currentVersion} → {upgrade.availableVersion}
               </span>
             </span>
             <button
+              type="button"
               className="btn btn-sm btn-primary"
               style={{ height: 24, padding: '0 9px', fontSize: 11 }}
               disabled={isUpdatingThis || batchUpdating}
               onClick={() => void handleUpgradeSingle(upgrade)}
             >
-              {isUpdatingThis ? (
-                <RefreshCw size={11} className="spin" />
-              ) : (
-                <Download size={11} />
-              )}
+              {isUpdatingThis ? <RefreshCw size={11} className="spin" /> : <Download size={11} />}
               {isUpdatingThis ? t('wingetUpdatingBtn') : t('wingetUpdateSingleBtn')}
             </button>
           </div>
         )}
 
-        <div className="app-card-foot">
-          <div className="app-cat-wrap">
-            <span className="cat-dot" style={{ background: catMeta.accent }} />
-            <select
-              className="cat-select"
-              value={app.category}
-              title={t('changeCatTitle')}
-              onChange={(e) => onChangeCategory(app.id, e.target.value as AppCategoryId)}
-            >
-              {APP_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {catText[c.id].label}
-                </option>
-              ))}
-            </select>
-            {app.categoryOverridden && (
-              <button
-                className="icon-btn"
-                title={t('resetCatTitle')}
-                onClick={() => onChangeCategory(app.id, null)}
-              >
-                <RotateCcw size={12} />
-              </button>
-            )}
-          </div>
-
+        <div className="app-card-v2-foot">
+          {renderCategoryControl(app)}
           <div className="app-actions">
-            <button
-              className={`icon-btn ${app.isFavorite ? 'fav-active' : ''}`}
-              title={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
-              onClick={() => onToggleFavorite(app.id)}
-            >
-              <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
-            </button>
-            {(app.installLocation || (app.launchType !== 'uri' && app.launchType !== 'uwp' && app.launchTarget)) && (
+            {hasFolder && (
               <button
+                type="button"
                 className="icon-btn"
                 title={t('openFolderTitle')}
                 onClick={() => onOpenFolder(app.installLocation || app.launchTarget)}
               >
-                <FolderOpen size={14} />
+                <FolderOpen size={13} />
               </button>
             )}
             <button
+              type="button"
               className="icon-btn"
               title={t('uninstallTitle')}
               onClick={() => {
@@ -501,15 +607,16 @@ export function AppsView({
                 setUninstallTarget(app);
               }}
             >
-              <Trash2 size={14} />
+              <Trash2 size={13} />
             </button>
             <button
+              type="button"
               className="btn btn-sm btn-primary app-launch-btn"
               title={t('launchTitle')}
               onClick={() => onLaunch(app)}
               disabled={!app.launchTarget}
             >
-              <Play size={11} fill="currentColor" />
+              <Play size={10} fill="currentColor" />
               {t('launchBtn')}
             </button>
           </div>
@@ -519,15 +626,41 @@ export function AppsView({
   };
 
   return (
-    <div>
+    <div className="apps-view-v2">
       <div className="page-header">
         <div className="page-title-block">
           <h1>{t('appsHeading')}</h1>
-          <p>{t('appsDesc')}</p>
+          <div className="inline-stats-line">
+            <span>
+              <strong className="mono">{apps.length}</strong> {isEn ? 'apps' : 'uygulama'}
+            </span>
+            <span className="inline-stats-sep">·</span>
+            <span>
+              <strong className="mono">{gameCount}</strong> {isEn ? 'games' : 'oyun'}
+            </span>
+            {favCount > 0 && (
+              <>
+                <span className="inline-stats-sep">·</span>
+                <span>
+                  <strong className="mono">{favCount}</strong> {isEn ? 'favorites' : 'favori'}
+                </span>
+              </>
+            )}
+            {wingetUpgrades.length > 0 && (
+              <>
+                <span className="inline-stats-sep">·</span>
+                <span style={{ color: 'var(--ink-primary)' }}>
+                  <strong className="mono">{wingetUpgrades.length}</strong>{' '}
+                  {isEn ? 'updates ready' : 'güncelleme hazır'}
+                </span>
+              </>
+            )}
+          </div>
         </div>
         <div className="page-actions">
           {wingetAvailable && (
             <button
+              type="button"
               className="btn btn-soft"
               onClick={() => void handleCheckWinget()}
               disabled={wingetChecking || batchUpdating}
@@ -536,139 +669,79 @@ export function AppsView({
               {wingetChecking ? t('wingetCheckingBtn') : t('wingetCheckBtn')}
             </button>
           )}
-          <button className="btn" onClick={onRescan} disabled={loading}>
+          <button type="button" className="btn" onClick={onRescan} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
             {loading ? t('scanning') : t('rescan')}
           </button>
         </div>
       </div>
 
-      <div className="kpi-strip">
-        <div className="kpi-card">
-          <span className="kpi-label">{t('totalApps')}</span>
-          <span className="kpi-value">{scanResult?.stats.total ?? 0}</span>
-          <span className="kpi-sub">
-            {scanResult ? `${scanResult.durationMs} ${t('scanDuration')}` : t('preparing')}
-          </span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{catText.dev.label}</span>
-          <span className="kpi-value" style={{ color: 'var(--accent-primary)' }}>
-            {devCount}
-          </span>
-          <span className="kpi-sub">{t('kpiDevSub')}</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{catText.browsers.label}</span>
-          <span className="kpi-value" style={{ color: 'var(--status-info)' }}>
-            {browserCount}
-          </span>
-          <span className="kpi-sub">{t('kpiBrowsersSub')}</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{catText.games.label}</span>
-          <span className="kpi-value" style={{ color: '#f43f5e' }}>
-            {gameCount}
-          </span>
-          <span className="kpi-sub">{t('kpiGamesSub')}</span>
-        </div>
-      </div>
-
-      {/* Clear, Unmistakable WinGet Status & Action Panel */}
+      {/* Slim Contextual WinGet Status Strip */}
       {wingetAvailable && wingetChecking && (
-        <div className="winget-banner scanning" role="status">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, minWidth: 240 }}>
-            <div className="update-banner-icon">
-              <RefreshCw size={16} className="spin" />
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)' }}>
-                {lang === 'en'
-                  ? 'Scanning installed apps via Microsoft WinGet...'
-                  : 'Kurulu uygulamalar Microsoft WinGet ile taranıyor...'}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                {lang === 'en'
-                  ? 'Checking official package versions. This usually takes a few seconds.'
-                  : 'Resmi paket sürümleri kontrol ediliyor. Birkaç saniye içinde sonuç gösterilecek.'}
-              </div>
-            </div>
-          </div>
+        <div className="winget-strip" role="status">
+          <RefreshCw size={14} className="spin" />
+          <span>
+            {isEn
+              ? 'Checking installed packages with Microsoft WinGet...'
+              : 'Kurulu paketler Microsoft WinGet ile kontrol ediliyor...'}
+          </span>
         </div>
       )}
 
       {wingetAvailable && !wingetChecking && wingetError && !wingetBannerDismissed && (
-        <div className="winget-banner error" role="alert">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, minWidth: 240 }}>
-            <div className="update-banner-icon danger">
-              <ShieldAlert size={16} />
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)' }}>
-                {lang === 'en' ? 'WinGet check could not complete' : 'Güncelleme taraması tamamlanamadı'}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{wingetError}</div>
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button className="btn btn-sm btn-soft" onClick={() => void handleCheckWinget()}>
-              <RefreshCw size={12} />
-              {lang === 'en' ? 'Retry' : 'Tekrar Dene'}
-            </button>
-            <button
-              className="icon-btn"
-              onClick={() => setWingetBannerDismissed(true)}
-              aria-label={lang === 'en' ? 'Dismiss' : 'Kapat'}
-            >
-              <X size={14} />
-            </button>
-          </div>
+        <div className="winget-strip error" role="alert">
+          <ShieldAlert size={14} color="var(--status-danger)" />
+          <span style={{ flex: 1 }}>{wingetError}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void handleCheckWinget()}>
+            {isEn ? 'Retry' : 'Tekrar Dene'}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 26, height: 26 }}
+            onClick={() => setWingetBannerDismissed(true)}
+            aria-label={isEn ? 'Dismiss' : 'Kapat'}
+          >
+            <X size={13} />
+          </button>
         </div>
       )}
 
       {wingetAvailable && !wingetChecking && (wingetUpgrades.length > 0 || batchUpdating) && (
-        <div className="winget-banner" role="status">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, minWidth: 240 }}>
-            <div className="update-banner-icon">
-              {batchUpdating ? <RefreshCw size={16} className="spin" /> : <Package size={16} />}
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)' }}>
-                {batchUpdating && batchProgress
-                  ? `${t('wingetUpdatingBtn')} · ${batchProgress.completed}/${batchProgress.total} · ${batchProgress.activeName}`
-                  : lang === 'en'
-                    ? `${wingetUpgrades.length} app updates ready via Microsoft WinGet`
-                    : `${wingetUpgrades.length} uygulama için yeni sürüm bulundu`}
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                {t('wingetBannerSub')}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {!batchUpdating && filterMode !== 'updates' && (
+        <div className="winget-strip active" role="status">
+          {batchUpdating ? <RefreshCw size={14} className="spin" /> : <Package size={14} />}
+          <span style={{ flex: 1, fontWeight: 500, color: 'var(--ink-primary)' }}>
+            {batchUpdating && batchProgress
+              ? `${t('wingetUpdatingBtn')} · ${batchProgress.completed}/${batchProgress.total} · ${batchProgress.activeName}`
+              : isEn
+                ? `${wingetUpgrades.length} app updates available via WinGet`
+                : `WinGet ile ${wingetUpgrades.length} uygulama güncellenebilir`}
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {!batchUpdating && filterMode !== 'updates' && appUpgradeMap.size > 0 && (
               <button
+                type="button"
                 className="btn btn-sm"
                 onClick={() => {
                   setFilterMode('updates');
                   setSelectedCategory('all');
                 }}
               >
-                {lang === 'en' ? 'Show Updates' : 'Güncellemeleri Göster'}
+                {isEn ? 'Filter' : 'Göster'}
               </button>
             )}
             {batchUpdating ? (
               <button
+                type="button"
                 className="btn btn-sm btn-danger"
                 onClick={() => void window.kapsul.winget.cancel()}
               >
-                <Square size={11} fill="currentColor" />
+                <Square size={10} fill="currentColor" />
                 {t('wingetCancelBatchBtn')}
               </button>
             ) : (
-              <button className="btn btn-sm btn-primary" onClick={() => void handleUpgradeAll()}>
-                <Download size={13} />
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleUpgradeAll()}>
+                <Download size={12} />
                 <span>{t('wingetUpdateAllBtn')}</span>
                 <span className="btn-count">{wingetUpgrades.length}</span>
               </button>
@@ -684,159 +757,151 @@ export function AppsView({
         wingetUpgrades.length === 0 &&
         !batchUpdating &&
         !wingetBannerDismissed && (
-          <div className="winget-banner uptodate" role="status">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, minWidth: 240 }}>
-              <div className="update-banner-icon safe">
-                <CheckCircle2 size={16} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)' }}>
-                  {lang === 'en' ? 'All applications are up to date' : 'Tüm uygulamalar güncel'}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                  {lang === 'en'
-                    ? 'Microsoft WinGet checked your installed packages and found no pending updates.'
-                    : 'Microsoft WinGet kurulu paketleri taradı; bekleyen bir güncelleme bulunmadı.'}
-                </div>
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button className="btn btn-sm" onClick={() => void handleCheckWinget()}>
-                <RefreshCw size={12} />
-                {lang === 'en' ? 'Scan Again' : 'Tekrar Tara'}
-              </button>
-              <button
-                className="icon-btn"
-                onClick={() => setWingetBannerDismissed(true)}
-                aria-label={lang === 'en' ? 'Dismiss' : 'Kapat'}
-              >
-                <X size={14} />
-              </button>
-            </div>
+          <div className="winget-strip safe" role="status">
+            <CheckCircle2 size={14} color="var(--status-safe)" />
+            <span style={{ flex: 1 }}>
+              {isEn ? 'All installed packages are up to date.' : 'Tüm uygulamalar güncel.'}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setWingetBannerDismissed(true)}
+              aria-label={isEn ? 'Dismiss' : 'Kapat'}
+            >
+              <X size={13} />
+            </button>
           </div>
         )}
 
-      <div className="toolbar-row">
+      {/* Single Unified Command Toolbar */}
+      <div className="apps-toolbar">
         <div className="segmented">
           <button
+            type="button"
             className={filterMode === 'all' ? 'active' : ''}
             onClick={() => setFilterMode('all')}
           >
             <span>{t('filterAll')}</span>
             <span className="seg-count">{apps.length}</span>
           </button>
-          {wingetAvailable && wingetUpgrades.length > 0 && (
+          {wingetAvailable && appUpgradeMap.size > 0 && (
             <button
+              type="button"
               className={filterMode === 'updates' ? 'active' : ''}
               onClick={() => {
                 setFilterMode('updates');
                 setSelectedCategory('all');
               }}
             >
-              <ArrowUpCircle size={13} />
+              <ArrowUpCircle size={12} />
               <span>{t('wingetFilterUpdates')}</span>
               <span className="seg-count">{appUpgradeMap.size}</span>
             </button>
           )}
           {unusedHeavySet.size > 0 && (
             <button
+              type="button"
               className={filterMode === 'unused-heavy' ? 'active' : ''}
               onClick={() => {
                 setFilterMode('unused-heavy');
                 setSelectedCategory('all');
               }}
             >
-              <span>{lang === 'en' ? 'Unused 500 MB+' : 'Kullanılmayan 500 MB+'}</span>
+              <span>{isEn ? 'Unused 500 MB+' : 'Kullanılmayan'}</span>
               <span className="seg-count">{unusedHeavySet.size}</span>
             </button>
           )}
           <button
+            type="button"
             className={filterMode === 'games' ? 'active' : ''}
             onClick={() => {
               setFilterMode('games');
               setSelectedCategory('all');
             }}
           >
-            <Gamepad2 size={13} />
+            <Gamepad2 size={12} />
             <span>{t('filterGamesOnly')}</span>
             <span className="seg-count">{gameCount}</span>
           </button>
           <button
+            type="button"
             className={filterMode === 'favorites' ? 'active' : ''}
             onClick={() => setFilterMode('favorites')}
           >
-            <Star size={13} />
+            <Star size={12} />
             <span>{t('filterFavorites')}</span>
-            <span className="seg-count">{apps.filter((a) => a.isFavorite).length}</span>
+            <span className="seg-count">{favCount}</span>
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <input
-            className="text-input"
-            style={{ width: 210 }}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={lang === 'en' ? 'Filter apps...' : 'Uygulama filtrele...'}
-          />
-          <div className="segmented">
+        <div className="apps-toolbar-right">
+          <div className="apps-search-wrap">
+            <Search size={13} className="apps-search-ico" />
+            <input
+              className="text-input apps-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={isEn ? 'Search apps...' : 'Uygulama ara...'}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="apps-search-clear"
+                onClick={() => setSearchQuery('')}
+                aria-label={isEn ? 'Clear search' : 'Temizle'}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          <select
+            className="text-input apps-cat-filter"
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value as AppCategoryId | 'all')}
+            aria-label={isEn ? 'Filter by category' : 'Kategoriye göre filtrele'}
+          >
+            <option value="all">{t('allCategories')}</option>
+            {availableCategories.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {catText[cat.id].shortLabel} ({scanResult?.stats.byCategory[cat.id] ?? 0})
+              </option>
+            ))}
+          </select>
+
+          <div className="segmented apps-view-switch">
             <button
-              className={viewMode === 'grouped' ? 'active' : ''}
-              onClick={() => setViewMode('grouped')}
+              type="button"
+              className={viewMode === 'list' ? 'active' : ''}
+              onClick={() => setViewMode('list')}
+              title={isEn ? 'List view' : 'Liste görünümü'}
             >
-              <Layers size={13} />
-              {t('viewGrouped')}
+              <List size={13} />
             </button>
             <button
+              type="button"
               className={viewMode === 'grid' ? 'active' : ''}
               onClick={() => setViewMode('grid')}
+              title={isEn ? 'Grid view' : 'Izgara görünümü'}
             >
               <Grid2x2 size={13} />
-              {t('viewGrid')}
             </button>
           </div>
         </div>
       </div>
 
-      <div className="category-rail">
-        <button
-          className={`cat-pill ${selectedCategory === 'all' ? 'active' : ''}`}
-          onClick={() => setSelectedCategory('all')}
-        >
-          <span>{t('allCategories')}</span>
-          <span className="cat-count">{apps.length}</span>
-        </button>
-        {APP_CATEGORIES.map((cat) => {
-          const count = scanResult?.stats.byCategory[cat.id] ?? 0;
-          if (count === 0) return null;
-          return (
-            <button
-              key={cat.id}
-              className={`cat-pill ${selectedCategory === cat.id ? 'active' : ''}`}
-              onClick={() => {
-                setFilterMode('all');
-                setSelectedCategory(cat.id);
-              }}
-            >
-              <span className="cat-dot" style={{ background: cat.accent }} />
-              <span>{catText[cat.id].shortLabel}</span>
-              <span className="cat-count">{count}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Unmatched WinGet packages (CLI / runtimes / SDKs not in GUI app cards) */}
+      {/* Unmatched WinGet packages (CLI / runtimes / SDKs) */}
       {wingetAvailable && unmatchedUpgrades.length > 0 && (filterMode === 'all' || filterMode === 'updates') && (
-        <div className="panel">
-          <div className="panel-head">
+        <div className="panel" style={{ padding: '12px 16px' }}>
+          <div className="panel-head" style={{ marginBottom: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Package size={16} color="var(--accent-primary)" />
+              <Package size={15} color="var(--ink-secondary)" />
               <h3>{t('wingetUnmatchedHeading')}</h3>
               <span className="nav-badge">{unmatchedUpgrades.length}</span>
             </div>
           </div>
-          <div className="plan-table-wrap" style={{ maxHeight: 230 }}>
+          <div className="plan-table-wrap" style={{ maxHeight: 210 }}>
             <table className="plan-table">
               <thead>
                 <tr>
@@ -855,11 +920,12 @@ export function AppsView({
                       <td style={{ color: 'var(--ink-primary)', fontWeight: 600 }}>{u.name}</td>
                       <td className="mono" style={{ fontSize: 11.5 }}>{u.id}</td>
                       <td className="mono">{u.currentVersion}</td>
-                      <td className="mono" style={{ color: 'var(--accent-primary-hover)', fontWeight: 600 }}>
+                      <td className="mono" style={{ color: 'var(--ink-primary)', fontWeight: 600 }}>
                         {u.availableVersion}
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <button
+                          type="button"
                           className="btn btn-sm btn-primary"
                           disabled={busy || batchUpdating}
                           onClick={() => void handleUpgradeSingle(u)}
@@ -877,34 +943,36 @@ export function AppsView({
         </div>
       )}
 
+      {/* Main App Directory */}
       {loading && apps.length === 0 ? (
         <div className="empty-state">
-          <RefreshCw size={24} className="spin" />
+          <RefreshCw size={22} className="spin" />
           <div>{t('appsScanningMsg')}</div>
         </div>
       ) : filteredApps.length === 0 ? (
         <div className="empty-state">
           <div>{t('appsEmptyMsg')}</div>
+          {(searchQuery || selectedCategory !== 'all' || filterMode !== 'all') && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedCategory('all');
+                setFilterMode('all');
+              }}
+            >
+              {isEn ? 'Reset Filters' : 'Filtreleri Sıfırla'}
+            </button>
+          )}
         </div>
-      ) : viewMode === 'grouped' && selectedCategory === 'all' ? (
-        groupedByCategory.map(({ meta, text, items }) => (
-          <section className="cat-section" key={meta.id}>
-            <div className="cat-section-head">
-              <div className="cat-section-title">
-                <span className="cat-dot" style={{ background: meta.accent, width: 9, height: 9 }} />
-                <h2>{text.label}</h2>
-                <span className="nav-badge">{items.length}</span>
-              </div>
-              <span className="cat-section-desc">{text.description}</span>
-            </div>
-            <div className="apps-grid">{items.map(renderCard)}</div>
-          </section>
-        ))
+      ) : viewMode === 'list' ? (
+        <div className="apps-list-shell">{filteredApps.map(renderListRow)}</div>
       ) : (
-        <div className="apps-grid">{filteredApps.map(renderCard)}</div>
+        <div className="apps-grid-v2">{filteredApps.map(renderGridCard)}</div>
       )}
 
-      {/* Uninstall Confirmation Modal (Accessible Shared ConfirmModal) */}
+      {/* Uninstall Confirmation Modal */}
       <ConfirmModal
         open={Boolean(uninstallTarget)}
         title={t('modalUninstallTitle')}
@@ -927,7 +995,7 @@ export function AppsView({
               {uninstallTarget.name}
             </div>
             <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
-              {uninstallTarget.publisher === 'Bilinmeyen Yayıncı' && lang === 'en'
+              {uninstallTarget.publisher === 'Bilinmeyen Yayıncı' && isEn
                 ? 'Unknown Publisher'
                 : uninstallTarget.publisher}
               {uninstallTarget.version ? ` · v${uninstallTarget.version}` : ''}
@@ -964,149 +1032,153 @@ export function AppsView({
         )}
       </ConfirmModal>
 
-      {/* Post-Uninstall Safe Leftover Scanner Modal (Never auto-deletes) */}
-      {leftoverTarget && createPortal(
-        <div
-          className="modal-backdrop"
-          onClick={() => {
-            if (!leftoverScanning && !cleaningLeftovers) {
-              setLeftoverTarget(null);
-              setLeftoverResult(null);
-            }
-          }}
-        >
-          <div className="modal-box" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 8 }}>
-              <ShieldCheck size={20} color="var(--status-safe)" />
-              <h3 style={{ margin: 0 }}>{t('leftoverPromptTitle')}</h3>
-            </div>
-            <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 6 }}>
-              {leftoverTarget.name}
-            </div>
-            <p style={{ marginBottom: 12 }}>{t('leftoverPromptDesc')}</p>
+      {/* Post-Uninstall Safe Leftover Scanner Modal */}
+      {leftoverTarget &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onClick={() => {
+              if (!leftoverScanning && !cleaningLeftovers) {
+                setLeftoverTarget(null);
+                setLeftoverResult(null);
+              }
+            }}
+          >
+            <div className="modal-box" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 8 }}>
+                <ShieldCheck size={20} color="var(--status-safe)" />
+                <h3 style={{ margin: 0 }}>{t('leftoverPromptTitle')}</h3>
+              </div>
+              <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 6 }}>
+                {leftoverTarget.name}
+              </div>
+              <p style={{ marginBottom: 12 }}>{t('leftoverPromptDesc')}</p>
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-                padding: '8px 11px',
-                borderRadius: 8,
-                background: 'var(--status-safe-dim)',
-                border: '1px solid var(--status-safe-border)',
-                color: 'var(--status-safe-ink)',
-                fontSize: 11.5,
-                marginBottom: 12,
-              }}
-            >
-              <ShieldCheck size={14} style={{ flexShrink: 0 }} />
-              <span>{t('leftoverSafeNotice')}</span>
-            </div>
-
-            {leftoverResult && (
-              <>
-                {leftoverResult.candidates.length === 0 ? (
-                  <div className="empty-state" style={{ padding: '22px 16px', marginBottom: 14 }}>
-                    <CheckCircle2 size={22} color="var(--status-safe)" />
-                    <div>{t('leftoverNoneFound')}</div>
-                  </div>
-                ) : (
-                  <div className="leftover-list">
-                    {leftoverResult.candidates.map((cand) => {
-                      const checked = selectedLeftovers.has(cand.path);
-                      return (
-                        <label key={cand.path} className="leftover-row" style={{ cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            style={{ accentColor: 'var(--accent-primary)', width: 15, height: 15 }}
-                            onChange={(e) => {
-                              setSelectedLeftovers((prev) => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(cand.path);
-                                else next.delete(cand.path);
-                                return next;
-                              });
-                            }}
-                          />
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <strong style={{ fontSize: 12.5, color: 'var(--ink-primary)' }}>
-                                {cand.name}
-                              </strong>
-                              <span className={`risk-pill ${cand.confidence === 'high' ? 'safe' : 'review'}`}>
-                                {cand.confidence === 'high'
-                                  ? t('leftoverConfidenceHigh')
-                                  : t('leftoverConfidenceMed')}
-                              </span>
-                            </div>
-                            <div
-                              className="mono"
-                              style={{
-                                fontSize: 10.5,
-                                color: 'var(--ink-muted)',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                              title={cand.path}
-                            >
-                              {cand.path}
-                            </div>
-                          </div>
-                          <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                            <div className="mono" style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-primary)' }}>
-                              {formatBytes(cand.sizeBytes)}
-                            </div>
-                            <div className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-                              {cand.fileCount} {t('itemsWord')}
-                            </div>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-
-            <div className="modal-actions">
-              <button
-                className="btn"
-                disabled={leftoverScanning || cleaningLeftovers}
-                onClick={() => {
-                  setLeftoverTarget(null);
-                  setLeftoverResult(null);
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  padding: '8px 11px',
+                  borderRadius: 8,
+                  background: 'var(--status-safe-dim)',
+                  border: '1px solid var(--status-safe-border)',
+                  color: 'var(--status-safe-ink)',
+                  fontSize: 11.5,
+                  marginBottom: 12,
                 }}
               >
-                {t('leftoverSkipBtn')}
-              </button>
+                <ShieldCheck size={14} style={{ flexShrink: 0 }} />
+                <span>{t('leftoverSafeNotice')}</span>
+              </div>
 
-              {!leftoverResult ? (
+              {leftoverResult && (
+                <>
+                  {leftoverResult.candidates.length === 0 ? (
+                    <div className="empty-state" style={{ padding: '22px 16px', marginBottom: 14 }}>
+                      <CheckCircle2 size={22} color="var(--status-safe)" />
+                      <div>{t('leftoverNoneFound')}</div>
+                    </div>
+                  ) : (
+                    <div className="leftover-list">
+                      {leftoverResult.candidates.map((cand) => {
+                        const checked = selectedLeftovers.has(cand.path);
+                        return (
+                          <label key={cand.path} className="leftover-row" style={{ cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              style={{ accentColor: 'var(--accent-primary)', width: 15, height: 15 }}
+                              onChange={(e) => {
+                                setSelectedLeftovers((prev) => {
+                                  const next = new Set(prev);
+                                  if (e.target.checked) next.add(cand.path);
+                                  else next.delete(cand.path);
+                                  return next;
+                                });
+                              }}
+                            />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: 12.5, color: 'var(--ink-primary)' }}>
+                                  {cand.name}
+                                </strong>
+                                <span className={`risk-pill ${cand.confidence === 'high' ? 'safe' : 'review'}`}>
+                                  {cand.confidence === 'high'
+                                    ? t('leftoverConfidenceHigh')
+                                    : t('leftoverConfidenceMed')}
+                                </span>
+                              </div>
+                              <div
+                                className="mono"
+                                style={{
+                                  fontSize: 10.5,
+                                  color: 'var(--ink-muted)',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={cand.path}
+                              >
+                                {cand.path}
+                              </div>
+                            </div>
+                            <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                              <div className="mono" style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-primary)' }}>
+                                {formatBytes(cand.sizeBytes)}
+                              </div>
+                              <div className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                                {cand.fileCount} {t('itemsWord')}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              <div className="modal-actions">
                 <button
-                  className="btn btn-primary"
-                  disabled={leftoverScanning}
-                  onClick={() => void handleScanLeftovers()}
+                  type="button"
+                  className="btn"
+                  disabled={leftoverScanning || cleaningLeftovers}
+                  onClick={() => {
+                    setLeftoverTarget(null);
+                    setLeftoverResult(null);
+                  }}
                 >
-                  {leftoverScanning ? <RefreshCw size={13} className="spin" /> : <Search size={13} />}
-                  {leftoverScanning ? t('leftoverScanningBtn') : t('leftoverScanBtn')}
+                  {t('leftoverSkipBtn')}
                 </button>
-              ) : leftoverResult.candidates.length > 0 ? (
-                <button
-                  className="btn btn-primary"
-                  disabled={cleaningLeftovers || selectedLeftovers.size === 0}
-                  onClick={() => void handleCleanLeftovers()}
-                >
-                  <Trash2 size={13} />
-                  <span>{t('leftoverCleanSelectedBtn')}</span>
-                  <span className="btn-count">{selectedLeftovers.size}</span>
-                </button>
-              ) : null}
+
+                {!leftoverResult ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={leftoverScanning}
+                    onClick={() => void handleScanLeftovers()}
+                  >
+                    {leftoverScanning ? <RefreshCw size={13} className="spin" /> : <Search size={13} />}
+                    {leftoverScanning ? t('leftoverScanningBtn') : t('leftoverScanBtn')}
+                  </button>
+                ) : leftoverResult.candidates.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={cleaningLeftovers || selectedLeftovers.size === 0}
+                    onClick={() => void handleCleanLeftovers()}
+                  >
+                    <Trash2 size={13} />
+                    <span>{t('leftoverCleanSelectedBtn')}</span>
+                    <span className="btn-count">{selectedLeftovers.size}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

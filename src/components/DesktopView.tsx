@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AppWindow,
-  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Folder,
   FolderOpen,
   History,
   LayoutDashboard,
-  Layers,
   Play,
   RefreshCw,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import type {
   AntiScrambleStatus,
@@ -19,6 +18,7 @@ import type {
   DesktopAnalyzeResult,
   DesktopPatternId,
   HistoryTransaction,
+  LiveDesktopState,
   OrganizePlan,
   OrganizePlanOptions,
 } from '@shared/types';
@@ -27,6 +27,7 @@ import { DESKTOP_PATTERN_I18N, useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 import { DesktopZonesStudio } from './DesktopZonesStudio';
 import { DesktopGroupsStudio } from './DesktopGroupsStudio';
+import { FoldersLivePreview } from './LiveDesktopPreview';
 import { ConfirmModal } from './ConfirmModal';
 
 interface DesktopViewProps {
@@ -57,8 +58,10 @@ export function DesktopView({
   onUndo,
 }: DesktopViewProps) {
   const { lang, t } = useI18n();
+  const isEn = lang === 'en';
   const patText = DESKTOP_PATTERN_I18N[lang];
   const [subMode, setSubMode] = useState<'groups' | 'zones' | 'folders'>('groups');
+  const [liveDesktop, setLiveDesktop] = useState<LiveDesktopState | null>(null);
   const [patternId, setPatternId] = useState<DesktopPatternId>('smart-categories');
   const [options, setOptions] = useState<OrganizePlanOptions>({
     keepShortcutsLoose: false,
@@ -66,8 +69,25 @@ export function DesktopView({
     prefixNumbers: true,
   });
   const [plan, setPlan] = useState<OrganizePlan | null>(null);
+  const [selectedBucket, setSelectedBucket] = useState<string | null>(null);
+  const [showMovePlan, setShowMovePlan] = useState(false);
+  const [showFolderHistory, setShowFolderHistory] = useState(false);
   const [applying, setApplying] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // Fetch live desktop wallpaper & icon snapshot once for Groups & Folders previews
+  useEffect(() => {
+    let cancelled = false;
+    window.kapsul.zones
+      .readState()
+      .then((st) => {
+        if (!cancelled) setLiveDesktop(st);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [desktopData]);
 
   useEffect(() => {
     if (!desktopData) return;
@@ -80,7 +100,10 @@ export function DesktopView({
         options,
       })
       .then((next) => {
-        if (!cancelled) setPlan(next);
+        if (!cancelled) {
+          setPlan(next);
+          setSelectedBucket(null);
+        }
       })
       .catch(() => {});
     return () => {
@@ -89,20 +112,23 @@ export function DesktopView({
   }, [desktopData, patternId, options]);
 
   const activeMoves = useMemo(() => plan?.moves.filter((m) => m.enabled) ?? [], [plan]);
-  const activeBuckets = useMemo(() => {
-    const map = new Map<string, { name: string; count: number; items: string[] }>();
-    for (const m of activeMoves) {
-      const entry = map.get(m.bucket) ?? { name: m.bucket, count: 0, items: [] };
-      entry.count += 1;
-      entry.items.push(m.fileName);
-      map.set(m.bucket, entry);
-    }
-    return Array.from(map.values());
+  const visiblePlanMoves = useMemo(() => {
+    if (!plan) return [];
+    if (!selectedBucket) return plan.moves;
+    return plan.moves.filter((m) => m.bucket === selectedBucket);
+  }, [plan, selectedBucket]);
+
+  const activeBucketCount = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of activeMoves) set.add(m.bucket);
+    return set.size;
   }, [activeMoves]);
+
   const activeTotalSizeBytes = useMemo(
     () => activeMoves.reduce((sum, m) => sum + m.sizeBytes, 0),
     [activeMoves]
   );
+
   const desktopHistory = history.filter((h) => h.kind === 'desktop').slice(0, 6);
   const selectedPatternMeta = DESKTOP_PATTERNS.find((p) => p.id === patternId) ?? DESKTOP_PATTERNS[0];
   const selectedPatLabel = patText[selectedPatternMeta.id].name;
@@ -121,28 +147,28 @@ export function DesktopView({
     setApplying(true);
     try {
       const res = await window.kapsul.desktop.apply({
-        label: `${lang === 'en' ? 'Desktop' : 'Masaüstü'}: ${selectedPatLabel}`,
+        label: `${isEn ? 'Desktop' : 'Masaüstü'}: ${selectedPatLabel}`,
         rootPath: plan.rootPath,
         moves: plan.moves,
       });
       await onRefresh();
       if (res.failedCount > 0) {
         onApplyComplete(
-          lang === 'en'
+          isEn
             ? `Moved ${res.movedCount} items, skipped ${res.failedCount}.`
             : `${res.movedCount} öğe taşındı, ${res.failedCount} öğe atlandı.`,
           true
         );
       } else {
         onApplyComplete(
-          lang === 'en'
+          isEn
             ? `Organized ${res.movedCount} desktop items using "${selectedPatLabel}".`
             : `${res.movedCount} öğe "${selectedPatLabel}" düzenine göre masaüstünde gruplandı.`
         );
       }
     } catch (err) {
       onApplyComplete(
-        err instanceof Error ? err.message : lang === 'en' ? 'Organization failed.' : 'Düzenleme başarısız oldu.',
+        err instanceof Error ? err.message : isEn ? 'Organization failed.' : 'Düzenleme başarısız oldu.',
         true
       );
     } finally {
@@ -166,6 +192,7 @@ export function DesktopView({
         <div className="page-actions">
           <div className="segmented">
             <button
+              type="button"
               className={subMode === 'groups' ? 'active' : ''}
               onClick={() => setSubMode('groups')}
             >
@@ -173,6 +200,7 @@ export function DesktopView({
               {t('modeGroups')}
             </button>
             <button
+              type="button"
               className={subMode === 'zones' ? 'active' : ''}
               onClick={() => setSubMode('zones')}
             >
@@ -180,6 +208,7 @@ export function DesktopView({
               {t('modeZones')}
             </button>
             <button
+              type="button"
               className={subMode === 'folders' ? 'active' : ''}
               onClick={() => setSubMode('folders')}
             >
@@ -187,40 +216,13 @@ export function DesktopView({
               {t('modeFolders')}
             </button>
           </div>
-          {subMode === 'folders' && desktopData && (
-            <button
-              className="btn"
-              onClick={() => window.kapsul.folder.openPath(desktopData.desktopPath)}
-            >
-              <FolderOpen size={14} />
-              {t('openDesktopBtn')}
-            </button>
-          )}
-          {subMode === 'folders' && (
-            <>
-              <button className="btn" onClick={onRefresh} disabled={loading}>
-                <RefreshCw size={14} className={loading ? 'spin' : ''} />
-                {t('refreshBtn')}
-              </button>
-              <button
-                className="btn btn-primary"
-                disabled={applying || activeMoves.length === 0}
-                onClick={() => setConfirmOpen(true)}
-              >
-                <Play size={13} fill="currentColor" />
-                {applying ? t('applying') : t('applyLayoutBtn')}
-                {!applying && activeMoves.length > 0 && (
-                  <span className="btn-count">{activeMoves.length}</span>
-                )}
-              </button>
-            </>
-          )}
         </div>
       </div>
 
       {subMode === 'groups' ? (
         <DesktopGroupsStudio
           settings={settings}
+          liveDesktop={liveDesktop}
           onUpdateSettings={onUpdateSettings}
           onToast={onApplyComplete}
         />
@@ -234,202 +236,251 @@ export function DesktopView({
           onToast={onApplyComplete}
         />
       ) : (
-        <>
-          <div className="patterns-grid">
-            {DESKTOP_PATTERNS.map((pat) => {
-              const txt = patText[pat.id];
-              return (
-                <button
-                  key={pat.id}
-                  className={`pattern-card ${patternId === pat.id ? 'selected' : ''}`}
-                  onClick={() => setPatternId(pat.id)}
-                >
-                  <div className="pattern-head">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                      <span className="cat-dot" style={{ background: pat.accent }} />
-                      <span className="pattern-name">{txt.name}</span>
-                    </div>
-                    {pat.recommended && <span className="pattern-tag">{t('recommendedBadge')}</span>}
-                  </div>
-                  <div className="pattern-desc">{txt.description}</div>
-                  <div className="pattern-buckets">
-                    {pat.buckets.slice(0, 4).map((b) => (
-                      <span className="bucket-chip" key={b}>
-                        {b}
-                      </span>
-                    ))}
-                    {pat.buckets.length > 4 && (
-                      <span className="bucket-chip">+{pat.buckets.length - 4}</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="options-bar">
-            <label className="toggle-label">
-              <input
-                type="checkbox"
-                checked={options.keepShortcutsLoose}
-                onChange={(e) => setOptions({ ...options, keepShortcutsLoose: e.target.checked })}
-              />
-              {t('optKeepShortcuts')}
-            </label>
-            <label className="toggle-label">
-              <input
-                type="checkbox"
-                checked={options.includeExistingFolders}
-                onChange={(e) => setOptions({ ...options, includeExistingFolders: e.target.checked })}
-              />
-              {t('optIncludeFolders')}
-            </label>
-            <label className="toggle-label">
-              <input
-                type="checkbox"
-                checked={options.prefixNumbers}
-                onChange={(e) => setOptions({ ...options, prefixNumbers: e.target.checked })}
-              />
-              {t('optPrefixNumbers')}
-            </label>
-          </div>
-
-          <div className="blueprint-frame">
-            <div className="blueprint-topbar">
-              <div className="blueprint-label">
-                <Sparkles size={14} />
-                <span>
-                  {t('blueprintTitle')} — {selectedPatLabel}
-                </span>
-              </div>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
-                {desktopData?.desktopPath || 'Desktop'} · {activeMoves.length} {t('toMoveWord')} ·{' '}
-                {plan?.skipped.length ?? 0} {t('toKeepWord')}
-              </span>
+        <div className="desk-mode-stack">
+          {/* Compact 1-Row Pattern Selector + Actions */}
+          <div className="desk-template-bar">
+            <div className="desk-template-pills">
+              {DESKTOP_PATTERNS.map((pat) => {
+                const pt = patText[pat.id];
+                return (
+                  <button
+                    key={pat.id}
+                    type="button"
+                    className={`desk-template-pill ${patternId === pat.id ? 'active' : ''}`}
+                    onClick={() => setPatternId(pat.id)}
+                    title={pt.description}
+                  >
+                    <span className="cat-dot" style={{ background: pat.accent, width: 7, height: 7 }} />
+                    <span>{pt.name}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {!plan || activeBuckets.length === 0 ? (
-              <div className="empty-state" style={{ padding: '26px 16px' }}>
-                <CheckCircle2 size={22} color="var(--status-safe)" />
-                <div>{t('desktopCleanMsg')}</div>
-              </div>
-            ) : (
-              <div className="blueprint-zones">
-                {activeBuckets.map((bucket) => (
-                  <div className="blueprint-zone" key={bucket.name}>
-                    <div className="blueprint-zone-head">
-                      <div className="blueprint-zone-name" title={bucket.name}>
-                        <Folder size={14} color={selectedPatternMeta.accent} />
-                        <span>{bucket.name}</span>
-                      </div>
-                      <span className="nav-badge">{bucket.count}</span>
-                    </div>
-                    <div className="blueprint-zone-items">
-                      {bucket.items.slice(0, 5).map((name, idx) => (
-                        <div className="blueprint-file-chip" key={`${name}-${idx}`} title={name}>
-                          {name}
-                        </div>
-                      ))}
-                      {bucket.items.length > 5 && (
-                        <div className="blueprint-file-chip" style={{ color: 'var(--ink-muted)' }}>
-                          +{bucket.items.length - 5} {t('moreItems')}
-                        </div>
-                      )}
-                    </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {desktopData && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => window.kapsul.folder.openPath(desktopData.desktopPath)}
+                  title={t('openDesktopBtn')}
+                >
+                  <FolderOpen size={12} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onRefresh}
+                disabled={loading}
+                title={t('refreshBtn')}
+              >
+                <RefreshCw size={12} className={loading ? 'spin' : ''} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={applying || activeMoves.length === 0}
+                onClick={() => setConfirmOpen(true)}
+              >
+                <Play size={11} fill="currentColor" />
+                <span>{applying ? t('applying') : isEn ? 'Apply' : 'Uygula'}</span>
+                {activeMoves.length > 0 && <span className="btn-count">{activeMoves.length}</span>}
+              </button>
+            </div>
+          </div>
+
+          {/* 2-Column Live Folder Desktop Preview + Options Inspector */}
+          <div className="desk-studio-grid">
+            <FoldersLivePreview
+              desktopData={desktopData}
+              activeMoves={activeMoves}
+              wallpaperDataUrl={liveDesktop?.wallpaperPreviewDataUrl}
+              selectedBucket={selectedBucket}
+              onSelectBucket={(b) => {
+                setSelectedBucket(b);
+                if (b) setShowMovePlan(true);
+              }}
+            />
+
+            <div className="desk-inspector-card">
+              <div className="desk-inspector-body">
+                <div className="desk-folder-summary">
+                  <div className="desk-folder-metric">
+                    <span>{isEn ? 'Target Folders' : 'Hedef Klasör'}</span>
+                    <strong className="mono">{activeBucketCount}</strong>
                   </div>
-                ))}
+                  <div className="desk-folder-metric">
+                    <span>{isEn ? 'Items to Move' : 'Taşınacak Öğe'}</span>
+                    <strong className="mono">{activeMoves.length}</strong>
+                  </div>
+                  <div className="desk-folder-metric">
+                    <span>{t('totalWord')}</span>
+                    <strong className="mono">{formatBytes(activeTotalSizeBytes)}</strong>
+                  </div>
+                </div>
+
+                <div className="desk-guard-block" style={{ gap: 9 }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                    {isEn ? 'Organization Options' : 'Düzenleme Seçenekleri'}
+                  </span>
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={options.keepShortcutsLoose}
+                      onChange={(e) =>
+                        setOptions({ ...options, keepShortcutsLoose: e.target.checked })
+                      }
+                    />
+                    {t('optKeepShortcuts')}
+                  </label>
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={options.includeExistingFolders}
+                      onChange={(e) =>
+                        setOptions({ ...options, includeExistingFolders: e.target.checked })
+                      }
+                    />
+                    {t('optIncludeFolders')}
+                  </label>
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={options.prefixNumbers}
+                      onChange={(e) => setOptions({ ...options, prefixNumbers: e.target.checked })}
+                    />
+                    {t('optPrefixNumbers')}
+                  </label>
+                </div>
+
+                <p style={{ margin: 0, fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                  {isEn
+                    ? 'Click any folder in the live preview to inspect its files. Every move is 100% reversible.'
+                    : 'İçeriğini incelemek için önizlemedeki klasörlere tıkla. Tüm taşımalar tek tıkla geri alınabilir.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Collapsible Move Plan & History */}
+          <div className="desk-collapsible-row">
+            {plan && plan.moves.length > 0 && (
+              <div className="desk-drawer-card">
+                <button
+                  type="button"
+                  className="desk-drawer-trigger"
+                  onClick={() => setShowMovePlan((v) => !v)}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    {showMovePlan ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <span>{t('movePlanTitle')}</span>
+                    <span className="nav-badge">
+                      {activeMoves.length} / {plan.moves.length}
+                    </span>
+                    {selectedBucket && (
+                      <span className="nav-badge mono">{selectedBucket}</span>
+                    )}
+                  </span>
+                  {selectedBucket && (
+                    <span
+                      style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedBucket(null);
+                      }}
+                    >
+                      {isEn ? 'Show all' : 'Tümünü göster'}
+                    </span>
+                  )}
+                </button>
+
+                {showMovePlan && (
+                  <div className="plan-table-wrap" style={{ marginTop: 10 }}>
+                    <table className="plan-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 34 }} />
+                          <th>{t('colItem')}</th>
+                          <th>{t('colTargetFolder')}</th>
+                          <th>{t('colReason')}</th>
+                          <th style={{ textAlign: 'right' }}>{t('colSize')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visiblePlanMoves.map((m) => (
+                          <tr key={m.id}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={m.enabled}
+                                onChange={() => toggleMove(m.id)}
+                                style={{ accentColor: 'var(--ink-primary)' }}
+                              />
+                            </td>
+                            <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{m.fileName}</td>
+                            <td className="mono" style={{ color: 'var(--ink-primary)' }}>
+                              {m.bucket}/
+                            </td>
+                            <td>{m.reason}</td>
+                            <td className="mono" style={{ textAlign: 'right' }}>
+                              {m.isDirectory ? t('folderWord') : formatBytes(m.sizeBytes)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {desktopHistory.length > 0 && (
+              <div className="desk-drawer-card">
+                <button
+                  type="button"
+                  className="desk-drawer-trigger"
+                  onClick={() => setShowFolderHistory((v) => !v)}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    {showFolderHistory ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <History size={14} />
+                    <span>{t('desktopHistoryTitle')}</span>
+                    <span className="nav-badge">{desktopHistory.length}</span>
+                  </span>
+                </button>
+
+                {showFolderHistory && (
+                  <div className="history-list" style={{ marginTop: 10 }}>
+                    {desktopHistory.map((tx) => (
+                      <div className="history-row" key={tx.id}>
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13 }}>{tx.label}</div>
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                            {tx.moves.length} {t('itemsWord')} · {formatRelativeTime(tx.createdAt, lang)}
+                          </div>
+                        </div>
+                        {tx.undone ? (
+                          <span className="nav-badge">{t('undoneBadge')}</span>
+                        ) : (
+                          <button type="button" className="btn btn-sm" onClick={() => onUndo(tx.id)}>
+                            <RotateCcw size={12} />
+                            {t('undoBtn')}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
-
-          {plan && plan.moves.length > 0 && (
-            <div className="panel">
-              <div className="panel-head">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Layers size={16} color="var(--accent-primary)" />
-                  <h3>{t('movePlanTitle')}</h3>
-                  <span className="nav-badge">
-                    {activeMoves.length} / {plan.moves.length}
-                  </span>
-                </div>
-                <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                  {t('totalWord')} {formatBytes(activeTotalSizeBytes)}
-                </span>
-              </div>
-              <div className="plan-table-wrap">
-                <table className="plan-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 34 }} />
-                      <th>{t('colItem')}</th>
-                      <th>{t('colTargetFolder')}</th>
-                      <th>{t('colReason')}</th>
-                      <th style={{ textAlign: 'right' }}>{t('colSize')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {plan.moves.map((m) => (
-                      <tr key={m.id}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={m.enabled}
-                            onChange={() => toggleMove(m.id)}
-                            style={{ accentColor: 'var(--accent-amber)' }}
-                          />
-                        </td>
-                        <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{m.fileName}</td>
-                        <td className="mono" style={{ color: 'var(--accent-amber-bright)' }}>
-                          {m.bucket}/
-                        </td>
-                        <td>{m.reason}</td>
-                        <td className="mono" style={{ textAlign: 'right' }}>
-                          {m.isDirectory ? t('folderWord') : formatBytes(m.sizeBytes)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {desktopHistory.length > 0 && (
-            <div className="panel">
-              <div className="panel-head">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <History size={16} color="var(--ink-secondary)" />
-                  <h3>{t('desktopHistoryTitle')}</h3>
-                </div>
-              </div>
-              <div className="history-list">
-                {desktopHistory.map((tx) => (
-                  <div className="history-row" key={tx.id}>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>{tx.label}</div>
-                      <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                        {tx.moves.length} {t('itemsWord')} · {formatRelativeTime(tx.createdAt, lang)}
-                      </div>
-                    </div>
-                    {tx.undone ? (
-                      <span className="nav-badge">{t('undoneBadge')}</span>
-                    ) : (
-                      <button className="btn btn-sm" onClick={() => onUndo(tx.id)}>
-                        <RotateCcw size={12} />
-                        {t('undoBtn')}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           <ConfirmModal
             open={confirmOpen}
             title={t('modalDesktopTitle')}
             description={
-              lang === 'en' ? (
+              isEn ? (
                 <>
                   <strong>{activeMoves.length}</strong> items in{' '}
                   <span className="mono">{plan?.rootPath}</span> will be organized into{' '}
@@ -451,7 +502,7 @@ export function DesktopView({
             onConfirm={() => void handleApply()}
             onCancel={() => setConfirmOpen(false)}
           />
-        </>
+        </div>
       )}
     </div>
   );

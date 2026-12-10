@@ -36,6 +36,12 @@ export function expandWindowsEnvVars(rawPath: string): string {
   });
 }
 
+function sanitizeIconCandidate(raw: string): string {
+  const expanded = expandWindowsEnvVars(raw.trim()).replace(/^"+|"+$/g, '').trim();
+  // Strip Windows Registry / Shell icon resource index suffix like ",0" or ",-101"
+  return expanded.replace(/,\s*-?\d+$/, '').replace(/^"+|"+$/g, '').trim();
+}
+
 async function fileExists(p: string): Promise<boolean> {
   try {
     const st = await fs.stat(p);
@@ -59,7 +65,7 @@ async function resolveIconSourcePath(targetPath: string): Promise<string> {
       const candidates: string[] = [];
 
       if (details.icon) {
-        const cleanIcon = expandWindowsEnvVars(details.icon.trim().replace(/^"+|"+$/g, ''));
+        const cleanIcon = sanitizeIconCandidate(details.icon);
         // Prefer direct .ico/.png or .exe icon resources (skip generic system .dll with non-zero index)
         const iconExt = path.extname(cleanIcon).toLowerCase();
         if (iconExt === '.ico' || iconExt === '.png' || iconExt === '.exe') {
@@ -67,7 +73,7 @@ async function resolveIconSourcePath(targetPath: string): Promise<string> {
         }
       }
       if (details.target) {
-        const cleanTarget = expandWindowsEnvVars(details.target.trim().replace(/^"+|"+$/g, ''));
+        const cleanTarget = sanitizeIconCandidate(details.target);
         if (cleanTarget) candidates.push(cleanTarget);
       }
 
@@ -87,7 +93,7 @@ async function resolveIconSourcePath(targetPath: string): Promise<string> {
       const raw = await fs.readFile(targetPath, 'utf-8');
       const match = /^IconFile=(.+)$/im.exec(raw);
       if (match) {
-        const cleanIcon = expandWindowsEnvVars(match[1].trim().replace(/^"+|"+$/g, ''));
+        const cleanIcon = sanitizeIconCandidate(match[1]);
         if (await fileExists(cleanIcon)) {
           return cleanIcon;
         }
@@ -106,7 +112,8 @@ export async function getFileIconDataUrl(
   forceRefresh = false
 ): Promise<string | null> {
   if (!targetPath) return null;
-  const normalized = targetPath.trim();
+  const normalized = sanitizeIconCandidate(targetPath);
+  if (!normalized) return null;
   if (!forceRefresh) {
     const cached = iconCache.get(normalized);
     if (cached) {
@@ -134,22 +141,25 @@ export async function getFileIconDataUrl(
     }
 
     const nativeImg = await app.getFileIcon(iconSource, { size: 'large' });
-    if (nativeImg.isEmpty()) {
-      // Fallback to original path if resolved target returned empty
-      if (iconSource !== normalized) {
-        const fallbackImg = await app.getFileIcon(normalized, { size: 'normal' });
-        if (!fallbackImg.isEmpty()) {
-          const dataUrl = fallbackImg.toDataURL();
-          setCacheEntry(normalized, dataUrl);
-          return dataUrl;
-        }
-      }
-      setCacheEntry(normalized, null);
-      return null;
+    if (!nativeImg.isEmpty()) {
+      const dataUrl = nativeImg.toDataURL();
+      setCacheEntry(normalized, dataUrl);
+      return dataUrl;
     }
-    const dataUrl = nativeImg.toDataURL();
-    setCacheEntry(normalized, dataUrl);
-    return dataUrl;
+
+    // Fallback to original path / normal size if large or resolved target returned empty
+    const fallbackTargets = iconSource !== normalized ? [normalized, iconSource] : [normalized];
+    for (const fallbackTarget of fallbackTargets) {
+      const fallbackImg = await app.getFileIcon(fallbackTarget, { size: 'normal' });
+      if (!fallbackImg.isEmpty()) {
+        const dataUrl = fallbackImg.toDataURL();
+        setCacheEntry(normalized, dataUrl);
+        return dataUrl;
+      }
+    }
+
+    setCacheEntry(normalized, null);
+    return null;
   } catch {
     setCacheEntry(normalized, null);
     return null;

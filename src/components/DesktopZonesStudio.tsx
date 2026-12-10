@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
-  AppWindow,
   Bookmark,
   ChevronDown,
   ChevronRight,
-  Folder,
   History,
   Image as ImageIcon,
+  Layers,
   Lock,
-  Monitor,
   Play,
   Radar,
   RefreshCw,
   RotateCcw,
   Save,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -36,6 +33,7 @@ import type {
 import { getLocalizedZonePatterns, SEMANTIC_GROUP_I18N, useI18n } from '../i18n';
 import { formatRelativeTime } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
+import { ZonesLivePreview } from './LiveDesktopPreview';
 
 interface DesktopZonesStudioProps {
   settings: AppSettings;
@@ -57,6 +55,7 @@ export function DesktopZonesStudio({
   onToast,
 }: DesktopZonesStudioProps) {
   const { lang, t } = useI18n();
+  const isEn = lang === 'en';
   const localizedPatterns = useMemo(() => getLocalizedZonePatterns(lang), [lang]);
   const semText = SEMANTIC_GROUP_I18N[lang];
   const onToastRef = useRef(onToast);
@@ -65,7 +64,6 @@ export function DesktopZonesStudio({
   langRef.current = lang;
 
   const [liveState, setLiveState] = useState<LiveDesktopState | null>(null);
-  const [iconImages, setIconImages] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
 
   const [patternId, setPatternId] = useState<ZonePatternId>('command-quad');
@@ -95,12 +93,16 @@ export function DesktopZonesStudio({
   const [applying, setApplying] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [lastRestoreReport, setLastRestoreReport] = useState<DesktopZoneRestoreResult | null>(null);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
+
+  // Clean collapsible inspector drawers
+  const [openDrawer, setOpenDrawer] = useState<'zone' | 'appearance' | 'profiles' | 'protection'>('zone');
+  const [showAssignTable, setShowAssignTable] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
   const prevLangRef = useRef(lang);
   const restoredProfileRef = useRef(false);
 
-  // Sync unmodified default zone titles/subtitles when language switches (preserve custom user titles)
   useEffect(() => {
     if (prevLangRef.current === lang) return;
     const prevLocalized = getLocalizedZonePatterns(prevLangRef.current);
@@ -150,18 +152,8 @@ export function DesktopZonesStudio({
           setSelectedZoneId(clonedZones[0]?.id ?? '');
           setManualOverrides(activeProfile.manualOverrides ?? {});
           setActiveProfileId(activeProfile.profileId ?? null);
-          if (activeProfile.style) {
-            setStyle(activeProfile.style);
-          }
+          if (activeProfile.style) setStyle(activeProfile.style);
         }
-      }
-
-      const iconReq = st.icons
-        .filter((i) => i.parsingPath && !i.isSystemIcon)
-        .map((i) => ({ id: i.parsingPath, iconPath: i.parsingPath }));
-      if (iconReq.length > 0) {
-        const imgs = await window.kapsul.apps.getIcons(iconReq);
-        setIconImages(imgs);
       }
     } catch (err) {
       onToastRef.current(
@@ -180,9 +172,7 @@ export function DesktopZonesStudio({
   useEffect(() => {
     void loadDesktopAndSnapshots();
     const unsub = window.kapsul.zones.onProfileSwitched((info) => {
-      if (info.profileId !== undefined) {
-        setActiveProfileId(info.profileId ?? null);
-      }
+      if (info.profileId !== undefined) setActiveProfileId(info.profileId ?? null);
       restoredProfileRef.current = false;
       void loadDesktopAndSnapshots();
     });
@@ -239,13 +229,13 @@ export function DesktopZonesStudio({
       setActiveProfileId(res.profile.id);
       setProfileNameInput('');
       onToast(
-        lang === 'en'
+        isEn
           ? `Saved desktop profile "${res.profile.name}".`
           : `"${res.profile.name}" masaüstü profili kaydedildi.`
       );
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Failed to save profile.' : 'Profil kaydedilemedi.',
+        err instanceof Error ? err.message : isEn ? 'Failed to save profile.' : 'Profil kaydedilemedi.',
         true
       );
     } finally {
@@ -272,7 +262,7 @@ export function DesktopZonesStudio({
       if (res.ok) {
         await loadDesktopAndSnapshots();
         onToast(
-          lang === 'en'
+          isEn
             ? `Switched to "${prof.name}" profile (${res.positionedCount ?? 0} icons placed).`
             : `"${prof.name}" profiline geçildi (${res.positionedCount ?? 0} ikon yerleştirildi).`
         );
@@ -288,11 +278,7 @@ export function DesktopZonesStudio({
     const next = await window.kapsul.zones.deleteProfile(profileId);
     setSavedProfiles(next);
     if (activeProfileId === profileId) setActiveProfileId(null);
-    onToast(
-      lang === 'en'
-        ? `Deleted profile "${name}".`
-        : `"${name}" profili silindi.`
-    );
+    onToast(isEn ? `Deleted profile "${name}".` : `"${name}" profili silindi.`);
   };
 
   const handlePickCustomImage = async () => {
@@ -321,8 +307,8 @@ export function DesktopZonesStudio({
       const activeNamed = savedProfiles.find((p) => p.id === activeProfileId);
       const res = await window.kapsul.zones.apply({
         label: activeNamed
-          ? `${lang === 'en' ? 'Profile' : 'Profil'}: ${activeNamed.name}`
-          : `${lang === 'en' ? 'Visual Zones' : 'Görsel Bölgeler'}: ${patMeta?.name ?? 'Custom'}`,
+          ? `${isEn ? 'Profile' : 'Profil'}: ${activeNamed.name}`
+          : `${isEn ? 'Visual Zones' : 'Görsel Bölgeler'}: ${patMeta?.name ?? 'Custom'}`,
         profileId: activeNamed?.id ?? null,
         profileName: activeNamed?.name ?? null,
         patternId,
@@ -332,13 +318,13 @@ export function DesktopZonesStudio({
       });
       await loadDesktopAndSnapshots();
       onToast(
-        lang === 'en'
+        isEn
           ? `Placed ${res.positionedCount} desktop icons into zones${res.wallpaperPath ? ' and applied zone wallpaper' : ''}.`
           : `${res.positionedCount} masaüstü ikonu bölgelere yerleştirildi${res.wallpaperPath ? ' ve bölge arkaplanı uygulandı' : ''}.`
       );
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Failed to apply zone layout.' : 'Bölge düzeni uygulanamadı.',
+        err instanceof Error ? err.message : isEn ? 'Failed to apply zone layout.' : 'Bölge düzeni uygulanamadı.',
         true
       );
     } finally {
@@ -354,18 +340,18 @@ export function DesktopZonesStudio({
       await loadDesktopAndSnapshots();
       const hasPartial = res.unplacedIcons.length > 0 || Boolean(res.wallpaperWarning);
       onToast(
-        lang === 'en'
+        isEn
           ? hasPartial
-            ? `Partially restored (${res.restoredIcons}/${res.totalSnapshotIcons} icons, ${res.unplacedIcons.length} could not be placed).`
-            : `Original desktop restored (${res.restoredIcons} icons${res.restoredWallpaper ? ' + original wallpaper' : ''}).`
+            ? `Partially restored (${res.restoredIcons}/${res.totalSnapshotIcons} icons).`
+            : `Original desktop restored (${res.restoredIcons} icons).`
           : hasPartial
-            ? `Kısmi geri yükleme (${res.restoredIcons}/${res.totalSnapshotIcons} simge yerleşti, ${res.unplacedIcons.length} simge yerleşemedi).`
-            : `Eski masaüstü geri yüklendi (${res.restoredIcons} ikon${res.restoredWallpaper ? ' + orijinal duvar kağıdı' : ''}).`,
+            ? `Kısmi geri yükleme (${res.restoredIcons}/${res.totalSnapshotIcons} simge).`
+            : `Eski masaüstü geri yüklendi (${res.restoredIcons} ikon).`,
         hasPartial
       );
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Restore failed.' : 'Geri yükleme başarısız.',
+        err instanceof Error ? err.message : isEn ? 'Restore failed.' : 'Geri yükleme başarısız.',
         true
       );
     } finally {
@@ -417,395 +403,201 @@ export function DesktopZonesStudio({
     return map;
   }, [liveState]);
 
-  const workRatioH = liveState
-    ? Math.max(85, Math.min(100, (liveState.workArea.height / Math.max(1, liveState.screenHeight)) * 100))
-    : 95.5;
-
   const latestRestorableSnapshot = useMemo(
     () => snapshots.find((s) => !s.restored) ?? snapshots[0] ?? null,
     [snapshots]
   );
 
   return (
-    <div>
+    <div className="desk-mode-stack">
       {lastRestoreReport && (lastRestoreReport.unplacedIcons.length > 0 || lastRestoreReport.wallpaperWarning) && (
-        <div
-          className="panel"
-          style={{
-            marginBottom: 14,
-            borderColor: 'rgba(245, 158, 11, 0.45)',
-            background: 'rgba(245, 158, 11, 0.06)',
-          }}
-        >
-          <div className="panel-head" style={{ marginBottom: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertTriangle size={15} color="var(--accent-amber)" />
-              <h3 style={{ fontSize: 13 }}>
-                {lang === 'en'
-                  ? `Restore Summary: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} icons placed`
-                  : `Geri Yükleme Özeti: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} simge yerleştirildi`}
-              </h3>
-            </div>
-            <button className="btn btn-sm" onClick={() => setLastRestoreReport(null)}>
-              {lang === 'en' ? 'Dismiss' : 'Kapat'}
-            </button>
-          </div>
-          {lastRestoreReport.wallpaperWarning && (
-            <div style={{ fontSize: 12, color: 'var(--status-danger)', marginBottom: 6 }}>
-              {lastRestoreReport.wallpaperWarning}
-            </div>
-          )}
-          {lastRestoreReport.unplacedIcons.length > 0 && (
-            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-              <div style={{ marginBottom: 4 }}>
-                {lang === 'en'
-                  ? `Icons not placed (${lastRestoreReport.unplacedIcons.length} — deleted, renamed, or moved since snapshot):`
-                  : `Yerleşemeyen simgeler (${lastRestoreReport.unplacedIcons.length} — kayıttan sonra silinmiş, yeniden adlandırılmış veya taşınmış olabilir):`}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {lastRestoreReport.unplacedIcons.map((name, i) => (
-                  <span key={`${name}-${i}`} className="nav-badge mono" style={{ fontSize: 11 }}>
-                    {name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+        <div className="winget-strip error">
+          <AlertTriangle size={14} color="var(--status-warn)" />
+          <span style={{ flex: 1 }}>
+            {isEn
+              ? `Restore Summary: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} icons placed.`
+              : `Geri Yükleme: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} simge yerleştirildi.`}
+          </span>
+          <button type="button" className="btn btn-sm" onClick={() => setLastRestoreReport(null)}>
+            {isEn ? 'Dismiss' : 'Kapat'}
+          </button>
         </div>
       )}
 
-      {/* Step 1: Compact Pattern Picker */}
-      <div className="zone-patterns-strip">
-        {localizedPatterns.map((pat) => (
-          <button
-            key={pat.id}
-            className={`zone-pat-card ${patternId === pat.id ? 'selected' : ''}`}
-            onClick={() => handleSelectPattern(pat.id)}
-          >
-            <div className="zone-wireframe">
-              {pat.zones.map((z) => (
-                <div
-                  key={z.id}
-                  className="zone-wire-box"
-                  style={{
-                    left: `${z.xPct}%`,
-                    top: `${z.yPct}%`,
-                    width: `${z.wPct}%`,
-                    height: `${z.hPct}%`,
-                    borderColor: `${z.accent}aa`,
-                    background: `${z.accent}1f`,
-                  }}
-                />
-              ))}
-            </div>
-            <div className="zone-pat-meta">
-              <span className="pattern-name" style={{ fontSize: 13 }}>
-                {pat.name}
-              </span>
-              <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{pat.tagline}</span>
-            </div>
-          </button>
-        ))}
-      </div>
-
-      {/* Named Desktop Profiles Strip (Work / Gaming / Focus / Presentation + Tray sync) */}
-      <div className="panel" style={{ marginBottom: 12, padding: '12px 14px' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-            marginBottom: savedProfiles.length > 0 ? 10 : 6,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Bookmark size={14} color="var(--accent-amber)" />
-            <strong style={{ fontSize: 13 }}>{t('secZoneProfiles')}</strong>
-            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              ({savedProfiles.length})
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            {(lang === 'en' ? ['Work', 'Gaming', 'Focus', 'Presentation'] : ['İş', 'Oyun', 'Odak', 'Sunum']).map(
-              (preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ padding: '2px 8px', fontSize: 11 }}
-                  onClick={() => setProfileNameInput(preset)}
-                >
-                  {preset}
-                </button>
-              )
-            )}
-            <input
-              className="text-input"
-              style={{ width: 195, height: 28, fontSize: 12 }}
-              placeholder={t('zoneProfilePlaceholder')}
-              value={profileNameInput}
-              onChange={(e) => setProfileNameInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleSaveProfile();
-              }}
-            />
+      {/* Compact 1-Row Pattern Picker + Primary Action */}
+      <div className="desk-template-bar">
+        <div className="desk-template-pills">
+          {localizedPatterns.map((pat) => (
             <button
-              className="btn btn-sm btn-primary"
-              disabled={!profileNameInput.trim() || savingProfile}
-              onClick={() => void handleSaveProfile()}
+              key={pat.id}
+              type="button"
+              className={`desk-template-pill ${patternId === pat.id ? 'active' : ''}`}
+              onClick={() => handleSelectPattern(pat.id)}
+              title={pat.tagline}
             >
-              <Save size={12} />
-              {t('zoneProfileSaveBtn')}
-            </button>
-          </div>
-        </div>
-
-        {savedProfiles.length > 0 ? (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            {savedProfiles.map((prof) => {
-              const isCurrent = activeProfileId === prof.id;
-              return (
-                <div
-                  key={prof.id}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '4px 8px 4px 10px',
-                    borderRadius: 8,
-                    border: `1px solid ${isCurrent ? 'var(--accent-amber)' : 'var(--border-subtle)'}`,
-                    background: isCurrent ? 'rgba(245, 158, 11, 0.12)' : 'rgba(255,255,255,0.03)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--ink-primary)',
-                      fontSize: 12,
-                      fontWeight: isCurrent ? 600 : 500,
-                      cursor: 'pointer',
-                      padding: 0,
-                    }}
-                    onClick={() => handleLoadProfileIntoEditor(prof)}
-                  >
-                    {prof.name}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    style={{ padding: '2px 7px', fontSize: 11 }}
-                    disabled={switchingProfileId === prof.id || applying}
-                    onClick={() => void handleQuickApplyProfile(prof)}
-                  >
-                    <Play size={10} fill="currentColor" />
-                    {switchingProfileId === prof.id ? '...' : t('zoneProfileApplyBtn')}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title={t('zoneProfileDeleteTitle')}
-                    onClick={() => void handleDeleteProfile(prof.id, prof.name)}
-                    style={{ width: 22, height: 22 }}
-                  >
-                    <Trash2 size={11} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{t('zoneProfileEmptyHint')}</div>
-        )}
-        {savedProfiles.length > 0 && (
-          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 7 }}>
-            {t('zoneProfileTrayHint')}
-          </div>
-        )}
-      </div>
-
-      {/* Step 2: Primary Action Bar (Apply + Restore side-by-side) */}
-      <div className="options-bar" style={{ justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-          <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
-            {liveState
-              ? `${liveState.screenWidth}x${liveState.screenHeight} · ${liveState.icons.length} ${t('desktopIconsLabel')}`
-              : t('readingDesktop')}
-          </span>
-          {liveState?.autoArrange && <span className="risk-pill review">{t('autoArrangeNote')}</span>}
-          {plan && plan.overflowCount > 0 && (
-            <span className="risk-pill review">
-              +{plan.overflowCount} {t('overflowNote')}
-            </span>
-          )}
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn btn-sm" onClick={loadDesktopAndSnapshots} disabled={loading}>
-            <RefreshCw size={13} className={loading ? 'spin' : ''} />
-            {t('refreshIconsBtn')}
-          </button>
-          {latestRestorableSnapshot && (
-            <button
-              className="btn btn-sm"
-              disabled={restoringId !== null || applying}
-              onClick={() => void handleRestore(latestRestorableSnapshot.id)}
-              title={
-                lang === 'en'
-                  ? `Restore saved layout (${latestRestorableSnapshot.icons.length} icons)`
-                  : `Kaydedilen eski düzeni geri yükle (${latestRestorableSnapshot.icons.length} simge)`
-              }
-            >
-              <RotateCcw size={13} />
-              {restoringId === latestRestorableSnapshot.id
-                ? lang === 'en'
-                  ? 'Restoring...'
-                  : 'Geri Yükleniyor...'
-                : lang === 'en'
-                  ? 'Restore Previous Layout'
-                  : 'Önceki Düzeni Geri Yükle'}
-            </button>
-          )}
-          <button
-            className="btn btn-sm btn-primary"
-            disabled={applying || !liveState || !plan || (!style.applyWallpaper && !style.applyIconPositions)}
-            onClick={() => setConfirmOpen(true)}
-          >
-            <Play size={12} fill="currentColor" />
-            {applying ? t('applying') : t('applyToDesktopBtn')}
-          </button>
-        </div>
-      </div>
-
-      {/* Interactive Live Monitor Preview + Zone Inspector Split */}
-      <div className="zone-studio-grid">
-        <div className="monitor-bezel">
-          <div className="monitor-top-meta">
-            <div className="blueprint-label">
-              <Sparkles size={13} />
-              <span>{t('livePreviewLabel')}</span>
-            </div>
-            <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-              {t('zeroDaemonBadge')}
-            </span>
-          </div>
-
-          <div
-            className="monitor-screen"
-            style={{
-              ...monitorBgStyle,
-              aspectRatio: liveState ? `${liveState.screenWidth} / ${liveState.screenHeight}` : '16 / 9',
-            }}
-          >
-            <div className="monitor-workarea" style={{ height: `${workRatioH}%` }}>
-              {(plan?.zones ?? []).map((z) => {
-                const isSelected = z.id === selectedZone?.id;
-                return (
-                  <div
+              <span className="desk-tpl-mini" aria-hidden="true">
+                {pat.zones.map((z) => (
+                  <span
                     key={z.id}
-                    className={`live-zone-box ${isSelected ? 'selected' : ''}`}
-                    onClick={() => setSelectedZoneId(z.id)}
                     style={{
                       left: `${z.xPct}%`,
                       top: `${z.yPct}%`,
                       width: `${z.wPct}%`,
                       height: `${z.hPct}%`,
-                      background: `rgba(13, 15, 21, ${style.panelOpacity})`,
-                      borderColor: isSelected ? z.accent : `${z.accent}66`,
-                      backgroundImage: style.showGridOverlay
-                        ? 'radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px)'
-                        : undefined,
-                      backgroundSize: '12px 12px',
+                      borderColor: z.accent,
                     }}
-                  >
-                    <div
-                      className="live-zone-header"
-                      style={{ borderTop: `2.5px solid ${z.accent}` }}
-                    >
-                      <span className="cat-dot" style={{ background: z.accent, width: 6, height: 6 }} />
-                      <span className="live-zone-title">{z.title}</span>
-                      <span className="live-zone-count">{z.icons.length}</span>
-                    </div>
-
-                    <div className="live-zone-body">
-                      {z.icons.slice(0, 14).map((p) => {
-                        const meta = iconLookup.get(p.parsingPath || p.name);
-                        const imgSrc = iconImages[p.parsingPath];
-                        return (
-                          <div
-                            key={`${p.parsingPath}-${p.name}`}
-                            className={`mini-desk-icon ${p.overflow ? 'overflow' : ''}`}
-                            title={`${p.name} (${p.x}, ${p.y})`}
-                          >
-                            <div className="mini-desk-glyph">
-                              {imgSrc ? (
-                                <img src={imgSrc} alt="" />
-                              ) : meta?.isSystemIcon ? (
-                                <Monitor size={13} color={z.accent} />
-                              ) : meta?.isDirectory ? (
-                                <Folder size={13} color="#f59e0b" />
-                              ) : (
-                                <AppWindow size={13} color="var(--ink-secondary)" />
-                              )}
-                            </div>
-                            <span className="mini-desk-label">{p.name}</span>
-                          </div>
-                        );
-                      })}
-                      {z.icons.length > 14 && (
-                        <div className="mini-desk-more">+{z.icons.length - 14}</div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="monitor-taskbar" style={{ height: `${100 - workRatioH}%` }}>
-              <span>{t('taskbarProtected')}</span>
-            </div>
-          </div>
+                  />
+                ))}
+              </span>
+              <span>{pat.name}</span>
+            </button>
+          ))}
         </div>
 
-        {/* Right Controls */}
-        <div className="zone-inspector">
-          {/* Collapsible Appearance Details */}
-          <div className="panel" style={{ marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={loadDesktopAndSnapshots}
+            disabled={loading}
+            title={t('refreshIconsBtn')}
+          >
+            <RefreshCw size={12} className={loading ? 'spin' : ''} />
+          </button>
+          {latestRestorableSnapshot && (
             <button
               type="button"
-              onClick={() => setAppearanceOpen((v) => !v)}
-              style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                background: 'transparent',
-                border: 'none',
-                padding: 0,
-                cursor: 'pointer',
-                color: 'var(--ink-primary)',
-              }}
+              className="btn btn-sm"
+              disabled={restoringId !== null || applying}
+              onClick={() => void handleRestore(latestRestorableSnapshot.id)}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                <SlidersHorizontal size={15} color="var(--accent-amber)" />
-                <h3 style={{ margin: 0, fontSize: 13.5 }}>
-                  {lang === 'en' ? 'Appearance Details' : 'Görünüm Ayrıntıları'}
-                </h3>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--ink-muted)' }}>
-                <span>{Math.round(style.panelOpacity * 100)}%</span>
-                {appearanceOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              </div>
+              <RotateCcw size={12} />
+              <span>{isEn ? 'Restore' : 'Geri Yükle'}</span>
             </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={applying || !liveState || !plan || (!style.applyWallpaper && !style.applyIconPositions)}
+            onClick={() => setConfirmOpen(true)}
+          >
+            <Play size={11} fill="currentColor" />
+            <span>{applying ? t('applying') : t('applyToDesktopBtn')}</span>
+          </button>
+        </div>
+      </div>
 
-            {appearanceOpen && (
-              <div style={{ marginTop: 12 }}>
-                <div className="theme-grid">
+      {/* Main 2-Column Live Preview + Unified Inspector */}
+      <div className="desk-studio-grid">
+        <ZonesLivePreview
+          liveState={liveState}
+          plan={plan}
+          style={style}
+          monitorBgStyle={monitorBgStyle}
+          selectedZoneId={selectedZone?.id ?? ''}
+          onSelectZone={(id) => {
+            setSelectedZoneId(id);
+            setOpenDrawer('zone');
+          }}
+        />
+
+        {/* Single Clean Tabbed Inspector (Zone / Appearance / Profiles / Guard) */}
+        <div className="desk-inspector-card">
+          <div className="desk-inspector-tabs">
+            <button
+              type="button"
+              className={openDrawer === 'zone' ? 'active' : ''}
+              onClick={() => setOpenDrawer('zone')}
+            >
+              <Layers size={12} />
+              <span>{isEn ? 'Zone' : 'Bölge'}</span>
+            </button>
+            <button
+              type="button"
+              className={openDrawer === 'appearance' ? 'active' : ''}
+              onClick={() => setOpenDrawer('appearance')}
+            >
+              <SlidersHorizontal size={12} />
+              <span>{isEn ? 'Style' : 'Görünüm'}</span>
+            </button>
+            <button
+              type="button"
+              className={openDrawer === 'profiles' ? 'active' : ''}
+              onClick={() => setOpenDrawer('profiles')}
+            >
+              <Bookmark size={12} />
+              <span>{isEn ? 'Profiles' : 'Profiller'}</span>
+            </button>
+            <button
+              type="button"
+              className={openDrawer === 'protection' ? 'active' : ''}
+              onClick={() => setOpenDrawer('protection')}
+            >
+              <Radar size={12} />
+              <span>{isEn ? 'Guard' : 'Koruma'}</span>
+            </button>
+          </div>
+
+          <div className="desk-inspector-body">
+            {openDrawer === 'zone' && selectedZone && (
+              <>
+                <div className="desk-group-tabs" style={{ marginBottom: 4 }}>
+                  {zones.map((z) => (
+                    <button
+                      key={z.id}
+                      type="button"
+                      className={`desk-group-tab ${z.id === selectedZone.id ? 'active' : ''}`}
+                      onClick={() => setSelectedZoneId(z.id)}
+                    >
+                      <span className="cat-dot" style={{ background: z.accent, width: 6, height: 6 }} />
+                      <span className="desk-group-tab-name">{z.title}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <label className="field-label">
+                  <span>{t('zoneTitleLabel')}</span>
+                  <input
+                    className="text-input"
+                    value={selectedZone.title}
+                    onChange={(e) => updateSelectedZone({ title: e.target.value })}
+                  />
+                </label>
+
+                <label className="field-label">
+                  <span>{t('zoneSubLabel')}</span>
+                  <input
+                    className="text-input"
+                    value={selectedZone.subtitle}
+                    onChange={(e) => updateSelectedZone({ subtitle: e.target.value })}
+                  />
+                </label>
+
+                <div className="field-label">
+                  <span>{t('accentColorLabel')}</span>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+                    {ACCENT_SWATCHES.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        className={`color-swatch ${selectedZone.accent === hex ? 'active' : ''}`}
+                        style={{ background: hex, width: 19, height: 19 }}
+                        onClick={() => updateSelectedZone({ accent: hex })}
+                        title={hex}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {openDrawer === 'appearance' && (
+              <>
+                <div className="theme-grid" style={{ marginBottom: 4 }}>
                   {themes.map((th) => (
                     <button
                       key={th.id}
+                      type="button"
                       className={`theme-chip ${style.theme === th.id ? 'active' : ''}`}
                       onClick={() => {
                         if (th.id === 'custom-image') {
@@ -824,7 +616,7 @@ export function DesktopZonesStudio({
                 <div className="slider-row">
                   <div className="meter-label">
                     <span>{t('panelOpacity')}</span>
-                    <strong>{Math.round(style.panelOpacity * 100)}%</strong>
+                    <strong className="mono">{Math.round(style.panelOpacity * 100)}%</strong>
                   </div>
                   <input
                     type="range"
@@ -833,11 +625,11 @@ export function DesktopZonesStudio({
                     step={0.03}
                     value={style.panelOpacity}
                     onChange={(e) => setStyle({ ...style, panelOpacity: Number(e.target.value) })}
-                    style={{ width: '100%', accentColor: 'var(--accent-amber)' }}
+                    style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
                   />
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 10 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
                   <label className="toggle-label">
                     <input
                       type="checkbox"
@@ -871,275 +663,276 @@ export function DesktopZonesStudio({
                     {t('optShowGrid')}
                   </label>
                 </div>
-              </div>
+              </>
             )}
-          </div>
 
-          {/* Clear Auto-Watch Toggle & Close-Behavior Explanation */}
-          <div
-            className="panel"
-            style={{
-              marginBottom: 12,
-              borderColor: settings.autoWatchDesktop ? 'rgba(34, 197, 94, 0.4)' : undefined,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Radar
-                  size={15}
-                  color={settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)'}
-                />
-                <h3 style={{ margin: 0, fontSize: 13.5 }}>{t('autoWatchBarTitle')}</h3>
-              </div>
-              <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-                <input
-                  type="checkbox"
-                  checked={settings.autoWatchDesktop}
-                  onChange={(e) => void onUpdateSettings({ autoWatchDesktop: e.target.checked })}
-                />
-                {settings.autoWatchDesktop ? t('onLabel') : t('offLabel')}
-              </label>
-            </div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div>
-                <strong style={{ color: settings.autoWatchDesktop ? 'var(--ink-muted)' : 'var(--ink-primary)' }}>
-                  {lang === 'en' ? 'Off:' : 'Kapalı:'}
-                </strong>{' '}
-                {lang === 'en'
-                  ? 'Existing layout stays intact; Kapsül does not need to stay open.'
-                  : 'Mevcut düzen kalır; Kapsül’ün arka planda çalışması gerekmez.'}
-              </div>
-              <div>
-                <strong style={{ color: settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)' }}>
-                  {lang === 'en' ? 'On:' : 'Açık:'}
-                </strong>{' '}
-                {lang === 'en'
-                  ? 'New icons are auto-placed into zones while background watch is active.'
-                  : 'Yeni gelen simgeler otomatik bölgelere yerleşir ve arka plan takibi çalışır.'}
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
-                {settings.minimizeToTray
-                  ? lang === 'en'
-                    ? 'Closing the window minimizes to system tray. Right-click tray icon > Quit to exit fully.'
-                    : 'Pencereyi kapatınca sistem tepsisinde çalışır. Tamamen çıkmak için tepsi ikonuna sağ tıkla > Çıkış.'
-                  : lang === 'en'
-                    ? 'Closing the window exits Kapsül completely. Enable "Minimize to tray" in Settings for continuous background watch.'
-                    : 'Pencereyi kapatmak uygulamadan tamamen çıkar. Sürekli arka plan takibi için Ayarlar > "Sistem tepsisine küçült" aç.'}
-              </div>
-            </div>
-          </div>
-
-          {/* Icon Anti-Scramble Lock (Game / RDP / Monitor change protection) */}
-          <div
-            className="panel"
-            style={{
-              marginBottom: 12,
-              borderColor: settings.antiScrambleDesktop ? 'var(--status-safe-border)' : undefined,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Lock
-                  size={15}
-                  color={settings.antiScrambleDesktop ? 'var(--status-info)' : 'var(--ink-muted)'}
-                />
-                <h3 style={{ margin: 0, fontSize: 13.5 }}>{t('secAntiScramble')}</h3>
-              </div>
-              <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-                <input
-                  type="checkbox"
-                  checked={settings.antiScrambleDesktop}
-                  onChange={(e) => void onUpdateSettings({ antiScrambleDesktop: e.target.checked })}
-                />
-                {settings.antiScrambleDesktop ? t('onLabel') : t('offLabel')}
-              </label>
-            </div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)', marginBottom: 8 }}>
-              {t('secAntiScrambleDesc')}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                {antiScrambleStatus?.lockedResolution
-                  ? `${t('antiScrambleLockedLabel')}: ${antiScrambleStatus.lockedResolution.width}x${antiScrambleStatus.lockedResolution.height}`
-                  : '—'}
-                {antiScrambleStatus && antiScrambleStatus.restoreCount > 0
-                  ? ` · ${t('antiScrambleRestoresLabel')}: ${antiScrambleStatus.restoreCount}`
-                  : ''}
-              </span>
-              <button className="btn btn-sm" onClick={() => void onRestoreIconsNow()}>
-                <RotateCcw size={12} />
-                {t('antiScrambleSnapNowBtn')}
-              </button>
-            </div>
-          </div>
-
-          {selectedZone && (
-            <div className="panel" style={{ marginBottom: 0 }}>
-              <div className="panel-head" style={{ marginBottom: 10 }}>
-                <h3>{t('editZoneHeading')}</h3>
-                <span className="cat-dot" style={{ background: selectedZone.accent, width: 9, height: 9 }} />
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <label className="field-label">
-                  <span>{t('zoneTitleLabel')}</span>
+            {openDrawer === 'profiles' && (
+              <>
+                <div style={{ display: 'flex', gap: 6 }}>
                   <input
                     className="text-input"
-                    value={selectedZone.title}
-                    onChange={(e) => updateSelectedZone({ title: e.target.value })}
+                    style={{ flex: 1, minWidth: 0 }}
+                    placeholder={t('zoneProfilePlaceholder')}
+                    value={profileNameInput}
+                    onChange={(e) => setProfileNameInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleSaveProfile();
+                    }}
                   />
-                </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={!profileNameInput.trim() || savingProfile}
+                    onClick={() => void handleSaveProfile()}
+                  >
+                    <Save size={12} />
+                    {t('zoneProfileSaveBtn')}
+                  </button>
+                </div>
 
-                <label className="field-label">
-                  <span>{t('zoneSubLabel')}</span>
-                  <input
-                    className="text-input"
-                    value={selectedZone.subtitle}
-                    onChange={(e) => updateSelectedZone({ subtitle: e.target.value })}
-                  />
-                </label>
-
-                <div className="field-label">
-                  <span>{t('accentColorLabel')}</span>
-                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                    {ACCENT_SWATCHES.map((hex) => (
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  {(isEn ? ['Work', 'Gaming', 'Focus', 'Presentation'] : ['İş', 'Oyun', 'Odak', 'Sunum']).map(
+                    (preset) => (
                       <button
-                        key={hex}
-                        className={`color-swatch ${selectedZone.accent === hex ? 'active' : ''}`}
-                        style={{ background: hex }}
-                        onClick={() => updateSelectedZone({ accent: hex })}
-                        title={hex}
+                        key={preset}
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => setProfileNameInput(preset)}
+                      >
+                        {preset}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                {savedProfiles.length === 0 ? (
+                  <div className="desk-locked-note">{t('zoneProfileEmptyHint')}</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {savedProfiles.map((prof) => {
+                      const isCurrent = activeProfileId === prof.id;
+                      return (
+                        <div
+                          key={prof.id}
+                          className={`desk-profile-row ${isCurrent ? 'active' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            className="desk-profile-name"
+                            onClick={() => handleLoadProfileIntoEditor(prof)}
+                          >
+                            {prof.name}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                            disabled={switchingProfileId === prof.id || applying}
+                            onClick={() => void handleQuickApplyProfile(prof)}
+                          >
+                            <Play size={9} fill="currentColor" />
+                            {switchingProfileId === prof.id ? '...' : t('zoneProfileApplyBtn')}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ width: 24, height: 24 }}
+                            onClick={() => void handleDeleteProfile(prof.id, prof.name)}
+                            title={t('zoneProfileDeleteTitle')}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+
+            {openDrawer === 'protection' && (
+              <>
+                <div className="desk-guard-block">
+                  <div className="desk-guard-head">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                      <Radar size={14} color={settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)'} />
+                      {t('autoWatchBarTitle')}
+                    </span>
+                    <label className="toggle-label">
+                      <input
+                        type="checkbox"
+                        checked={settings.autoWatchDesktop}
+                        onChange={(e) => void onUpdateSettings({ autoWatchDesktop: e.target.checked })}
                       />
-                    ))}
+                      {settings.autoWatchDesktop ? t('onLabel') : t('offLabel')}
+                    </label>
+                  </div>
+                  <p className="desk-guard-desc">
+                    {isEn
+                      ? 'Automatically routes new desktop icons into their matching zone.'
+                      : 'Masaüstüne eklenen yeni ikonları otomatik ilgili bölgeye yerleştirir.'}
+                  </p>
+                </div>
+
+                <div className="desk-guard-block">
+                  <div className="desk-guard-head">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                      <Lock size={14} color={settings.antiScrambleDesktop ? 'var(--status-info)' : 'var(--ink-muted)'} />
+                      {t('secAntiScramble')}
+                    </span>
+                    <label className="toggle-label">
+                      <input
+                        type="checkbox"
+                        checked={settings.antiScrambleDesktop}
+                        onChange={(e) => void onUpdateSettings({ antiScrambleDesktop: e.target.checked })}
+                      />
+                      {settings.antiScrambleDesktop ? t('onLabel') : t('offLabel')}
+                    </label>
+                  </div>
+                  <p className="desk-guard-desc">{t('secAntiScrambleDesc')}</p>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                      {antiScrambleStatus?.lockedResolution
+                        ? `${antiScrambleStatus.lockedResolution.width}×${antiScrambleStatus.lockedResolution.height}`
+                        : '—'}
+                    </span>
+                    <button type="button" className="btn btn-sm" onClick={() => void onRestoreIconsNow()}>
+                      <RotateCcw size={11} />
+                      {t('antiScrambleSnapNowBtn')}
+                    </button>
                   </div>
                 </div>
-              </div>
-            </div>
-          )}
+
+                {watchStatus && watchStatus.recentEvents.length > 0 && (
+                  <div className="desk-locked-note mono" style={{ fontSize: 10.5 }}>
+                    {isEn ? 'Last placed:' : 'Son yerleştirilen:'} {watchStatus.recentEvents[0].iconName}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Recent Auto-Watch Events if any */}
-      {watchStatus && watchStatus.recentEvents.length > 0 && (
-        <div className="panel">
-          <div className="panel-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Radar size={15} color="var(--status-safe)" />
-              <h3>{t('recentAutoWatchTitle')}</h3>
-            </div>
-          </div>
-          <div className="history-list">
-            {watchStatus.recentEvents.slice(0, 5).map((ev) => (
-              <div className="history-row" key={ev.id} style={{ padding: '7px 11px' }}>
-                <span style={{ fontWeight: 500, fontSize: 12.5 }}>{ev.iconName}</span>
-                <span className="mono" style={{ fontSize: 11, color: 'var(--accent-amber-bright)' }}>
-                  {ev.zoneTitle} · {ev.x},{ev.y} · {formatRelativeTime(ev.timestamp, lang)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Collapsible Secondary Details (Icon Assignment & Snapshot Undo History) */}
+      <div className="desk-collapsible-row">
+        {liveState && liveState.icons.length > 0 && plan && (
+          <div className="desk-drawer-card">
+            <button
+              type="button"
+              className="desk-drawer-trigger"
+              onClick={() => setShowAssignTable((v) => !v)}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {showAssignTable ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <span>{t('iconAssignHeading')}</span>
+                <span className="nav-badge">{liveState.icons.length}</span>
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{t('iconAssignHint')}</span>
+            </button>
 
-      {/* Icon-to-Zone Assignment Table */}
-      {liveState && liveState.icons.length > 0 && plan && (
-        <div className="panel">
-          <div className="panel-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <h3>{t('iconAssignHeading')}</h3>
-              <span className="nav-badge">{liveState.icons.length}</span>
-            </div>
-            <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{t('iconAssignHint')}</span>
-          </div>
-          <div className="plan-table-wrap">
-            <table className="plan-table">
-              <thead>
-                <tr>
-                  <th>{t('colDeskIcon')}</th>
-                  <th>{t('colDetectedType')}</th>
-                  <th>{t('colAssignedZone')}</th>
-                  <th style={{ textAlign: 'right' }}>{t('colTargetCoord')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {plan.placements.map((pl) => {
-                  const meta = iconLookup.get(pl.parsingPath || pl.name);
-                  const key = pl.parsingPath || pl.name;
-                  return (
-                    <tr key={key}>
-                      <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{pl.name}</td>
-                      <td className="mono" style={{ fontSize: 11 }}>
-                        {meta ? semText[meta.semanticGroup] : semText.misc}
-                      </td>
-                      <td>
-                        <select
-                          className="cat-select"
-                          style={{ maxWidth: 200 }}
-                          value={pl.zoneId}
-                          onChange={(e) =>
-                            setManualOverrides((prev) => ({ ...prev, [key]: e.target.value }))
-                          }
-                        >
-                          {zones.map((z) => (
-                            <option key={z.id} value={z.id}>
-                              {z.title}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="mono" style={{ textAlign: 'right' }}>
-                        ({pl.x}, {pl.y})
-                      </td>
+            {showAssignTable && (
+              <div className="plan-table-wrap" style={{ marginTop: 10 }}>
+                <table className="plan-table">
+                  <thead>
+                    <tr>
+                      <th>{t('colDeskIcon')}</th>
+                      <th>{t('colDetectedType')}</th>
+                      <th>{t('colAssignedZone')}</th>
+                      <th style={{ textAlign: 'right' }}>{t('colTargetCoord')}</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Snapshot Undo History */}
-      {snapshots.length > 0 && (
-        <div className="panel">
-          <div className="panel-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <History size={16} color="var(--ink-secondary)" />
-              <h3>{t('snapshotsHeading')}</h3>
-            </div>
-          </div>
-          <div className="history-list">
-            {snapshots.slice(0, 6).map((snap) => (
-              <div className="history-row" key={snap.id}>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{snap.label}</div>
-                  <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                    {snap.icons.length} {t('desktopIconsLabel')} · {formatRelativeTime(snap.createdAt, lang)}
-                  </div>
-                </div>
-                {snap.restored ? (
-                  <span className="nav-badge">{t('restoredBadge')}</span>
-                ) : (
-                  <button
-                    className="btn btn-sm"
-                    disabled={restoringId === snap.id}
-                    onClick={() => handleRestore(snap.id)}
-                  >
-                    <RotateCcw size={12} />
-                    {restoringId === snap.id ? t('restoringBtn') : t('restoreDesktopBtn')}
-                  </button>
-                )}
+                  </thead>
+                  <tbody>
+                    {plan.placements.map((pl) => {
+                      const meta = iconLookup.get(pl.parsingPath || pl.name);
+                      const key = pl.parsingPath || pl.name;
+                      return (
+                        <tr key={key}>
+                          <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{pl.name}</td>
+                          <td className="mono" style={{ fontSize: 11 }}>
+                            {meta ? semText[meta.semanticGroup] : semText.misc}
+                          </td>
+                          <td>
+                            <select
+                              className="cat-select"
+                              style={{ maxWidth: 190 }}
+                              value={pl.zoneId}
+                              onChange={(e) =>
+                                setManualOverrides((prev) => ({ ...prev, [key]: e.target.value }))
+                              }
+                            >
+                              {zones.map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.title}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="mono" style={{ textAlign: 'right' }}>
+                            ({pl.x}, {pl.y})
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            ))}
+            )}
           </div>
-        </div>
-      )}
+        )}
+
+        {snapshots.length > 0 && (
+          <div className="desk-drawer-card">
+            <button
+              type="button"
+              className="desk-drawer-trigger"
+              onClick={() => setShowHistory((v) => !v)}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {showHistory ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <History size={14} />
+                <span>{t('snapshotsHeading')}</span>
+                <span className="nav-badge">{snapshots.length}</span>
+              </span>
+            </button>
+
+            {showHistory && (
+              <div className="history-list" style={{ marginTop: 10 }}>
+                {snapshots.slice(0, 6).map((snap) => (
+                  <div className="history-row" key={snap.id}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{snap.label}</div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {snap.icons.length} {t('desktopIconsLabel')} · {formatRelativeTime(snap.createdAt, lang)}
+                      </div>
+                    </div>
+                    {snap.restored ? (
+                      <span className="nav-badge">{t('restoredBadge')}</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={restoringId === snap.id}
+                        onClick={() => handleRestore(snap.id)}
+                      >
+                        <RotateCcw size={12} />
+                        {restoringId === snap.id ? t('restoringBtn') : t('restoreDesktopBtn')}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       <ConfirmModal
         open={confirmOpen}
         title={t('modalZonesTitle')}
         description={
-          lang === 'en' ? (
+          isEn ? (
             <>
               No files will be moved into folders. Your current wallpaper and all icon coordinates are backed up automatically.
               {style.applyWallpaper && ' Labeled zone wallpaper will be applied.'}

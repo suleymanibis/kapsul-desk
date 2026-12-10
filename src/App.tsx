@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import type {
   AntiScrambleStatus,
   AppCategoryId,
@@ -1134,13 +1134,23 @@ export function App() {
         )}
 
         {toast && (
-          <div className={`toast ${toast.kind}`} role="status">
-            {toast.kind === 'error' ? (
-              <AlertCircle size={16} color="var(--status-danger)" />
-            ) : (
-              <CheckCircle2 size={16} color="var(--status-safe)" />
-            )}
-            <span>{toast.message}</span>
+          <div className={`toast ${toast.kind}`} role="status" aria-live="polite">
+            <span className={`toast-icon ${toast.kind}`} aria-hidden="true">
+              {toast.kind === 'error' ? (
+                <AlertCircle size={15} />
+              ) : (
+                <CheckCircle2 size={15} />
+              )}
+            </span>
+            <span className="toast-msg">{toast.message}</span>
+            <button
+              type="button"
+              className="toast-close"
+              onClick={() => setToast(null)}
+              aria-label={lang === 'en' ? 'Dismiss notification' : 'Bildirimi kapat'}
+            >
+              <X size={13} />
+            </button>
           </div>
         )}
       </div>

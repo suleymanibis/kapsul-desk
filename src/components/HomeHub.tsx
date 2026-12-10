@@ -348,6 +348,16 @@ export function HomeHub({
           {isEn ? 'Edit List' : 'Düzenle'}
         </button>
       </div>
+
+      <button
+        type="button"
+        className="home-version-corner"
+        onClick={() => onSelectTab('about')}
+        title={isEn ? 'About Kapsül & version info' : 'Kapsül hakkında ve sürüm bilgisi'}
+      >
+        <span className="home-version-dot" aria-hidden="true" />
+        <span>v{__APP_VERSION__}</span>
+      </button>
     </div>
   );
 }
