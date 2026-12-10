@@ -519,61 +519,130 @@ export function FolderOrganizerView({
           {t('secFolderAutoWatchDesc')}
         </p>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className="mono" style={{ fontSize: 11.5, color: 'var(--accent-amber-bright)' }}>
-              {t('folderWatchTargetLabel')}: {folderWatchStatus?.watchedDir || telemetry?.quickPaths.downloads || 'Downloads'}
-            </span>
-            {folderPath &&
-              folderPath.toLowerCase() !==
-                (folderWatchStatus?.watchedDir || telemetry?.quickPaths.downloads || '').toLowerCase() && (
+        {(() => {
+          const maxFolders = folderWatchStatus?.maxFolders ?? 2;
+          const watchedDirs =
+            folderWatchStatus?.watchedDirs && folderWatchStatus.watchedDirs.length > 0
+              ? folderWatchStatus.watchedDirs
+              : settings.autoWatchFolderPaths && settings.autoWatchFolderPaths.length > 0
+                ? settings.autoWatchFolderPaths
+                : [folderWatchStatus?.watchedDir || telemetry?.quickPaths.downloads || 'Downloads'].filter(Boolean);
+          const isAtMax = watchedDirs.length >= maxFolders;
+          const currentAlreadyWatched = Boolean(
+            folderPath && watchedDirs.some((d) => d.toLowerCase() === folderPath.toLowerCase())
+          );
+
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className="nav-badge mono">
+                  {watchedDirs.length}/{maxFolders}
+                </span>
+                {watchedDirs.map((dir) => (
+                  <span
+                    key={dir}
+                    className="nav-badge mono"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 11.5,
+                      color: 'var(--ink-primary)',
+                    }}
+                  >
+                    <span>{dir}</span>
+                    {watchedDirs.length > 1 && (
+                      <button
+                        type="button"
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--ink-muted)',
+                          cursor: 'pointer',
+                          padding: 0,
+                          fontSize: 12,
+                          lineHeight: 1,
+                        }}
+                        title={lang === 'en' ? 'Remove folder' : 'Klasörü kaldır'}
+                        onClick={() => {
+                          const next = watchedDirs.filter((d) => d.toLowerCase() !== dir.toLowerCase());
+                          void onUpdateSettings({ autoWatchFolderPaths: next });
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))}
+                {!isAtMax && folderPath && !currentAlreadyWatched && (
+                  <button
+                    className="btn btn-sm"
+                    onClick={() =>
+                      void onUpdateSettings({ autoWatchFolderPaths: [...watchedDirs, folderPath] })
+                    }
+                  >
+                    <Plus size={12} />
+                    {lang === 'en' ? 'Watch Current Folder' : 'Bu Klasörü Ekle'}
+                  </button>
+                )}
                 <button
                   className="btn btn-sm"
-                  onClick={() => void onUpdateSettings({ autoWatchFolderPath: folderPath })}
+                  disabled={isAtMax}
+                  title={
+                    isAtMax
+                      ? lang === 'en'
+                        ? `Maximum ${maxFolders} folders can be watched simultaneously.`
+                        : `Aynı anda en fazla ${maxFolders} klasör izlenebilir.`
+                      : undefined
+                  }
+                  onClick={async () => {
+                    const picked = await window.kapsul.folder.pick();
+                    if (!picked) return;
+                    if (watchedDirs.some((d) => d.toLowerCase() === picked.toLowerCase())) return;
+                    await onUpdateSettings({
+                      autoWatchFolderPaths: [...watchedDirs, picked].slice(0, maxFolders),
+                    });
+                  }}
                 >
-                  {t('folderWatchUseCurrentBtn')}
+                  <Plus size={12} />
+                  {lang === 'en'
+                    ? `Add Folder (${watchedDirs.length}/${maxFolders})`
+                    : `Klasör Ekle (${watchedDirs.length}/${maxFolders})`}
                 </button>
-              )}
-            {settings.autoWatchFolderPath && (
-              <button
-                className="btn btn-sm"
-                onClick={() => void onUpdateSettings({ autoWatchFolderPath: '' })}
-              >
-                {t('folderWatchResetDownloadsBtn')}
-              </button>
-            )}
-          </div>
+              </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <div className="segmented">
-              {(
-                [
-                  { id: 'smart-category', label: t('modeSmartCat') },
-                  { id: 'custom-rules', label: t('modeCustomRules') },
-                  { id: 'by-extension', label: t('modeByExt') },
-                ] as Array<{ id: FolderAutoWatchMode; label: string }>
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  className={settings.autoWatchFolderMode === m.id ? 'active' : ''}
-                  onClick={() => void onUpdateSettings({ autoWatchFolderMode: m.id })}
-                >
-                  {m.label}
-                </button>
-              ))}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div className="segmented">
+                  {(
+                    [
+                      { id: 'smart-category', label: t('modeSmartCat') },
+                      { id: 'custom-rules', label: t('modeCustomRules') },
+                      { id: 'by-extension', label: t('modeByExt') },
+                    ] as Array<{ id: FolderAutoWatchMode; label: string }>
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      className={settings.autoWatchFolderMode === m.id ? 'active' : ''}
+                      onClick={() => void onUpdateSettings({ autoWatchFolderMode: m.id })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="toggle-label" style={{ fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.autoWatchFolderPrefixNumbers}
+                    onChange={(e) =>
+                      void onUpdateSettings({ autoWatchFolderPrefixNumbers: e.target.checked })
+                    }
+                  />
+                  01_
+                </label>
+              </div>
             </div>
-            <label className="toggle-label" style={{ fontSize: 12 }}>
-              <input
-                type="checkbox"
-                checked={settings.autoWatchFolderPrefixNumbers}
-                onChange={(e) =>
-                  void onUpdateSettings({ autoWatchFolderPrefixNumbers: e.target.checked })
-                }
-              />
-              01_
-            </label>
-          </div>
-        </div>
+          );
+        })()}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: 'var(--ink-muted)' }}>
           <ShieldCheck size={13} color="var(--status-safe)" />

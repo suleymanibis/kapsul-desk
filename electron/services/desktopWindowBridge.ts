@@ -39,11 +39,13 @@ using System.Text;
 using System.Threading;
 
 public static class KapsulOverlayWin32 {
+    const int GWL_HWNDPARENT = -8;
     const int GWL_EXSTYLE = -20;
     const long WS_EX_TOOLWINDOW = 0x00000080L;
     const long WS_EX_APPWINDOW  = 0x00040000L;
     const long WS_EX_NOACTIVATE = 0x08000000L;
 
+    static readonly IntPtr HWND_TOP = IntPtr.Zero;
     static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
     const uint SWP_NOSIZE = 0x0001;
     const uint SWP_NOMOVE = 0x0002;
@@ -51,13 +53,16 @@ public static class KapsulOverlayWin32 {
     const uint SWP_SHOWWINDOW = 0x0040;
     const uint SWP_FRAMECHANGED = 0x0020;
     const int RGN_OR = 2;
+    const uint GW_HWNDPREV = 3;
 
     const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
     const uint EVENT_SYSTEM_SWITCHEND  = 0x0015;
+    const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
     const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
     const uint WINEVENT_OUTOFCONTEXT = 0x0000;
 
     delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
@@ -72,10 +77,28 @@ public static class KapsulOverlayWin32 {
     static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
@@ -128,6 +151,7 @@ public static class KapsulOverlayWin32 {
     static extern uint GetCurrentThreadId();
 
     static IntPtr _targetHwnd = IntPtr.Zero;
+    static IntPtr _desktopHostHwnd = IntPtr.Zero;
     static WinEventDelegate _hookDelegate;
     static uint _pumpThreadId = 0;
 
@@ -138,8 +162,36 @@ public static class KapsulOverlayWin32 {
         return sb.ToString();
     }
 
+    static IntPtr FindDesktopShellHost() {
+        IntPtr progman = FindWindow("Progman", null);
+        if (progman != IntPtr.Zero && FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) {
+            return progman;
+        }
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hWnd, lParam) => {
+            if (FindWindowEx(hWnd, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero) {
+                found = hWnd;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found != IntPtr.Zero ? found : progman;
+    }
+
+    static void EnsureDesktopOwner() {
+        if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
+        IntPtr host = FindDesktopShellHost();
+        if (host != IntPtr.Zero && IsWindow(host)) {
+            if (_desktopHostHwnd != host) {
+                _desktopHostHwnd = host;
+                SetWindowLongPtr64(_targetHwnd, GWL_HWNDPARENT, host);
+            }
+        }
+    }
+
     static void SetNoActivateStyle(bool noActivate) {
         if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
+        EnsureDesktopOwner();
         long exStyle = GetWindowLongPtr64(_targetHwnd, GWL_EXSTYLE).ToInt64();
         exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
         if (noActivate) {
@@ -148,12 +200,42 @@ public static class KapsulOverlayWin32 {
             exStyle &= ~WS_EX_NOACTIVATE;
         }
         SetWindowLongPtr64(_targetHwnd, GWL_EXSTYLE, new IntPtr(exStyle));
-        SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        PinToBottom();
     }
 
     static void PinToBottom() {
         if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
-        SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        EnsureDesktopOwner();
+        if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
+            ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
+        }
+        // Keep _targetHwnd strictly directly ABOVE _desktopHostHwnd (Progman/WorkerW with SHELLDLL_DefView):
+        // - Survives bottom-right Show Desktop button & Win+D (even when WorkerW is raised to top!)
+        // - Stays strictly BENEATH every normal application window.
+        if (_desktopHostHwnd != IntPtr.Zero && IsWindow(_desktopHostHwnd)) {
+            IntPtr aboveHost = GetWindow(_desktopHostHwnd, GW_HWNDPREV);
+            if (aboveHost == _targetHwnd) {
+                // Already positioned directly above Desktop shell host — do not demote!
+                return;
+            }
+            IntPtr insertAfter = aboveHost != IntPtr.Zero ? aboveHost : HWND_TOP;
+            SetWindowPos(_targetHwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            return;
+        }
+        SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    static void ScheduleDelayedRepin(int delayMs) {
+        ThreadPool.QueueUserWorkItem(_ => {
+            Thread.Sleep(delayMs);
+            if (_targetHwnd != IntPtr.Zero && IsWindow(_targetHwnd)) {
+                EnsureDesktopOwner();
+                if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
+                    ShowWindow(_targetHwnd, 4);
+                }
+                PinToBottom();
+            }
+        });
     }
 
     static void ApplyRegionSpec(string spec) {
@@ -198,32 +280,40 @@ public static class KapsulOverlayWin32 {
         _targetHwnd = new IntPtr(hwndLong);
         if (!IsWindow(_targetHwnd)) return;
 
-        // 1. Mark as non-activating tool window (hidden from Alt+Tab, never steals Z-order above apps)
+        // 1. Attach owner to Desktop SHELLDLL_DefView host (Progman/WorkerW) & mark tool window
+        EnsureDesktopOwner();
         SetNoActivateStyle(true);
-        SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
         _pumpThreadId = GetCurrentThreadId();
 
-        // 2. Event-driven WinEventHook: on ANY foreground change, Alt+Tab end, or Win+D,
-        //    keep overlay strictly pinned at HWND_BOTTOM (never covers any app!) and visible on Desktop.
+        // 2. Event-driven WinEventHook: survives bottom-right Show Desktop button, Win+D,
+        //    Alt+Tab, and window minimize storms while staying strictly beneath normal apps.
         _hookDelegate = (hHook, evType, hwnd, idObj, idChild, thread, time) => {
             if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
             if (evType == EVENT_SYSTEM_FOREGROUND) {
                 string cls = GetWindowClass(hwnd);
-                if (cls == "Progman" || cls == "WorkerW") {
-                    ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE (survives Win+D)
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") {
+                    EnsureDesktopOwner();
+                    ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
+                    PinToBottom();
+                    ScheduleDelayedRepin(65);
+                } else {
+                    PinToBottom();
+                }
+            } else if (evType == EVENT_SYSTEM_SWITCHEND || evType == EVENT_SYSTEM_MINIMIZESTART || evType == EVENT_SYSTEM_MINIMIZEEND) {
+                if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
+                    ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
                 }
                 PinToBottom();
-            } else if (evType == EVENT_SYSTEM_SWITCHEND) {
-                PinToBottom();
-            } else if (evType == EVENT_SYSTEM_MINIMIZEEND) {
-                ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
-                PinToBottom();
+                if (evType == EVENT_SYSTEM_MINIMIZESTART || evType == EVENT_SYSTEM_MINIMIZEEND) {
+                    ScheduleDelayedRepin(65);
+                }
             }
         };
         IntPtr hFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
         IntPtr hSw = SetWinEventHook(EVENT_SYSTEM_SWITCHEND, EVENT_SYSTEM_SWITCHEND, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
-        IntPtr hMin = SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
+        IntPtr hMinStart = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
+        IntPtr hMinEnd = SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
 
         // 3. Stdin command reader on background thread (<1ms per command)
         Thread reader = new Thread(() => {
@@ -267,7 +357,8 @@ public static class KapsulOverlayWin32 {
 
         if (hFg != IntPtr.Zero) UnhookWinEvent(hFg);
         if (hSw != IntPtr.Zero) UnhookWinEvent(hSw);
-        if (hMin != IntPtr.Zero) UnhookWinEvent(hMin);
+        if (hMinStart != IntPtr.Zero) UnhookWinEvent(hMinStart);
+        if (hMinEnd != IntPtr.Zero) UnhookWinEvent(hMinEnd);
     }
 }
 `;

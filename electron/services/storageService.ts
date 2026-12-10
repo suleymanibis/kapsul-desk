@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoWatchDelayMs: 2000,
   autoWatchFolder: false,
   autoWatchFolderPath: '',
+  autoWatchFolderPaths: [],
   autoWatchFolderMode: 'smart-category',
   autoWatchFolderPrefixNumbers: false,
   antiScrambleDesktop: false,
@@ -242,6 +243,16 @@ export async function markHistoryUndone(transactionId: string): Promise<Persiste
     const target = data.history.find((t) => t.id === transactionId);
     if (target) {
       target.undone = true;
+    }
+    return data;
+  });
+}
+
+export async function markHistoryRedone(transactionId: string): Promise<PersistedUserData> {
+  return mutateUserData((data) => {
+    const target = data.history.find((t) => t.id === transactionId);
+    if (target) {
+      target.undone = false;
     }
     return data;
   });

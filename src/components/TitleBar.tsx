@@ -6,13 +6,15 @@ import {
   Copy,
   Minus,
   Moon,
+  Redo2,
   RefreshCw,
   Search,
   Square,
   Sun,
+  Undo2,
   X,
 } from 'lucide-react';
-import type { AppTheme, UpdateState } from '@shared/types';
+import type { AppTheme, UndoRedoStatus, UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
 
 export type ActiveTab =
@@ -34,6 +36,9 @@ interface TitleBarProps {
   onOpenUpdateModal?: () => void;
   resolvedTheme: 'dark' | 'light';
   onToggleTheme: (next: AppTheme) => void;
+  undoRedoStatus?: UndoRedoStatus;
+  onUndoAction?: () => void;
+  onRedoAction?: () => void;
 }
 
 export function TitleBar({
@@ -44,6 +49,9 @@ export function TitleBar({
   onOpenUpdateModal,
   resolvedTheme,
   onToggleTheme,
+  undoRedoStatus,
+  onUndoAction,
+  onRedoAction,
 }: TitleBarProps) {
   const { lang, setLang, t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
@@ -170,6 +178,45 @@ export function TitleBar({
               </span>
             </button>
           )}
+
+        {(onUndoAction || onRedoAction) && (
+          <div className="lang-pill" style={{ gap: 2 }}>
+            <button
+              type="button"
+              disabled={!undoRedoStatus?.canUndo}
+              onClick={onUndoAction}
+              style={{
+                opacity: undoRedoStatus?.canUndo ? 1 : 0.35,
+                cursor: undoRedoStatus?.canUndo ? 'pointer' : 'default',
+                padding: '0 7px',
+              }}
+              title={
+                undoRedoStatus?.nextUndoLabel
+                  ? `${lang === 'en' ? 'Undo' : 'Geri Al'} (Ctrl+Z): ${undoRedoStatus.nextUndoLabel}`
+                  : `${lang === 'en' ? 'Undo' : 'Geri Al'} (Ctrl+Z)`
+              }
+            >
+              <Undo2 size={12.5} />
+            </button>
+            <button
+              type="button"
+              disabled={!undoRedoStatus?.canRedo}
+              onClick={onRedoAction}
+              style={{
+                opacity: undoRedoStatus?.canRedo ? 1 : 0.35,
+                cursor: undoRedoStatus?.canRedo ? 'pointer' : 'default',
+                padding: '0 7px',
+              }}
+              title={
+                undoRedoStatus?.nextRedoLabel
+                  ? `${lang === 'en' ? 'Redo' : 'Yinele'} (Ctrl+Y): ${undoRedoStatus.nextRedoLabel}`
+                  : `${lang === 'en' ? 'Redo' : 'Yinele'} (Ctrl+Y)`
+              }
+            >
+              <Redo2 size={12.5} />
+            </button>
+          </div>
+        )}
 
         <button
           type="button"

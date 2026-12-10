@@ -1,14 +1,14 @@
 import type { DesktopGroupTemplateDef } from './types';
 
 export const DESKTOP_GROUP_COLORS = [
-  '#38bdf8', // Sky
-  '#f59e0b', // Amber
-  '#34d399', // Emerald
-  '#f43f5e', // Rose
-  '#a78bfa', // Violet
-  '#fb923c', // Orange
-  '#e879f9', // Fuchsia
+  '#e4e4e7', // Neutral Chalk
   '#94a3b8', // Slate
+  '#6b8cae', // Steel Blue
+  '#5f9a82', // Muted Sage
+  '#c49a5c', // Warm Sand
+  '#b56b78', // Dusty Rose
+  '#8b7cb8', // Muted Violet
+  '#b8845a', // Terracotta
 ];
 
 export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
@@ -23,8 +23,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Uygulamalar',
         titleEn: 'Applications',
-        color: '#38bdf8',
-        bgOpacity: 0.62,
+        color: '#6b8cae',
+        bgOpacity: 0.72,
         xPct: 2,
         yPct: 3,
         wPct: 31,
@@ -34,8 +34,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Geliştirme & Araçlar',
         titleEn: 'Dev & Tools',
-        color: '#f59e0b',
-        bgOpacity: 0.62,
+        color: '#c49a5c',
+        bgOpacity: 0.72,
         xPct: 2,
         yPct: 51,
         wPct: 31,
@@ -45,8 +45,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Belgeler & Klasörler',
         titleEn: 'Docs & Folders',
-        color: '#34d399',
-        bgOpacity: 0.62,
+        color: '#5f9a82',
+        bgOpacity: 0.72,
         xPct: 67,
         yPct: 3,
         wPct: 31,
@@ -57,8 +57,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Oyunlar & Medya',
         titleEn: 'Games & Media',
-        color: '#f43f5e',
-        bgOpacity: 0.62,
+        color: '#b56b78',
+        bgOpacity: 0.72,
         xPct: 67,
         yPct: 51,
         wPct: 31,
@@ -77,8 +77,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Hızlı Başlat',
         titleEn: 'Quick Launch',
-        color: '#38bdf8',
-        bgOpacity: 0.54,
+        color: '#6b8cae',
+        bgOpacity: 0.68,
         xPct: 1.5,
         yPct: 4,
         wPct: 23,
@@ -88,8 +88,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Dosyalar & Projeler',
         titleEn: 'Files & Projects',
-        color: '#f59e0b',
-        bgOpacity: 0.54,
+        color: '#c49a5c',
+        bgOpacity: 0.68,
         xPct: 75.5,
         yPct: 4,
         wPct: 23,
@@ -109,8 +109,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'IDE & Terminaller',
         titleEn: 'IDE & Terminals',
-        color: '#38bdf8',
-        bgOpacity: 0.68,
+        color: '#6b8cae',
+        bgOpacity: 0.74,
         xPct: 2,
         yPct: 3,
         wPct: 28,
@@ -120,8 +120,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Tarayıcı & İletişim',
         titleEn: 'Browsers & Comms',
-        color: '#a78bfa',
-        bgOpacity: 0.68,
+        color: '#8b7cb8',
+        bgOpacity: 0.74,
         xPct: 2,
         yPct: 62,
         wPct: 28,
@@ -131,8 +131,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Projeler & Belgeler',
         titleEn: 'Projects & Docs',
-        color: '#34d399',
-        bgOpacity: 0.68,
+        color: '#5f9a82',
+        bgOpacity: 0.74,
         xPct: 70,
         yPct: 3,
         wPct: 28,
@@ -142,8 +142,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Gelen Kutusu',
         titleEn: 'Inbox & Misc',
-        color: '#fb923c',
-        bgOpacity: 0.68,
+        color: '#b8845a',
+        bgOpacity: 0.74,
         xPct: 70,
         yPct: 62,
         wPct: 28,
@@ -163,8 +163,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Oyunlar',
         titleEn: 'Games',
-        color: '#f43f5e',
-        bgOpacity: 0.64,
+        color: '#b56b78',
+        bgOpacity: 0.72,
         xPct: 2,
         yPct: 4,
         wPct: 34,
@@ -174,8 +174,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'İletişim & Yayın',
         titleEn: 'Comms & Stream',
-        color: '#e879f9',
-        bgOpacity: 0.64,
+        color: '#8b7cb8',
+        bgOpacity: 0.72,
         xPct: 68,
         yPct: 4,
         wPct: 30,
@@ -185,8 +185,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Sistem & Dosyalar',
         titleEn: 'System & Files',
-        color: '#38bdf8',
-        bgOpacity: 0.64,
+        color: '#6b8cae',
+        bgOpacity: 0.72,
         xPct: 68,
         yPct: 51,
         wPct: 30,
@@ -206,8 +206,8 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Yeni Grup',
         titleEn: 'New Group',
-        color: '#f59e0b',
-        bgOpacity: 0.62,
+        color: '#c49a5c',
+        bgOpacity: 0.72,
         xPct: 4,
         yPct: 6,
         wPct: 28,

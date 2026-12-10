@@ -541,6 +541,24 @@ export type AppTheme = 'dark' | 'light' | 'system';
 
 export type FolderAutoWatchMode = 'smart-category' | 'custom-rules' | 'by-extension';
 
+export type AutoLaunchMode = 'store' | 'registry' | 'dev';
+
+export type AutoLaunchState =
+  | 'enabled'
+  | 'disabled'
+  | 'disabled-by-user'
+  | 'disabled-by-policy'
+  | 'unsupported';
+
+export interface AutoLaunchStatus {
+  mode: AutoLaunchMode;
+  supported: boolean;
+  enabled: boolean;
+  state: AutoLaunchState;
+  registeredCommand?: string;
+  error?: string;
+}
+
 export interface AppSettings {
   language: AppLanguage;
   theme: AppTheme;
@@ -548,6 +566,8 @@ export interface AppSettings {
   autoWatchDelayMs: number;
   autoWatchFolder: boolean;
   autoWatchFolderPath: string;
+  /** Up to 2 watched folders for Folder Auto-Watch (capped at 2) */
+  autoWatchFolderPaths?: string[];
   autoWatchFolderMode: FolderAutoWatchMode;
   autoWatchFolderPrefixNumbers: boolean;
   antiScrambleDesktop: boolean;
@@ -660,6 +680,8 @@ export interface FolderAutoWatchEvent {
 export interface FolderAutoWatchStatus {
   running: boolean;
   watchedDir: string;
+  watchedDirs: string[];
+  maxFolders: number;
   mode: FolderAutoWatchMode;
   prefixNumbers: boolean;
   recentEvents: FolderAutoWatchEvent[];
@@ -764,13 +786,45 @@ export interface DesktopGroupWindow {
   y: number;
   width: number;
   height: number;
-  color: string; // hex accent/tint color e.g. '#38bdf8'
+  color: string; // hex accent color e.g. '#6b8cae'
   bgOpacity: number; // 0.15..0.95
   locked: boolean;
   collapsed: boolean;
   items: DesktopGroupItem[];
+  /** True when this group requires a password to reveal/open its hidden items */
+  passwordProtected?: boolean;
+  /** Stored only on disk in main process (never sent to renderer) */
+  passwordHash?: string;
+  /** Stored only on disk in main process (never sent to renderer) */
+  passwordSalt?: string;
+  /** Runtime computed flag sent to renderer: true while locked and contents hidden */
+  isPasswordLocked?: boolean;
+  /** Runtime count of hidden items while locked (so filenames never leak) */
+  hiddenItemCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RedoResult {
+  transactionId: string;
+  reappliedCount: number;
+  failedCount: number;
+  errors: Array<{ path: string; message: string }>;
+}
+
+export interface UndoRedoStatus {
+  canUndo: boolean;
+  canRedo: boolean;
+  nextUndoLabel: string | null;
+  nextRedoLabel: string | null;
+}
+
+export interface UndoRedoActionResult {
+  ok: boolean;
+  direction: 'undo' | 'redo';
+  label?: string;
+  error?: string;
+  status: UndoRedoStatus;
 }
 
 export interface DesktopGroupTemplateDef {

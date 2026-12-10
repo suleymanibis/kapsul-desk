@@ -13,7 +13,7 @@
 [![Languages](https://img.shields.io/badge/Languages-TR%20%7C%20EN-34d399?style=for-the-badge&labelColor=070708)](#-features--özellikler)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.0/Kapsul-Setup-1.9.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.0/Kapsul-1.9.0-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website & Download**](https://suleymanibis.dev/apps/kapsul) · [**Setup Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.1/Kapsul-Setup-1.9.1.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.1/Kapsul-1.9.1-Portable.exe) · [**All Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
@@ -61,10 +61,10 @@ Open the keyboard-first Command Palette from anywhere to launch installed apps &
 ## Features / Özellikler
 
 - **Monochrome Command Deck & Dark/Light Mode:** Clean `#070708` / `#FFFFFF` high-contrast design with a square-tile home hub, elevated bottom quick-switch dock, portal-centered modals (always centered regardless of scroll depth), and zero neon clutter.
-- **Global Command Palette (`Ctrl+K` / Optional `Alt+Space`):** Launch any installed app or game, pin/edit Frequent Apps, switch desktop profiles, and run quick actions instantaneously.
-- **Smart App Catalog, WinGet Updater & Safe Leftover Scanner:** Registry + Start Menu + Steam + Epic + Riot + UWP discovery, 1-click official `winget` update scanner + silent updater, critical system/driver uninstaller warnings, and post-uninstall leftover scanning into Recycle Bin.
-- **Floating Desktop Group Windows + Wallpaper Zones:** Up to 5 translucent, collapsible, lockable desktop group windows via a single Win32 `SetWindowRgn` + `HWND_BOTTOM` layer with bidirectional drag-and-drop and Windows system icons, alongside 0 MB-when-closed **Wallpaper Zones**, **Named Profiles** (*Work*, *Gaming*, *Focus*, *Presentation*) in the System Tray, and **Icon Anti-Scramble Lock** for fullscreen games & monitor changes.
-- **Folder & Subfolder Organizer + Rich Rules & Downloads Auto-Watch:** Smart Category, Extension, Date, Size, and Rich Custom Rules (filename pattern, age days, min MB), plus live **Downloads Auto-Watch** (safely waits for incomplete `.crdownload` / `.part` / `.tmp` files) and transactional **Undo**.
+- **Floating Desktop Group Windows + Private Password Vaults & Wallpaper Zones:** Up to 5 calm, low-glare monochrome desktop group windows via a Win32 `SetWindowRgn` + `GWL_HWNDPARENT` desktop layer (survives **Show Desktop / `Win+D`** and stays strictly beneath normal apps), full custom color picker + `#HEX` input, **password-protected private vault groups** (`scrypt` + hidden contents when locked), bidirectional drag-and-drop, and Windows system icons — alongside 0 MB-when-closed **Wallpaper Zones**, **Named Profiles** in the System Tray, **Desktop Auto-Watch** (compatible with both Groups & Zones), and **Icon Anti-Scramble Lock**.
+- **Global Command Palette (`Ctrl+K` / Optional `Alt+Space`) & Smart Window Focus:** Launch any installed app or game (automatically brings already-running app windows to the foreground instead of opening duplicates), pin/edit Frequent Apps, switch desktop profiles, and run quick actions instantaneously.
+- **Unified Undo (`Ctrl+Z`) & Redo (`Ctrl+Y`):** Exact step-by-step undo and redo across file/folder organization, subfolder renames/moves, and desktop group edits.
+- **Folder & Subfolder Organizer + Rich Rules & Dual-Folder Auto-Watch:** Smart Category, Extension, Date, Size, and Rich Custom Rules (filename pattern, age days, min MB), plus live **Folder Auto-Watch for up to 2 folders simultaneously** (safely waits for incomplete `.crdownload` / `.part` / `.tmp` files) and transactional **Undo / Redo**.
 - **48x Parallel Cleaner, 3-Stage Duplicate Finder & Dev/Gamer Packs:** Real-time progress deck with cancel, batched Win32 Recycle Bin mode, 3-stage SHA-256 duplicate & large file analyzer, 30+ day stale `node_modules` hunter, and opt-in Developer/Gamer cache packs.
 - **PC Health Summary & Startup Manager:** Actionable health card (unused >500 MB apps, high-impact startup apps, pending junk), Task Manager-synced `StartupApproved` manager, and live RAM/CPU/WDDM GPU telemetry.
 - **Portable JSON Profile Backup & In-App Auto-Updater:** Export/import settings, custom rules, overrides, favorites, pinned palette apps, and desktop profiles as schema-validated JSON; non-blocking GitHub Releases & Microsoft Store update checks with SHA-256 + MZ verification.
@@ -72,13 +72,13 @@ Open the keyboard-first Command Palette from anywhere to launch installed apps &
 
 ---
 
-## Download / İndirme (v1.9.0)
+## Download / İndirme (v1.9.1)
 
 | Package | Description | Download |
 | :--- | :--- | :--- |
 | **Microsoft Store** | Official Microsoft-signed MSIX package with automatic Store updates | [Microsoft Store (9NHKP673L85Z)](https://apps.microsoft.com/detail/9NHKP673L85Z) |
-| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.9.0.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.0/Kapsul-Setup-1.9.0.exe) |
-| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.9.0-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.0/Kapsul-1.9.0-Portable.exe) |
+| **Windows Installer** | Standard setup wizard (Start Menu & Desktop shortcuts) | [Kapsul-Setup-1.9.1.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.1/Kapsul-Setup-1.9.1.exe) |
+| **Windows Portable** | Single standalone executable, no installation required | [Kapsul-1.9.1-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.1/Kapsul-1.9.1-Portable.exe) |
 
 Or install directly via **WinGet** (Windows 10/11):
 ```powershell
@@ -94,7 +94,7 @@ winget install 9NHKP673L85Z
 - **Desktop Runtime:** Electron 45 + Node.js
 - **Frontend:** React 19 + TypeScript + Vite 6 + Lucide Icons
 - **Windows Integration:** Native Win32 Shell `IFolderView2` / `IShellWindows` COM interop, `SetWindowRgn` + `HWND_BOTTOM` desktop overlay, `SHFileOperationW` batched Recycle Bin, `StartupApproved` Registry API, Windows `winget` CLI bridge, WDDM GPU & Process counters, GDI+ wallpaper compositor
-- **Tests & CI/CD:** Vitest 5 (**59 unit & integration tests** covering categorizer, uninstaller criticality, leftover scanner, WinGet parser, 3-stage duplicate & stale `node_modules` analyzer, PC health summary, rich folder rules, Turkish search normalization, startup parser, usage telemetry, auto-updater semver/SHA-256, Floating Desktop Groups, Downloads Auto-Watch, Anti-Scramble icon lock, Named Profiles, JSON backup validation, and safety guardrails) + GitHub Actions CI, Release & Store Sync pipelines
+- **Tests & CI/CD:** Vitest 5 (**63 unit & integration tests** covering categorizer, uninstaller criticality, leftover scanner, WinGet parser, 3-stage duplicate & stale `node_modules` analyzer, PC health summary, rich folder rules, Turkish search normalization, startup parser, Windows Store/Win32 auto-launch, password-protected private desktop groups, unified `Ctrl+Z`/`Ctrl+Y` undo/redo, dual-folder auto-watch, Desktop Groups auto-watch matching, running window focus activator, usage telemetry, auto-updater semver/SHA-256, Anti-Scramble icon lock, Named Profiles, JSON backup validation, and safety guardrails) + GitHub Actions CI, Release & Store Sync pipelines
 
 ---
 

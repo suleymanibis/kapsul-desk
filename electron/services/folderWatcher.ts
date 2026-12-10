@@ -12,6 +12,8 @@ import { applyPlannedMoves } from './moveExecutor';
 import { appendFolderWatchEventsBatch, loadUserData } from './storageService';
 import { getKnownWindowsPaths } from './windowsPaths';
 
+export const MAX_WATCHED_FOLDERS = 2;
+
 const PARTIAL_DOWNLOAD_RE =
   /(\.crdownload|\.part|\.tmp|\.temp|\.opdownload|\.download|\.partial|\.aria2|\.!qb|\.bc!|~)$/i;
 const IGNORED_SYSTEM_FILE_RE = /^(desktop\.ini|thumbs\.db|\.ds_store|~\$.*)$/i;
@@ -25,16 +27,44 @@ export function isIncompleteDownloadFile(fileName: string): boolean {
   return false;
 }
 
+/**
+ * Deduplicates and normalizes watched folder paths while strictly enforcing MAX_WATCHED_FOLDERS (2).
+ */
+export function normalizeWatchedFolderPaths(
+  paths?: string[],
+  fallbackPath?: string
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const rawList = Array.isArray(paths) && paths.length > 0 ? paths : fallbackPath ? [fallbackPath] : [];
+  for (const raw of rawList) {
+    const clean = (raw || '').trim();
+    if (!clean) continue;
+    const key = path.resolve(clean).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+    if (result.length >= MAX_WATCHED_FOLDERS) break;
+  }
+  if (result.length === 0) {
+    const dl = getKnownWindowsPaths().downloads;
+    if (dl) result.push(dl);
+  }
+  return result;
+}
+
 type FolderEventListener = (events: FolderAutoWatchEvent[]) => void;
 
 interface PendingFile {
   fullPath: string;
+  rootDir: string;
   retries: number;
 }
 
 export interface FolderWatcherConfig {
   enabled: boolean;
   targetPath?: string;
+  targetPaths?: string[];
   mode: FolderAutoWatchMode;
   prefixNumbers: boolean;
   delayMs?: number;
@@ -42,8 +72,8 @@ export interface FolderWatcherConfig {
 }
 
 export class FolderAutoWatcher {
-  private watcher: fs.FSWatcher | null = null;
-  private watchedDir = '';
+  private watchers = new Map<string, fs.FSWatcher>();
+  private watchedDirs: string[] = [];
   private mode: FolderAutoWatchMode = 'smart-category';
   private prefixNumbers = false;
   private delayMs = 2000;
@@ -60,20 +90,33 @@ export class FolderAutoWatcher {
   }
 
   public isRunning(): boolean {
-    return this.watcher !== null;
+    return this.watchers.size > 0;
   }
 
   public getWatchedDir(): string {
-    return this.watchedDir || getKnownWindowsPaths().downloads;
+    return this.watchedDirs[0] || getKnownWindowsPaths().downloads;
+  }
+
+  public getWatchedDirs(): string[] {
+    return this.watchedDirs.length > 0
+      ? [...this.watchedDirs]
+      : normalizeWatchedFolderPaths([], '');
   }
 
   public async getStatus(): Promise<FolderAutoWatchStatus> {
     const data = await loadUserData();
-    const resolvedDir =
-      this.watchedDir || data.settings.autoWatchFolderPath || getKnownWindowsPaths().downloads;
+    const resolvedDirs =
+      this.watchedDirs.length > 0
+        ? [...this.watchedDirs]
+        : normalizeWatchedFolderPaths(
+            data.settings.autoWatchFolderPaths,
+            data.settings.autoWatchFolderPath
+          );
     return {
-      running: this.watcher !== null,
-      watchedDir: resolvedDir,
+      running: this.watchers.size > 0,
+      watchedDir: resolvedDirs[0] || getKnownWindowsPaths().downloads,
+      watchedDirs: resolvedDirs,
+      maxFolders: MAX_WATCHED_FOLDERS,
       mode: this.mode,
       prefixNumbers: this.prefixNumbers,
       recentEvents: data.folderWatchEvents,
@@ -81,7 +124,7 @@ export class FolderAutoWatcher {
   }
 
   public async configure(config: FolderWatcherConfig): Promise<void> {
-    const nextDir = (config.targetPath || '').trim() || getKnownWindowsPaths().downloads;
+    const nextDirs = normalizeWatchedFolderPaths(config.targetPaths, config.targetPath);
     this.mode = config.mode || 'smart-category';
     this.prefixNumbers = Boolean(config.prefixNumbers);
     if (config.delayMs !== undefined) {
@@ -93,74 +136,88 @@ export class FolderAutoWatcher {
 
     if (!config.enabled) {
       this.stop();
-      this.watchedDir = nextDir;
+      this.watchedDirs = nextDirs;
       return;
     }
 
-    if (this.watcher && this.watchedDir.toLowerCase() === nextDir.toLowerCase()) {
+    const currentSig = this.watchedDirs.map((d) => path.resolve(d).toLowerCase()).join('|');
+    const nextSig = nextDirs.map((d) => path.resolve(d).toLowerCase()).join('|');
+    if (this.watchers.size > 0 && currentSig === nextSig) {
       return;
     }
 
     this.stop();
-    await this.start(nextDir);
+    await this.startMany(nextDirs);
   }
 
   public async start(targetDir?: string): Promise<void> {
-    const dir = (targetDir || '').trim() || getKnownWindowsPaths().downloads;
-    if (!dir) return;
+    const dirs = normalizeWatchedFolderPaths(undefined, targetDir);
+    await this.startMany(dirs);
+  }
 
-    try {
-      const stat = await fsp.stat(dir);
-      if (!stat.isDirectory()) return;
-    } catch {
-      return;
-    }
-
+  public async startMany(targetDirs: string[]): Promise<void> {
+    const normalized = normalizeWatchedFolderPaths(targetDirs);
     this.stop();
-    this.watchedDir = dir;
+    this.watchedDirs = [];
     this.knownPaths.clear();
 
-    try {
-      const existing = await fsp.readdir(dir);
-      for (const name of existing) {
-        this.knownPaths.add(path.join(dir, name).toLowerCase());
+    for (const dir of normalized.slice(0, MAX_WATCHED_FOLDERS)) {
+      try {
+        const stat = await fsp.stat(dir);
+        if (!stat.isDirectory()) continue;
+      } catch {
+        continue;
       }
-    } catch {
-      // ignore initial read error
-    }
 
-    try {
-      const w = fs.watch(dir, { persistent: false }, (_eventType, filename) => {
-        if (!filename) return;
-        const name = String(filename);
-        const fullPath = path.join(dir, name);
-        const key = fullPath.toLowerCase();
-
-        // Always skip incomplete browser downloads until renamed to final filename
-        if (isIncompleteDownloadFile(name)) {
-          return;
+      try {
+        const existing = await fsp.readdir(dir);
+        for (const name of existing) {
+          this.knownPaths.add(path.join(dir, name).toLowerCase());
         }
+      } catch {
+        // ignore initial read error
+      }
 
-        if (this.knownPaths.has(key)) {
-          void fsp.access(fullPath).catch(() => {
-            this.knownPaths.delete(key);
-          });
-          return;
-        }
+      try {
+        const dirKey = path.resolve(dir).toLowerCase();
+        const w = fs.watch(dir, { persistent: false }, (_eventType, filename) => {
+          if (!filename) return;
+          const name = String(filename);
+          const fullPath = path.join(dir, name);
+          const key = fullPath.toLowerCase();
 
-        if (!this.pendingFiles.has(key)) {
-          this.pendingFiles.set(key, { fullPath, retries: 0 });
-        }
-        this.scheduleProcess();
-      });
+          // Always skip incomplete browser downloads until renamed to final filename
+          if (isIncompleteDownloadFile(name)) {
+            return;
+          }
 
-      w.on('error', () => {
-        this.stop();
-      });
+          if (this.knownPaths.has(key)) {
+            void fsp.access(fullPath).catch(() => {
+              this.knownPaths.delete(key);
+            });
+            return;
+          }
 
-      this.watcher = w;
-    } catch {
-      this.watcher = null;
+          if (!this.pendingFiles.has(key)) {
+            this.pendingFiles.set(key, { fullPath, rootDir: dir, retries: 0 });
+          }
+          this.scheduleProcess();
+        });
+
+        w.on('error', () => {
+          try {
+            w.close();
+          } catch {
+            // ignore
+          }
+          this.watchers.delete(dirKey);
+        });
+
+        this.watchers.set(dirKey, w);
+        this.watchedDirs.push(dir);
+      } catch {
+        // skip unwatcheable folder
+      }
     }
   }
 
@@ -170,14 +227,14 @@ export class FolderAutoWatcher {
       this.debounceTimer = null;
     }
     this.pendingFiles.clear();
-    if (this.watcher) {
+    for (const w of this.watchers.values()) {
       try {
-        this.watcher.close();
+        w.close();
       } catch {
         // ignore
       }
-      this.watcher = null;
     }
+    this.watchers.clear();
   }
 
   private scheduleProcess(overrideDelayMs?: number): void {
@@ -219,7 +276,7 @@ export class FolderAutoWatcher {
   }
 
   public async flushPending(): Promise<FolderAutoWatchEvent[]> {
-    if (this.processing || this.pendingFiles.size === 0 || !this.watchedDir) return [];
+    if (this.processing || this.pendingFiles.size === 0 || this.watchedDirs.length === 0) return [];
     this.processing = true;
 
     const batch = Array.from(this.pendingFiles.entries());
@@ -228,71 +285,78 @@ export class FolderAutoWatcher {
     const emitted: FolderAutoWatchEvent[] = [];
 
     try {
-      const readyKeys = new Set<string>();
+      const readyByRoot = new Map<string, Set<string>>();
       for (const [key, item] of batch) {
         const status = await this.isFileStableAndReady(item.fullPath);
         if (status === 'ready') {
-          readyKeys.add(key);
+          const set = readyByRoot.get(item.rootDir) ?? new Set<string>();
+          set.add(key);
+          readyByRoot.set(item.rootDir, set);
         } else if (status === 'busy' && item.retries < MAX_STABILITY_RETRIES) {
-          this.pendingFiles.set(key, { fullPath: item.fullPath, retries: item.retries + 1 });
+          this.pendingFiles.set(key, {
+            fullPath: item.fullPath,
+            rootDir: item.rootDir,
+            retries: item.retries + 1,
+          });
           needsRetry = true;
         }
       }
 
-      if (readyKeys.size === 0) return [];
+      if (readyByRoot.size === 0) return [];
 
       const data = await loadUserData();
-      const plan = await buildFolderPlan(this.watchedDir, {
-        mode: this.mode,
-        includeSubfolders: false,
-        groupRareExtensions: true,
-        prefixNumbers: this.prefixNumbers,
-        customRules: data.customFolderRules,
-      });
 
-      const targetMoves = plan.moves.filter(
-        (m) => m.enabled && readyKeys.has(m.sourcePath.toLowerCase())
-      );
+      for (const [rootDir, readyKeys] of readyByRoot.entries()) {
+        const plan = await buildFolderPlan(rootDir, {
+          mode: this.mode,
+          includeSubfolders: false,
+          groupRareExtensions: true,
+          prefixNumbers: this.prefixNumbers,
+          customRules: data.customFolderRules,
+        });
 
-      if (targetMoves.length === 0) {
-        for (const k of readyKeys) this.knownPaths.add(k);
-        return [];
-      }
+        const targetMoves = plan.moves.filter(
+          (m) => m.enabled && readyKeys.has(m.sourcePath.toLowerCase())
+        );
 
-      const folderLabel = path.basename(this.watchedDir) || this.watchedDir;
-      const result = await applyPlannedMoves({
-        kind: 'folder',
-        label: `Auto-Watch (${folderLabel})`,
-        rootPath: this.watchedDir,
-        moves: targetMoves,
-      });
-
-      const failedSources = new Set(result.errors.map((e) => e.path.toLowerCase()));
-      const now = new Date().toISOString();
-
-      for (const m of targetMoves) {
-        const key = m.sourcePath.toLowerCase();
-        if (failedSources.has(key)) {
-          // File may still be locked by AV/browser — retry a few times
-          const prev = batch.find(([k]) => k === key)?.[1];
-          const retries = (prev?.retries ?? 0) + 1;
-          if (retries < MAX_STABILITY_RETRIES) {
-            this.pendingFiles.set(key, { fullPath: m.sourcePath, retries });
-            needsRetry = true;
-          }
+        if (targetMoves.length === 0) {
+          for (const k of readyKeys) this.knownPaths.add(k);
           continue;
         }
 
-        // Remember created target directory so fs.watch doesn't treat it as a new file
-        this.knownPaths.add(m.targetDir.toLowerCase());
-        emitted.push({
-          id: `faw-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
-          timestamp: now,
-          fileName: m.fileName,
-          targetBucket: m.bucket,
-          folderPath: this.watchedDir,
-          transactionId: result.transactionId,
+        const folderLabel = path.basename(rootDir) || rootDir;
+        const result = await applyPlannedMoves({
+          kind: 'folder',
+          label: `Auto-Watch (${folderLabel})`,
+          rootPath: rootDir,
+          moves: targetMoves,
         });
+
+        const failedSources = new Set(result.errors.map((e) => e.path.toLowerCase()));
+        const now = new Date().toISOString();
+
+        for (const m of targetMoves) {
+          const key = m.sourcePath.toLowerCase();
+          if (failedSources.has(key)) {
+            const prev = batch.find(([k]) => k === key)?.[1];
+            const retries = (prev?.retries ?? 0) + 1;
+            if (retries < MAX_STABILITY_RETRIES) {
+              this.pendingFiles.set(key, { fullPath: m.sourcePath, rootDir, retries });
+              needsRetry = true;
+            }
+            continue;
+          }
+
+          this.knownPaths.add(m.targetDir.toLowerCase());
+          emitted.push({
+            id: `faw-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+            timestamp: now,
+            fileName: m.fileName,
+            targetBucket: m.bucket,
+            folderPath: rootDir,
+            transactionId: result.transactionId,
+          });
+        }
       }
 
       if (emitted.length > 0) {
@@ -306,7 +370,7 @@ export class FolderAutoWatcher {
       return [];
     } finally {
       this.processing = false;
-      if (this.pendingFiles.size > 0 && this.watcher) {
+      if (this.pendingFiles.size > 0 && this.watchers.size > 0) {
         this.scheduleProcess(needsRetry ? Math.max(1500, this.delayMs) : undefined);
       }
     }

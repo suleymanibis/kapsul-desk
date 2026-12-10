@@ -8,6 +8,7 @@ import type {
   AppSettings,
   ApplyPlanResult,
   ApplyZoneLayoutResult,
+  AutoLaunchStatus,
   AutoWatchEvent,
   AutoWatchStatus,
   BackupExportResult,
@@ -46,12 +47,15 @@ import type {
   OrganizePlanOptions,
   PcHealthSummary,
   PlannedMove,
+  RedoResult,
   RuntimeAboutInfo,
   StaleNodeModulesScanResult,
   StartupAppEntry,
   SubfolderEntry,
   SystemDesktopIconId,
   SystemTelemetry,
+  UndoRedoActionResult,
+  UndoRedoStatus,
   UndoResult,
   UpdateState,
   UsageRange,
@@ -87,7 +91,12 @@ const kapsulApi = {
       items: Array<{ id: string; iconPath?: string }>,
       forceRefresh?: boolean
     ): Promise<Record<string, string>> => ipcRenderer.invoke('apps:getIcons', items, forceRefresh),
-    launch: (target: Pick<InstalledApp, 'launchTarget' | 'launchType'>): Promise<{ ok: boolean; error?: string }> =>
+    launch: (
+      target: Pick<InstalledApp, 'launchTarget' | 'launchType'> & {
+        name?: string;
+        preferFocusExisting?: boolean;
+      }
+    ): Promise<{ ok: boolean; focusedExisting?: boolean; error?: string }> =>
       ipcRenderer.invoke('apps:launch', target),
     openFolder: (targetPath: string): Promise<void> => ipcRenderer.invoke('apps:openFolder', targetPath),
     setCategory: (appId: string, category: AppCategoryId | null): Promise<{ ok: boolean }> =>
@@ -194,6 +203,7 @@ const kapsulApi = {
       height?: number;
       color?: string;
       bgOpacity?: number;
+      password?: string;
     }): Promise<{ group: DesktopGroupWindow; groups: DesktopGroupWindow[] }> =>
       ipcRenderer.invoke('groups:create', params),
     update: (
@@ -238,6 +248,24 @@ const kapsulApi = {
       clearGroups?: boolean
     ): Promise<{ restoredCount: number; groups: DesktopGroupWindow[] }> =>
       ipcRenderer.invoke('groups:restoreAll', clearGroups),
+    setPassword: (
+      groupId: string,
+      newPassword: string,
+      currentPassword?: string
+    ): Promise<{ ok: boolean; error?: string; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:setPassword', groupId, newPassword, currentPassword),
+    removePassword: (
+      groupId: string,
+      currentPassword: string
+    ): Promise<{ ok: boolean; error?: string; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:removePassword', groupId, currentPassword),
+    unlock: (
+      groupId: string,
+      password: string
+    ): Promise<{ ok: boolean; error?: string; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:unlock', groupId, password),
+    lock: (groupId: string): Promise<DesktopGroupWindow[]> =>
+      ipcRenderer.invoke('groups:lock', groupId),
     applyTemplate: (
       templateId: DesktopGroupTemplateId,
       autoPopulateDesktop?: boolean
@@ -315,6 +343,17 @@ const kapsulApi = {
   history: {
     list: (): Promise<HistoryTransaction[]> => ipcRenderer.invoke('history:list'),
     undo: (transactionId: string): Promise<UndoResult> => ipcRenderer.invoke('history:undo', transactionId),
+    redo: (transactionId: string): Promise<RedoResult> => ipcRenderer.invoke('history:redo', transactionId),
+  },
+  actions: {
+    status: (): Promise<UndoRedoStatus> => ipcRenderer.invoke('actions:status'),
+    undo: (): Promise<UndoRedoActionResult> => ipcRenderer.invoke('actions:undo'),
+    redo: (): Promise<UndoRedoActionResult> => ipcRenderer.invoke('actions:redo'),
+    onStatusChanged: (cb: (status: UndoRedoStatus) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, status: UndoRedoStatus) => cb(status);
+      ipcRenderer.on('actions:status-changed', listener);
+      return () => ipcRenderer.removeListener('actions:status-changed', listener);
+    },
   },
   junk: {
     scan: (): Promise<JunkScanResult> => ipcRenderer.invoke('junk:scan'),
@@ -378,6 +417,7 @@ const kapsulApi = {
   settings: {
     get: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
     update: (patch: Partial<AppSettings>): Promise<AppSettings> => ipcRenderer.invoke('settings:update', patch),
+    getAutoLaunchStatus: (): Promise<AutoLaunchStatus> => ipcRenderer.invoke('settings:getAutoLaunchStatus'),
     openDataDir: (): Promise<void> => ipcRenderer.invoke('settings:openDataDir'),
     resetOverrides: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:resetOverrides'),
     clearHistory: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:clearHistory'),

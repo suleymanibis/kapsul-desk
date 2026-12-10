@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { ApplyPlanResult, HistoryTransaction, PlannedMove, UndoResult } from '../../shared/types';
-import { appendHistoryTransaction, loadUserData, markHistoryUndone } from './storageService';
+import type { ApplyPlanResult, HistoryTransaction, PlannedMove, RedoResult, UndoResult } from '../../shared/types';
+import { appendHistoryTransaction, loadUserData, markHistoryRedone, markHistoryUndone } from './storageService';
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -176,6 +176,62 @@ export async function undoHistoryTransaction(transactionId: string): Promise<Und
     restoredCount,
     failedCount: errors.length,
     removedDirs,
+    errors,
+  };
+}
+
+export async function redoHistoryTransaction(transactionId: string): Promise<RedoResult> {
+  const data = await loadUserData();
+  const tx = data.history.find((h) => h.id === transactionId);
+  if (!tx) {
+    throw new Error('Yinelenecek işlem kaydı bulunamadı.');
+  }
+  if (!tx.undone) {
+    throw new Error('Bu işlem zaten uygulanmış durumda.');
+  }
+
+  let reappliedCount = 0;
+  const errors: Array<{ path: string; message: string }> = [];
+
+  for (let i = 0; i < tx.moves.length; i++) {
+    const item = tx.moves[i];
+    try {
+      if (!(await pathExists(item.from))) {
+        errors.push({ path: item.from, message: 'Kaynak dosya artık mevcut değil.' });
+        continue;
+      }
+      const targetDir = path.dirname(item.to);
+      await fs.mkdir(targetDir, { recursive: true });
+      const targetName = path.basename(item.to);
+      const isCaseOnlyRename = item.from.toLowerCase() === item.to.toLowerCase();
+
+      if (isCaseOnlyRename) {
+        if (item.from !== item.to) {
+          const tempHop = path.join(targetDir, `.kapsul-redo-${crypto.randomBytes(4).toString('hex')}`);
+          await fs.rename(item.from, tempHop);
+          await fs.rename(tempHop, item.to);
+        }
+      } else {
+        const finalTarget = (await pathExists(item.to))
+          ? await resolveCollisionPath(targetDir, targetName)
+          : item.to;
+        await safeMove(item.from, finalTarget);
+      }
+      reappliedCount++;
+    } catch (err) {
+      errors.push({
+        path: item.from,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  await markHistoryRedone(transactionId);
+
+  return {
+    transactionId,
+    reappliedCount,
+    failedCount: errors.length,
     errors,
   };
 }

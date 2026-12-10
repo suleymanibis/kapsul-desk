@@ -43,7 +43,8 @@ import {
 } from './services/desktopZoneEngine';
 import { computeZoneLayoutPlan } from './services/zonePlanner';
 import { desktopAutoWatcher } from './services/desktopWatcher';
-import { folderAutoWatcher } from './services/folderWatcher';
+import { folderAutoWatcher, normalizeWatchedFolderPaths } from './services/folderWatcher';
+import { tryFocusRunningAppWindow } from './services/windowActivator';
 import { antiScrambleGuard } from './services/antiScrambleGuard';
 import { buildPortableBackup, parseAndValidateBackup } from './services/backupService';
 import {
@@ -52,12 +53,19 @@ import {
   applyDesktopGroupTemplate,
   createDesktopGroup,
   deleteDesktopGroup,
+  isGroupPasswordLocked,
+  isPathInsideLockedGroup,
   isPointOutsideAllGroups,
   listDesktopGroups,
+  lockDesktopGroup,
   moveItemBetweenDesktopGroups,
   refreshDesktopGroups,
+  removeDesktopGroupPassword,
   removeItemFromDesktopGroup,
   restoreAllVaultedDesktopItems,
+  sanitizeDesktopGroupsForRenderer,
+  setDesktopGroupPassword,
+  unlockDesktopGroup,
   updateDesktopGroupProps,
 } from './services/desktopGroupManager';
 import {
@@ -81,7 +89,8 @@ import {
   previewBulkRename,
   renameSubfoldersBatch,
 } from './services/subfolderManager';
-import { applyPlannedMoves, undoHistoryTransaction } from './services/moveExecutor';
+import { applyPlannedMoves, redoHistoryTransaction, undoHistoryTransaction } from './services/moveExecutor';
+import { undoRedoManager, type UndoRedoOperation } from './services/undoRedoManager';
 import { cancelJunkClean, cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
 import {
   cancelWingetBatchUpgrade,
@@ -99,6 +108,12 @@ import {
 } from './services/diskAnalyzer';
 import { buildPcHealthSummary } from './services/pcHealthService';
 import { addStartupApp, listStartupApps, removeStartupApp, toggleStartupApp } from './services/startupManager';
+import {
+  applyAutoLaunch,
+  getAutoLaunchStatus,
+  reconcileAutoLaunchOnBoot,
+  type AutoLaunchRuntimeOptions,
+} from './services/autoLaunchService';
 import { usageTracker } from './services/usageTracker';
 import { appUpdater } from './services/appUpdater';
 import {
@@ -168,6 +183,14 @@ function getPrimaryWorkArea(): { x: number; y: number; width: number; height: nu
   return { x: 0, y: 0, width: 1920, height: 1032 };
 }
 
+function getAutoLaunchRuntimeOpts(): AutoLaunchRuntimeOptions {
+  return {
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    isWindowsStore: Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore),
+  };
+}
+
 function getAppIcoPath(): string {
   return app.isPackaged
     ? process.execPath
@@ -205,13 +228,33 @@ function safeSendToOverlay(channel: string, ...args: unknown[]): void {
 
 async function broadcastDesktopGroupsState(): Promise<void> {
   const data = await loadUserData();
+  const safeGroups = sanitizeDesktopGroupsForRenderer(data.desktopGroups);
   const state = {
     enabled: data.settings.desktopGroupsEnabled,
     contextMenuEnabled: data.settings.desktopContextMenuEnabled,
-    groups: data.desktopGroups,
+    groups: safeGroups,
   };
   safeSend('groups:changed', state);
   safeSendToOverlay('groups:changed', state);
+}
+
+function broadcastUndoRedoStatus(): void {
+  const status = undoRedoManager.getStatus();
+  safeSend('actions:status-changed', status);
+  safeSendToOverlay('actions:status-changed', status);
+}
+
+function makeHistoryTxOperation(transactionId: string, label: string): UndoRedoOperation {
+  return {
+    id: transactionId,
+    label,
+    undo: async () => {
+      await undoHistoryTransaction(transactionId);
+    },
+    redo: async () => {
+      await redoHistoryTransaction(transactionId);
+    },
+  };
 }
 
 function ensureOverlayWindow(): void {
@@ -469,6 +512,7 @@ function updateTrayMenu(): void {
         await folderAutoWatcher.configure({
           enabled: updated.autoWatchFolder,
           targetPath: updated.autoWatchFolderPath,
+          targetPaths: updated.autoWatchFolderPaths,
           mode: updated.autoWatchFolderMode,
           prefixNumbers: updated.autoWatchFolderPrefixNumbers,
           delayMs: updated.autoWatchDelayMs,
@@ -679,30 +723,49 @@ function registerIpcHandlers(): void {
     async (_event, items: Array<{ id: string; iconPath?: string }>, forceRefresh = false) =>
       getFileIconsBatch(items, forceRefresh)
   );
-  ipcMain.handle('apps:launch', async (_event, target: Pick<InstalledApp, 'launchTarget' | 'launchType'>) => {
-    if (!target.launchTarget) {
-      return { ok: false, error: 'Bu uygulama için başlatma yolu bulunamadı.' };
-    }
-    try {
-      if (target.launchType === 'uri') {
-        await shell.openExternal(target.launchTarget);
-        return { ok: true };
+  ipcMain.handle(
+    'apps:launch',
+    async (
+      _event,
+      target: Pick<InstalledApp, 'launchTarget' | 'launchType'> & {
+        name?: string;
+        preferFocusExisting?: boolean;
       }
-      if (target.launchType === 'uwp') {
-        const child = spawn('explorer.exe', [`shell:AppsFolder\\${target.launchTarget}`], {
-          detached: true,
-          stdio: 'ignore',
-        });
-        child.unref();
-        return { ok: true };
+    ) => {
+      if (!target.launchTarget) {
+        return { ok: false, error: 'Bu uygulama için başlatma yolu bulunamadı.' };
       }
-      const errMsg = await shell.openPath(target.launchTarget);
-      if (errMsg) return { ok: false, error: errMsg };
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      try {
+        if (target.preferFocusExisting !== false && target.launchType !== 'uri') {
+          const focusRes = await tryFocusRunningAppWindow({
+            launchTarget: target.launchTarget,
+            launchType: target.launchType,
+            appName: target.name,
+          });
+          if (focusRes.focused) {
+            return { ok: true, focusedExisting: true };
+          }
+        }
+        if (target.launchType === 'uri') {
+          await shell.openExternal(target.launchTarget);
+          return { ok: true };
+        }
+        if (target.launchType === 'uwp') {
+          const child = spawn('explorer.exe', [`shell:AppsFolder\\${target.launchTarget}`], {
+            detached: true,
+            stdio: 'ignore',
+          });
+          child.unref();
+          return { ok: true };
+        }
+        const errMsg = await shell.openPath(target.launchTarget);
+        if (errMsg) return { ok: false, error: errMsg };
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
     }
-  });
+  );
   ipcMain.handle('apps:openFolder', async (_event, targetPath: string) => {
     if (!targetPath) return;
     try {
@@ -748,13 +811,19 @@ function registerIpcHandlers(): void {
         rootPath: string;
         moves: PlannedMove[];
       }
-    ) =>
-      applyPlannedMoves({
+    ) => {
+      const res = await applyPlannedMoves({
         kind: 'desktop',
         label: payload.label,
         rootPath: payload.rootPath,
         moves: payload.moves,
-      })
+      });
+      if (res.movedCount > 0) {
+        undoRedoManager.push(makeHistoryTxOperation(res.transactionId, payload.label));
+        broadcastUndoRedoStatus();
+      }
+      return res;
+    }
   );
 
   // Visual Desktop Zones (Wallpaper + Native Icon Positioning)
@@ -863,7 +932,7 @@ function registerIpcHandlers(): void {
     return {
       enabled: data.settings.desktopGroupsEnabled,
       contextMenuEnabled: data.settings.desktopContextMenuEnabled,
-      groups: data.desktopGroups,
+      groups: sanitizeDesktopGroupsForRenderer(data.desktopGroups),
     };
   });
   ipcMain.handle(
@@ -878,6 +947,7 @@ function registerIpcHandlers(): void {
         height?: number;
         color?: string;
         bgOpacity?: number;
+        password?: string;
       }
     ) => {
       const res = await createDesktopGroup({
@@ -885,6 +955,34 @@ function registerIpcHandlers(): void {
         workArea: getPrimaryWorkArea(),
         lang: currentLanguage,
       });
+      let createdId = res.group.id;
+      const createdSnapshot = { ...res.group };
+      if (!res.group.passwordProtected) {
+        undoRedoManager.push({
+          id: `grp-create-${createdId}-${Date.now()}`,
+          label: `${currentLanguage === 'en' ? 'Create group' : 'Grup oluştur'}: ${res.group.title}`,
+          undo: async () => {
+            await deleteDesktopGroup(createdId);
+            await broadcastDesktopGroupsState();
+          },
+          redo: async () => {
+            const recreated = await createDesktopGroup({
+              title: createdSnapshot.title,
+              x: createdSnapshot.x,
+              y: createdSnapshot.y,
+              width: createdSnapshot.width,
+              height: createdSnapshot.height,
+              color: createdSnapshot.color,
+              bgOpacity: createdSnapshot.bgOpacity,
+              workArea: getPrimaryWorkArea(),
+              lang: currentLanguage,
+            });
+            createdId = recreated.group.id;
+            await broadcastDesktopGroupsState();
+          },
+        });
+        broadcastUndoRedoStatus();
+      }
       if (!currentDesktopGroupsEnabled) {
         currentDesktopGroupsEnabled = true;
         await updateAppSettings({ desktopGroupsEnabled: true });
@@ -896,7 +994,11 @@ function registerIpcHandlers(): void {
         ensureOverlayWindow();
       }
       await broadcastDesktopGroupsState();
-      return res;
+      const safeGroups = sanitizeDesktopGroupsForRenderer(res.groups);
+      return {
+        group: safeGroups.find((g) => g.id === res.group.id) ?? sanitizeDesktopGroupsForRenderer([res.group])[0],
+        groups: safeGroups,
+      };
     }
   );
   ipcMain.handle(
@@ -911,15 +1013,66 @@ function registerIpcHandlers(): void {
         >
       >
     ) => {
+      const beforeGroups = await listDesktopGroups();
+      const beforeGroup = beforeGroups.find((g) => g.id === groupId);
       const groups = await updateDesktopGroupProps(groupId, patch);
+      const afterGroup = groups.find((g) => g.id === groupId);
+      if (beforeGroup && afterGroup) {
+        const beforePatch: Partial<
+          Pick<
+            DesktopGroupWindow,
+            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+          >
+        > = {};
+        const afterPatch: Partial<
+          Pick<
+            DesktopGroupWindow,
+            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+          >
+        > = {};
+        const keys = [
+          'title',
+          'x',
+          'y',
+          'width',
+          'height',
+          'color',
+          'bgOpacity',
+          'locked',
+          'collapsed',
+        ] as const;
+        let changed = false;
+        for (const k of keys) {
+          if (patch[k] !== undefined && beforeGroup[k] !== afterGroup[k]) {
+            (beforePatch as Record<string, unknown>)[k] = beforeGroup[k];
+            (afterPatch as Record<string, unknown>)[k] = afterGroup[k];
+            changed = true;
+          }
+        }
+        if (changed) {
+          undoRedoManager.push({
+            id: `grp-upd-${groupId}-${Date.now()}`,
+            label: `${currentLanguage === 'en' ? 'Update group' : 'Grubu düzenle'}: ${afterGroup.title}`,
+            undo: async () => {
+              await updateDesktopGroupProps(groupId, beforePatch);
+              await broadcastDesktopGroupsState();
+            },
+            redo: async () => {
+              await updateDesktopGroupProps(groupId, afterPatch);
+              await broadcastDesktopGroupsState();
+            },
+          });
+          broadcastUndoRedoStatus();
+        }
+      }
       await broadcastDesktopGroupsState();
-      return groups;
+      return sanitizeDesktopGroupsForRenderer(groups);
     }
   );
   ipcMain.handle('groups:addItems', async (_event, groupId: string, filePaths: string[]) => {
     const res = await addItemsToDesktopGroup(groupId, filePaths);
     await broadcastDesktopGroupsState();
-    return res;
+    return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
   });
   ipcMain.handle(
     'groups:addSystemIcons',
@@ -930,18 +1083,23 @@ function registerIpcHandlers(): void {
         hideOnDesktop: true,
       });
       await broadcastDesktopGroupsState();
-      return res;
+      return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
     }
   );
   ipcMain.handle('groups:refresh', async () => {
     const groups = await refreshDesktopGroups();
     await broadcastDesktopGroupsState();
-    return groups;
+    return sanitizeDesktopGroupsForRenderer(groups);
   });
   ipcMain.handle('groups:removeItem', async (_event, groupId: string, itemId: string) => {
+    const before = await listDesktopGroups();
+    const targetItem = before.find((g) => g.id === groupId)?.items.find((i) => i.id === itemId);
+    if (targetItem?.originalPath) {
+      desktopAutoWatcher.markKnownPath(targetItem.originalPath);
+    }
     const res = await removeItemFromDesktopGroup(groupId, itemId);
     await broadcastDesktopGroupsState();
-    return res;
+    return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
   });
   ipcMain.handle('groups:dropOutToDesktop', async (_event, groupId: string, itemId: string) => {
     const groups = await listDesktopGroups();
@@ -950,14 +1108,30 @@ function registerIpcHandlers(): void {
     try {
       cursor = screen.getCursorScreenPoint();
     } catch {
-      return { droppedToDesktop: false, restoredToDesktop: false, groups };
+      return {
+        droppedToDesktop: false,
+        restoredToDesktop: false,
+        groups: sanitizeDesktopGroupsForRenderer(groups),
+      };
     }
     if (!isPointOutsideAllGroups(cursor, workArea, groups)) {
-      return { droppedToDesktop: false, restoredToDesktop: false, groups };
+      return {
+        droppedToDesktop: false,
+        restoredToDesktop: false,
+        groups: sanitizeDesktopGroupsForRenderer(groups),
+      };
+    }
+    const targetItem = groups.find((g) => g.id === groupId)?.items.find((i) => i.id === itemId);
+    if (targetItem?.originalPath) {
+      desktopAutoWatcher.markKnownPath(targetItem.originalPath);
     }
     const res = await removeItemFromDesktopGroup(groupId, itemId);
     await broadcastDesktopGroupsState();
-    return { droppedToDesktop: true, ...res };
+    return {
+      droppedToDesktop: true,
+      restoredToDesktop: res.restoredToDesktop,
+      groups: sanitizeDesktopGroupsForRenderer(res.groups),
+    };
   });
   ipcMain.handle(
     'groups:moveItem',
@@ -965,20 +1139,96 @@ function registerIpcHandlers(): void {
       _event,
       payload: { fromGroupId: string; toGroupId: string; itemId: string; targetIndex?: number }
     ) => {
+      const beforeGroups = await listDesktopGroups();
+      const srcGrp = beforeGroups.find((g) => g.id === payload.fromGroupId);
+      const dstGrp = beforeGroups.find((g) => g.id === payload.toGroupId);
+      const canMove =
+        Boolean(srcGrp && dstGrp) &&
+        !isGroupPasswordLocked(srcGrp!) &&
+        !isGroupPasswordLocked(dstGrp!);
+      const beforeIdx = canMove && srcGrp ? srcGrp.items.findIndex((i) => i.id === payload.itemId) : -1;
+      const movedItemName = beforeIdx >= 0 && srcGrp ? srcGrp.items[beforeIdx]?.name ?? '' : '';
       const groups = await moveItemBetweenDesktopGroups(payload);
+      if (canMove && beforeIdx >= 0) {
+        const afterIndex = payload.targetIndex ?? 0;
+        undoRedoManager.push({
+          id: `grp-move-${payload.itemId}-${Date.now()}`,
+          label: `${currentLanguage === 'en' ? 'Move item' : 'Öğe taşı'}: ${movedItemName}`,
+          undo: async () => {
+            await moveItemBetweenDesktopGroups({
+              fromGroupId: payload.toGroupId,
+              toGroupId: payload.fromGroupId,
+              itemId: payload.itemId,
+              targetIndex: beforeIdx,
+            });
+            await broadcastDesktopGroupsState();
+          },
+          redo: async () => {
+            await moveItemBetweenDesktopGroups({
+              fromGroupId: payload.fromGroupId,
+              toGroupId: payload.toGroupId,
+              itemId: payload.itemId,
+              targetIndex: afterIndex,
+            });
+            await broadcastDesktopGroupsState();
+          },
+        });
+        broadcastUndoRedoStatus();
+      }
       await broadcastDesktopGroupsState();
-      return groups;
+      return sanitizeDesktopGroupsForRenderer(groups);
     }
   );
   ipcMain.handle('groups:delete', async (_event, groupId: string) => {
     const res = await deleteDesktopGroup(groupId);
     await broadcastDesktopGroupsState();
-    return res;
+    return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
   });
   ipcMain.handle('groups:restoreAll', async (_event, clearGroups?: boolean) => {
     const res = await restoreAllVaultedDesktopItems({ clearGroups: Boolean(clearGroups) });
     await broadcastDesktopGroupsState();
-    return res;
+    return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+  });
+  ipcMain.handle(
+    'groups:setPassword',
+    async (_event, groupId: string, newPassword: string, currentPassword?: string) => {
+      const res = await setDesktopGroupPassword({
+        groupId,
+        newPassword,
+        currentPassword,
+        lang: currentLanguage,
+      });
+      await broadcastDesktopGroupsState();
+      return { ok: res.ok, error: res.error, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+    }
+  );
+  ipcMain.handle(
+    'groups:removePassword',
+    async (_event, groupId: string, currentPassword: string) => {
+      const res = await removeDesktopGroupPassword({
+        groupId,
+        currentPassword,
+        lang: currentLanguage,
+      });
+      await broadcastDesktopGroupsState();
+      return { ok: res.ok, error: res.error, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+    }
+  );
+  ipcMain.handle('groups:unlock', async (_event, groupId: string, password: string) => {
+    const res = await unlockDesktopGroup({
+      groupId,
+      password,
+      lang: currentLanguage,
+    });
+    if (res.ok) {
+      await broadcastDesktopGroupsState();
+    }
+    return { ok: res.ok, error: res.error, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+  });
+  ipcMain.handle('groups:lock', async (_event, groupId: string) => {
+    const groups = await lockDesktopGroup(groupId);
+    await broadcastDesktopGroupsState();
+    return sanitizeDesktopGroupsForRenderer(groups);
   });
   ipcMain.handle(
     'groups:applyTemplate',
@@ -998,11 +1248,21 @@ function registerIpcHandlers(): void {
       ensureTray();
       updateTrayMenu();
       await broadcastDesktopGroupsState();
-      return res;
+      return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
     }
   );
   ipcMain.handle('groups:openItem', async (_event, itemPath: string) => {
     if (!itemPath) return { ok: false, error: 'Dosya yolu boş.' };
+    const storedGroups = await listDesktopGroups();
+    if (isPathInsideLockedGroup(itemPath, storedGroups)) {
+      return {
+        ok: false,
+        error:
+          currentLanguage === 'en'
+            ? 'This group is password-locked. Unlock it first.'
+            : 'Bu grup şifre ile kilitli. Önce kilidi açın.',
+      };
+    }
     if (itemPath.startsWith('system://')) {
       const sysId = itemPath.slice('system://'.length) as SystemDesktopIconId;
       return launchSystemDesktopIcon(sysId);
@@ -1025,6 +1285,8 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('groups:showItemInFolder', async (_event, itemPath: string) => {
     if (!itemPath) return;
+    const storedGroups = await listDesktopGroups();
+    if (isPathInsideLockedGroup(itemPath, storedGroups)) return;
     shell.showItemInFolder(itemPath);
   });
   ipcMain.on('groups:syncRegions', (_event, rects: DesktopGroupRect[]) => {
@@ -1075,13 +1337,19 @@ function registerIpcHandlers(): void {
         rootPath: string;
         moves: PlannedMove[];
       }
-    ) =>
-      applyPlannedMoves({
+    ) => {
+      const res = await applyPlannedMoves({
         kind: 'folder',
         label: payload.label,
         rootPath: payload.rootPath,
         moves: payload.moves,
-      })
+      });
+      if (res.movedCount > 0) {
+        undoRedoManager.push(makeHistoryTxOperation(res.transactionId, payload.label));
+        broadcastUndoRedoStatus();
+      }
+      return res;
+    }
   );
   ipcMain.handle('folder:getRules', async () => {
     const data = await loadUserData();
@@ -1116,7 +1384,19 @@ function registerIpcHandlers(): void {
         items: Array<{ fullPath: string; newName: string }>;
         label?: string;
       }
-    ) => renameSubfoldersBatch(payload)
+    ) => {
+      const res = await renameSubfoldersBatch(payload);
+      if (res.renamedCount > 0 && res.transactionId) {
+        undoRedoManager.push(
+          makeHistoryTxOperation(
+            res.transactionId,
+            payload.label || (currentLanguage === 'en' ? 'Rename subfolders' : 'Alt klasör adlandır')
+          )
+        );
+        broadcastUndoRedoStatus();
+      }
+      return res;
+    }
   );
   ipcMain.handle(
     'subfolder:create',
@@ -1132,7 +1412,19 @@ function registerIpcHandlers(): void {
         destinationDir: string;
         label?: string;
       }
-    ) => moveSubfoldersToDestination(payload)
+    ) => {
+      const res = await moveSubfoldersToDestination(payload);
+      if (res.movedCount > 0 && res.transactionId) {
+        undoRedoManager.push(
+          makeHistoryTxOperation(
+            res.transactionId,
+            payload.label || (currentLanguage === 'en' ? 'Move subfolders' : 'Alt klasör taşı')
+          )
+        );
+        broadcastUndoRedoStatus();
+      }
+      return res;
+    }
   );
   ipcMain.handle(
     'subfolder:autoGroupPlan',
@@ -1140,12 +1432,42 @@ function registerIpcHandlers(): void {
       buildSubfolderAutoGroupPlan(parentDir, subfolders, prefixNumbers)
   );
 
-  // History / Undo
+  // History / Undo / Redo
   ipcMain.handle('history:list', async () => {
     const data = await loadUserData();
     return data.history;
   });
-  ipcMain.handle('history:undo', async (_event, transactionId: string) => undoHistoryTransaction(transactionId));
+  ipcMain.handle('history:undo', async (_event, transactionId: string) => {
+    const data = await loadUserData();
+    const tx = data.history.find((h) => h.id === transactionId);
+    const res = await undoHistoryTransaction(transactionId);
+    if (tx) {
+      undoRedoManager.syncHistoryManualUndo(transactionId, makeHistoryTxOperation(tx.id, tx.label));
+      broadcastUndoRedoStatus();
+    }
+    return res;
+  });
+  ipcMain.handle('history:redo', async (_event, transactionId: string) => {
+    const data = await loadUserData();
+    const tx = data.history.find((h) => h.id === transactionId);
+    const res = await redoHistoryTransaction(transactionId);
+    if (tx) {
+      undoRedoManager.syncHistoryManualRedo(transactionId, makeHistoryTxOperation(tx.id, tx.label));
+      broadcastUndoRedoStatus();
+    }
+    return res;
+  });
+  ipcMain.handle('actions:status', async () => undoRedoManager.getStatus());
+  ipcMain.handle('actions:undo', async () => {
+    const res = await undoRedoManager.undo();
+    broadcastUndoRedoStatus();
+    return res;
+  });
+  ipcMain.handle('actions:redo', async () => {
+    const res = await undoRedoManager.redo();
+    broadcastUndoRedoStatus();
+    return res;
+  });
 
   // Junk Cleaner (Fast Parallel + Live Progress + Cancel)
   ipcMain.handle('junk:scan', async () => {
@@ -1267,7 +1589,17 @@ function registerIpcHandlers(): void {
     return data.settings;
   });
   ipcMain.handle('settings:update', async (_event, patch: Partial<AppSettings>) => {
-    const updated = await updateAppSettings(patch);
+    const normalizedPatch: Partial<AppSettings> = { ...patch };
+    if (patch.autoWatchFolderPaths !== undefined) {
+      const cleaned = normalizeWatchedFolderPaths(patch.autoWatchFolderPaths);
+      normalizedPatch.autoWatchFolderPaths = cleaned;
+      normalizedPatch.autoWatchFolderPath = cleaned[0] || '';
+    } else if (patch.autoWatchFolderPath !== undefined) {
+      const cleaned = normalizeWatchedFolderPaths(undefined, patch.autoWatchFolderPath);
+      normalizedPatch.autoWatchFolderPaths = cleaned;
+      normalizedPatch.autoWatchFolderPath = cleaned[0] || '';
+    }
+    const updated = await updateAppSettings(normalizedPatch);
     currentLanguage = updated.language;
     currentMinimizeToTray = updated.minimizeToTray;
     currentAutoCheckUpdates = updated.autoCheckUpdates;
@@ -1293,6 +1625,7 @@ function registerIpcHandlers(): void {
     if (
       patch.autoWatchFolder !== undefined ||
       patch.autoWatchFolderPath !== undefined ||
+      patch.autoWatchFolderPaths !== undefined ||
       patch.autoWatchFolderMode !== undefined ||
       patch.autoWatchFolderPrefixNumbers !== undefined ||
       patch.autoWatchDelayMs !== undefined
@@ -1300,6 +1633,7 @@ function registerIpcHandlers(): void {
       await folderAutoWatcher.configure({
         enabled: updated.autoWatchFolder,
         targetPath: updated.autoWatchFolderPath,
+        targetPaths: updated.autoWatchFolderPaths,
         mode: updated.autoWatchFolderMode,
         prefixNumbers: updated.autoWatchFolderPrefixNumbers,
         delayMs: updated.autoWatchDelayMs,
@@ -1356,19 +1690,20 @@ function registerIpcHandlers(): void {
     }
 
     if (patch.launchAtStartup !== undefined && app.isPackaged) {
-      try {
-        app.setLoginItemSettings({
-          openAtLogin: updated.launchAtStartup,
-          args: updated.launchAtStartup ? ['--autostart'] : [],
-        });
-      } catch {
-        // ignore if unsupported (e.g. MSIX sandbox)
+      const status = await applyAutoLaunch(updated.launchAtStartup, getAutoLaunchRuntimeOpts());
+      if (status.supported && status.state !== 'unsupported' && status.enabled !== updated.launchAtStartup) {
+        const reconciled = await updateAppSettings({ launchAtStartup: status.enabled });
+        updateTrayMenu();
+        return reconciled;
       }
     }
 
     updateTrayMenu();
     return updated;
   });
+  ipcMain.handle('settings:getAutoLaunchStatus', async () =>
+    getAutoLaunchStatus(getAutoLaunchRuntimeOpts())
+  );
   ipcMain.handle('settings:openDataDir', async () => {
     await shell.openPath(getDataDir());
   });
@@ -1378,6 +1713,8 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('settings:clearHistory', async () => {
     await clearHistoryLog();
+    undoRedoManager.clear();
+    broadcastUndoRedoStatus();
     return { ok: true };
   });
 
@@ -1437,6 +1774,7 @@ function registerIpcHandlers(): void {
       await folderAutoWatcher.configure({
         enabled: nextData.settings.autoWatchFolder,
         targetPath: nextData.settings.autoWatchFolderPath,
+        targetPaths: nextData.settings.autoWatchFolderPaths,
         mode: nextData.settings.autoWatchFolderMode,
         prefixNumbers: nextData.settings.autoWatchFolderPrefixNumbers,
         delayMs: nextData.settings.autoWatchDelayMs,
@@ -1448,6 +1786,9 @@ function registerIpcHandlers(): void {
 
       if (shouldKeepTray(nextData.settings)) ensureTray();
       else destroyTray();
+      if (app.isPackaged) {
+        void applyAutoLaunch(nextData.settings.launchAtStartup, getAutoLaunchRuntimeOpts());
+      }
       updateTrayMenu();
 
       safeSend('settings:changed');
@@ -1495,6 +1836,10 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('system:openExternal', async (_event, url: string) => {
+    if (/^ms-settings:startupapps$/i.test(url)) {
+      await shell.openExternal(url);
+      return;
+    }
     if (
       /^ms-windows-store:\/\/pdp\/\?productid=9NHKP673L85Z$/i.test(url) ||
       /^ms-windows-store:\/\/downloadsandupdates$/i.test(url)
@@ -1524,6 +1869,13 @@ app.whenReady().then(async () => {
   cachedActiveProfileId = data.activeZoneProfile?.profileId ?? null;
   desktopAutoWatcher.setDelayMs(data.settings.autoWatchDelayMs);
 
+  // Seed unified Ctrl+Z / Ctrl+Y stack with persisted undoable file/folder transactions (oldest -> newest)
+  const seedOps = [...data.history]
+    .filter((tx) => !tx.undone)
+    .reverse()
+    .map((tx) => makeHistoryTxOperation(tx.id, tx.label));
+  undoRedoManager.seedUndo(seedOps);
+
   appUpdater.init({
     currentVersion: app.getVersion(),
     skippedVersion: data.settings.skippedUpdateVersion,
@@ -1550,8 +1902,22 @@ app.whenReady().then(async () => {
   desktopAutoWatcher.onEvent((ev) => {
     safeSend('autowatch:event', ev);
   });
+  desktopAutoWatcher.onGroupsChanged(() => {
+    void broadcastDesktopGroupsState();
+  });
 
   folderAutoWatcher.onEvents((events) => {
+    const seenTx = new Set<string>();
+    for (const ev of events) {
+      if (ev.transactionId && !seenTx.has(ev.transactionId)) {
+        seenTx.add(ev.transactionId);
+        const label = `Auto-Watch (${path.basename(ev.folderPath) || ev.folderPath})`;
+        undoRedoManager.push(makeHistoryTxOperation(ev.transactionId, label));
+      }
+    }
+    if (seenTx.size > 0) {
+      broadcastUndoRedoStatus();
+    }
     safeSend('folderwatch:event', events);
   });
 
@@ -1579,6 +1945,7 @@ app.whenReady().then(async () => {
       await folderAutoWatcher.configure({
         enabled: true,
         targetPath: data.settings.autoWatchFolderPath,
+        targetPaths: data.settings.autoWatchFolderPaths,
         mode: data.settings.autoWatchFolderMode,
         prefixNumbers: data.settings.autoWatchFolderPrefixNumbers,
         delayMs: data.settings.autoWatchDelayMs,
@@ -1619,6 +1986,18 @@ app.whenReady().then(async () => {
 
     if (data.settings.globalPaletteShortcut) {
       syncGlobalPaletteShortcut(true);
+    }
+    if (app.isPackaged) {
+      void reconcileAutoLaunchOnBoot(data.settings.launchAtStartup, getAutoLaunchRuntimeOpts())
+        .then(async (res) => {
+          if (res.shouldPersistSetting) {
+            await updateAppSettings({ launchAtStartup: res.syncedEnabled });
+            safeSend('settings:changed');
+          }
+        })
+        .catch(() => {
+          // non-fatal startup reconciliation
+        });
     }
     usageTracker.start();
   }

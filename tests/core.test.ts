@@ -8,7 +8,8 @@ import { analyzeFolderStats, buildFolderPlan, matchesCustomFolderRule } from '..
 import { buildPcHealthSummary } from '../electron/services/pcHealthService';
 import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from '../electron/services/shortcutResolver';
 import { normalizeTurkishSearch } from '../src/utils/format';
-import { applyPlannedMoves, undoHistoryTransaction } from '../electron/services/moveExecutor';
+import { applyPlannedMoves, redoHistoryTransaction, undoHistoryTransaction } from '../electron/services/moveExecutor';
+import { UndoRedoManager } from '../electron/services/undoRedoManager';
 import {
   setDataDir,
   loadUserData,
@@ -24,7 +25,14 @@ import {
   savePalettePinnedApps,
   setAppCategoryOverride,
 } from '../electron/services/storageService';
-import { FolderAutoWatcher, isIncompleteDownloadFile } from '../electron/services/folderWatcher';
+import {
+  FolderAutoWatcher,
+  isIncompleteDownloadFile,
+  MAX_WATCHED_FOLDERS,
+  normalizeWatchedFolderPaths,
+} from '../electron/services/folderWatcher';
+import { pickDesktopGroupForItem } from '../electron/services/desktopWatcher';
+import { extractProcessCandidates } from '../electron/services/windowActivator';
 import { AntiScrambleGuard } from '../electron/services/antiScrambleGuard';
 import { buildPortableBackup, parseAndValidateBackup } from '../electron/services/backupService';
 import {
@@ -33,12 +41,21 @@ import {
   applyDesktopGroupTemplate,
   createDesktopGroup,
   deleteDesktopGroup,
+  hashGroupPassword,
+  isPathInsideLockedGroup,
   isPointOutsideAllGroups,
+  lockDesktopGroup,
   moveItemBetweenDesktopGroups,
   refreshDesktopGroups,
+  removeDesktopGroupPassword,
   removeItemFromDesktopGroup,
+  resetUnlockedDesktopGroups,
   restoreAllVaultedDesktopItems,
+  sanitizeDesktopGroupsForRenderer,
+  setDesktopGroupPassword,
+  unlockDesktopGroup,
   updateDesktopGroupProps,
+  verifyGroupPassword,
 } from '../electron/services/desktopGroupManager';
 import { resolveVisibleSystemIconIds } from '../electron/services/systemDesktopIcons';
 import { formatRegionCommand } from '../electron/services/desktopWindowBridge';
@@ -58,6 +75,13 @@ import {
 } from '../electron/services/diskAnalyzer';
 import { classifySystemCriticality, parseUninstallCommand } from '../electron/services/appUninstaller';
 import { addStartupApp, estimateStartupImpact, extractExecutableFromCommand } from '../electron/services/startupManager';
+import {
+  detectAutoLaunchMode,
+  formatStartupRunCommand,
+  isStartupApprovedBytesEnabled,
+  parseStoreStartupTaskState,
+  resolvePersistentExecPath,
+} from '../electron/services/autoLaunchService';
 import { normalizeAppProcessKey } from '../electron/services/usageTracker';
 import {
   AppUpdaterService,
@@ -2285,5 +2309,290 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
     const reset = await savePalettePinnedApps(null);
     expect(reset).toBeNull();
     expect((await loadUserData()).palettePinnedApps).toBeNull();
+  });
+
+  it('handles Windows Auto-Launch detection, Portable executable path, StartupApproved bytes, and Store StartupTask states', () => {
+    expect(
+      detectAutoLaunchMode({ isPackaged: false, execPath: 'C:\\repo\\electron.exe' })
+    ).toBe('dev');
+    expect(
+      detectAutoLaunchMode({
+        isPackaged: true,
+        isWindowsStore: true,
+        execPath: 'C:\\Program Files\\WindowsApps\\SuleymanIbis.Kapsl_1.9.0.0_x64__abc\\app\\Kapsul.exe',
+      })
+    ).toBe('store');
+    expect(
+      detectAutoLaunchMode({
+        isPackaged: true,
+        isWindowsStore: false,
+        execPath: 'C:\\Program Files\\WindowsApps\\SuleymanIbis.Kapsl_1.9.0.0_x64__abc\\app\\Kapsul.exe',
+      })
+    ).toBe('store');
+    expect(
+      detectAutoLaunchMode({
+        isPackaged: true,
+        isWindowsStore: false,
+        execPath: 'C:\\Users\\Test\\AppData\\Local\\Programs\\Kapsul\\Kapsul.exe',
+      })
+    ).toBe('registry');
+
+    // Portable builds must register PORTABLE_EXECUTABLE_FILE instead of transient %TEMP% execPath
+    expect(
+      resolvePersistentExecPath('C:\\Users\\Test\\AppData\\Local\\Temp\\2xY\\Kapsul.exe', {
+        PORTABLE_EXECUTABLE_FILE: 'D:\\Tools\\Kapsul-1.9.0-Portable.exe',
+      })
+    ).toBe('D:\\Tools\\Kapsul-1.9.0-Portable.exe');
+    expect(
+      resolvePersistentExecPath('C:\\Program Files\\Kapsul\\Kapsul.exe', {})
+    ).toBe('C:\\Program Files\\Kapsul\\Kapsul.exe');
+
+    // Always quote paths containing spaces and append --autostart
+    expect(formatStartupRunCommand('C:\\Program Files\\Kapsul\\Kapsul.exe')).toBe(
+      '"C:\\Program Files\\Kapsul\\Kapsul.exe" --autostart'
+    );
+    expect(formatStartupRunCommand('"D:\\My Apps\\Kapsul.exe"', ['--autostart'])).toBe(
+      '"D:\\My Apps\\Kapsul.exe" --autostart'
+    );
+
+    // Windows StartupApproved binary flag: even byte = enabled, odd byte = disabled
+    expect(isStartupApprovedBytesEnabled(undefined)).toBe(true);
+    expect(isStartupApprovedBytesEnabled([2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe(true);
+    expect(isStartupApprovedBytesEnabled([3, 0, 0, 0, 98, 164, 35, 175])).toBe(false);
+    expect(isStartupApprovedBytesEnabled([7, 0, 0, 0])).toBe(false);
+
+    // Store WinRT StartupTaskState parser
+    expect(parseStoreStartupTaskState('Enabled')).toEqual({ enabled: true, state: 'enabled' });
+    expect(parseStoreStartupTaskState('EnabledByPolicy')).toEqual({ enabled: true, state: 'enabled' });
+    expect(parseStoreStartupTaskState('Disabled')).toEqual({ enabled: false, state: 'disabled' });
+    expect(parseStoreStartupTaskState('DisabledByUser')).toEqual({
+      enabled: false,
+      state: 'disabled-by-user',
+    });
+    expect(parseStoreStartupTaskState('DisabledByPolicy')).toEqual({
+      enabled: false,
+      state: 'disabled-by-policy',
+    });
+  });
+
+  it('protects private desktop groups with scrypt passwords, hides locked contents, and supports arbitrary custom colors', async () => {
+    resetUnlockedDesktopGroups();
+    const { hash, salt } = hashGroupPassword('gizli123');
+    expect(verifyGroupPassword('gizli123', hash, salt)).toBe(true);
+    expect(verifyGroupPassword('yanlis', hash, salt)).toBe(false);
+
+    const fakeDesk = path.join(tmpRoot, 'priv-desktop');
+    await fs.mkdir(fakeDesk, { recursive: true });
+    const secretFile = path.join(fakeDesk, 'sozlesme.pdf');
+    await fs.writeFile(secretFile, 'secret-content', 'utf-8');
+
+    const { group } = await createDesktopGroup({
+      title: 'Gizli Dosyalar',
+      color: '#2a7f62',
+      password: 'kasa-99',
+      workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+      lang: 'tr',
+    });
+    expect(group.color).toBe('#2a7f62');
+    expect(group.passwordProtected).toBe(true);
+
+    // Custom hex update works for any 6-digit hex color
+    const recolored = await updateDesktopGroupProps(group.id, { color: '#7c3aed' });
+    expect(recolored.find((g) => g.id === group.id)?.color).toBe('#7c3aed');
+
+    // Add secret file while newly created group is unlocked
+    const added = await addItemsToDesktopGroup(group.id, [secretFile], { userDesktopOverride: fakeDesk });
+    expect(added.addedCount).toBe(1);
+    const vaultedPath = added.groups.find((g) => g.id === group.id)!.items[0].currentPath;
+
+    // Lock the group -> renderer state hides items, strips hash/salt, blocks open & delete
+    const lockedRaw = await lockDesktopGroup(group.id);
+    const sanitized = sanitizeDesktopGroupsForRenderer(lockedRaw);
+    const safeGrp = sanitized.find((g) => g.id === group.id)!;
+    expect(safeGrp.isPasswordLocked).toBe(true);
+    expect(safeGrp.hiddenItemCount).toBe(1);
+    expect(safeGrp.items).toEqual([]);
+    expect(safeGrp.passwordHash).toBeUndefined();
+    expect(safeGrp.passwordSalt).toBeUndefined();
+    expect(isPathInsideLockedGroup(vaultedPath, lockedRaw)).toBe(true);
+    await expect(deleteDesktopGroup(group.id)).rejects.toThrow();
+
+    // Wrong password stays locked; correct password unlocks
+    const wrong = await unlockDesktopGroup({ groupId: group.id, password: 'wrong', lang: 'tr' });
+    expect(wrong.ok).toBe(false);
+    const okUnlock = await unlockDesktopGroup({ groupId: group.id, password: 'kasa-99', lang: 'tr' });
+    expect(okUnlock.ok).toBe(true);
+    const afterUnlock = sanitizeDesktopGroupsForRenderer(okUnlock.groups).find((g) => g.id === group.id)!;
+    expect(afterUnlock.isPasswordLocked).toBe(false);
+    expect(afterUnlock.items.length).toBe(1);
+    expect(isPathInsideLockedGroup(vaultedPath, okUnlock.groups)).toBe(false);
+
+    // Update & remove password require correct current password
+    const badChange = await setDesktopGroupPassword({
+      groupId: group.id,
+      newPassword: 'new-pass',
+      currentPassword: 'nope',
+      lang: 'tr',
+    });
+    expect(badChange.ok).toBe(false);
+    const goodRemove = await removeDesktopGroupPassword({
+      groupId: group.id,
+      currentPassword: 'kasa-99',
+      lang: 'tr',
+    });
+    expect(goodRemove.ok).toBe(true);
+    expect(goodRemove.groups.find((g) => g.id === group.id)?.passwordProtected).toBe(false);
+  });
+
+  it('supports exact Ctrl+Z undo and Ctrl+Y redo across file moves and UndoRedoManager stacks', async () => {
+    const workDir = path.join(tmpRoot, 'undo-redo-dir');
+    await fs.mkdir(workDir, { recursive: true });
+    const srcFile = path.join(workDir, 'report.pdf');
+    await fs.writeFile(srcFile, 'pdf-bytes', 'utf-8');
+
+    const applyRes = await applyPlannedMoves({
+      kind: 'folder',
+      label: 'Test Organize',
+      rootPath: workDir,
+      moves: [
+        {
+          id: 'mv-1',
+          sourcePath: srcFile,
+          targetDir: path.join(workDir, 'Belgeler'),
+          targetPath: path.join(workDir, 'Belgeler', 'report.pdf'),
+          fileName: 'report.pdf',
+          bucket: 'Belgeler',
+          reason: 'test',
+          enabled: true,
+        },
+      ],
+    });
+    expect(applyRes.movedCount).toBe(1);
+
+    const movedPath = path.join(workDir, 'Belgeler', 'report.pdf');
+    await expect(fs.access(movedPath)).resolves.toBeUndefined();
+
+    const mgr = new UndoRedoManager();
+    mgr.push({
+      id: applyRes.transactionId,
+      label: 'Test Organize',
+      undo: async () => {
+        await undoHistoryTransaction(applyRes.transactionId);
+      },
+      redo: async () => {
+        await redoHistoryTransaction(applyRes.transactionId);
+      },
+    });
+    expect(mgr.getStatus()).toMatchObject({ canUndo: true, canRedo: false, nextUndoLabel: 'Test Organize' });
+
+    // Ctrl+Z -> Undo
+    const uRes = await mgr.undo();
+    expect(uRes.ok).toBe(true);
+    expect(uRes.status).toMatchObject({ canUndo: false, canRedo: true, nextRedoLabel: 'Test Organize' });
+    await expect(fs.access(srcFile)).resolves.toBeUndefined();
+    await expect(fs.access(movedPath)).rejects.toThrow();
+
+    // Ctrl+Y -> Redo
+    const rRes = await mgr.redo();
+    expect(rRes.ok).toBe(true);
+    expect(rRes.status).toMatchObject({ canUndo: true, canRedo: false, nextUndoLabel: 'Test Organize' });
+    await expect(fs.access(movedPath)).resolves.toBeUndefined();
+    await expect(fs.access(srcFile)).rejects.toThrow();
+
+    // Pushing a new action clears the redo branch
+    await mgr.undo();
+    expect(mgr.getStatus().canRedo).toBe(true);
+    mgr.push({ id: 'op-2', label: 'New Op', undo: async () => {}, redo: async () => {} });
+    expect(mgr.getStatus().canRedo).toBe(false);
+  });
+
+  it('matches desktop auto-watch items to non-private groups, extracts focus process candidates, and enforces 2-folder watch cap', async () => {
+    // 1. Desktop Auto-Watch group matcher skips password-protected private groups
+    const sampleGroups = [
+      {
+        id: 'g-priv',
+        title: 'Gizli Kasa',
+        x: 0, y: 0, width: 300, height: 240, color: '#c49a5c', bgOpacity: 0.7,
+        locked: false, collapsed: false, passwordProtected: true, items: [], createdAt: '', updatedAt: '',
+      },
+      {
+        id: 'g-dev',
+        title: 'Geliştirme & Araçlar',
+        x: 0, y: 0, width: 300, height: 240, color: '#6b8cae', bgOpacity: 0.7,
+        locked: false, collapsed: false, passwordProtected: false, items: [], createdAt: '', updatedAt: '',
+      },
+      {
+        id: 'g-docs',
+        title: 'Belgeler & Klasörler',
+        x: 0, y: 0, width: 300, height: 240, color: '#5f9a82', bgOpacity: 0.7,
+        locked: false, collapsed: false, passwordProtected: false, items: [], createdAt: '', updatedAt: '',
+      },
+    ];
+
+    expect(
+      pickDesktopGroupForItem(
+        { name: 'Visual Studio Code.lnk', parsingPath: 'C:\\Desktop\\Visual Studio Code.lnk', isDirectory: false },
+        sampleGroups
+      )?.id
+    ).toBe('g-dev');
+
+    expect(
+      pickDesktopGroupForItem(
+        { name: 'sozlesme.pdf', parsingPath: 'C:\\Desktop\\sozlesme.pdf', isDirectory: false },
+        sampleGroups
+      )?.id
+    ).toBe('g-docs');
+
+    // Only private group -> never auto-drops random files into private vault
+    expect(
+      pickDesktopGroupForItem(
+        { name: 'random.txt', parsingPath: 'C:\\Desktop\\random.txt', isDirectory: false },
+        [sampleGroups[0]]
+      )
+    ).toBeNull();
+
+    // 2. Window Activator process candidate extractor
+    expect(
+      extractProcessCandidates({
+        launchTarget: 'C:\\Users\\Test\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe',
+        launchType: 'exe',
+        appName: 'Visual Studio Code',
+      })
+    ).toContain('Code');
+    expect(
+      extractProcessCandidates({
+        launchTarget: 'C:\\Users\\Test\\AppData\\Local\\Discord\\Update.exe',
+        launchType: 'exe',
+        appName: 'Discord',
+      })
+    ).toEqual(['Discord']);
+
+    // 3. Folder Auto-Watch strict 2-folder cap + simultaneous dual-folder watching
+    expect(MAX_WATCHED_FOLDERS).toBe(2);
+    const dirA = path.join(tmpRoot, 'watch-a');
+    const dirB = path.join(tmpRoot, 'watch-b');
+    const dirC = path.join(tmpRoot, 'watch-c');
+    await fs.mkdir(dirA, { recursive: true });
+    await fs.mkdir(dirB, { recursive: true });
+    await fs.mkdir(dirC, { recursive: true });
+
+    const capped = normalizeWatchedFolderPaths([dirA, dirB, dirC, dirA]);
+    expect(capped).toEqual([dirA, dirB]);
+
+    const watcher = new FolderAutoWatcher();
+    await watcher.configure({
+      enabled: true,
+      targetPaths: [dirA, dirB, dirC],
+      mode: 'smart-category',
+      prefixNumbers: false,
+      delayMs: 120,
+      stabilityCheckMs: 60,
+    });
+    expect(watcher.getWatchedDirs()).toEqual([dirA, dirB]);
+    const st = await watcher.getStatus();
+    expect(st.running).toBe(true);
+    expect(st.maxFolders).toBe(2);
+    expect(st.watchedDirs).toEqual([dirA, dirB]);
+    watcher.stop();
   });
 });

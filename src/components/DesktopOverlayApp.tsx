@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AppWindow,
   Check,
@@ -6,14 +6,18 @@ import {
   ExternalLink,
   Folder,
   FolderOpen,
+  KeyRound,
   Lock,
   Monitor,
   Palette,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   RotateCcw,
+  Shield,
+  ShieldOff,
   Trash2,
-  Unlock,
   Upload,
 } from 'lucide-react';
 import type {
@@ -25,21 +29,11 @@ import type {
 } from '@shared/types';
 import { DESKTOP_GROUP_COLORS } from '@shared/groupTemplates';
 
-const HEADER_HEIGHT = 38;
+const HEADER_HEIGHT = 36;
 const MIN_WIDTH = 220;
 const MIN_HEIGHT = 150;
-const COLLAPSE_ANIM_MS = 240;
+const COLLAPSE_ANIM_MS = 220;
 const INTERNAL_DRAG_MIME = 'application/x-kapsul-group-item';
-
-function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return { r: 56, g: 189, b: 248 };
-  return {
-    r: parseInt(clean.slice(0, 2), 16) || 56,
-    g: parseInt(clean.slice(2, 4), 16) || 189,
-    b: parseInt(clean.slice(4, 6), 16) || 248,
-  };
-}
 
 function SystemIconGlyph({ id }: { id: SystemDesktopIconId }) {
   switch (id) {
@@ -164,6 +158,14 @@ export function DesktopOverlayApp() {
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [styleOpenGroupId, setStyleOpenGroupId] = useState<string | null>(null);
+  const [hexDrafts, setHexDrafts] = useState<Record<string, string>>({});
+  const [pwdOpenGroupId, setPwdOpenGroupId] = useState<string | null>(null);
+  const [pwdMode, setPwdMode] = useState<'set' | 'remove'>('set');
+  const [pwdCurrent, setPwdCurrent] = useState('');
+  const [pwdNew, setPwdNew] = useState('');
+  const [pwdError, setPwdError] = useState<string | null>(null);
+  const [unlockInputs, setUnlockInputs] = useState<Record<string, string>>({});
+  const [unlockErrors, setUnlockErrors] = useState<Record<string, string>>({});
   const [dropHighlightGroupId, setDropHighlightGroupId] = useState<string | null>(null);
   const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
   const [dropBeforeItemId, setDropBeforeItemId] = useState<string | null>(null);
@@ -174,6 +176,32 @@ export function DesktopOverlayApp() {
 
   const internalDropHandledRef = useRef(false);
   const dragCancelledByKeyRef = useRef(false);
+
+  // Global Ctrl+Z (Undo) and Ctrl+Y / Ctrl+Shift+Z (Redo) inside desktop overlay (never breaks text inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        void window.kapsul.actions.undo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        void window.kapsul.actions.redo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Track Escape key during internal item drag so pressing Escape never ejects item to Desktop
   useEffect(() => {
@@ -299,14 +327,14 @@ export function DesktopOverlayApp() {
         y: g.y,
         width: g.width,
         height: g.collapsed ? HEADER_HEIGHT : g.height,
-        radius: 14,
+        radius: 12,
       }));
       if (itemMenu) {
         rects.push({
           id: '__ctx_menu',
           x: itemMenu.x,
           y: itemMenu.y,
-          width: 204,
+          width: 214,
           height: 132,
           radius: 10,
         });
@@ -317,7 +345,7 @@ export function DesktopOverlayApp() {
           x: groupMenu.x,
           y: groupMenu.y,
           width: 224,
-          height: 222,
+          height: 264,
           radius: 10,
         });
       }
@@ -477,8 +505,88 @@ export function DesktopOverlayApp() {
     await window.kapsul.groups.update(group.id, { title: clean });
   };
 
-  const animatedDeleteGroup = (groupId: string) => {
+  const beginPasswordDrawer = (group: DesktopGroupWindow, mode: 'set' | 'remove') => {
+    setGroupMenu(null);
+    setItemMenu(null);
     setStyleOpenGroupId(null);
+    setPwdOpenGroupId(group.id);
+    setPwdMode(mode);
+    setPwdCurrent('');
+    setPwdNew('');
+    setPwdError(null);
+    if (group.collapsed) {
+      void window.kapsul.groups.update(group.id, { collapsed: false });
+    }
+    window.kapsul.groups.setFocusable(true);
+  };
+
+  const closePasswordDrawer = () => {
+    setPwdOpenGroupId(null);
+    setPwdCurrent('');
+    setPwdNew('');
+    setPwdError(null);
+    window.kapsul.groups.setFocusable(false);
+  };
+
+  const submitPasswordDrawer = async (group: DesktopGroupWindow) => {
+    setPwdError(null);
+    if (pwdMode === 'remove') {
+      const res = await window.kapsul.groups.removePassword(group.id, pwdCurrent);
+      if (!res.ok) {
+        setPwdError(res.error || (lang === 'en' ? 'Incorrect password.' : 'Şifre hatalı.'));
+        return;
+      }
+      closePasswordDrawer();
+      return;
+    }
+    const res = await window.kapsul.groups.setPassword(
+      group.id,
+      pwdNew,
+      group.passwordProtected ? pwdCurrent : undefined
+    );
+    if (!res.ok) {
+      setPwdError(res.error || (lang === 'en' ? 'Could not save password.' : 'Şifre kaydedilemedi.'));
+      return;
+    }
+    closePasswordDrawer();
+  };
+
+  const submitUnlockGroup = async (groupId: string) => {
+    const attempt = (unlockInputs[groupId] || '').trim();
+    if (!attempt) return;
+    const res = await window.kapsul.groups.unlock(groupId, attempt);
+    if (!res.ok) {
+      setUnlockErrors((prev) => ({
+        ...prev,
+        [groupId]: res.error || (lang === 'en' ? 'Incorrect password.' : 'Şifre hatalı.'),
+      }));
+      return;
+    }
+    setUnlockInputs((prev) => {
+      const next = { ...prev };
+      delete next[groupId];
+      return next;
+    });
+    setUnlockErrors((prev) => {
+      const next = { ...prev };
+      delete next[groupId];
+      return next;
+    });
+    window.kapsul.groups.setFocusable(false);
+  };
+
+  const applyCustomHexColor = (groupId: string, raw: string) => {
+    const clean = raw.trim().startsWith('#') ? raw.trim() : `#${raw.trim()}`;
+    if (/^#[0-9a-f]{6}$/i.test(clean)) {
+      void window.kapsul.groups.update(groupId, { color: clean });
+    }
+  };
+
+  const animatedDeleteGroup = (groupId: string) => {
+    const target = groupsRef.current.find((g) => g.id === groupId);
+    if (target?.isPasswordLocked) return;
+    setStyleOpenGroupId(null);
+    setPwdOpenGroupId(null);
     setGroupMenu(null);
     setClosingGroupIds((prev) => new Set(prev).add(groupId));
     window.setTimeout(() => {
@@ -489,7 +597,7 @@ export function DesktopOverlayApp() {
           return next;
         });
       });
-    }, 180);
+    }, 170);
   };
 
   const animatedRemoveItem = (groupId: string, itemId: string) => {
@@ -507,6 +615,8 @@ export function DesktopOverlayApp() {
   };
 
   const handleGroupDragOver = (e: React.DragEvent, groupId: string) => {
+    const target = groupsRef.current.find((g) => g.id === groupId);
+    if (target?.isPasswordLocked) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = e.dataTransfer.types.includes(INTERNAL_DRAG_MIME) ? 'move' : 'copy';
     if (dropHighlightGroupId !== groupId) {
@@ -515,6 +625,8 @@ export function DesktopOverlayApp() {
   };
 
   const handleGroupDrop = async (e: React.DragEvent, groupId: string, targetIndex?: number) => {
+    const target = groupsRef.current.find((g) => g.id === groupId);
+    if (target?.isPasswordLocked) return;
     e.preventDefault();
     e.stopPropagation();
     setDropHighlightGroupId(null);
@@ -556,31 +668,31 @@ export function DesktopOverlayApp() {
   return (
     <div className="kapsul-overlay-stage">
       {displayGroups.map((group) => {
-        const rgb = hexToRgb(group.color);
         const isEditing = editingGroupId === group.id;
         const isStyleOpen = styleOpenGroupId === group.id && !group.collapsed;
+        const isPwdOpen = pwdOpenGroupId === group.id && !group.collapsed;
         const isDropTarget = dropHighlightGroupId === group.id;
         const isDragging = interaction?.groupId === group.id;
         const isClosing = closingGroupIds.has(group.id);
+        const isVaultLocked = Boolean(group.isPasswordLocked);
+        const visibleCount = isVaultLocked ? (group.hiddenItemCount ?? 0) : group.items.length;
         const effectiveHeight = group.collapsed ? HEADER_HEIGHT : group.height;
 
         return (
           <section
             key={group.id}
-            className={`dg-window ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''}`}
-            style={{
-              left: group.x,
-              top: group.y,
-              width: group.width,
-              height: effectiveHeight,
-              backgroundColor: `rgba(14, 17, 24, ${group.bgOpacity})`,
-              borderColor: isDropTarget
-                ? group.color
-                : `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Math.min(0.85, group.bgOpacity + 0.12)})`,
-              boxShadow: isDropTarget
-                ? `0 0 0 2px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.6), 0 14px 36px rgba(0,0,0,0.48)`
-                : '0 10px 28px rgba(0, 0, 0, 0.36)',
-            }}
+            className={`dg-window ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''}`}
+            style={
+              {
+                left: group.x,
+                top: group.y,
+                width: group.width,
+                height: effectiveHeight,
+                backgroundColor: `rgba(10, 10, 12, ${group.bgOpacity})`,
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.34)',
+                '--dg-accent': group.color,
+              } as CSSProperties
+            }
             onDragOver={(e) => handleGroupDragOver(e, group.id)}
             onDragLeave={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -594,18 +706,14 @@ export function DesktopOverlayApp() {
               e.stopPropagation();
               setItemMenu(null);
               const mx = Math.min(window.innerWidth - 230, e.clientX);
-              const my = Math.min(window.innerHeight - 230, e.clientY);
+              const my = Math.min(window.innerHeight - 270, e.clientY);
               setGroupMenu({ group, x: mx, y: my });
             }}
           >
             {/* Header Strip */}
             <header
               className="dg-header"
-              style={{
-                borderTop: `2.5px solid ${group.color}`,
-                background: `linear-gradient(180deg, rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.18) 0%, rgba(14, 17, 24, 0.1) 100%)`,
-                cursor: group.locked ? 'default' : 'grab',
-              }}
+              style={{ cursor: group.locked ? 'default' : 'grab' }}
               onPointerDown={(e) => startDragMove(e, group)}
               onDoubleClick={(e) => {
                 if ((e.target as HTMLElement).closest('button, input')) return;
@@ -613,6 +721,23 @@ export function DesktopOverlayApp() {
               }}
             >
               <span className="dg-accent-dot" style={{ background: group.color }} />
+
+              {group.passwordProtected && (
+                <span
+                  className="dg-vault-chip"
+                  title={
+                    isVaultLocked
+                      ? isEn
+                        ? 'Password locked'
+                        : 'Şifre ile kilitli'
+                      : isEn
+                        ? 'Private vault unlocked'
+                        : 'Gizli grup açık'
+                  }
+                >
+                  {isVaultLocked ? <Lock size={10} /> : <Shield size={10} />}
+                </span>
+              )}
 
               {isEditing ? (
                 <div className="dg-title-edit">
@@ -654,22 +779,29 @@ export function DesktopOverlayApp() {
                 </span>
               )}
 
-              <span className="dg-count">{group.items.length}</span>
+              <span className="dg-count">{visibleCount}</span>
 
               <div className="dg-actions">
-                <button
-                  type="button"
-                  className="dg-icon-btn"
-                  title={isEn ? 'Rename group' : 'Grubu adlandır'}
-                  onClick={() => beginRename(group)}
-                >
-                  <Pencil size={11.5} />
-                </button>
+                {group.passwordProtected && !isVaultLocked && (
+                  <button
+                    type="button"
+                    className="dg-icon-btn active"
+                    title={isEn ? 'Lock private group' : 'Gizli grubu kilitle'}
+                    onClick={() => {
+                      setStyleOpenGroupId(null);
+                      setPwdOpenGroupId(null);
+                      void window.kapsul.groups.lock(group.id);
+                    }}
+                  >
+                    <Lock size={11.5} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`dg-icon-btn ${isStyleOpen ? 'active' : ''}`}
                   title={isEn ? 'Color & Opacity' : 'Renk ve Şeffaflık'}
                   onClick={() => {
+                    setPwdOpenGroupId(null);
                     if (group.collapsed) {
                       void window.kapsul.groups.update(group.id, { collapsed: false });
                       setStyleOpenGroupId(group.id);
@@ -686,15 +818,15 @@ export function DesktopOverlayApp() {
                   title={
                     group.locked
                       ? isEn
-                        ? 'Unlock position & size'
-                        : 'Kilidi aç'
+                        ? 'Unpin position & size'
+                        : 'Konum sabitlemeyi kaldır'
                       : isEn
-                        ? 'Lock position & size'
-                        : 'Konum ve boyutu kilitle'
+                        ? 'Pin position & size'
+                        : 'Konum ve boyutu sabitle'
                   }
                   onClick={() => void window.kapsul.groups.update(group.id, { locked: !group.locked })}
                 >
-                  {group.locked ? <Lock size={11.5} /> : <Unlock size={11.5} />}
+                  {group.locked ? <Pin size={11.5} /> : <PinOff size={11.5} />}
                 </button>
                 <button
                   type="button"
@@ -705,11 +837,12 @@ export function DesktopOverlayApp() {
                         ? 'Expand group'
                         : 'Pencereyi aç'
                       : isEn
-                        ? 'Roll up (collapse to header)'
-                        : 'Pencereyi katla (sadece başlık)'
+                        ? 'Collapse to header'
+                        : 'Başlığa katla'
                   }
                   onClick={() => {
                     setStyleOpenGroupId(null);
+                    setPwdOpenGroupId(null);
                     void window.kapsul.groups.update(group.id, { collapsed: !group.collapsed });
                   }}
                 >
@@ -721,7 +854,7 @@ export function DesktopOverlayApp() {
               </div>
             </header>
 
-            {/* Inline Style Drawer */}
+            {/* Inline Style & Custom Color Drawer */}
             {isStyleOpen && (
               <div className="dg-style-bar">
                 <div className="dg-swatch-row">
@@ -731,10 +864,64 @@ export function DesktopOverlayApp() {
                       type="button"
                       className={`dg-swatch ${group.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
                       style={{ background: hex }}
-                      onClick={() => void window.kapsul.groups.update(group.id, { color: hex })}
+                      onClick={() => {
+                        setHexDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[group.id];
+                          return next;
+                        });
+                        void window.kapsul.groups.update(group.id, { color: hex });
+                      }}
                       title={hex}
                     />
                   ))}
+                  <div className="dg-custom-color-wrap">
+                    <label
+                      className="dg-color-picker-btn"
+                      title={isEn ? 'Choose any color' : 'İstediğin rengi seç'}
+                    >
+                      <input
+                        type="color"
+                        value={/^#[0-9a-f]{6}$/i.test(group.color) ? group.color : '#6b8cae'}
+                        onPointerDown={() => window.kapsul.groups.setFocusable(true)}
+                        onBlur={() => window.kapsul.groups.setFocusable(false)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setGroups((prev) =>
+                            prev.map((g) => (g.id === group.id ? { ...g, color: val } : g))
+                          );
+                          setHexDrafts((prev) => ({ ...prev, [group.id]: val }));
+                          void window.kapsul.groups.update(group.id, { color: val });
+                        }}
+                      />
+                    </label>
+                    <input
+                      className="dg-hex-input"
+                      value={hexDrafts[group.id] ?? group.color}
+                      maxLength={7}
+                      onFocus={() => window.kapsul.groups.setFocusable(true)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setHexDrafts((prev) => ({ ...prev, [group.id]: v }));
+                        if (/^#[0-9a-f]{6}$/i.test(v.trim())) {
+                          void window.kapsul.groups.update(group.id, { color: v.trim() });
+                        }
+                      }}
+                      onBlur={() => {
+                        const draft = hexDrafts[group.id];
+                        if (draft) applyCustomHexColor(group.id, draft);
+                        setHexDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[group.id];
+                          return next;
+                        });
+                        window.kapsul.groups.setFocusable(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                      }}
+                    />
+                  </div>
                 </div>
                 <div className="dg-opacity-row">
                   <span>{isEn ? 'Opacity' : 'Şeffaflık'}</span>
@@ -756,110 +943,255 @@ export function DesktopOverlayApp() {
                     }}
                   />
                   <span className="mono">{Math.round(group.bgOpacity * 100)}%</span>
-                  <button
-                    type="button"
-                    className="dg-delete-btn"
-                    title={
-                      isEn
-                        ? 'Delete group (restores all icons to Desktop)'
-                        : 'Grubu sil (tüm ikonlar masaüstüne geri döner)'
-                    }
-                    onClick={() => animatedDeleteGroup(group.id)}
-                  >
-                    <Trash2 size={12} />
-                  </button>
+                  {!isVaultLocked && (
+                    <button
+                      type="button"
+                      className="dg-icon-btn"
+                      title={
+                        group.passwordProtected
+                          ? isEn
+                            ? 'Manage password'
+                            : 'Şifreyi yönet'
+                          : isEn
+                            ? 'Protect with password'
+                            : 'Şifre ekle'
+                      }
+                      onClick={() => beginPasswordDrawer(group, 'set')}
+                    >
+                      <KeyRound size={12} />
+                    </button>
+                  )}
+                  {!isVaultLocked && (
+                    <button
+                      type="button"
+                      className="dg-delete-btn"
+                      title={
+                        isEn
+                          ? 'Delete group (restores all icons to Desktop)'
+                          : 'Grubu sil (tüm ikonlar masaüstüne geri döner)'
+                      }
+                      onClick={() => animatedDeleteGroup(group.id)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
                 </div>
               </div>
             )}
 
-            {/* Icon Grid Body (always mounted while expanding/collapsing for smooth roll-up animation) */}
-            <div className={`dg-body ${group.collapsed ? 'collapsed' : ''}`}>
-              {isDropTarget && !group.collapsed && (
-                <div className="dg-drop-pill" style={{ borderColor: group.color, color: group.color }}>
-                  <Upload size={11} />
-                  <span>{isEn ? 'Drop to add into slot #1' : '1. sıraya eklemek için bırak'}</span>
+            {/* Inline Password Setup / Remove Drawer */}
+            {isPwdOpen && (
+              <div className="dg-pwd-drawer">
+                {group.passwordProtected && (
+                  <div className="dg-pwd-row">
+                    <input
+                      type="password"
+                      className="dg-pwd-input"
+                      placeholder={isEn ? 'Current password' : 'Mevcut şifre'}
+                      value={pwdCurrent}
+                      autoFocus
+                      onChange={(e) => setPwdCurrent(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') closePasswordDrawer();
+                        if (e.key === 'Enter' && pwdMode === 'remove') void submitPasswordDrawer(group);
+                      }}
+                    />
+                  </div>
+                )}
+                {pwdMode === 'set' && (
+                  <div className="dg-pwd-row">
+                    <input
+                      type="password"
+                      className="dg-pwd-input"
+                      placeholder={
+                        group.passwordProtected
+                          ? isEn
+                            ? 'New password (min 3)'
+                            : 'Yeni şifre (en az 3)'
+                          : isEn
+                            ? 'Set password (min 3)'
+                            : 'Şifre belirle (en az 3)'
+                      }
+                      value={pwdNew}
+                      autoFocus={!group.passwordProtected}
+                      onChange={(e) => setPwdNew(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') closePasswordDrawer();
+                        if (e.key === 'Enter') void submitPasswordDrawer(group);
+                      }}
+                    />
+                  </div>
+                )}
+                <div className="dg-pwd-row">
+                  <button
+                    type="button"
+                    className="dg-pwd-btn"
+                    onClick={() => void submitPasswordDrawer(group)}
+                  >
+                    {pwdMode === 'remove'
+                      ? isEn
+                        ? 'Remove'
+                        : 'Kaldır'
+                      : isEn
+                        ? 'Save'
+                        : 'Kaydet'}
+                  </button>
+                  {group.passwordProtected && pwdMode === 'set' && (
+                    <button
+                      type="button"
+                      className="dg-pwd-btn ghost"
+                      onClick={() => {
+                        setPwdMode('remove');
+                        setPwdError(null);
+                      }}
+                    >
+                      {isEn ? 'Remove Lock' : 'Şifreyi Kaldır'}
+                    </button>
+                  )}
+                  <button type="button" className="dg-pwd-btn ghost" onClick={closePasswordDrawer}>
+                    {isEn ? 'Cancel' : 'İptal'}
+                  </button>
                 </div>
-              )}
+                {pwdError && <div className="dg-pwd-error">{pwdError}</div>}
+              </div>
+            )}
 
-              {group.items.length === 0 ? (
-                <div className="dg-empty">
-                  <Upload size={18} style={{ color: group.color, opacity: 0.85 }} />
-                  <span>
+            {/* Icon Grid Body OR Private Vault Lock Screen */}
+            <div className={`dg-body ${group.collapsed ? 'collapsed' : ''}`}>
+              {isVaultLocked ? (
+                <div className="dg-locked-vault">
+                  <div className="dg-locked-icon">
+                    <Lock size={16} />
+                  </div>
+                  <div className="dg-locked-meta">
                     {isEn
-                      ? 'Drag apps, files or folders here'
-                      : 'Uygulama, dosya veya klasör sürükleyip bırak'}
-                  </span>
+                      ? `Protected · ${visibleCount} hidden item${visibleCount === 1 ? '' : 's'}`
+                      : `Şifre korumalı · ${visibleCount} gizli öğe`}
+                  </div>
+                  <div className="dg-locked-form">
+                    <input
+                      type="password"
+                      className="dg-pwd-input"
+                      placeholder={isEn ? 'Enter password...' : 'Şifreyi gir...'}
+                      value={unlockInputs[group.id] || ''}
+                      onFocus={() => window.kapsul.groups.setFocusable(true)}
+                      onBlur={() => window.kapsul.groups.setFocusable(false)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setUnlockInputs((prev) => ({ ...prev, [group.id]: val }));
+                        if (unlockErrors[group.id]) {
+                          setUnlockErrors((prev) => {
+                            const next = { ...prev };
+                            delete next[group.id];
+                            return next;
+                          });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void submitUnlockGroup(group.id);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="dg-pwd-btn"
+                      onClick={() => void submitUnlockGroup(group.id)}
+                    >
+                      {isEn ? 'Unlock' : 'Aç'}
+                    </button>
+                  </div>
+                  {unlockErrors[group.id] && (
+                    <div className="dg-pwd-error">{unlockErrors[group.id]}</div>
+                  )}
                 </div>
               ) : (
-                <div className="dg-grid">
-                  {group.items.map((item, idx) => {
-                    const iconSrc = icons[item.currentPath];
-                    const isItemDragging = draggingItemId === item.id;
-                    const isDropBefore = dropBeforeItemId === item.id && draggingItemId !== item.id;
-                    const isRemoving = removingItemIds.has(item.id);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`dg-item ${isItemDragging ? 'dragging-item' : ''} ${isDropBefore ? 'drop-before' : ''} ${isRemoving ? 'removing' : ''}`}
-                        draggable
-                        title={item.name}
-                        onDragStart={(e) => {
-                          internalDropHandledRef.current = false;
-                          dragCancelledByKeyRef.current = false;
-                          setDraggingItemId(item.id);
-                          e.dataTransfer.setData(
-                            INTERNAL_DRAG_MIME,
-                            JSON.stringify({ fromGroupId: group.id, itemId: item.id })
-                          );
-                          e.dataTransfer.effectAllowed = 'move';
-                        }}
-                        onDragEnd={() => {
-                          const wasHandledInGroup = internalDropHandledRef.current;
-                          const wasCancelled = dragCancelledByKeyRef.current;
-                          setDraggingItemId(null);
-                          setDropBeforeItemId(null);
-                          setDropHighlightGroupId(null);
-                          if (!wasHandledInGroup && !wasCancelled) {
-                            // Dragged outside all group windows onto bare Desktop -> restore item to Desktop
-                            void window.kapsul.groups.dropOutToDesktop(group.id, item.id);
-                          }
-                        }}
-                        onDragOver={(e) => {
-                          if (e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (dropBeforeItemId !== item.id) setDropBeforeItemId(item.id);
-                            if (dropHighlightGroupId !== group.id) setDropHighlightGroupId(group.id);
-                          }
-                        }}
-                        onDrop={(e) => void handleGroupDrop(e, group.id, idx)}
-                        onDoubleClick={() => void window.kapsul.groups.openItem(item.currentPath)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setGroupMenu(null);
-                          const mx = Math.min(window.innerWidth - 210, e.clientX);
-                          const my = Math.min(window.innerHeight - 138, e.clientY);
-                          setItemMenu({ groupId: group.id, item, x: mx, y: my });
-                        }}
-                      >
-                        <div className="dg-item-glyph">
-                          {item.storageMode === 'system' && item.systemIconId ? (
-                            <SystemIconGlyph id={item.systemIconId} />
-                          ) : iconSrc ? (
-                            <img src={iconSrc} alt="" draggable={false} />
-                          ) : item.isDirectory ? (
-                            <Folder size={28} color="#f59e0b" />
-                          ) : (
-                            <AppWindow size={26} color={group.color} />
-                          )}
-                        </div>
-                        <span className="dg-item-label">{item.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <>
+                  {isDropTarget && !group.collapsed && (
+                    <div className="dg-drop-pill">
+                      <Upload size={11} />
+                      <span>{isEn ? 'Drop to add into slot #1' : '1. sıraya eklemek için bırak'}</span>
+                    </div>
+                  )}
+
+                  {group.items.length === 0 ? (
+                    <div className="dg-empty">
+                      <Upload size={16} style={{ opacity: 0.65 }} />
+                      <span>
+                        {isEn
+                          ? 'Drag apps, files or folders here'
+                          : 'Uygulama, dosya veya klasör sürükleyip bırak'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="dg-grid">
+                      {group.items.map((item, idx) => {
+                        const iconSrc = icons[item.currentPath];
+                        const isItemDragging = draggingItemId === item.id;
+                        const isDropBefore = dropBeforeItemId === item.id && draggingItemId !== item.id;
+                        const isRemoving = removingItemIds.has(item.id);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className={`dg-item ${isItemDragging ? 'dragging-item' : ''} ${isDropBefore ? 'drop-before' : ''} ${isRemoving ? 'removing' : ''}`}
+                            draggable
+                            title={item.name}
+                            onDragStart={(e) => {
+                              internalDropHandledRef.current = false;
+                              dragCancelledByKeyRef.current = false;
+                              setDraggingItemId(item.id);
+                              e.dataTransfer.setData(
+                                INTERNAL_DRAG_MIME,
+                                JSON.stringify({ fromGroupId: group.id, itemId: item.id })
+                              );
+                              e.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onDragEnd={() => {
+                              const wasHandledInGroup = internalDropHandledRef.current;
+                              const wasCancelled = dragCancelledByKeyRef.current;
+                              setDraggingItemId(null);
+                              setDropBeforeItemId(null);
+                              setDropHighlightGroupId(null);
+                              if (!wasHandledInGroup && !wasCancelled) {
+                                void window.kapsul.groups.dropOutToDesktop(group.id, item.id);
+                              }
+                            }}
+                            onDragOver={(e) => {
+                              if (e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (dropBeforeItemId !== item.id) setDropBeforeItemId(item.id);
+                                if (dropHighlightGroupId !== group.id) setDropHighlightGroupId(group.id);
+                              }
+                            }}
+                            onDrop={(e) => void handleGroupDrop(e, group.id, idx)}
+                            onDoubleClick={() => void window.kapsul.groups.openItem(item.currentPath)}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setGroupMenu(null);
+                              const mx = Math.min(window.innerWidth - 210, e.clientX);
+                              const my = Math.min(window.innerHeight - 138, e.clientY);
+                              setItemMenu({ groupId: group.id, item, x: mx, y: my });
+                            }}
+                          >
+                            <div className="dg-item-glyph">
+                              {item.storageMode === 'system' && item.systemIconId ? (
+                                <SystemIconGlyph id={item.systemIconId} />
+                              ) : iconSrc ? (
+                                <img src={iconSrc} alt="" draggable={false} />
+                              ) : item.isDirectory ? (
+                                <Folder size={26} color="#c49a5c" />
+                              ) : (
+                                <AppWindow size={24} color="#a1a1aa" />
+                              )}
+                            </div>
+                            <span className="dg-item-label">{item.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -903,17 +1235,51 @@ export function DesktopOverlayApp() {
             <Pencil size={12} />
             {isEn ? 'Rename Group' : 'İsimlendir'}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              const targetId = groupMenu.group.id;
-              setGroupMenu(null);
-              void window.kapsul.groups.addSystemIcons(targetId);
-            }}
-          >
-            <Monitor size={12} />
-            {isEn ? 'Pull System Icons Here' : 'Sistem İkonlarını Buraya Al'}
-          </button>
+          {!groupMenu.group.isPasswordLocked && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = groupMenu.group;
+                if (target.passwordProtected) {
+                  setGroupMenu(null);
+                  void window.kapsul.groups.lock(target.id);
+                } else {
+                  beginPasswordDrawer(target, 'set');
+                }
+              }}
+            >
+              {groupMenu.group.passwordProtected ? <Lock size={12} /> : <KeyRound size={12} />}
+              {groupMenu.group.passwordProtected
+                ? isEn
+                  ? 'Lock Private Group'
+                  : 'Gizli Grubu Kilitle'
+                : isEn
+                  ? 'Protect with Password'
+                  : 'Şifre Ekle'}
+            </button>
+          )}
+          {groupMenu.group.passwordProtected && !groupMenu.group.isPasswordLocked && (
+            <button
+              type="button"
+              onClick={() => beginPasswordDrawer(groupMenu.group, 'remove')}
+            >
+              <ShieldOff size={12} />
+              {isEn ? 'Remove Password' : 'Şifreyi Kaldır'}
+            </button>
+          )}
+          {!groupMenu.group.isPasswordLocked && (
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = groupMenu.group.id;
+                setGroupMenu(null);
+                void window.kapsul.groups.addSystemIcons(targetId);
+              }}
+            >
+              <Monitor size={12} />
+              {isEn ? 'Pull System Icons Here' : 'Sistem İkonlarını Buraya Al'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -922,14 +1288,14 @@ export function DesktopOverlayApp() {
               void window.kapsul.groups.update(target.id, { locked: !target.locked });
             }}
           >
-            {groupMenu.group.locked ? <Unlock size={12} /> : <Lock size={12} />}
+            {groupMenu.group.locked ? <PinOff size={12} /> : <Pin size={12} />}
             {groupMenu.group.locked
               ? isEn
-                ? 'Unlock Group'
-                : 'Kilidi Aç'
+                ? 'Unpin Position'
+                : 'Konum Sabitlemeyi Kaldır'
               : isEn
-                ? 'Lock Group'
-                : 'Grubu Kilitle'}
+                ? 'Pin Position'
+                : 'Konumu Sabitle'}
           </button>
           <button
             type="button"
@@ -945,17 +1311,19 @@ export function DesktopOverlayApp() {
                 ? 'Expand Group'
                 : 'Pencereyi Aç'
               : isEn
-                ? 'Roll Up (Collapse)'
-                : 'Pencereyi Katla'}
+                ? 'Collapse to Header'
+                : 'Başlığa Katla'}
           </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={() => animatedDeleteGroup(groupMenu.group.id)}
-          >
-            <Trash2 size={12} />
-            {isEn ? 'Remove Group (Restore Icons)' : 'Grubu Kaldır (İkonları Geri Koy)'}
-          </button>
+          {!groupMenu.group.isPasswordLocked && (
+            <button
+              type="button"
+              className="danger"
+              onClick={() => animatedDeleteGroup(groupMenu.group.id)}
+            >
+              <Trash2 size={12} />
+              {isEn ? 'Remove Group (Restore Icons)' : 'Grubu Kaldır (İkonları Geri Koy)'}
+            </button>
+          )}
         </div>
       )}
 

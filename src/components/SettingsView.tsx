@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Command,
   Download,
@@ -25,6 +25,7 @@ import type {
   AppLanguage,
   AppSettings,
   AppTheme,
+  AutoLaunchStatus,
   AutoWatchStatus,
   FolderAutoWatchMode,
   FolderAutoWatchStatus,
@@ -69,6 +70,20 @@ export function SettingsView({
   onOpenUpdateModal,
 }: SettingsViewProps) {
   const { lang, t } = useI18n();
+  const [autoLaunchStatus, setAutoLaunchStatus] = useState<AutoLaunchStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    window.kapsul.settings
+      .getAutoLaunchStatus?.()
+      .then((res) => {
+        if (active) setAutoLaunchStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [settings.launchAtStartup]);
 
   return (
     <div>
@@ -253,40 +268,99 @@ export function SettingsView({
             {t('toggleFolderAutoWatch')}
           </label>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-            <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              {t('folderWatchTargetLabel')}: {folderWatchStatus?.watchedDir || 'Downloads'}
-            </span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button
-                className="btn btn-sm"
-                onClick={async () => {
-                  const picked = await window.kapsul.folder.pick();
-                  if (picked) await onUpdateSettings({ autoWatchFolderPath: picked });
-                }}
-              >
-                <FolderOpen size={13} />
-                {t('pickFolderBtn')}
-              </button>
-              <div className="segmented">
-                {(
-                  [
-                    { id: 'smart-category', label: t('modeSmartCat') },
-                    { id: 'custom-rules', label: t('modeCustomRules') },
-                    { id: 'by-extension', label: t('modeByExt') },
-                  ] as Array<{ id: FolderAutoWatchMode; label: string }>
-                ).map((m) => (
+          {(() => {
+            const maxFolders = folderWatchStatus?.maxFolders ?? 2;
+            const watchedDirs =
+              folderWatchStatus?.watchedDirs && folderWatchStatus.watchedDirs.length > 0
+                ? folderWatchStatus.watchedDirs
+                : settings.autoWatchFolderPaths && settings.autoWatchFolderPaths.length > 0
+                  ? settings.autoWatchFolderPaths
+                  : [folderWatchStatus?.watchedDir || 'Downloads'].filter(Boolean);
+            const isAtMax = watchedDirs.length >= maxFolders;
+
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="nav-badge mono">
+                    {watchedDirs.length}/{maxFolders}
+                  </span>
+                  {watchedDirs.map((dir) => (
+                    <span
+                      key={dir}
+                      className="nav-badge mono"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}
+                    >
+                      <span>{dir}</span>
+                      {watchedDirs.length > 1 && (
+                        <button
+                          type="button"
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--ink-muted)',
+                            cursor: 'pointer',
+                            padding: 0,
+                            fontSize: 12,
+                            lineHeight: 1,
+                          }}
+                          title={lang === 'en' ? 'Remove folder' : 'Klasörü kaldır'}
+                          onClick={() => {
+                            const next = watchedDirs.filter((d) => d.toLowerCase() !== dir.toLowerCase());
+                            void onUpdateSettings({ autoWatchFolderPaths: next });
+                          }}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <button
-                    key={m.id}
-                    className={settings.autoWatchFolderMode === m.id ? 'active' : ''}
-                    onClick={() => void onUpdateSettings({ autoWatchFolderMode: m.id })}
+                    className="btn btn-sm"
+                    disabled={isAtMax}
+                    title={
+                      isAtMax
+                        ? lang === 'en'
+                          ? `Maximum ${maxFolders} folders allowed.`
+                          : `En fazla ${maxFolders} klasör izlenebilir.`
+                        : undefined
+                    }
+                    onClick={async () => {
+                      const picked = await window.kapsul.folder.pick();
+                      if (!picked) return;
+                      if (watchedDirs.some((d) => d.toLowerCase() === picked.toLowerCase())) return;
+                      await onUpdateSettings({
+                        autoWatchFolderPaths: [...watchedDirs, picked].slice(0, maxFolders),
+                      });
+                    }}
                   >
-                    {m.label}
+                    <FolderOpen size={13} />
+                    {lang === 'en'
+                      ? `Add Folder (${watchedDirs.length}/${maxFolders})`
+                      : `Klasör Ekle (${watchedDirs.length}/${maxFolders})`}
                   </button>
-                ))}
+                  <div className="segmented">
+                    {(
+                      [
+                        { id: 'smart-category', label: t('modeSmartCat') },
+                        { id: 'custom-rules', label: t('modeCustomRules') },
+                        { id: 'by-extension', label: t('modeByExt') },
+                      ] as Array<{ id: FolderAutoWatchMode; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        className={settings.autoWatchFolderMode === m.id ? 'active' : ''}
+                        onClick={() => void onUpdateSettings({ autoWatchFolderMode: m.id })}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -351,10 +425,58 @@ export function SettingsView({
             <input
               type="checkbox"
               checked={settings.launchAtStartup}
-              onChange={(e) => void onUpdateSettings({ launchAtStartup: e.target.checked })}
+              onChange={async (e) => {
+                await onUpdateSettings({ launchAtStartup: e.target.checked });
+                window.kapsul.settings
+                  .getAutoLaunchStatus?.()
+                  .then((res) => setAutoLaunchStatus(res))
+                  .catch(() => {});
+              }}
             />
             {t('toggleStartup')}
           </label>
+          {(autoLaunchStatus?.state === 'disabled-by-user' ||
+            autoLaunchStatus?.state === 'disabled-by-policy') && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--status-review-border)',
+                background: 'var(--status-review-bg)',
+                fontSize: 12,
+                color: 'var(--ink-primary)',
+              }}
+            >
+              <span>
+                {lang === 'en'
+                  ? 'Windows Startup Apps currently blocks Kapsül from auto-starting. Enable it in Windows Settings to allow launch at login.'
+                  : 'Windows Başlangıç Uygulamaları şu an Kapsül otomatik açılışını engelliyor. Etkinleştirmek için Windows Ayarları üzerinden aç.'}
+              </span>
+              <button
+                className="btn btn-sm"
+                onClick={() => void window.kapsul.system.openExternal('ms-settings:startupapps')}
+              >
+                <ExternalLink size={13} />
+                {lang === 'en' ? 'Open Windows Startup Settings' : 'Windows Başlangıç Ayarlarını Aç'}
+              </button>
+            </div>
+          )}
+          {autoLaunchStatus?.supported && autoLaunchStatus.enabled && (
+            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              {autoLaunchStatus.mode === 'store'
+                ? lang === 'en'
+                  ? 'Registered via Windows Startup Task (Microsoft Store).'
+                  : 'Windows Başlangıç Görevi (Microsoft Store) ile kayıtlı.'
+                : lang === 'en'
+                  ? 'Registered in Windows Startup (approved).'
+                  : 'Windows başlangıcına onaylı olarak kayıtlı.'}
+            </div>
+          )}
         </div>
       </div>
 

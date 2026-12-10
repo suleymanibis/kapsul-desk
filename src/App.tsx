@@ -18,6 +18,7 @@ import type {
   NamedZoneProfile,
   PcHealthSummary,
   SystemTelemetry,
+  UndoRedoStatus,
   UndoResult,
   UpdateState,
 } from '@shared/types';
@@ -92,8 +93,15 @@ export function App() {
   const [junkScan, setJunkScan] = useState<JunkScanResult | null>(null);
   const [junkLoading, setJunkLoading] = useState(false);
   const junkAutoScannedRef = useRef(false);
+  const healthAutoLoadedRef = useRef(false);
 
   const [history, setHistory] = useState<HistoryTransaction[]>([]);
+  const [undoRedoStatus, setUndoRedoStatus] = useState<UndoRedoStatus>({
+    canUndo: false,
+    canRedo: false,
+    nextUndoLabel: null,
+    nextRedoLabel: null,
+  });
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
@@ -249,6 +257,7 @@ export function App() {
     void analyzeDesktop();
     window.kapsul.updater.getState().then(setUpdateState).catch(() => {});
     window.kapsul.palette.getPinnedApps().then(setPalettePinnedIds).catch(() => {});
+    window.kapsul.actions?.status().then(setUndoRedoStatus).catch(() => {});
     window.kapsul.usage
       .snapshot('7d')
       .then((snap) => setUsageSnapshotItems(snap.items ?? []))
@@ -296,13 +305,35 @@ export function App() {
     const unsubUpdater = window.kapsul.updater.onStateChange((next) => {
       setUpdateState(next);
     });
+    const unsubUndoRedo = window.kapsul.actions?.onStatusChanged((st) => {
+      setUndoRedoStatus(st);
+    });
 
     const telemetryInterval = setInterval(() => {
-      void loadTelemetry();
-    }, 15000);
+      if (!document.hidden) {
+        void loadTelemetry();
+      }
+    }, 2000);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void loadTelemetry();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    // Preload real PC Health Summary shortly after launch so HomeHub never displays stale "Healthy"
+    const initialHealthTimer = setTimeout(() => {
+      if (!healthAutoLoadedRef.current) {
+        healthAutoLoadedRef.current = true;
+        void loadHealthSummary(false);
+      }
+    }, 450);
 
     return () => {
       clearInterval(telemetryInterval);
+      clearTimeout(initialHealthTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       unsubPalette();
       unsubWatch();
       unsubFolderWatch();
@@ -310,10 +341,10 @@ export function App() {
       unsubProfileSwitched();
       unsubSettings();
       unsubUpdater();
+      unsubUndoRedo?.();
     };
-  }, [loadSettingsAndWatch, loadTelemetry, loadHistory, loadProfiles, scanApps, analyzeDesktop, showToast]);
+  }, [loadSettingsAndWatch, loadTelemetry, loadHistory, loadProfiles, loadHealthSummary, scanApps, analyzeDesktop, showToast]);
 
-  const healthAutoLoadedRef = useRef(false);
   useEffect(() => {
     if (activeTab === 'usage' && !healthSummary && !healthLoading && !healthAutoLoadedRef.current) {
       healthAutoLoadedRef.current = true;
@@ -349,7 +380,14 @@ export function App() {
       showToast(
         updated.language === 'en'
           ? `Folder Auto-Watch ${updated.autoWatchFolder ? 'enabled' : 'disabled'}.`
-          : `İndirilenler / Klasör Gözcüsü ${updated.autoWatchFolder ? 'açıldı' : 'kapatıldı'}.`
+          : `Klasör Otomatik Gözcüsü ${updated.autoWatchFolder ? 'açıldı' : 'kapatıldı'}.`
+      );
+    } else if (patch.autoWatchFolderPaths !== undefined) {
+      const count = updated.autoWatchFolderPaths?.length ?? 1;
+      showToast(
+        updated.language === 'en'
+          ? `Watched folders updated (${count}/2).`
+          : `İzlenen klasörler güncellendi (${count}/2).`
       );
     } else if (patch.antiScrambleDesktop !== undefined) {
       showToast(
@@ -490,9 +528,19 @@ export function App() {
     const res = await window.kapsul.apps.launch({
       launchTarget: app.launchTarget,
       launchType: app.launchType,
+      name: app.name,
+      preferFocusExisting: true,
     });
     if (res.ok) {
-      showToast(lang === 'en' ? `Launched ${app.name}.` : `${app.name} başlatıldı.`);
+      showToast(
+        res.focusedExisting
+          ? lang === 'en'
+            ? `Switched to open ${app.name} window.`
+            : `${app.name} açık penceresi öne getirildi.`
+          : lang === 'en'
+            ? `Launched ${app.name}.`
+            : `${app.name} başlatıldı.`
+      );
     } else {
       showToast(
         res.error || (lang === 'en' ? `Could not launch ${app.name}.` : `${app.name} başlatılamadı.`),
@@ -610,6 +658,7 @@ export function App() {
   const handleCleaned = useCallback(
     (res: JunkCleanResult) => {
       void loadTelemetry();
+      void loadHealthSummary(true);
       if (res.cancelled) {
         showToast(
           lang === 'en'
@@ -797,6 +846,64 @@ export function App() {
       .map((x) => x.app);
   }, [appScan, palettePinnedIds, usageSnapshotItems]);
 
+  const handleGlobalUndo = useCallback(async () => {
+    const res = await window.kapsul.actions?.undo();
+    if (!res) return;
+    setUndoRedoStatus(res.status);
+    if (res.ok) {
+      await Promise.all([loadHistory(), analyzeDesktop()]);
+      showToast(
+        lang === 'en'
+          ? `Undone: ${res.label || 'Last action'}`
+          : `Geri alındı: ${res.label || 'Son işlem'}`
+      );
+    } else if (res.error) {
+      showToast(res.error, 'error');
+    }
+  }, [analyzeDesktop, lang, loadHistory, showToast]);
+
+  const handleGlobalRedo = useCallback(async () => {
+    const res = await window.kapsul.actions?.redo();
+    if (!res) return;
+    setUndoRedoStatus(res.status);
+    if (res.ok) {
+      await Promise.all([loadHistory(), analyzeDesktop()]);
+      showToast(
+        lang === 'en'
+          ? `Redone: ${res.label || 'Last undone action'}`
+          : `Yinelendi: ${res.label || 'Geri alınan işlem'}`
+      );
+    } else if (res.error) {
+      showToast(res.error, 'error');
+    }
+  }, [analyzeDesktop, lang, loadHistory, showToast]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        void handleGlobalUndo();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        void handleGlobalRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleGlobalRedo, handleGlobalUndo]);
+
   const lastPaletteRefreshRef = useRef(0);
 
   const openCommandPalette = useCallback(
@@ -831,6 +938,9 @@ export function App() {
           onOpenUpdateModal={() => setUpdateModalOpen(true)}
           resolvedTheme={resolvedTheme}
           onToggleTheme={handleSetTheme}
+          undoRedoStatus={undoRedoStatus}
+          onUndoAction={() => void handleGlobalUndo()}
+          onRedoAction={() => void handleGlobalRedo()}
         />
 
         <div className="workspace-body">

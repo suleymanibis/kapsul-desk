@@ -3,12 +3,72 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import type { AutoWatchEvent, AutoWatchStatus } from '../../shared/types';
+import type { AutoWatchEvent, AutoWatchStatus, DesktopGroupWindow, SemanticDesktopGroup } from '../../shared/types';
 import { ZONE_PATTERNS } from '../../shared/zonePatterns';
 import { positionSpecificIcons, readLiveDesktopState } from './desktopZoneEngine';
-import { findFreeSlotInZone, isIconInsideZone, pickZoneForIcon } from './zonePlanner';
+import { classifyDesktopIcon, findFreeSlotInZone, isIconInsideZone, pickZoneForIcon } from './zonePlanner';
+import { addItemsToDesktopGroup } from './desktopGroupManager';
 import { appendAutoWatchEventsBatch, loadUserData } from './storageService';
 import { getKnownWindowsPaths } from './windowsPaths';
+
+const GROUP_TITLE_MATCHERS: Array<{ pattern: RegExp; groups: SemanticDesktopGroup[] }> = [
+  { pattern: /(geliştirme|dev|ide|kod|yazılım|terminal|code)/i, groups: ['dev'] },
+  { pattern: /(oyun|game|steam|arena)/i, groups: ['games'] },
+  { pattern: /(belge|doc|klasör|folder|proje|project)/i, groups: ['documents', 'folders'] },
+  { pattern: /(medya|media|video|müzik|music|foto|photo|tasarım|creative)/i, groups: ['media', 'creative'] },
+  { pattern: /(tarayıcı|browser|iletişim|sohbet|comm|stream|yayın)/i, groups: ['browsers', 'communication'] },
+  { pattern: /(uygulama|app|hızlı|quick|araç|tool|sistem|system)/i, groups: ['utilities', 'productivity', 'security', 'browsers', 'communication', 'system'] },
+];
+
+const FALLBACK_GROUP_TITLE_RE = /(gelen|inbox|diğer|other|misc|belge|dosya|file)/i;
+
+/**
+ * Selects the best unlocked, non-private Desktop Group window for a newly arrived Desktop item.
+ * Never auto-drops random files into password-protected private groups.
+ */
+export function pickDesktopGroupForItem(
+  item: { name: string; parsingPath: string; isDirectory: boolean },
+  groups: DesktopGroupWindow[]
+): DesktopGroupWindow | null {
+  const candidates = groups.filter((g) => !g.passwordProtected);
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+
+  const sem = classifyDesktopIcon(item);
+  let bestGroup: DesktopGroupWindow | null = null;
+  let bestScore = -1;
+
+  for (const g of candidates) {
+    let score = 0;
+    for (const rule of GROUP_TITLE_MATCHERS) {
+      if (rule.pattern.test(g.title) && rule.groups.includes(sem)) {
+        score += 10;
+      }
+    }
+    // Check existing items inside this group so custom-named groups attract similar files/apps
+    let sameSemCount = 0;
+    for (const it of g.items) {
+      const itSem = classifyDesktopIcon({
+        name: it.name,
+        parsingPath: it.originalPath || it.currentPath,
+        isDirectory: it.isDirectory,
+      });
+      if (itSem === sem) sameSemCount++;
+    }
+    if (sameSemCount > 0) {
+      score += Math.min(8, sameSemCount * 2);
+    }
+    if (score === 0 && FALLBACK_GROUP_TITLE_RE.test(g.title)) {
+      score = 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestGroup = g;
+    }
+  }
+
+  return bestGroup ?? candidates[candidates.length - 1];
+}
 
 const IGNORED_TEMP_RE = /(\.tmp|\.crdownload|\.part|\.download|~$)|^(desktop\.ini|thumbs\.db)$/i;
 const MAX_EXPLORER_RETRIES = 3;
@@ -29,6 +89,7 @@ class DesktopAutoWatcher {
   private startupReconcileTimer: NodeJS.Timeout | null = null;
   private processing = false;
   private listeners = new Set<EventListener>();
+  private groupsChangedListeners = new Set<() => void>();
   private desktopDir = path.join(os.homedir(), 'Desktop');
   private cachedDelayMs = 2000;
 
@@ -41,15 +102,34 @@ class DesktopAutoWatcher {
     return () => this.listeners.delete(listener);
   }
 
+  public onGroupsChanged(listener: () => void): () => void {
+    this.groupsChangedListeners.add(listener);
+    return () => this.groupsChangedListeners.delete(listener);
+  }
+
+  /**
+   * Remembers an item intentionally placed/restored onto the Desktop so Auto-Watch
+   * does not immediately yank it back into a group window.
+   */
+  public markKnownPath(fullPath: string): void {
+    if (!fullPath) return;
+    const key = path.resolve(fullPath).toLowerCase();
+    this.knownPaths.add(key);
+    this.pendingItems.delete(key);
+  }
+
   public isRunning(): boolean {
     return this.watchers.length > 0;
   }
 
   public async getStatus(): Promise<AutoWatchStatus> {
     const data = await loadUserData();
+    const hasGroupsMode =
+      Boolean(data.settings.desktopGroupsEnabled) &&
+      data.desktopGroups.some((g) => !g.passwordProtected);
     return {
       running: this.watchers.length > 0,
-      hasActiveProfile: Boolean(data.activeZoneProfile),
+      hasActiveProfile: Boolean(data.activeZoneProfile || hasGroupsMode),
       watchedDir: this.desktopDir,
       recentEvents: data.autoWatchEvents,
     };
@@ -171,7 +251,11 @@ class DesktopAutoWatcher {
 
     try {
       const data = await loadUserData();
-      if (!data.settings.autoWatchDesktop || !data.activeZoneProfile) return 0;
+      if (!data.settings.autoWatchDesktop) return 0;
+      if (data.settings.desktopGroupsEnabled && data.desktopGroups.some((g) => !g.passwordProtected)) {
+        return 0;
+      }
+      if (!data.activeZoneProfile) return 0;
 
       const zones = data.activeZoneProfile.zones;
       if (!zones || zones.length === 0) return 0;
@@ -288,6 +372,65 @@ class DesktopAutoWatcher {
       const data = await loadUserData();
       if (!data.settings.autoWatchDesktop) return;
 
+      // Mode 1: Floating Desktop Group Windows mode (takes priority when enabled with non-private groups)
+      const useDesktopGroups =
+        Boolean(data.settings.desktopGroupsEnabled) &&
+        data.desktopGroups.some((g) => !g.passwordProtected);
+
+      if (useDesktopGroups) {
+        const events: AutoWatchEvent[] = [];
+        let groupsMutated = false;
+
+        for (const [key, item] of existingBatch) {
+          let stat: fs.Stats;
+          try {
+            stat = await fsp.stat(item.fullPath);
+          } catch {
+            continue;
+          }
+          const targetGroup = pickDesktopGroupForItem(
+            {
+              name: path.basename(item.fullPath),
+              parsingPath: item.fullPath,
+              isDirectory: stat.isDirectory(),
+            },
+            data.desktopGroups
+          );
+          if (!targetGroup) continue;
+
+          this.knownPaths.add(key);
+          const addRes = await addItemsToDesktopGroup(targetGroup.id, [item.fullPath], {
+            insertAtStart: true,
+            allowElevatedPublicMove: false,
+          });
+          if (addRes.addedCount > 0) {
+            groupsMutated = true;
+            events.push({
+              id: `aw-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+              timestamp: new Date().toISOString(),
+              iconName: path.basename(item.fullPath),
+              zoneTitle: targetGroup.title,
+              x: targetGroup.x,
+              y: targetGroup.y,
+            });
+          }
+        }
+
+        if (groupsMutated) {
+          for (const cb of this.groupsChangedListeners) cb();
+        }
+        if (events.length > 0) {
+          await appendAutoWatchEventsBatch(events);
+          for (const ev of events) {
+            for (const listener of this.listeners) {
+              listener(ev);
+            }
+          }
+        }
+        return;
+      }
+
+      // Mode 2: Classic Wallpaper Zones mode
       const zones = data.activeZoneProfile?.zones ?? ZONE_PATTERNS[0].zones;
       const overrides = data.activeZoneProfile?.manualOverrides ?? {};
       const liveState = await readLiveDesktopState();

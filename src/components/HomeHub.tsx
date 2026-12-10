@@ -63,21 +63,24 @@ export function HomeHub({
   const diskUsed = telemetry ? Math.max(0, telemetry.diskTotalBytes - telemetry.diskFreeBytes) : 0;
   const diskPct =
     telemetry && telemetry.diskTotalBytes > 0
-      ? Math.round((diskUsed / telemetry.diskTotalBytes) * 100)
+      ? (diskUsed / telemetry.diskTotalBytes) * 100
       : 0;
 
   const ramUsed = telemetry ? Math.max(0, telemetry.totalMemBytes - telemetry.freeMemBytes) : 0;
   const ramPct =
     telemetry && telemetry.totalMemBytes > 0
-      ? Math.round((ramUsed / telemetry.totalMemBytes) * 100)
+      ? (ramUsed / telemetry.totalMemBytes) * 100
       : 0;
 
-  const healthLabel =
-    healthSummary?.status === 'warning'
+  const healthLabel = !healthSummary
+    ? isEn
+      ? 'Checking...'
+      : 'Taranıyor...'
+    : healthSummary.status === 'warning'
       ? isEn
         ? 'Cleanup Suggested'
         : 'Temizlik Önerilir'
-      : healthSummary?.status === 'attention'
+      : healthSummary.status === 'attention'
         ? isEn
           ? 'Review'
           : 'İncelenebilir'
@@ -85,10 +88,11 @@ export function HomeHub({
           ? 'Healthy'
           : 'Sağlıklı';
 
-  const healthDotColor =
-    healthSummary?.status === 'warning'
+  const healthDotColor = !healthSummary
+    ? 'var(--ink-muted)'
+    : healthSummary.status === 'warning'
       ? 'var(--status-danger)'
-      : healthSummary?.status === 'attention'
+      : healthSummary.status === 'attention'
         ? 'var(--status-warn)'
         : 'var(--status-safe)';
 
@@ -205,16 +209,30 @@ export function HomeHub({
             <span>{healthLabel}</span>
           </button>
 
-          <div className="home-stat-pill">
+          <div
+            className="home-stat-pill"
+            title={
+              telemetry
+                ? `${formatBytes(ramUsed)} / ${formatBytes(telemetry.totalMemBytes)}`
+                : undefined
+            }
+          >
             <Cpu size={14} color="var(--accent-primary)" />
             <span>{isEn ? 'RAM' : 'Bellek'}</span>
-            <strong>{telemetry ? `${ramPct}%` : '—'}</strong>
+            <strong className="mono">{telemetry ? `${ramPct.toFixed(1)}%` : '—'}</strong>
           </div>
 
-          <div className="home-stat-pill">
+          <div
+            className="home-stat-pill"
+            title={
+              telemetry
+                ? `${formatBytes(diskUsed)} / ${formatBytes(telemetry.diskTotalBytes)}`
+                : undefined
+            }
+          >
             <HardDrive size={14} color="var(--accent-secondary)" />
             <span>Disk</span>
-            <strong>{telemetry ? `${diskPct}%` : '—'}</strong>
+            <strong className="mono">{telemetry ? `${diskPct.toFixed(1)}%` : '—'}</strong>
           </div>
 
           <button

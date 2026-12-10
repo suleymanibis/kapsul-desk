@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
   "main": "dist-electron/electron/main.js",
@@ -73,6 +73,9 @@
       "publisherDisplayName": "Suleyman Ibis",
       "displayName": "Kapsül",
       "backgroundColor": "#070708",
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.22621.0",
+      "customManifestPath": "build/appx/appxmanifest.xml",
       "languages": [
         "tr-TR",
         "en-US"
