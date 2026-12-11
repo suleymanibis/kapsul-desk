@@ -1,6 +1,7 @@
 {
   "name": "kapsul-desk",
   "version": "1.9.2",
+  "license": "MIT",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
   "main": "dist-electron/electron/main.js",
