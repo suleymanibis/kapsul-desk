@@ -301,10 +301,26 @@ export function DesktopOverlayApp() {
     };
   }, [hydrateIcons]);
 
+  const [viewport, setViewport] = useState(() => ({
+    w: Math.max(400, window.innerWidth),
+    h: Math.max(300, window.innerHeight),
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({
+        w: Math.max(400, window.innerWidth),
+        h: Math.max(300, window.innerHeight),
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   // Clamp all group coordinates safely inside current viewport (and preview live resize reflow)
   const displayGroups = useMemo(() => {
-    const maxW = Math.max(400, window.innerWidth);
-    const maxH = Math.max(300, window.innerHeight);
+    const maxW = viewport.w;
+    const maxH = viewport.h;
 
     let working = groups;
     if (interaction) {
@@ -338,7 +354,7 @@ export function DesktopOverlayApp() {
       const clampedY = Math.max(4, Math.min(maxH - effH - 4, raw.y));
       return { ...raw, x: clampedX, y: clampedY, width: clampedW, height: clampedH };
     });
-  }, [groups, interaction]);
+  }, [groups, interaction, viewport]);
 
   // Transition-aware Win32 SetWindowRgn sync (unions prev + next rects during 220ms roll-up & reflow glide)
   useEffect(() => {
@@ -1045,6 +1061,14 @@ export function DesktopOverlayApp() {
                       );
                     }}
                     onPointerUp={(e) => {
+                      const val = Number((e.target as HTMLInputElement).value);
+                      void window.kapsul.groups.update(group.id, { bgOpacity: val });
+                    }}
+                    onKeyUp={(e) => {
+                      const val = Number((e.target as HTMLInputElement).value);
+                      void window.kapsul.groups.update(group.id, { bgOpacity: val });
+                    }}
+                    onBlur={(e) => {
                       const val = Number((e.target as HTMLInputElement).value);
                       void window.kapsul.groups.update(group.id, { bgOpacity: val });
                     }}

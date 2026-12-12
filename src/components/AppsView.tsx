@@ -62,6 +62,7 @@ interface AppsViewProps {
   initialFilter?: 'all' | 'unused-heavy' | null;
   onClearInitialFilter?: () => void;
   wingetCheckNonce?: number;
+  onConsumeWingetCheck?: () => void;
   onRescan: () => void;
   onLaunch: (app: InstalledApp) => void;
   onUninstall: (
@@ -99,6 +100,7 @@ export function AppsView({
   initialFilter,
   onClearInitialFilter,
   wingetCheckNonce = 0,
+  onConsumeWingetCheck,
   onRescan,
   onLaunch,
   onUninstall,
@@ -146,20 +148,30 @@ export function AppsView({
   const [batchUpdating, setBatchUpdating] = useState<boolean>(false);
 
   useEffect(() => {
+    let cancelled = false;
     window.kapsul.winget
       .availability()
-      .then((res) => setWingetAvailable(Boolean(res?.available)))
-      .catch(() => setWingetAvailable(false));
+      .then((res) => {
+        if (!cancelled) setWingetAvailable(Boolean(res?.available));
+      })
+      .catch(() => {
+        if (!cancelled) setWingetAvailable(false);
+      });
 
     window.kapsul.usage
       .snapshot('all')
-      .then((snap) => setUsageItems(Array.isArray(snap?.items) ? snap.items : []))
-      .catch(() => setUsageItems([]));
+      .then((snap) => {
+        if (!cancelled) setUsageItems(Array.isArray(snap?.items) ? snap.items : []);
+      })
+      .catch(() => {
+        if (!cancelled) setUsageItems([]);
+      });
 
     const unsub = window.kapsul.winget.onProgress((p) => {
       setBatchProgress(p);
     });
     return () => {
+      cancelled = true;
       unsub();
       if (rowClickTimerRef.current !== null) {
         window.clearTimeout(rowClickTimerRef.current);
@@ -195,6 +207,7 @@ export function AppsView({
 
   useEffect(() => {
     if (wingetCheckNonce > 0) {
+      onConsumeWingetCheck?.();
       void handleCheckWinget();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -503,6 +516,10 @@ export function AppsView({
   }, [apps, wingetUpgrades]);
 
   const unusedHeavySet = useMemo(() => new Set(unusedHeavyIds), [unusedHeavyIds]);
+  const visibleUnusedCount = useMemo(
+    () => visiblePool.filter((a) => unusedHeavySet.has(a.id)).length,
+    [visiblePool, unusedHeavySet]
+  );
 
   const filteredApps = useMemo(() => {
     const q = normalizeTurkishSearch(searchQuery.trim());
@@ -818,8 +835,8 @@ export function AppsView({
           <button
             type="button"
             className={`icon-btn app-row-subtle-btn ${app.isFavorite ? 'fav-active visible' : ''}`}
-            title={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
-            aria-label={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
+            title={app.isFavorite ? (isEn ? 'Unpin' : 'Sabitlemeyi kaldır') : isEn ? 'Pin to top' : 'Üste sabitle'}
+            aria-label={app.isFavorite ? (isEn ? 'Unpin' : 'Sabitlemeyi kaldır') : isEn ? 'Pin to top' : 'Üste sabitle'}
             onClick={() => onToggleFavorite(app.id)}
           >
             <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
@@ -1154,7 +1171,7 @@ export function AppsView({
               <span className="seg-count">{appUpgradeMap.size}</span>
             </button>
           )}
-          {unusedHeavySet.size > 0 && (
+          {visibleUnusedCount > 0 && (
             <button
               type="button"
               className={filterMode === 'unused-heavy' ? 'active' : ''}
@@ -1169,7 +1186,7 @@ export function AppsView({
               }}
             >
               <span>{isEn ? 'Not opened in 60+ days' : '60+ gündür açılmayan'}</span>
-              <span className="seg-count">{unusedHeavySet.size}</span>
+              <span className="seg-count">{visibleUnusedCount}</span>
             </button>
           )}
           <button
@@ -1909,7 +1926,14 @@ export function AppsView({
               }
             }}
           >
-            <div className="modal-box" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+            <div
+              className="modal-box"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('leftoverPromptTitle')}
+              style={{ maxWidth: 560 }}
+              onClick={(e) => e.stopPropagation()}
+            >
               <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 8 }}>
                 <ShieldCheck size={20} color="var(--status-safe)" />
                 <h3 style={{ margin: 0 }}>{t('leftoverPromptTitle')}</h3>

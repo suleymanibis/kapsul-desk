@@ -168,7 +168,7 @@ export function AboutView({
           <span className="kpi-value" style={{ fontSize: 18 }}>
             MIT
           </span>
-          <span className="kpi-sub">Open Source</span>
+          <span className="kpi-sub">{lang === 'en' ? 'Open Source' : 'Açık Kaynak'}</span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Electron / Chrome</span>

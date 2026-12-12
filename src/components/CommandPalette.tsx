@@ -264,9 +264,9 @@ export function CommandPalette({
       {
         id: 'nav:folder',
         group: 'actions',
-        label: isEn ? 'Folder Categorizer' : 'Klasör Kategorileyici',
+        label: isEn ? 'Folder Organizer' : 'Klasör Düzenleyici',
         icon: <FolderTree size={14} />,
-        keywords: 'folder categorizer klasor kategorileyici kurallar rules',
+        keywords: 'folder organizer categorizer klasor duzenleyici kategorileyici kurallar rules',
         onSelect: () => onNavigate('folder'),
       },
       {
@@ -450,15 +450,21 @@ export function CommandPalette({
     setActiveIndex(0);
     setEditFrequent(initialEditFrequent);
 
-    if (initialEditFrequent) addInputRef.current?.focus();
-    else inputRef.current?.focus();
-
     return () => {
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && prev.isConnected) prev.focus();
     };
   }, [open, initialEditFrequent]);
+
+  useEffect(() => {
+    if (!open) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (editFrequent) addInputRef.current?.focus();
+      else inputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, editFrequent]);
 
   useEffect(() => {
     setActiveIndex((prev) => {
@@ -630,6 +636,7 @@ export function CommandPalette({
                         disabled={idx === 0}
                         onClick={() => handleMoveFrequent(idx, -1)}
                         title={isEn ? 'Move up' : 'Yukarı'}
+                        aria-label={isEn ? `Move ${app.name} up` : `${app.name} yukarı taşı`}
                       >
                         <ChevronUp size={13} />
                       </button>
@@ -640,6 +647,7 @@ export function CommandPalette({
                         disabled={idx === frequentApps.length - 1}
                         onClick={() => handleMoveFrequent(idx, 1)}
                         title={isEn ? 'Move down' : 'Aşağı'}
+                        aria-label={isEn ? `Move ${app.name} down` : `${app.name} aşağı taşı`}
                       >
                         <ChevronDown size={13} />
                       </button>
@@ -649,6 +657,7 @@ export function CommandPalette({
                         style={{ width: 24, height: 24 }}
                         onClick={() => handleRemoveFrequent(app.id)}
                         title={isEn ? 'Remove' : 'Çıkar'}
+                        aria-label={isEn ? `Remove ${app.name}` : `${app.name} çıkar`}
                       >
                         <X size={13} />
                       </button>

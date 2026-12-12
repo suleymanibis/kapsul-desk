@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { PcHealthSummary } from '@shared/types';
+import { hasHealthSuggestions } from '@shared/appHelpers';
 import { useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 
@@ -35,15 +36,13 @@ export function PcHealthSummaryCard({
   const isEn = lang === 'en';
   const [expanded, setExpanded] = useState(false);
 
-  const status = summary?.status ?? 'good';
   const unusedCount = summary?.unusedHeavyApps.length ?? 0;
   const unusedTotalBytes = summary?.unusedHeavyTotalBytes ?? 0;
   const highImpactCount = summary?.highImpactStartupApps.length ?? 0;
   const pendingBytes = summary?.pendingJunkBytes ?? 0;
   const pendingFiles = summary?.pendingJunkFiles ?? 0;
 
-  const hasSuggestions =
-    status !== 'good' || unusedCount > 0 || highImpactCount > 0 || pendingBytes > 0;
+  const hasSuggestions = hasHealthSuggestions(summary);
 
   const statusBadgeText = hasSuggestions
     ? isEn

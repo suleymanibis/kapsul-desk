@@ -351,7 +351,9 @@ public static class KapsulOverlayWin32 {
         }
         if (spec == "EMPTY" || string.IsNullOrWhiteSpace(spec)) {
             IntPtr empty = CreateRectRgn(0, 0, 0, 0);
-            SetWindowRgn(_targetHwnd, empty, true);
+            if (SetWindowRgn(_targetHwnd, empty, true) == 0) {
+                DeleteObject(empty);
+            }
             return;
         }
 
@@ -375,8 +377,10 @@ public static class KapsulOverlayWin32 {
             CombineRgn(combined, combined, box, RGN_OR);
             DeleteObject(box);
         }
-        // OS takes ownership of 'combined' after SetWindowRgn succeeds
-        SetWindowRgn(_targetHwnd, combined, true);
+        // OS takes ownership of 'combined' only when SetWindowRgn returns non-zero
+        if (SetWindowRgn(_targetHwnd, combined, true) == 0) {
+            DeleteObject(combined);
+        }
         PinToBottom();
     }
 
@@ -475,12 +479,16 @@ export class DesktopWindowBridge {
   private scriptPath: string | null = null;
   private ready = false;
   private pendingCommands: string[] = [];
+  private generation = 0;
 
   public async attach(hwndDecimal: string): Promise<void> {
     this.detach();
+    const myGen = ++this.generation;
 
     const dir = getDataDir();
     await fs.mkdir(dir, { recursive: true });
+    if (this.generation !== myGen) return;
+
     const scriptFile = path.join(dir, `kapsul-overlay-bridge-${crypto.randomBytes(3).toString('hex')}.ps1`);
     this.scriptPath = scriptFile;
 
@@ -496,6 +504,10 @@ if (-not ('KapsulOverlayWin32' -as [type])) {
 `;
 
     await fs.writeFile(scriptFile, `\uFEFF${ps}`, 'utf-8');
+    if (this.generation !== myGen) {
+      void fs.rm(scriptFile, { force: true }).catch(() => {});
+      return;
+    }
 
     const child = spawn(
       'powershell.exe',
@@ -509,6 +521,16 @@ if (-not ('KapsulOverlayWin32' -as [type])) {
 
     this.proc = child;
     this.ready = false;
+
+    // Drain stderr so OS pipe buffer never stalls the PowerShell bridge
+    child.stderr.resume();
+    child.on('error', () => {
+      if (this.proc === child) {
+        this.proc = null;
+        this.ready = false;
+      }
+      void fs.rm(scriptFile, { force: true }).catch(() => {});
+    });
 
     child.stdout.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf-8');
@@ -526,9 +548,10 @@ if (-not ('KapsulOverlayWin32' -as [type])) {
         this.proc = null;
         this.ready = false;
       }
-      if (scriptFile) {
-        void fs.rm(scriptFile, { force: true }).catch(() => {});
+      if (this.scriptPath === scriptFile) {
+        this.scriptPath = null;
       }
+      void fs.rm(scriptFile, { force: true }).catch(() => {});
     });
   }
 
@@ -565,6 +588,7 @@ if (-not ('KapsulOverlayWin32' -as [type])) {
   }
 
   public detach(): void {
+    this.generation++;
     const child = this.proc;
     this.proc = null;
     this.ready = false;
@@ -575,15 +599,15 @@ if (-not ('KapsulOverlayWin32' -as [type])) {
       } catch {
         // ignore
       }
-      setTimeout(() => {
+      const killTimer = setTimeout(() => {
         try {
           if (!child.killed) child.kill();
         } catch {
           // ignore
         }
       }, 300);
-    }
-    if (this.scriptPath) {
+      child.once('exit', () => clearTimeout(killTimer));
+    } else if (this.scriptPath) {
       const f = this.scriptPath;
       this.scriptPath = null;
       void fs.rm(f, { force: true }).catch(() => {});

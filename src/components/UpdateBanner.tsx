@@ -205,7 +205,14 @@ export function UpdateModal({
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-box" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-box"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('updateModalTitle')}
+        style={{ maxWidth: 560 }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <Sparkles size={18} color="var(--accent-amber)" />
@@ -267,7 +274,7 @@ export function UpdateModal({
               className="mono"
               style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 6, letterSpacing: '0.06em' }}
             >
-              {t('updateNotesLabel').toUpperCase()}
+              {t('updateNotesLabel').toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US')}
               {release.assetSize > 0 ? ` · ${formatBytes(release.assetSize)}` : ''}
             </div>
             <div className="update-notes-box">

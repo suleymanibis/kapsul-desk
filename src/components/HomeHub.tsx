@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { InstalledApp, PcHealthSummary, SystemTelemetry } from '@shared/types';
+import { hasHealthSuggestions } from '@shared/appHelpers';
 import type { ActiveTab } from './TitleBar';
 import { useI18n } from '../i18n';
 import { formatBytes, getInitials } from '../utils/format';
@@ -72,23 +73,25 @@ export function HomeHub({
       ? (ramUsed / telemetry.totalMemBytes) * 100
       : 0;
 
+  const healthHasSuggestions = hasHealthSuggestions(healthSummary);
+
   const healthLabel = !healthSummary
     ? isEn
       ? 'Checking...'
       : 'Taranıyor...'
-    : healthSummary.status === 'good'
+    : healthHasSuggestions
       ? isEn
-        ? 'Healthy'
-        : 'Sağlıklı'
-      : isEn
         ? 'Space Suggestions'
-        : 'Alan Önerileri';
+        : 'Alan Önerileri'
+      : isEn
+        ? 'Healthy'
+        : 'Sağlıklı';
 
   const healthDotColor = !healthSummary
     ? 'var(--ink-muted)'
-    : healthSummary.status === 'good'
-      ? 'var(--status-safe)'
-      : 'var(--status-warn)';
+    : healthHasSuggestions
+      ? 'var(--status-warn)'
+      : 'var(--status-safe)';
 
   const tiles: HubTileDef[] = [
     {
@@ -212,7 +215,7 @@ export function HomeHub({
             }
           >
             <Cpu size={14} color="var(--accent-primary)" />
-            <span>{isEn ? 'RAM' : 'Bellek'}</span>
+            <span>RAM</span>
             <strong className="mono">{telemetry ? `${ramPct.toFixed(1)}%` : '—'}</strong>
           </div>
 

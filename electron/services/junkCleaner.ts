@@ -50,9 +50,12 @@ export function isSafeSteamRedistPath(targetPath: string): boolean {
 }
 
 export function isProtectedPath(targetPath: string): boolean {
-  const normalized = path.resolve(targetPath).toLowerCase();
-  if (/^[a-z]:\\?$/.test(normalized)) return true;
-  if (normalized === os.homedir().toLowerCase()) return true;
+  const normalized = path.resolve(targetPath).toLowerCase().replace(/[\\/]+$/, '');
+  const sysRoot = (process.env.SystemRoot || 'C:\\Windows').toLowerCase().replace(/[\\/]+$/, '');
+  if (/^[a-z]:$/.test(normalized)) return true;
+  if (normalized === os.homedir().toLowerCase().replace(/[\\/]+$/, '')) return true;
+  if (normalized === sysRoot || normalized === 'c:\\windows') return true;
+  if (normalized === `${sysRoot}\\explorer.exe` || normalized === 'c:\\windows\\explorer.exe') return true;
   if (normalized.includes('\\.git\\') || normalized.endsWith('\\.git')) return true;
   for (const prefix of getProtectedPrefixes()) {
     if (normalized === prefix || normalized.startsWith(prefix + '\\')) {
@@ -869,7 +872,27 @@ export async function cleanSelectedJunk(params: {
       // Fast batched Recycle Bin deletion (200 files per SHFileOperationW call!)
       const BATCH_SIZE = 200;
       for (let i = 0; i < safeEntries.length && !cancelRequested; i += BATCH_SIZE) {
-        const chunk = safeEntries.slice(i, i + BATCH_SIZE);
+        const rawChunk = safeEntries.slice(i, i + BATCH_SIZE);
+        // Re-verify empty directories right before trashing so files added after scan are never deleted
+        const chunk: JunkFileEntry[] = [];
+        for (const item of rawChunk) {
+          if (item.isDirectory) {
+            try {
+              const contents = await fs.readdir(item.path);
+              if (contents.length > 0) {
+                skippedFiles++;
+                processedFiles++;
+                continue;
+              }
+            } catch {
+              skippedFiles++;
+              processedFiles++;
+              continue;
+            }
+          }
+          chunk.push(item);
+        }
+        if (chunk.length === 0) continue;
         emitProgress(catId, chunk[0].name, true);
 
         const batchOk = await batchTrashPathsWin32(chunk.map((c) => c.path));

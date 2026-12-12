@@ -5773,7 +5773,7 @@ body.kapsul-overlay-mode #root {
 
 .app-row-popover {
   position: fixed;
-  z-index: 950;
+  z-index: 110;
   min-width: 172px;
   padding: 5px;
   border-radius: var(--radius-md);
@@ -6344,6 +6344,7 @@ body.kapsul-overlay-mode #root {
 .usage-table {
   display: flex;
   flex-direction: column;
+  overflow-x: auto;
 }
 
 .usage-table-head,
@@ -6506,11 +6507,7 @@ body.kapsul-overlay-mode #root {
   }
   .usage-table-head,
   .usage-table-row {
-    grid-template-columns: minmax(170px, 1.4fr) minmax(130px, 1fr) 92px 68px 118px;
-  }
-  .usage-table-head > :nth-child(5),
-  .usage-table-row > :nth-child(5) {
-    display: none;
+    min-width: 720px;
   }
 }
 

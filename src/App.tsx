@@ -84,6 +84,8 @@ export function App() {
   const [folderJumpPath, setFolderJumpPath] = useState<string | null>(null);
   const [appsInitialFilter, setAppsInitialFilter] = useState<'all' | 'unused-heavy' | null>(null);
   const [wingetCheckNonce, setWingetCheckNonce] = useState(0);
+  const [folderRefreshNonce, setFolderRefreshNonce] = useState(0);
+  const scanAppsReqRef = useRef(0);
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
   const [watchStatus, setWatchStatus] = useState<AutoWatchStatus | null>(null);
@@ -209,9 +211,11 @@ export function App() {
   }, []);
 
   const scanApps = useCallback(async () => {
+    const reqId = ++scanAppsReqRef.current;
     setAppsLoading(true);
     try {
       const res = await window.kapsul.apps.scan();
+      if (reqId !== scanAppsReqRef.current) return;
       setAppScan(res);
 
       const withIcons = res.apps
@@ -220,16 +224,24 @@ export function App() {
 
       const batchSize = 36;
       for (let i = 0; i < withIcons.length; i += batchSize) {
+        if (reqId !== scanAppsReqRef.current) return;
         const chunk = withIcons.slice(i, i + batchSize);
         const batchMap = await window.kapsul.apps.getIcons(chunk);
+        if (reqId !== scanAppsReqRef.current) return;
         setIcons((prev) => ({ ...prev, ...batchMap }));
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Scan failed.', 'error');
+      if (reqId !== scanAppsReqRef.current) return;
+      showToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Scan failed.' : 'Tarama başarısız.',
+        'error'
+      );
     } finally {
-      setAppsLoading(false);
+      if (reqId === scanAppsReqRef.current) {
+        setAppsLoading(false);
+      }
     }
-  }, [showToast]);
+  }, [lang, showToast]);
 
   const analyzeDesktop = useCallback(async () => {
     setDesktopLoading(true);
@@ -237,11 +249,14 @@ export function App() {
       const res = await window.kapsul.desktop.analyze();
       setDesktopData(res);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Desktop scan failed.', 'error');
+      showToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Desktop scan failed.' : 'Masaüstü taraması başarısız.',
+        'error'
+      );
     } finally {
       setDesktopLoading(false);
     }
-  }, [showToast]);
+  }, [lang, showToast]);
 
   const scanJunk = useCallback(async () => {
     setJunkLoading(true);
@@ -249,11 +264,14 @@ export function App() {
       const res = await window.kapsul.junk.scan();
       setJunkScan(res);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Junk scan failed.', 'error');
+      showToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Junk scan failed.' : 'Temizlik taraması başarısız.',
+        'error'
+      );
     } finally {
       setJunkLoading(false);
     }
-  }, [showToast]);
+  }, [lang, showToast]);
 
   useEffect(() => {
     void loadSettingsAndWatch();
@@ -272,6 +290,10 @@ export function App() {
 
     const unsubPalette = window.kapsul.palette.onOpen(() => {
       void loadProfiles();
+      window.kapsul.usage
+        .snapshot('7d')
+        .then((snap) => setUsageSnapshotItems(snap.items ?? []))
+        .catch(() => {});
       setPaletteEditFrequent(false);
       setPaletteOpen(true);
     });
@@ -458,7 +480,14 @@ export function App() {
     const res = await window.kapsul.backup.importJson();
     if (res.canceled) return;
     if (res.ok && res.summary) {
-      await Promise.all([loadSettingsAndWatch(), scanApps(), loadHistory()]);
+      await Promise.all([
+        loadSettingsAndWatch(),
+        scanApps(),
+        loadHistory(),
+        loadProfiles(),
+        window.kapsul.palette.getPinnedApps().then(setPalettePinnedIds).catch(() => {}),
+      ]);
+      void loadHealthSummary(false);
       showToast(
         lang === 'en'
           ? `Imported ${res.summary.profilesCount} profiles, ${res.summary.rulesCount} rules, ${res.summary.overridesCount} overrides, ${res.summary.favoritesCount} favorites.`
@@ -569,6 +598,7 @@ export function App() {
     if (res.ok) {
       if (res.method === 'uwp' || res.waited) {
         await scanApps();
+        void loadHealthSummary(false);
         showToast(lang === 'en' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
       } else if (res.method === 'settings') {
         showToast(
@@ -593,7 +623,15 @@ export function App() {
   };
 
   const handleChangeCategory = async (appId: string, category: AppCategoryId | null) => {
-    await window.kapsul.apps.setCategory(appId, category);
+    try {
+      await window.kapsul.apps.setCategory(appId, category);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Could not update category.' : 'Kategori güncellenemedi.',
+        'error'
+      );
+      return;
+    }
     setAppScan((prev) => {
       if (!prev) return prev;
       const updatedApps = prev.apps.map((a) => {
@@ -631,14 +669,21 @@ export function App() {
   };
 
   const handleToggleFavorite = async (appId: string) => {
-    const { favorites } = await window.kapsul.apps.toggleFavorite(appId);
-    setAppScan((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        apps: prev.apps.map((a) => ({ ...a, isFavorite: favorites.includes(a.id) })),
-      };
-    });
+    try {
+      const { favorites } = await window.kapsul.apps.toggleFavorite(appId);
+      setAppScan((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          apps: prev.apps.map((a) => ({ ...a, isFavorite: favorites.includes(a.id) })),
+        };
+      });
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Could not update pinned state.' : 'Sabitleme güncellenemedi.',
+        'error'
+      );
+    }
   };
 
   const handleUndo = async (txId: string): Promise<UndoResult | null> => {
@@ -657,7 +702,10 @@ export function App() {
       );
       return res;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Undo failed.', 'error');
+      showToast(
+        err instanceof Error ? err.message : lang === 'en' ? 'Undo failed.' : 'Geri alma başarısız.',
+        'error'
+      );
       return null;
     }
   };
@@ -680,7 +728,7 @@ export function App() {
         );
       }
     },
-    [lang, loadTelemetry, showToast]
+    [lang, loadHealthSummary, loadTelemetry, showToast]
   );
 
   const handleApplyToast = useCallback(
@@ -858,6 +906,7 @@ export function App() {
     if (!res) return;
     setUndoRedoStatus(res.status);
     if (res.ok) {
+      setFolderRefreshNonce((n) => n + 1);
       await Promise.all([loadHistory(), analyzeDesktop()]);
       showToast(
         lang === 'en'
@@ -874,6 +923,7 @@ export function App() {
     if (!res) return;
     setUndoRedoStatus(res.status);
     if (res.ok) {
+      setFolderRefreshNonce((n) => n + 1);
       await Promise.all([loadHistory(), analyzeDesktop()]);
       showToast(
         lang === 'en'
@@ -993,6 +1043,7 @@ export function App() {
                 initialFilter={appsInitialFilter}
                 onClearInitialFilter={() => setAppsInitialFilter(null)}
                 wingetCheckNonce={wingetCheckNonce}
+                onConsumeWingetCheck={() => setWingetCheckNonce(0)}
                 onRescan={scanApps}
                 onLaunch={handleLaunchApp}
                 onUninstall={handleUninstallApp}
@@ -1026,6 +1077,7 @@ export function App() {
                 settings={settings}
                 folderWatchStatus={folderWatchStatus}
                 initialFolderPath={folderJumpPath}
+                refreshNonce={folderRefreshNonce}
                 onConsumeInitialFolder={() => setFolderJumpPath(null)}
                 onUpdateSettings={handleUpdateSettings}
                 onApplyComplete={handleApplyToast}
@@ -1049,6 +1101,7 @@ export function App() {
             {activeTab === 'startup' && (
               <StartupView
                 installedApps={appScan?.apps ?? []}
+                onChanged={() => void loadHealthSummary(false)}
                 onToast={handleSimpleToast}
               />
             )}

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -147,6 +147,7 @@ let cachedSavedProfiles: NamedZoneProfile[] = [];
 let cachedActiveProfileId: string | null = null;
 let lastJunkScanCache: Awaited<ReturnType<typeof scanJunkFiles>> | null = null;
 let updateCheckInterval: NodeJS.Timeout | null = null;
+let initialUpdateCheckTimer: NodeJS.Timeout | null = null;
 
 function syncGlobalPaletteShortcut(enabled: boolean): void {
   if (process.env.KAPSUL_SMOKE_TEST === '1') return;
@@ -349,6 +350,7 @@ async function spawnNewGroupAtCursor(): Promise<void> {
     await createDesktopGroup({
       x: cursor?.x,
       y: cursor?.y,
+      isScreenPoint: Boolean(cursor),
       workArea,
       lang: currentLanguage,
     });
@@ -446,8 +448,13 @@ function updateTrayMenu(): void {
     {
       label: isEn ? 'Open Kapsül' : 'Kapsül Penceresini Aç',
       click: () => {
-        mainWindow?.show();
-        mainWindow?.focus();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        } else {
+          createWindow();
+        }
       },
     },
     {
@@ -466,7 +473,8 @@ function updateTrayMenu(): void {
         await updateAppSettings({ desktopGroupsEnabled: next });
         if (next) ensureOverlayWindow();
         else destroyOverlayWindow();
-        updateTrayMenu();
+        if (shouldKeepTray()) updateTrayMenu();
+        else destroyTray();
         safeSend('settings:changed');
         await broadcastDesktopGroupsState();
       },
@@ -498,7 +506,8 @@ function updateTrayMenu(): void {
         await updateAppSettings({ autoWatchDesktop: next });
         if (next) await desktopAutoWatcher.start();
         else desktopAutoWatcher.stop();
-        updateTrayMenu();
+        if (shouldKeepTray()) updateTrayMenu();
+        else destroyTray();
         safeSend('settings:changed');
       },
     },
@@ -517,7 +526,8 @@ function updateTrayMenu(): void {
           prefixNumbers: updated.autoWatchFolderPrefixNumbers,
           delayMs: updated.autoWatchDelayMs,
         });
-        updateTrayMenu();
+        if (shouldKeepTray()) updateTrayMenu();
+        else destroyTray();
         safeSend('settings:changed');
       },
     },
@@ -530,6 +540,7 @@ function updateTrayMenu(): void {
         folderAutoWatcher.stop();
         antiScrambleGuard.cancelPending();
         destroyOverlayWindow();
+        destroyTray();
         app.quit();
       },
     }
@@ -549,8 +560,13 @@ function ensureTray(): void {
     tray = new Tray(img);
     tray.setToolTip('Kapsül');
     tray.on('double-click', () => {
-      mainWindow?.show();
-      mainWindow?.focus();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      } else {
+        createWindow();
+      }
     });
     updateTrayMenu();
   } catch {
@@ -592,6 +608,10 @@ function createWindow(): void {
       ensureTray();
       mainWindow?.hide();
     }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -924,7 +944,7 @@ function registerIpcHandlers(): void {
     restoreDesktopZoneSnapshot(snapshotId)
   );
   ipcMain.handle('zones:pickImage', async () => {
-    if (!mainWindow) return null;
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
     const res = await dialog.showOpenDialog(mainWindow, {
       title: 'Masaüstü Arkaplan Görseli Seç',
       properties: ['openFile'],
@@ -972,6 +992,12 @@ function registerIpcHandlers(): void {
           id: `grp-create-${createdId}-${Date.now()}`,
           label: `${currentLanguage === 'en' ? 'Create group' : 'Grup oluştur'}: ${res.group.title}`,
           undo: async () => {
+            const beforeDel = (await listDesktopGroups()).find((g) => g.id === createdId);
+            for (const it of beforeDel?.items ?? []) {
+              if (it.storageMode === 'vaulted' && it.originalPath) {
+                desktopAutoWatcher.markKnownPath(it.originalPath);
+              }
+            }
             await deleteDesktopGroup(createdId);
             await broadcastDesktopGroupsState();
           },
@@ -1191,11 +1217,25 @@ function registerIpcHandlers(): void {
     }
   );
   ipcMain.handle('groups:delete', async (_event, groupId: string) => {
+    const target = (await listDesktopGroups()).find((g) => g.id === groupId);
+    for (const it of target?.items ?? []) {
+      if (it.storageMode === 'vaulted' && it.originalPath) {
+        desktopAutoWatcher.markKnownPath(it.originalPath);
+      }
+    }
     const res = await deleteDesktopGroup(groupId);
     await broadcastDesktopGroupsState();
     return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
   });
   ipcMain.handle('groups:restoreAll', async (_event, clearGroups?: boolean) => {
+    const existingGroups = await listDesktopGroups();
+    for (const g of existingGroups) {
+      for (const it of g.items) {
+        if (it.storageMode === 'vaulted' && it.originalPath) {
+          desktopAutoWatcher.markKnownPath(it.originalPath);
+        }
+      }
+    }
     const res = await restoreAllVaultedDesktopItems({ clearGroups: Boolean(clearGroups) });
     await broadcastDesktopGroupsState();
     return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
@@ -1325,7 +1365,7 @@ function registerIpcHandlers(): void {
 
   // Folder Organizer
   ipcMain.handle('folder:pick', async () => {
-    if (!mainWindow) return null;
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
     const res = await dialog.showOpenDialog(mainWindow, {
       title: 'Kategorilendirilecek Klasörü Seç',
       properties: ['openDirectory'],
@@ -1502,6 +1542,7 @@ function registerIpcHandlers(): void {
         },
       });
       if (res.cleanedFiles > 0) {
+        lastJunkScanCache = null;
         await recordLastJunkCleanedAt();
       }
       return res;
@@ -1573,7 +1614,7 @@ function registerIpcHandlers(): void {
       removeStartupApp(entry)
   );
   ipcMain.handle('startup:pickExe', async () => {
-    if (!mainWindow) return null;
+    if (!mainWindow || mainWindow.isDestroyed()) return null;
     const res = await dialog.showOpenDialog(mainWindow, {
       title: 'Başlangıç Uygulaması Seç',
       properties: ['openFile'],
@@ -1736,7 +1777,7 @@ function registerIpcHandlers(): void {
 
   // Portable JSON Backup (Export / Import)
   ipcMain.handle('backup:export', async (): Promise<BackupExportResult> => {
-    if (!mainWindow) return { ok: false, error: 'Pencere hazır değil.' };
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Pencere hazır değil.' };
     const dateStamp = new Date().toISOString().slice(0, 10);
     const res = await dialog.showSaveDialog(mainWindow, {
       title: currentLanguage === 'en' ? 'Export Kapsül Profile Backup' : 'Kapsül Profil Yedeğini Dışa Aktar',
@@ -1757,7 +1798,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('backup:import', async (): Promise<BackupImportResult> => {
-    if (!mainWindow) return { ok: false, error: 'Pencere hazır değil.' };
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Pencere hazır değil.' };
     const res = await dialog.showOpenDialog(mainWindow, {
       title: currentLanguage === 'en' ? 'Import Kapsül Profile Backup' : 'Kapsül Profil Yedeğini İçe Aktar',
       properties: ['openFile'],
@@ -1797,6 +1838,18 @@ function registerIpcHandlers(): void {
 
       if (shouldKeepTray(nextData.settings)) ensureTray();
       else destroyTray();
+      syncGlobalPaletteShortcut(Boolean(nextData.settings.globalPaletteShortcut));
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const bg =
+          nextData.settings.theme === 'light'
+            ? '#f5f6f8'
+            : nextData.settings.theme === 'dark'
+              ? '#070708'
+              : nativeTheme.shouldUseDarkColors
+                ? '#070708'
+                : '#f5f6f8';
+        mainWindow.setBackgroundColor(bg);
+      }
       if (app.isPackaged) {
         void applyAutoLaunch(nextData.settings.launchAtStartup, getAutoLaunchRuntimeOpts());
       }
@@ -2018,7 +2071,8 @@ app.whenReady().then(async () => {
 
   if (process.env.KAPSUL_SMOKE_TEST !== '1') {
     if (data.settings.autoCheckUpdates) {
-      setTimeout(() => {
+      initialUpdateCheckTimer = setTimeout(() => {
+        initialUpdateCheckTimer = null;
         if (currentAutoCheckUpdates && !isQuitting) {
           void appUpdater.checkForUpdates({ silent: true });
         }
@@ -2035,6 +2089,8 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+}).catch((err) => {
+  console.error('[Kapsul] Startup error:', err);
 });
 
 app.on('before-quit', () => {
@@ -2043,6 +2099,10 @@ app.on('before-quit', () => {
     globalShortcut.unregisterAll();
   } catch {
     // ignore
+  }
+  if (initialUpdateCheckTimer) {
+    clearTimeout(initialUpdateCheckTimer);
+    initialUpdateCheckTimer = null;
   }
   if (updateCheckInterval) {
     clearInterval(updateCheckInterval);
@@ -2054,6 +2114,7 @@ app.on('before-quit', () => {
   antiScrambleGuard.cancelPending();
   destroyOverlayWindow();
   usageTracker.stop();
+  destroyTray();
 });
 
 app.on('window-all-closed', () => {

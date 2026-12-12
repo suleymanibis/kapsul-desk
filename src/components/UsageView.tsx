@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -53,38 +53,59 @@ export function UsageView({
   const [search, setSearch] = useState('');
   const [snapshot, setSnapshot] = useState<UsageSnapshot | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
+  const fetchedIconKeysRef = useRef<Set<string>>(new Set());
+  const snapshotReqRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const loadSnapshot = async (r = range, silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const snap = await window.kapsul.usage.snapshot(r);
-      setSnapshot(snap);
-      const targets = snap.items
-        .filter((i) => i.iconPath && !icons[i.key])
-        .slice(0, 60)
-        .map((i) => ({ id: i.key, iconPath: i.iconPath! }));
-      if (targets.length > 0) {
-        const loaded = await window.kapsul.apps.getIcons(targets);
-        setIcons((prev) => ({ ...prev, ...loaded }));
+  const loadSnapshot = useCallback(
+    async (r: UsageRange, silent = false) => {
+      const reqId = ++snapshotReqRef.current;
+      if (!silent) setLoading(true);
+      try {
+        const snap = await window.kapsul.usage.snapshot(r);
+        if (reqId !== snapshotReqRef.current) return;
+        setSnapshot(snap);
+        const targets = snap.items
+          .filter((i) => i.iconPath && !fetchedIconKeysRef.current.has(i.key))
+          .slice(0, 60)
+          .map((i) => ({ id: i.key, iconPath: i.iconPath! }));
+        if (targets.length > 0) {
+          for (const tgt of targets) fetchedIconKeysRef.current.add(tgt.id);
+          const loaded = await window.kapsul.apps.getIcons(targets);
+          if (reqId !== snapshotReqRef.current) return;
+          if (Object.keys(loaded).length > 0) {
+            setIcons((prev) => ({ ...prev, ...loaded }));
+          }
+        }
+      } catch (err) {
+        if (!silent && reqId === snapshotReqRef.current) {
+          onToast(
+            err instanceof Error
+              ? err.message
+              : isEn
+                ? 'Telemetry read failed.'
+                : 'Kullanım verisi okunamadı.',
+            true
+          );
+        }
+      } finally {
+        if (!silent && reqId === snapshotReqRef.current) setLoading(false);
       }
-    } catch (err) {
-      if (!silent) {
-        onToast(err instanceof Error ? err.message : 'Telemetry read failed.', true);
-      }
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  };
+    },
+    [isEn, onToast]
+  );
 
   useEffect(() => {
     void loadSnapshot(range, false);
     const id = window.setInterval(() => {
       void loadSnapshot(range, true);
     }, 10000);
-    return () => window.clearInterval(id);
-  }, [range]);
+    return () => {
+      snapshotReqRef.current++;
+      window.clearInterval(id);
+    };
+  }, [range, loadSnapshot]);
 
   const handleReset = async () => {
     await window.kapsul.usage.reset();
@@ -240,7 +261,7 @@ export function UsageView({
     <div className="usage-view-v2">
       <div className="page-header">
         <div className="page-title-block">
-          <h1>{t('usageHeading')}</h1>
+          <h1>{t('titleUsage')}</h1>
           <p>{t('usageDesc')}</p>
         </div>
         <div className="page-actions">
@@ -563,7 +584,7 @@ export function UsageView({
               return (
                 <div key={item.key} className="usage-table-row">
                   <div className="usage-app-cell">
-                    <div className="app-icon-wrap" style={{ width: 32, height: 32, borderRadius: 8 }}>
+                    <div className="app-row-icon" style={{ width: 32, height: 32, borderRadius: 8 }}>
                       {iconSrc ? (
                         <img src={iconSrc} alt={item.displayName} style={{ width: 20, height: 20 }} />
                       ) : (

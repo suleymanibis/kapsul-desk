@@ -141,10 +141,9 @@ export async function loadUserData(): Promise<PersistedUserData> {
             )
           ).slice(0, 24)
         : null,
-      customFolderRules:
-        Array.isArray(parsed.customFolderRules) && parsed.customFolderRules.length > 0
-          ? parsed.customFolderRules
-          : DEFAULT_CUSTOM_RULES,
+      customFolderRules: Array.isArray(parsed.customFolderRules)
+        ? parsed.customFolderRules
+        : DEFAULT_CUSTOM_RULES.map((r) => ({ ...r, extensions: [...r.extensions] })),
       history: Array.isArray(parsed.history) ? parsed.history : [],
       zoneSnapshots: Array.isArray(parsed.zoneSnapshots) ? parsed.zoneSnapshots : [],
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },

@@ -40,6 +40,7 @@ interface FolderOrganizerViewProps {
   settings: AppSettings;
   folderWatchStatus: FolderAutoWatchStatus | null;
   initialFolderPath?: string | null;
+  refreshNonce?: number;
   onConsumeInitialFolder?: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onApplyComplete: (msg: string, isError?: boolean) => void;
@@ -60,6 +61,7 @@ export function FolderOrganizerView({
   settings,
   folderWatchStatus,
   initialFolderPath,
+  refreshNonce = 0,
   onConsumeInitialFolder,
   onUpdateSettings,
   onApplyComplete,
@@ -85,6 +87,12 @@ export function FolderOrganizerView({
   const statsReqRef = useRef(0);
   const planReqRef = useRef(0);
   const rulesLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (refreshNonce > 0) {
+      setRefreshKey((k) => k + 1);
+    }
+  }, [refreshNonce]);
 
   useEffect(() => {
     if (initialFolderPath) {
@@ -121,15 +129,6 @@ export function FolderOrganizerView({
     }, 250);
     return () => clearTimeout(timer);
   }, [customRules]);
-
-  useEffect(() => {
-    if (!confirmOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmOpen]);
 
   const loadFolderStats = useCallback(
     async (target: string) => {
@@ -652,7 +651,7 @@ export function FolderOrganizerView({
         {folderWatchStatus && folderWatchStatus.recentEvents.length > 0 && (
           <div style={{ marginTop: 10 }}>
             <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 5 }}>
-              {t('folderWatchRecentTitle').toUpperCase()}
+              {t('folderWatchRecentTitle').toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US')}
             </div>
             <div className="history-list">
               {folderWatchStatus.recentEvents.slice(0, 4).map((ev) => (

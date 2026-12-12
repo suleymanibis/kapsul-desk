@@ -215,7 +215,16 @@ export async function tryFocusRunningAppWindow(opts: {
   if (/\.lnk$/i.test(opts.launchTarget)) {
     try {
       const map = await resolveShortcutTargetsBatch([opts.launchTarget]);
-      const target = map.get(opts.launchTarget.toLowerCase());
+      const lowerTarget = opts.launchTarget.toLowerCase();
+      let target = map.get(opts.launchTarget) ?? map.get(lowerTarget);
+      if (!target) {
+        for (const [k, v] of map.entries()) {
+          if (k.toLowerCase() === lowerTarget) {
+            target = v;
+            break;
+          }
+        }
+      }
       if (target) resolvedTarget = target;
     } catch {
       // keep raw launchTarget

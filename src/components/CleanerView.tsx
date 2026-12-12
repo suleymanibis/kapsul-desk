@@ -78,6 +78,7 @@ export function CleanerView({
   const [nmResult, setNmResult] = useState<StaleNodeModulesScanResult | null>(null);
   const [selectedNmPaths, setSelectedNmPaths] = useState<Set<string>>(new Set());
   const [nmCleaning, setNmCleaning] = useState(false);
+  const [nmConfirmOpen, setNmConfirmOpen] = useState(false);
 
   // Initialize default disk roots to Downloads + Documents once telemetry loads
   useEffect(() => {
@@ -283,7 +284,13 @@ export function CleanerView({
       setNmResult(res);
       setSelectedNmPaths(new Set(res.entries.map((e) => e.path)));
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'node_modules scan failed.');
+      onError(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'node_modules scan failed.'
+            : 'node_modules taraması başarısız.'
+      );
     } finally {
       setNmLoading(false);
     }
@@ -291,6 +298,7 @@ export function CleanerView({
 
   const handleCleanNodeModules = async () => {
     if (selectedNmPaths.size === 0) return;
+    setNmConfirmOpen(false);
     setNmCleaning(true);
     try {
       const res = await window.kapsul.disk.cleanNodeModules({
@@ -570,10 +578,14 @@ export function CleanerView({
             <div className="kpi-card">
               <span className="kpi-label">{t('kpiReclaimable')}</span>
               <span className="kpi-value" style={{ color: 'var(--accent-primary)' }}>
-                {scanResult ? formatBytes(scanResult.totalReclaimableBytes) : '—'}
+                {scanResult
+                  ? formatBytes(standardCategories.reduce((s, c) => s + c.totalSizeBytes, 0))
+                  : '—'}
               </span>
               <span className="kpi-sub">
-                {scanResult ? `${scanResult.totalFiles.toLocaleString()} ${t('junkFoundSuffix')}` : t('scanPending')}
+                {scanResult
+                  ? `${standardCategories.reduce((s, c) => s + c.fileCount, 0).toLocaleString()} ${t('junkFoundSuffix')}`
+                  : t('scanPending')}
               </span>
             </div>
             <div className="kpi-card">
@@ -1052,7 +1064,7 @@ export function CleanerView({
                 <button
                   className={mode === 'permanent' ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary'}
                   disabled={nmCleaning || selectedNmPaths.size === 0}
-                  onClick={() => void handleCleanNodeModules()}
+                  onClick={() => setNmConfirmOpen(true)}
                 >
                   <Trash2 size={13} />
                   <span>{t('nmCleanSelectedBtn')}</span>
@@ -1204,6 +1216,36 @@ export function CleanerView({
         confirmIcon={<Trash2 size={13} />}
         onConfirm={() => void handleClean()}
         onCancel={() => setConfirmOpen(false)}
+      />
+
+      <ConfirmModal
+        open={nmConfirmOpen}
+        title={mode === 'permanent' ? t('modalPermTitle') : t('nmHeading')}
+        description={
+          lang === 'en' ? (
+            <>
+              <strong>{selectedNmPaths.size}</strong> stale <code>node_modules</code> folder(s) (
+              <strong>{formatBytes(selectedNmBytes)}</strong>) will be{' '}
+              {mode === 'permanent'
+                ? 'permanently deleted. This cannot be undone.'
+                : 'moved to the Windows Recycle Bin.'}
+            </>
+          ) : (
+            <>
+              Seçili <strong>{selectedNmPaths.size}</strong> eski <code>node_modules</code> klasörü (
+              <strong>{formatBytes(selectedNmBytes)}</strong>){' '}
+              {mode === 'permanent'
+                ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
+                : 'Geri Dönüşüm Kutusuna taşınacak.'}
+            </>
+          )
+        }
+        variant={mode === 'permanent' ? 'danger' : 'primary'}
+        confirmLabel={mode === 'permanent' ? t('modalPermConfirm') : t('nmCleanSelectedBtn')}
+        cancelLabel={t('cancelBtn')}
+        confirmIcon={<Trash2 size={13} />}
+        onConfirm={() => void handleCleanNodeModules()}
+        onCancel={() => setNmConfirmOpen(false)}
       />
     </div>
   );

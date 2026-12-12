@@ -13,8 +13,12 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
-export async function resolveCollisionPath(targetDir: string, fileName: string): Promise<string> {
-  const parsed = path.parse(fileName);
+export async function resolveCollisionPath(
+  targetDir: string,
+  fileName: string,
+  isDirectory = false
+): Promise<string> {
+  const parsed = isDirectory ? { name: fileName, ext: '' } : path.parse(fileName);
   let candidate = path.join(targetDir, fileName);
   let counter = 1;
   while (await pathExists(candidate)) {
@@ -54,7 +58,7 @@ export async function applyPlannedMoves(params: {
     try {
       // Ensure target directory hierarchy and track newly created directories
       const rel = path.relative(params.rootPath, move.targetDir);
-      if (rel && !rel.startsWith('..')) {
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
         const segments = rel.split(path.sep).filter(Boolean);
         let cur = params.rootPath;
         for (const seg of segments) {
@@ -74,7 +78,7 @@ export async function applyPlannedMoves(params: {
         continue;
       }
 
-      const finalTarget = await resolveCollisionPath(move.targetDir, move.fileName);
+      const finalTarget = await resolveCollisionPath(move.targetDir, move.fileName, Boolean(move.isDirectory));
       await safeMove(move.sourcePath, finalTarget);
       executedMoves.push({ from: move.sourcePath, to: finalTarget });
     } catch (err) {

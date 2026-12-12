@@ -286,8 +286,18 @@ export class FolderAutoWatcher {
 
     try {
       const readyByRoot = new Map<string, Set<string>>();
-      for (const [key, item] of batch) {
-        const status = await this.isFileStableAndReady(item.fullPath);
+      const checked = await Promise.all(
+        batch.map(async ([key, item]) => ({
+          key,
+          item,
+          status: await this.isFileStableAndReady(item.fullPath),
+        }))
+      );
+
+      // Abort if watcher was stopped while awaiting file stability
+      if (this.watchers.size === 0) return [];
+
+      for (const { key, item, status } of checked) {
         if (status === 'ready') {
           const set = readyByRoot.get(item.rootDir) ?? new Set<string>();
           set.add(key);

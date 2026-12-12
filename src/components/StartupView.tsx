@@ -16,10 +16,11 @@ import { ConfirmModal } from './ConfirmModal';
 
 interface StartupViewProps {
   installedApps: InstalledApp[];
+  onChanged?: () => void;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
-export function StartupView({ installedApps, onToast }: StartupViewProps) {
+export function StartupView({ installedApps, onChanged, onToast }: StartupViewProps) {
   const { lang, t } = useI18n();
   const [items, setItems] = useState<StartupAppEntry[]>([]);
   const [icons, setIcons] = useState<Record<string, string>>({});
@@ -53,7 +54,14 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
         setIcons(map);
       }
     } catch (err) {
-      onToastRef.current(err instanceof Error ? err.message : 'Failed to load startup apps.', true);
+      onToastRef.current(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Failed to load startup apps.'
+            : 'Başlangıç uygulamaları yüklenemedi.',
+        true
+      );
     } finally {
       setLoading(false);
     }
@@ -98,6 +106,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
         setItems((prev) =>
           prev.map((i) => (i.id === entry.id ? { ...i, enabled: nextEnabled } : i))
         );
+        onChanged?.();
         onToast(
           lang === 'en'
             ? `${entry.name} ${nextEnabled ? 'enabled' : 'disabled'} at startup.`
@@ -121,6 +130,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
       });
       if (res.ok) {
         setItems((prev) => prev.filter((i) => i.id !== entry.id));
+        onChanged?.();
         onToast(
           lang === 'en'
             ? `Removed ${entry.name} from startup.`
@@ -161,6 +171,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
         setNewPath('');
         setNewArgs('');
         await loadStartup();
+        onChanged?.();
         onToast(
           lang === 'en'
             ? `Added "${addedName}" to Windows startup.`
@@ -233,14 +244,18 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
         <div className="kpi-card">
           <span className="kpi-label">{t('kpiStartupTotal')}</span>
           <span className="kpi-value">{items.length}</span>
-          <span className="kpi-sub">Registry &amp; Startup</span>
+          <span className="kpi-sub">
+            {lang === 'en' ? 'Registry & Startup' : 'Kayıt Defteri ve Başlangıç'}
+          </span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">{t('kpiStartupEnabled')}</span>
           <span className="kpi-value" style={{ color: 'var(--status-safe)' }}>
             {enabledCount}
           </span>
-          <span className="kpi-sub">Windows Task Manager sync</span>
+          <span className="kpi-sub">
+            {lang === 'en' ? 'Windows Task Manager sync' : 'Windows Görev Yöneticisi uyumlu'}
+          </span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">{t('kpiStartupDisabled')}</span>
@@ -323,7 +338,7 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
                       {!item.canToggle && (
                         <span className="app-badge" title={t('startupAdminNote')}>
                           <ShieldAlert size={10} style={{ marginRight: 3, verticalAlign: -1 }} />
-                          Admin
+                          {lang === 'en' ? 'Admin' : 'Yönetici'}
                         </span>
                       )}
                     </div>
@@ -375,7 +390,14 @@ export function StartupView({ installedApps, onToast }: StartupViewProps) {
       {/* Add Startup App Modal */}
       {addOpen && createPortal(
         <div className="modal-backdrop" onClick={() => setAddOpen(false)}>
-          <div className="modal-box" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal-box"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('startupAddModalTitle')}
+            style={{ maxWidth: 540 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3>{t('startupAddModalTitle')}</h3>
 
             <div className="segmented" style={{ marginBottom: 14 }}>

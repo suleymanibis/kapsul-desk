@@ -405,7 +405,8 @@ export async function cleanupUpdateCache(
     }
 
     if (nameLower.endsWith('.exe')) {
-      const verMatch = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(entry.name);
+      const stripped = entry.name.replace(/(?:-portable)?\.exe$/i, '');
+      const verMatch = /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(stripped);
       if (verMatch && compareSemver(verMatch[1], currentVersion) <= 0) {
         try {
           await fs.rm(fullPath, { force: true });
@@ -1399,6 +1400,9 @@ export class AppUpdaterService {
         },
       }
     );
+    child.on('error', () => {
+      // Prevent uncaught error crash if cmd.exe spawn fails
+    });
     child.unref();
 
     this.emit({ status: 'installing', errorMessage: null });

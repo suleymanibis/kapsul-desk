@@ -569,6 +569,24 @@ export function DesktopGroupsStudio({
                         });
                         void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
                       }}
+                      onKeyUp={(e) => {
+                        const val = Number((e.target as HTMLInputElement).value);
+                        setOpacityDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[selectedGroup.id];
+                          return next;
+                        });
+                        void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
+                      }}
+                      onBlur={(e) => {
+                        const val = Number((e.target as HTMLInputElement).value);
+                        setOpacityDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[selectedGroup.id];
+                          return next;
+                        });
+                        void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
+                      }}
                     />
                   </div>
 
@@ -737,6 +755,7 @@ export function DesktopGroupsStudio({
               className="modal-box"
               role="dialog"
               aria-modal="true"
+              aria-label={isEn ? 'Group Password' : 'Grup Şifresi'}
               onClick={(e) => e.stopPropagation()}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>

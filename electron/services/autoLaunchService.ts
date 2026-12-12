@@ -449,8 +449,12 @@ export async function reconcileAutoLaunchOnBoot(
   const persistentExe = resolvePersistentExecPath(opts.execPath, opts.env);
   const { status, needsSelfHeal } = await queryRegistryAutoLaunch(persistentExe);
 
-  // If user manually disabled the canonical entry in Windows Task Manager, respect it
-  if (status.state === 'disabled-by-user' && !needsSelfHeal) {
+  // If user manually disabled the entry in Windows Task Manager, always respect it
+  if (status.state === 'disabled-by-user') {
+    if (needsSelfHeal) {
+      // Remove stale legacy Run value without re-enabling startup
+      await applyRegistryAutoLaunch(false, persistentExe).catch(() => {});
+    }
     return {
       status,
       syncedEnabled: false,

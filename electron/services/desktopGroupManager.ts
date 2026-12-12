@@ -365,12 +365,20 @@ foreach ($it in @($items)) {
 function pickDefaultCoords(
   existing: DesktopGroupWindow[],
   workArea: { x: number; y: number; width: number; height: number },
-  preferred?: { x?: number; y?: number; width?: number; height?: number }
+  preferred?: { x?: number; y?: number; width?: number; height?: number; isScreenPoint?: boolean }
 ): { x: number; y: number; width: number; height: number } {
   const prefRelX =
-    preferred?.x !== undefined ? Math.round(preferred.x - workArea.x - 24) : undefined;
+    preferred?.x !== undefined
+      ? preferred.isScreenPoint
+        ? Math.round(preferred.x - workArea.x - 24)
+        : Math.round(preferred.x)
+      : undefined;
   const prefRelY =
-    preferred?.y !== undefined ? Math.round(preferred.y - workArea.y - 18) : undefined;
+    preferred?.y !== undefined
+      ? preferred.isScreenPoint
+        ? Math.round(preferred.y - workArea.y - 18)
+        : Math.round(preferred.y)
+      : undefined;
   return pickNonOverlappingGroupCoords(
     existing,
     { width: workArea.width, height: workArea.height },
@@ -393,6 +401,7 @@ export async function createDesktopGroup(params: {
   title?: string;
   x?: number;
   y?: number;
+  isScreenPoint?: boolean;
   width?: number;
   height?: number;
   color?: string;
@@ -421,6 +430,7 @@ export async function createDesktopGroup(params: {
     const coords = pickDefaultCoords(prev, params.workArea, {
       x: params.x,
       y: params.y,
+      isScreenPoint: params.isScreenPoint,
       width: params.width,
       height: params.height,
     });
@@ -823,7 +833,7 @@ export async function refreshDesktopGroups(): Promise<DesktopGroupWindow[]> {
     for (const g of prev) {
       const validItems: DesktopGroupItem[] = [];
       for (const item of g.items) {
-        if (item.storageMode === 'system') {
+        if (item.storageMode === 'system' || item.storageMode === 'vaulted') {
           validItems.push(item);
           continue;
         }
@@ -1104,7 +1114,7 @@ export async function applyDesktopGroupTemplate(params: {
   );
 
   let populatedCount = 0;
-  if (params.autoPopulateDesktop && tpl.id !== 'blank-starter') {
+  if (params.autoPopulateDesktop && tpl.id !== 'blank-starter' && createdGroups.length > 0) {
     const desktopPaths = getDesktopPaths();
     const userDesktop = params.userDesktopOverride || desktopPaths.userDesktop;
     const scanDirs = [userDesktop];
@@ -1118,7 +1128,9 @@ export async function applyDesktopGroupTemplate(params: {
 
     const buckets = new Map<string, string[]>();
     const fallbackIdx = tpl.groups.findIndex((g) => g.isFallback);
-    const fallbackGroup = createdGroups[fallbackIdx >= 0 ? fallbackIdx : createdGroups.length - 1];
+    const fallbackGroup =
+      (fallbackIdx >= 0 ? createdGroups[fallbackIdx] : undefined) ??
+      createdGroups[createdGroups.length - 1];
 
     for (const dir of scanDirs) {
       try {

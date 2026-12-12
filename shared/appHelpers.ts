@@ -1,11 +1,32 @@
-import type { AppUsageSummary, InstalledApp } from './types';
+import type { AppUsageSummary, InstalledApp, PcHealthSummary } from './types';
 
 function normalizeToken(value: string): string {
-  return value
+  return (value || '')
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'i')
+    .replace(/ı/g, 'i')
     .toLowerCase()
     .replace(/\.(exe|lnk|cmd|bat|msc)$/i, '')
-    .replace(/[^a-z0-9ğüşıöç]+/gi, '')
+    .replace(/\((x64|x86|64-bit|32-bit|user|machine|system)\)/gi, '')
+    .replace(/\b\d+(\.\d+){1,3}([-_]\d+)?\b/g, '')
+    .replace(/[^a-z0-9ğüşöç]+/gi, '')
     .trim();
+}
+
+function normalizeWinPath(rawPath?: string): string {
+  if (!rawPath) return '';
+  return rawPath
+    .trim()
+    .replace(/^"+|"+$/g, '')
+    .replace(/\//g, '\\')
+    .toLowerCase();
+}
+
+function isSpecificInstallDir(normDir: string): boolean {
+  if (!normDir || normDir.length < 6) return false;
+  const segments = normDir.replace(/\\+$/, '').split('\\').filter(Boolean);
+  // Require drive + parent + app folder (e.g. C:\Program Files\AppName)
+  return segments.length >= 3;
 }
 
 function extractPathBasename(rawPath?: string): string {
@@ -166,8 +187,9 @@ export function isSystemComponentApp(app: InstalledApp): boolean {
 
 /**
  * Matches an InstalledApp to its tracked AppUsageSummary entry using real
- * executable path, install directory, or normalized display name.
- * Never fabricates data; returns null when no genuine tracking match exists.
+ * executable path, specific install directory (with path boundary), or
+ * normalized display/process name. Never fabricates data; returns null when
+ * no genuine tracking match exists.
  */
 export function matchAppToUsage(
   app: InstalledApp,
@@ -176,24 +198,47 @@ export function matchAppToUsage(
   if (usageItems.length === 0) return null;
 
   const appNameTok = normalizeToken(app.name);
+  const appLaunchNorm = normalizeWinPath(app.launchTarget);
   const appBaseTok = normalizeToken(extractPathBasename(app.launchTarget));
-  const appInstall = (app.installLocation || '').trim().toLowerCase();
+  const appInstallNorm = normalizeWinPath(app.installLocation).replace(/\\+$/, '');
+  const appInstallPrefix = isSpecificInstallDir(appInstallNorm) ? `${appInstallNorm}\\` : '';
 
   let best: AppUsageSummary | null = null;
   let bestScore = 0;
+
+  const isBetterTie = (candidate: AppUsageSummary, current: AppUsageSummary): boolean => {
+    if (candidate.isRunningNow !== current.isRunningNow) {
+      return Boolean(candidate.isRunningNow);
+    }
+    const candTs = Date.parse(candidate.lastSeenAt || '');
+    const currTs = Date.parse(current.lastSeenAt || '');
+    if (Number.isFinite(candTs) && Number.isFinite(currTs) && candTs !== currTs) {
+      return candTs > currTs;
+    }
+    return (candidate.activeSeconds || 0) > (current.activeSeconds || 0);
+  };
 
   for (const item of usageItems) {
     let score = 0;
     const itemNameTok = normalizeToken(item.displayName);
     const itemProcTok = normalizeToken(item.processName);
-    const itemExe = (item.executablePath || '').trim().toLowerCase();
+    const itemExeNorm = normalizeWinPath(item.executablePath);
+    const itemExeBaseTok = normalizeToken(extractPathBasename(item.executablePath));
 
-    if (appInstall && itemExe && itemExe.startsWith(appInstall)) {
+    if (appLaunchNorm && itemExeNorm && appLaunchNorm === itemExeNorm) {
+      score = 110;
+    } else if (appInstallPrefix && itemExeNorm && itemExeNorm.startsWith(appInstallPrefix)) {
       score = 100;
-    } else if (appBaseTok && appBaseTok.length >= 3 && itemProcTok && appBaseTok === itemProcTok) {
+    } else if (
+      appBaseTok &&
+      appBaseTok.length >= 3 &&
+      ((itemProcTok && appBaseTok === itemProcTok) || (itemExeBaseTok && appBaseTok === itemExeBaseTok))
+    ) {
       score = 90;
     } else if (appNameTok && itemNameTok && appNameTok === itemNameTok) {
       score = 85;
+    } else if (appNameTok && appNameTok.length >= 3 && itemProcTok && appNameTok === itemProcTok) {
+      score = 80;
     } else if (
       appNameTok &&
       itemNameTok &&
@@ -207,12 +252,24 @@ export function matchAppToUsage(
     if (score > bestScore) {
       bestScore = score;
       best = item;
-    } else if (score > 0 && score === bestScore && best) {
-      if ((item.lastSeenAt || '') > (best.lastSeenAt || '')) {
-        best = item;
-      }
+    } else if (score > 0 && score === bestScore && best && isBetterTie(item, best)) {
+      best = item;
     }
   }
 
   return best;
+}
+
+/**
+ * Single source of truth for whether the PC Health Summary has actionable
+ * space-saving or startup suggestions. Shared by HomeHub and PcHealthSummaryCard.
+ */
+export function hasHealthSuggestions(summary: PcHealthSummary | null): boolean {
+  if (!summary) return false;
+  return (
+    summary.status !== 'good' ||
+    summary.unusedHeavyApps.length > 0 ||
+    summary.highImpactStartupApps.length > 0 ||
+    summary.pendingJunkBytes >= 50 * 1024 * 1024
+  );
 }

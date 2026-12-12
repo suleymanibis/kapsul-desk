@@ -9,7 +9,12 @@ import { buildPcHealthSummary } from '../electron/services/pcHealthService';
 import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from '../electron/services/shortcutResolver';
 import { normalizeTurkishSearch } from '../src/utils/format';
 import { parseInlineMarkdown, parseMarkdownBlocks } from '../src/components/MarkdownNotes';
-import { applyPlannedMoves, redoHistoryTransaction, undoHistoryTransaction } from '../electron/services/moveExecutor';
+import {
+  applyPlannedMoves,
+  redoHistoryTransaction,
+  resolveCollisionPath,
+  undoHistoryTransaction,
+} from '../electron/services/moveExecutor';
 import { UndoRedoManager } from '../electron/services/undoRedoManager';
 import {
   setDataDir,
@@ -25,6 +30,9 @@ import {
   saveCustomFolderRules,
   savePalettePinnedApps,
   setAppCategoryOverride,
+  clearHistoryLog,
+  resetCategoryOverrides,
+  recordLastJunkCleanedAt,
 } from '../electron/services/storageService';
 import {
   FolderAutoWatcher,
@@ -32,7 +40,9 @@ import {
   MAX_WATCHED_FOLDERS,
   normalizeWatchedFolderPaths,
 } from '../electron/services/folderWatcher';
-import { pickDesktopGroupForItem } from '../electron/services/desktopWatcher';
+import { IGNORED_TEMP_RE, pickDesktopGroupForItem } from '../electron/services/desktopWatcher';
+import { getKnownWindowsPaths } from '../electron/services/windowsPaths';
+import { getSystemTelemetry } from '../electron/services/systemInfo';
 import { extractProcessCandidates } from '../electron/services/windowActivator';
 import { AntiScrambleGuard } from '../electron/services/antiScrambleGuard';
 import { buildPortableBackup, parseAndValidateBackup } from '../electron/services/backupService';
@@ -99,7 +109,7 @@ import {
   resolvePersistentExecPath,
 } from '../electron/services/autoLaunchService';
 import { buildUsageTimeline, normalizeAppProcessKey } from '../electron/services/usageTracker';
-import { isSystemComponentApp, matchAppToUsage } from '../shared/appHelpers';
+import { hasHealthSuggestions, isSystemComponentApp, matchAppToUsage } from '../shared/appHelpers';
 import {
   AppUpdaterService,
   buildUpdaterPowerShellScript,
@@ -2136,12 +2146,12 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
       category: 'games' as const,
       categoryAuto: 'games' as const,
       categoryOverridden: false,
-      source: 'registry' as const,
+      sources: ['registry' as const],
       launchTarget: 'C:\\Games\\BigGame\\biggame.exe',
       launchType: 'exe' as const,
-      canUninstall: true,
       isGame: true,
       isFavorite: false,
+      systemCriticalLevel: 'none' as const,
     };
 
     const summary = buildPcHealthSummary({
@@ -2224,30 +2234,31 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
       junkScan: {
         scannedAt: new Date(nowMs).toISOString(),
         totalReclaimableBytes: 3 * GB,
-        totalFileCount: 150,
+        totalFiles: 150,
+        durationMs: 120,
         categories: [
           {
             id: 'user-temp',
-            name: 'User Temp',
+            title: 'User Temp',
             description: 'Temp',
             risk: 'safe',
             defaultSelected: true,
             group: 'standard',
             totalSizeBytes: 2.5 * GB,
             fileCount: 100,
-            paths: [],
+            allPaths: [],
             sampleFiles: [],
           },
           {
             id: 'dev-caches',
-            name: 'Dev Caches',
+            title: 'Dev Caches',
             description: 'Dev',
             risk: 'review',
             defaultSelected: false,
             group: 'developer',
             totalSizeBytes: 500 * MB,
             fileCount: 50,
-            paths: [],
+            allPaths: [],
             sampleFiles: [],
           },
         ],
@@ -2985,5 +2996,208 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
     });
     expect(calmSummary.unusedHeavyApps.length).toBe(6);
     expect(calmSummary.status).toBe('attention');
+  });
+
+  it('v1.9.5 maintenance regressions: dotted dir collisions, unified usage matching, template locked-slot safety, storage empty rules, temp ignore & updater cache', async () => {
+    // 1. Dotted directory collision keeps full folder name intact
+    const colDir = path.join(tmpRoot, 'collisions');
+    await fs.mkdir(path.join(colDir, 'v1.2.3'), { recursive: true });
+    const nextDir = await resolveCollisionPath(colDir, 'v1.2.3', true);
+    expect(path.basename(nextDir)).toBe('v1.2.3 (1)');
+    await fs.writeFile(path.join(colDir, 'report.pdf'), 'x');
+    const nextFile = await resolveCollisionPath(colDir, 'report.pdf', false);
+    expect(path.basename(nextFile)).toBe('report (1).pdf');
+
+    // 2. Unified matchAppToUsage: Turkish I/ı, version stripping, shallow dir guard & path boundary
+    const mkApp = (overrides: Partial<import('../shared/types').InstalledApp>): import('../shared/types').InstalledApp => ({
+      id: 'app-1',
+      name: 'IntelliJ IDEA 2025.1',
+      publisher: 'JetBrains',
+      version: '2025.1',
+      category: 'dev',
+      categoryAuto: 'dev',
+      categoryOverridden: false,
+      sources: ['registry'],
+      launchTarget: 'C:\\Program Files\\JetBrains\\IntelliJ IDEA\\bin\\idea64.exe',
+      launchType: 'exe',
+      installLocation: 'C:\\Program Files\\JetBrains\\IntelliJ IDEA',
+      isGame: false,
+      systemCriticalLevel: 'none',
+      ...overrides,
+    });
+    const usageList: import('../shared/types').AppUsageSummary[] = [
+      {
+        key: 'intellij-idea',
+        displayName: 'IntelliJ IDEA',
+        processName: 'idea64.exe',
+        executablePath: 'C:\\Program Files\\JetBrains\\IntelliJ IDEA\\bin\\idea64.exe',
+        category: 'dev',
+        isRunningNow: false,
+        isForegroundNow: false,
+        activeSeconds: 4200,
+        runningSeconds: 5000,
+        avgRamBytes: 1e9,
+        peakRamBytes: 1.5e9,
+        liveRamBytes: 0,
+        avgCpuPct: 5,
+        liveCpuPct: 0,
+        avgGpuPct: 0,
+        liveGpuPct: 0,
+        storageBytes: 2e9,
+        sampleCount: 40,
+        lastSeenAt: '2026-12-12T10:00:00.000Z',
+      },
+      {
+        key: 'app2',
+        displayName: 'App Two',
+        processName: 'app2.exe',
+        executablePath: 'C:\\Apps\\App2\\app2.exe',
+        category: 'utilities',
+        isRunningNow: false,
+        isForegroundNow: false,
+        activeSeconds: 300,
+        runningSeconds: 300,
+        avgRamBytes: 1e8,
+        peakRamBytes: 1e8,
+        liveRamBytes: 0,
+        avgCpuPct: 1,
+        liveCpuPct: 0,
+        avgGpuPct: 0,
+        liveGpuPct: 0,
+        storageBytes: 1e8,
+        sampleCount: 5,
+        lastSeenAt: '2026-12-12T09:00:00.000Z',
+      },
+    ];
+    expect(matchAppToUsage(mkApp({}), usageList)?.key).toBe('intellij-idea');
+    // Shallow C:\Program Files must NEVER falsely match IntelliJ
+    expect(
+      matchAppToUsage(
+        mkApp({
+          id: 'shallow',
+          name: 'Unrelated Tool',
+          launchTarget: '',
+          installLocation: 'C:\\Program Files',
+        }),
+        usageList
+      )
+    ).toBeNull();
+    // Trailing backslash boundary prevents C:\Apps\App from matching C:\Apps\App2\app2.exe
+    expect(
+      matchAppToUsage(
+        mkApp({
+          id: 'boundary',
+          name: 'App One',
+          launchTarget: 'C:\\Apps\\App\\app1.exe',
+          installLocation: 'C:\\Apps\\App',
+        }),
+        usageList
+      )
+    ).toBeNull();
+
+    // 3. Shared hasHealthSuggestions stays consistent for small temp vs actionable thresholds
+    expect(
+      hasHealthSuggestions({
+        status: 'good',
+        unusedHeavyApps: [],
+        unusedHeavyTotalBytes: 0,
+        highImpactStartupApps: [],
+        pendingJunkBytes: 10 * 1024 * 1024,
+        pendingJunkFiles: 4,
+        lastJunkCleanedAt: null,
+        computedAt: new Date().toISOString(),
+      })
+    ).toBe(false);
+    expect(
+      hasHealthSuggestions({
+        status: 'good',
+        unusedHeavyApps: [],
+        unusedHeavyTotalBytes: 0,
+        highImpactStartupApps: [],
+        pendingJunkBytes: 80 * 1024 * 1024,
+        pendingJunkFiles: 20,
+        lastJunkCleanedAt: null,
+        computedAt: new Date().toISOString(),
+      })
+    ).toBe(true);
+
+    // 4. applyDesktopGroupTemplate never crashes when 3..5 locked private groups occupy slots
+    resetUnlockedDesktopGroups();
+    const fakeDesk = path.join(tmpRoot, 'tpl-desk');
+    await fs.mkdir(fakeDesk, { recursive: true });
+    await fs.writeFile(path.join(fakeDesk, 'notes.txt'), 'hello');
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    for (let i = 0; i < 4; i++) {
+      const created = await createDesktopGroup({
+        title: `Vault ${i}`,
+        password: 'secret',
+        workArea: wa,
+        lang: 'en',
+      });
+      await lockDesktopGroup(created.group.id);
+    }
+    const tplRes = await applyDesktopGroupTemplate({
+      templateId: 'command-quad',
+      workArea: wa,
+      autoPopulateDesktop: true,
+      lang: 'en',
+      userDesktopOverride: fakeDesk,
+    });
+    expect(tplRes.groups.length).toBe(5);
+    expect(tplRes.populatedCount).toBe(1);
+
+    // createDesktopGroup with isScreenPoint: false preserves exact workArea-relative coordinates (no -24/-18 drift)
+    await setDataDir(path.join(tmpRoot, 'userdata-coords'));
+    const exact = await createDesktopGroup({
+      title: 'Exact',
+      x: 120,
+      y: 88,
+      isScreenPoint: false,
+      workArea: wa,
+      lang: 'en',
+    });
+    expect(exact.group.x).toBe(120);
+    expect(exact.group.y).toBe(88);
+
+    // 5. storageService persists empty customFolderRules: [] and exposes maintenance helpers
+    await saveCustomFolderRules([]);
+    const afterEmpty = await loadUserData();
+    expect(afterEmpty.customFolderRules).toEqual([]);
+    await setAppCategoryOverride('app-x', 'dev');
+    await resetCategoryOverrides();
+    expect((await loadUserData()).categoryOverrides).toEqual({});
+    await clearHistoryLog();
+    expect((await loadUserData()).history).toEqual([]);
+    await recordLastJunkCleanedAt();
+    const cleanedAt = (await loadUserData()).lastJunkCleanedAt;
+    expect(typeof cleanedAt).toBe('string');
+    expect(Number.isFinite(Date.parse(cleanedAt!))).toBe(true);
+
+    // 6. junkCleaner protects C:\Windows & explorer.exe; appUpdater cleanupUpdateCache preserves newer Portable exe
+    expect(isProtectedPath('C:\\Windows')).toBe(true);
+    expect(isProtectedPath('C:\\Windows\\explorer.exe')).toBe(true);
+    const cacheDir = path.join(tmpRoot, 'upd-cache');
+    await fs.mkdir(cacheDir, { recursive: true });
+    await fs.writeFile(path.join(cacheDir, 'Kapsul-1.9.4-Portable.exe'), 'old');
+    await fs.writeFile(path.join(cacheDir, 'Kapsul-1.9.6-Portable.exe'), 'new');
+    const pruned = await cleanupUpdateCache('1.9.5', cacheDir);
+    expect(pruned).toBe(1);
+    await expect(fs.access(path.join(cacheDir, 'Kapsul-1.9.6-Portable.exe'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(cacheDir, 'Kapsul-1.9.4-Portable.exe'))).rejects.toThrow();
+
+    // 7. desktopWatcher IGNORED_TEMP_RE catches Office lock files & partial browser downloads
+    expect(IGNORED_TEMP_RE.test('~$Budget.docx')).toBe(true);
+    expect(IGNORED_TEMP_RE.test('file.opdownload')).toBe(true);
+    expect(IGNORED_TEMP_RE.test('archive.partial')).toBe(true);
+    expect(IGNORED_TEMP_RE.test('video.aria2')).toBe(true);
+    expect(IGNORED_TEMP_RE.test('Budget.docx')).toBe(false);
+
+    // 8. windowsPaths & systemInfo smoke checks
+    const paths = getKnownWindowsPaths();
+    expect(paths.desktop.length).toBeGreaterThan(0);
+    expect(paths.downloads.length).toBeGreaterThan(0);
+    const tel = await getSystemTelemetry();
+    expect(tel.totalMemBytes).toBeGreaterThan(0);
+    expect(tel.hostname.length).toBeGreaterThan(0);
   });
 });

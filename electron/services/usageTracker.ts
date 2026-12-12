@@ -335,7 +335,6 @@ class UsageTrackerService {
     const now = Date.now();
     if (!force && now - this.lastSaveMs < 20000) return;
     this.lastSaveMs = now;
-    this.dirty = false;
     let tmp = '';
     try {
       const dir = getDataDir();
@@ -344,6 +343,7 @@ class UsageTrackerService {
       tmp = path.join(dir, `usage-stats.${crypto.randomBytes(4).toString('hex')}.tmp`);
       await fs.writeFile(tmp, JSON.stringify(payload), 'utf-8');
       await fs.rename(tmp, this.getStorePath());
+      this.dirty = false;
     } catch {
       if (tmp) {
         await fs.rm(tmp, { force: true }).catch(() => {});
@@ -385,9 +385,12 @@ class UsageTrackerService {
       }
     }
 
-    // Check installedSizeIndex prefix match
+    // Check installedSizeIndex prefix match (require specific app folder + path boundary)
     for (const [loc, sz] of this.installedSizeIndex.entries()) {
-      if (loc.includes('\\') && parentLower.startsWith(loc)) {
+      if (!loc.includes('\\')) continue;
+      const cleanLoc = loc.replace(/\\+$/, '');
+      if (cleanLoc.split('\\').filter(Boolean).length < 3) continue;
+      if (parentLower === cleanLoc || parentLower.startsWith(`${cleanLoc}\\`)) {
         return sz;
       }
     }
@@ -573,6 +576,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
           gpuPct: number;
           isForeground: boolean;
           hasWindow: boolean;
+          isKnownFriendly: boolean;
         }
       >();
 
@@ -605,6 +609,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
           gpuPct: 0,
           isForeground: false,
           hasWindow: false,
+          isKnownFriendly: false,
         };
         cur.ramBytes += proc.ram || 0;
         cur.cpuPct = Math.min(100, cur.cpuPct + cpuPct);
@@ -612,6 +617,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
         cur.gpuPct = Math.min(100, cur.gpuPct + gpuPct);
         if (proc.pid === sample.fgPid) cur.isForeground = true;
         if (proc.hasWindow) cur.hasWindow = true;
+        if (FRIENDLY_PROCESS_NAMES[lower]) cur.isKnownFriendly = true;
         if (!cur.executablePath && proc.path) cur.executablePath = proc.path;
         grouped.set(key, cur);
       }
@@ -627,8 +633,7 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
 
       for (const [key, item] of grouped.entries()) {
         // Keep GUI apps, foreground app, or known friendly desktop apps
-        const isKnownFriendly = Boolean(FRIENDLY_PROCESS_NAMES[item.processName.toLowerCase()]);
-        if (!item.hasWindow && !item.isForeground && !isKnownFriendly) continue;
+        if (!item.hasWindow && !item.isForeground && !item.isKnownFriendly) continue;
 
         nextLive.set(key, {
           isRunningNow: true,

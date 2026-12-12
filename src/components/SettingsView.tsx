@@ -224,7 +224,7 @@ export function SettingsView({
           {watchStatus && watchStatus.recentEvents.length > 0 && (
             <div style={{ marginTop: 4 }}>
               <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                {t('recentAutoWatchTitle').toUpperCase()}
+                {t('recentAutoWatchTitle').toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US')}
               </div>
               <div className="history-list">
                 {watchStatus.recentEvents.slice(0, 6).map((ev) => (
@@ -275,7 +275,7 @@ export function SettingsView({
                 ? folderWatchStatus.watchedDirs
                 : settings.autoWatchFolderPaths && settings.autoWatchFolderPaths.length > 0
                   ? settings.autoWatchFolderPaths
-                  : [folderWatchStatus?.watchedDir || 'Downloads'].filter(Boolean);
+                  : [folderWatchStatus?.watchedDir || t('quickDownloads')].filter(Boolean);
             const isAtMax = watchedDirs.length >= maxFolders;
 
             return (
@@ -425,13 +425,7 @@ export function SettingsView({
             <input
               type="checkbox"
               checked={settings.launchAtStartup}
-              onChange={async (e) => {
-                await onUpdateSettings({ launchAtStartup: e.target.checked });
-                window.kapsul.settings
-                  .getAutoLaunchStatus?.()
-                  .then((res) => setAutoLaunchStatus(res))
-                  .catch(() => {});
-              }}
+              onChange={(e) => void onUpdateSettings({ launchAtStartup: e.target.checked })}
             />
             {t('toggleStartup')}
           </label>
@@ -446,8 +440,8 @@ export function SettingsView({
                 flexWrap: 'wrap',
                 padding: '10px 12px',
                 borderRadius: 10,
-                border: '1px solid var(--status-review-border)',
-                background: 'var(--status-review-bg)',
+                border: '1px solid var(--status-warn-border)',
+                background: 'var(--status-warn-dim)',
                 fontSize: 12,
                 color: 'var(--ink-primary)',
               }}

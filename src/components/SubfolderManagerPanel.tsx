@@ -500,7 +500,7 @@ export function SubfolderManagerPanel({
               <input
                 className="text-input"
                 style={{ minWidth: 280 }}
-                placeholder="01_Projects / Archive_2026"
+                placeholder={lang === 'en' ? '01_Projects / Archive_2026' : '01_Projeler / Arsiv_2026'}
                 value={newGroupTarget}
                 onChange={(e) => setNewGroupTarget(e.target.value)}
                 onKeyDown={(e) => {
@@ -547,7 +547,7 @@ export function SubfolderManagerPanel({
               <span>{t('prefixLabel')}</span>
               <input
                 className="text-input"
-                placeholder="Project_"
+                placeholder={lang === 'en' ? 'Project_' : 'Proje_'}
                 value={renameOpts.prefix}
                 onChange={(e) => setRenameOpts({ ...renameOpts, prefix: e.target.value })}
               />

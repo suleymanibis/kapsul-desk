@@ -70,7 +70,8 @@ export function pickDesktopGroupForItem(
   return bestGroup ?? candidates[candidates.length - 1];
 }
 
-const IGNORED_TEMP_RE = /(\.tmp|\.crdownload|\.part|\.download|~$)|^(desktop\.ini|thumbs\.db)$/i;
+export const IGNORED_TEMP_RE =
+  /^~\$|(\.tmp|\.crdownload|\.part|\.partial|\.opdownload|\.download|\.aria2|\.!qb|~$)|^(desktop\.ini|thumbs\.db)$/i;
 const MAX_EXPLORER_RETRIES = 3;
 const RETRY_DELAY_MS = 1500;
 
