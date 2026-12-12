@@ -28,6 +28,12 @@ import type {
   SystemDesktopIconId,
 } from '@shared/types';
 import { DESKTOP_GROUP_COLORS } from '@shared/groupTemplates';
+import {
+  LAYOUT_EDGE_MARGIN,
+  LAYOUT_GRID_SIZE,
+  resolveGroupDragPosition,
+  resolveGroupResize,
+} from '@shared/groupLayoutEngine';
 
 const HEADER_HEIGHT = 36;
 const MIN_WIDTH = 220;
@@ -147,6 +153,10 @@ export function DesktopOverlayApp() {
   groupsRef.current = groups;
 
   const [lang, setLang] = useState<AppLanguage>('tr');
+  const [gridSnapEnabled, setGridSnapEnabled] = useState(true);
+  const gridSnapRef = useRef(true);
+  gridSnapRef.current = gridSnapEnabled;
+  const [gridOverlayVisible, setGridOverlayVisible] = useState(false);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const iconsRef = useRef<Record<string, string>>({});
   iconsRef.current = icons;
@@ -215,8 +225,8 @@ export function DesktopOverlayApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [draggingItemId]);
 
-  // Track previous collapsed states so Win32 SetWindowRgn shrinks AFTER roll-up CSS animation finishes
-  const prevCollapsedRef = useRef<Map<string, boolean>>(new Map());
+  // Track previous rects so Win32 SetWindowRgn never clips roll-up or elastic reflow mid-animation
+  const prevRectsRef = useRef<Map<string, DesktopGroupRect>>(new Map());
   const regionDelayTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -264,14 +274,26 @@ export function DesktopOverlayApp() {
       setGroups(st.groups);
       void hydrateIcons(st.groups);
     });
-    void window.kapsul.settings.get().then((s) => setLang(s.language)).catch(() => {});
+    void window.kapsul.settings
+      .get()
+      .then((s) => {
+        setLang(s.language);
+        setGridSnapEnabled(s.desktopGroupsGridSnap !== false);
+      })
+      .catch(() => {});
 
     const unsubGroups = window.kapsul.groups.onChanged((st) => {
       setGroups(st.groups);
       void hydrateIcons(st.groups);
     });
     const unsubSettings = window.kapsul.settings.onChanged(() => {
-      void window.kapsul.settings.get().then((s) => setLang(s.language)).catch(() => {});
+      void window.kapsul.settings
+        .get()
+        .then((s) => {
+          setLang(s.language);
+          setGridSnapEnabled(s.desktopGroupsGridSnap !== false);
+        })
+        .catch(() => {});
     });
     return () => {
       unsubGroups();
@@ -279,21 +301,36 @@ export function DesktopOverlayApp() {
     };
   }, [hydrateIcons]);
 
-  // Clamp all group coordinates safely inside current viewport so resolution changes never lose a window
+  // Clamp all group coordinates safely inside current viewport (and preview live resize reflow)
   const displayGroups = useMemo(() => {
     const maxW = Math.max(400, window.innerWidth);
     const maxH = Math.max(300, window.innerHeight);
-    return groups.map((g) => {
-      const raw =
-        interaction && interaction.groupId === g.id
-          ? {
-              ...g,
-              x: interaction.curX,
-              y: interaction.curY,
-              width: interaction.curW,
-              height: interaction.curH,
-            }
-          : g;
+
+    let working = groups;
+    if (interaction) {
+      if (interaction.kind === 'resize') {
+        const resized = resolveGroupResize(
+          groups,
+          interaction.groupId,
+          interaction.curW,
+          interaction.curH,
+          { width: maxW, height: maxH }
+        );
+        working = resized.groups;
+      } else {
+        working = groups.map((g) =>
+          g.id === interaction.groupId
+            ? {
+                ...g,
+                x: interaction.curX,
+                y: interaction.curY,
+              }
+            : g
+        );
+      }
+    }
+
+    return working.map((raw) => {
       const clampedW = Math.min(raw.width, maxW - 16);
       const clampedH = Math.min(raw.height, maxH - 16);
       const effH = raw.collapsed ? HEADER_HEIGHT : clampedH;
@@ -303,21 +340,12 @@ export function DesktopOverlayApp() {
     });
   }, [groups, interaction]);
 
-  // Transition-aware Win32 SetWindowRgn sync (never clips collapse roll-up mid-animation)
+  // Transition-aware Win32 SetWindowRgn sync (unions prev + next rects during 220ms roll-up & reflow glide)
   useEffect(() => {
     if (interaction) return;
     if (regionDelayTimerRef.current !== null) {
       window.clearTimeout(regionDelayTimerRef.current);
       regionDelayTimerRef.current = null;
-    }
-
-    let anyJustCollapsed = false;
-    for (const g of displayGroups) {
-      const prevCol = prevCollapsedRef.current.get(g.id);
-      if (prevCol === false && g.collapsed === true) {
-        anyJustCollapsed = true;
-      }
-      prevCollapsedRef.current.set(g.id, g.collapsed);
     }
 
     const buildRects = (): DesktopGroupRect[] => {
@@ -352,13 +380,44 @@ export function DesktopOverlayApp() {
       return rects;
     };
 
-    if (anyJustCollapsed) {
+    const nextRects = buildRects();
+    const transitionRects: DesktopGroupRect[] = [];
+    let needsAnimationUnion = false;
+
+    for (const r of nextRects) {
+      const prev = prevRectsRef.current.get(r.id);
+      if (prev && (prev.x !== r.x || prev.y !== r.y || prev.height !== r.height || prev.width !== r.width)) {
+        needsAnimationUnion = true;
+        // Bounding union box covering full glide path from prev -> next
+        const minX = Math.min(prev.x, r.x);
+        const minY = Math.min(prev.y, r.y);
+        const maxX = Math.max(prev.x + prev.width, r.x + r.width);
+        const maxY = Math.max(prev.y + prev.height, r.y + r.height);
+        transitionRects.push({
+          id: r.id,
+          x: minX,
+          y: minY,
+          width: maxX - minX,
+          height: maxY - minY,
+          radius: r.radius,
+        });
+      } else {
+        transitionRects.push(r);
+      }
+    }
+
+    const nextMap = new Map<string, DesktopGroupRect>();
+    for (const r of nextRects) nextMap.set(r.id, r);
+    prevRectsRef.current = nextMap;
+
+    if (needsAnimationUnion) {
+      window.kapsul.groups.syncRegions(transitionRects);
       regionDelayTimerRef.current = window.setTimeout(() => {
         regionDelayTimerRef.current = null;
-        window.kapsul.groups.syncRegions(buildRects());
-      }, COLLAPSE_ANIM_MS + 20);
+        window.kapsul.groups.syncRegions(nextRects);
+      }, COLLAPSE_ANIM_MS + 30);
     } else {
-      window.kapsul.groups.syncRegions(buildRects());
+      window.kapsul.groups.syncRegions(nextRects);
     }
 
     return () => {
@@ -403,33 +462,69 @@ export function DesktopOverlayApp() {
       const maxH = window.innerHeight;
 
       if (cur.kind === 'move') {
-        const group = groupsRef.current.find((g) => g.id === cur.groupId);
-        const effH = group?.collapsed ? HEADER_HEIGHT : cur.origH;
-        const nextX = Math.max(4, Math.min(maxW - cur.origW - 4, Math.round(cur.origX + dx)));
-        const nextY = Math.max(4, Math.min(maxH - effH - 4, Math.round(cur.origY + dy)));
-        setInteraction({ ...cur, curX: nextX, curY: nextY });
+        const useGrid = gridSnapRef.current && !e.altKey;
+        setGridOverlayVisible(useGrid);
+        const desiredX = Math.round(cur.origX + dx);
+        const desiredY = Math.round(cur.origY + dy);
+        const resolved = resolveGroupDragPosition(
+          groupsRef.current,
+          cur.groupId,
+          desiredX,
+          desiredY,
+          { width: maxW, height: maxH },
+          cur.curX,
+          cur.curY,
+          { gridSnap: useGrid }
+        );
+        setInteraction({ ...cur, curX: resolved.x, curY: resolved.y });
       } else {
-        const nextW = Math.max(
+        const useGrid = gridSnapRef.current && !e.altKey;
+        setGridOverlayVisible(useGrid);
+        const desiredW = Math.max(
           MIN_WIDTH,
-          Math.min(maxW - cur.origX - 4, Math.round(cur.origW + dx))
+          Math.min(maxW - cur.origX - 8, Math.round(cur.origW + dx))
         );
-        const nextH = Math.max(
+        const desiredH = Math.max(
           MIN_HEIGHT,
-          Math.min(maxH - cur.origY - 4, Math.round(cur.origH + dy))
+          Math.min(maxH - cur.origY - 8, Math.round(cur.origH + dy))
         );
-        setInteraction({ ...cur, curW: nextW, curH: nextH });
+        const resolved = resolveGroupResize(
+          groupsRef.current,
+          cur.groupId,
+          desiredW,
+          desiredH,
+          { width: maxW, height: maxH },
+          { gridSnap: useGrid }
+        );
+        setInteraction({ ...cur, curW: resolved.width, curH: resolved.height });
       }
     };
 
     const onPointerUp = () => {
       const cur = interactionRef.current;
       setInteraction(null);
+      setGridOverlayVisible(false);
       if (!cur) return;
       const patch =
         cur.kind === 'move'
           ? { x: cur.curX, y: cur.curY }
           : { width: cur.curW, height: cur.curH };
-      setGroups((prev) => prev.map((g) => (g.id === cur.groupId ? { ...g, ...patch } : g)));
+      setGroups((prev) => {
+        if (cur.kind === 'resize') {
+          return resolveGroupResize(
+            prev,
+            cur.groupId,
+            cur.curW,
+            cur.curH,
+            { width: window.innerWidth, height: window.innerHeight }
+          ).groups;
+        }
+        return prev.map((g) =>
+          g.id === cur.groupId
+            ? { ...g, x: cur.curX, y: cur.curY, anchorX: cur.curX, anchorY: cur.curY }
+            : g
+        );
+      });
       void window.kapsul.groups.update(cur.groupId, patch);
     };
 
@@ -450,6 +545,7 @@ export function DesktopOverlayApp() {
     setItemMenu(null);
     setGroupMenu(null);
     window.kapsul.groups.setInteractiveMode(true);
+    setGridOverlayVisible(gridSnapRef.current && !e.altKey);
     setInteraction({
       kind: 'move',
       groupId: group.id,
@@ -473,6 +569,7 @@ export function DesktopOverlayApp() {
     setItemMenu(null);
     setGroupMenu(null);
     window.kapsul.groups.setInteractiveMode(true);
+    setGridOverlayVisible(gridSnapRef.current && !e.altKey);
     setInteraction({
       kind: 'resize',
       groupId: group.id,
@@ -666,7 +763,17 @@ export function DesktopOverlayApp() {
   const isEn = lang === 'en';
 
   return (
-    <div className="kapsul-overlay-stage">
+    <div
+      className={`kapsul-overlay-stage ${interaction && gridOverlayVisible ? 'grid-active' : ''}`}
+      style={
+        interaction && gridOverlayVisible
+          ? ({
+              '--dg-grid-size': `${LAYOUT_GRID_SIZE}px`,
+              '--dg-grid-origin': `${LAYOUT_EDGE_MARGIN}px`,
+            } as CSSProperties)
+          : undefined
+      }
+    >
       {displayGroups.map((group) => {
         const isEditing = editingGroupId === group.id;
         const isStyleOpen = styleOpenGroupId === group.id && !group.collapsed;

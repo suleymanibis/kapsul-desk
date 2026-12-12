@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowUpCircle,
+  ArrowUpDown,
   CheckCircle2,
+  Copy,
   Download,
   FolderOpen,
   Gamepad2,
   Grid2x2,
+  HardDrive,
   List,
   Package,
   Play,
@@ -17,6 +20,8 @@ import {
   ShieldCheck,
   Square,
   Star,
+  Tag,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -56,6 +61,7 @@ interface AppsViewProps {
 
 type ViewMode = 'list' | 'grid';
 type FilterMode = 'all' | 'games' | 'favorites' | 'updates' | 'unused-heavy';
+type SortMode = 'default' | 'name-asc' | 'name-desc' | 'size-desc' | 'size-asc';
 
 export function AppsView({
   scanResult,
@@ -79,8 +85,10 @@ export function AppsView({
   const [selectedCategory, setSelectedCategory] = useState<AppCategoryId | 'all'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('default');
   const [searchQuery, setSearchQuery] = useState('');
   const [editingCatAppId, setEditingCatAppId] = useState<string | null>(null);
+  const [detailAppId, setDetailAppId] = useState<string | null>(null);
 
   // Uninstall & Post-Uninstall Safe Leftover Scanner State
   const [uninstallTarget, setUninstallTarget] = useState<InstalledApp | null>(null);
@@ -315,7 +323,67 @@ export function AppsView({
     }
   };
 
+  useEffect(() => {
+    if (!detailAppId || uninstallTarget || leftoverTarget) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDetailAppId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailAppId, uninstallTarget, leftoverTarget]);
+
+  const copyPathToClipboard = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      onToast(isEn ? 'Path copied to clipboard.' : 'Yol panoya kopyalandı.');
+    } catch {
+      onToast(isEn ? 'Could not copy path.' : 'Yol kopyalanamadı.', true);
+    }
+  };
+
+  const formatLaunchTypeLabel = (lt: InstalledApp['launchType']): string => {
+    switch (lt) {
+      case 'exe':
+        return isEn ? 'Executable (.exe)' : 'Uygulama (.exe)';
+      case 'lnk':
+        return isEn ? 'Shortcut (.lnk)' : 'Kısayol (.lnk)';
+      case 'uwp':
+        return 'Microsoft Store (UWP)';
+      case 'uri':
+        return isEn ? 'Protocol (URI)' : 'Protokol (URI)';
+      default:
+        return lt;
+    }
+  };
+
+  const formatSourceLabel = (src: InstalledApp['sources'][number]): string => {
+    switch (src) {
+      case 'steam':
+        return 'Steam';
+      case 'epic':
+        return 'Epic Games';
+      case 'riot':
+        return 'Riot';
+      case 'startmenu':
+        return isEn ? 'Start Menu' : 'Başlat Menüsü';
+      case 'registry':
+        return isEn ? 'Windows Registry' : 'Kayıt Defteri';
+      case 'uwp':
+        return 'Microsoft Store';
+      case 'desktop':
+        return isEn ? 'Desktop' : 'Masaüstü';
+      default:
+        return src;
+    }
+  };
+
   const apps = scanResult?.apps ?? [];
+  const detailApp = useMemo(
+    () => (detailAppId ? apps.find((a) => a.id === detailAppId) ?? null : null),
+    [apps, detailAppId]
+  );
 
   const { appUpgradeMap, unmatchedUpgrades } = useMemo(() => {
     const map = new Map<string, WingetUpgradeItem>();
@@ -351,14 +419,35 @@ export function AppsView({
         normalizeTurkishSearch(app.platformBadge || '').includes(q)
       );
     });
+    const locale = lang === 'tr' ? 'tr' : 'en';
+    const byName = (a: InstalledApp, b: InstalledApp) =>
+      a.name.localeCompare(b.name, locale, { sensitivity: 'base' });
+
     return list.sort((a, b) => {
+      if (sortMode === 'name-asc') return byName(a, b);
+      if (sortMode === 'name-desc') return byName(b, a);
+      if (sortMode === 'size-desc') {
+        const sa = a.sizeBytes ?? 0;
+        const sb = b.sizeBytes ?? 0;
+        if (sa !== sb) return sb - sa;
+        return byName(a, b);
+      }
+      if (sortMode === 'size-asc') {
+        const sa = a.sizeBytes ?? 0;
+        const sb = b.sizeBytes ?? 0;
+        // Keep unknown/0-byte apps cleanly at the bottom when sorting smallest-first
+        if (sa === 0 && sb > 0) return 1;
+        if (sb === 0 && sa > 0) return -1;
+        if (sa !== sb) return sa - sb;
+        return byName(a, b);
+      }
       const aUp = appUpgradeMap.has(a.id) ? 1 : 0;
       const bUp = appUpgradeMap.has(b.id) ? 1 : 0;
       if (aUp !== bUp) return bUp - aUp;
       if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
-      return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en', { sensitivity: 'base' });
+      return byName(a, b);
     });
-  }, [apps, filterMode, selectedCategory, searchQuery, catText, appUpgradeMap, unusedHeavySet, lang]);
+  }, [apps, filterMode, selectedCategory, searchQuery, catText, appUpgradeMap, unusedHeavySet, lang, sortMode]);
 
   const gameCount = scanResult?.stats.games ?? 0;
   const favCount = useMemo(() => apps.filter((a) => a.isFavorite).length, [apps]);
@@ -436,7 +525,19 @@ export function AppsView({
     );
 
     return (
-      <div className={`app-row ${upgrade ? 'has-update' : ''}`} key={app.id}>
+      <div
+        className={`app-row clickable ${upgrade ? 'has-update' : ''}`}
+        key={app.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => setDetailAppId(app.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setDetailAppId(app.id);
+          }
+        }}
+      >
         <div className="app-row-icon">
           {iconSrc ? <img src={iconSrc} alt={app.name} /> : <span>{getInitials(app.name)}</span>}
         </div>
@@ -463,9 +564,11 @@ export function AppsView({
           </div>
         </div>
 
-        <div className="app-row-cat">{renderCategoryControl(app)}</div>
+        <div className="app-row-cat" onClick={(e) => e.stopPropagation()}>
+          {renderCategoryControl(app)}
+        </div>
 
-        <div className="app-row-actions">
+        <div className="app-row-actions" onClick={(e) => e.stopPropagation()}>
           {upgrade && (
             <button
               type="button"
@@ -539,7 +642,19 @@ export function AppsView({
     );
 
     return (
-      <article className={`app-card-v2 ${upgrade ? 'has-update' : ''}`} key={app.id}>
+      <article
+        className={`app-card-v2 clickable ${upgrade ? 'has-update' : ''}`}
+        key={app.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => setDetailAppId(app.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setDetailAppId(app.id);
+          }
+        }}
+      >
         <div className="app-card-v2-top">
           <div className="app-row-icon">
             {iconSrc ? <img src={iconSrc} alt={app.name} /> : <span>{getInitials(app.name)}</span>}
@@ -558,14 +673,17 @@ export function AppsView({
             className={`icon-btn ${app.isFavorite ? 'fav-active' : ''}`}
             style={{ width: 28, height: 28 }}
             title={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
-            onClick={() => onToggleFavorite(app.id)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(app.id);
+            }}
           >
             <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
           </button>
         </div>
 
         {upgrade && (
-          <div className="winget-update-row">
+          <div className="winget-update-row" onClick={(e) => e.stopPropagation()}>
             <span className="winget-version-pill">
               <ArrowUpCircle size={12} style={{ flexShrink: 0 }} />
               <span>
@@ -585,7 +703,7 @@ export function AppsView({
           </div>
         )}
 
-        <div className="app-card-v2-foot">
+        <div className="app-card-v2-foot" onClick={(e) => e.stopPropagation()}>
           {renderCategoryControl(app)}
           <div className="app-actions">
             {hasFolder && (
@@ -870,6 +988,22 @@ export function AppsView({
             ))}
           </select>
 
+          <div className="apps-sort-wrap">
+            <ArrowUpDown size={12} className="apps-sort-ico" aria-hidden="true" />
+            <select
+              className="text-input apps-sort-select"
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              aria-label={isEn ? 'Sort applications' : 'Uygulamaları sırala'}
+            >
+              <option value="default">{isEn ? 'Sort: Recommended' : 'Sırala: Önerilen'}</option>
+              <option value="name-asc">{isEn ? 'Name (A–Z)' : 'Ad (A–Z)'}</option>
+              <option value="name-desc">{isEn ? 'Name (Z–A)' : 'Ad (Z–A)'}</option>
+              <option value="size-desc">{isEn ? 'Size (Largest)' : 'Boyut (Büyük → Küçük)'}</option>
+              <option value="size-asc">{isEn ? 'Size (Smallest)' : 'Boyut (Küçük → Büyük)'}</option>
+            </select>
+          </div>
+
           <div className="segmented apps-view-switch">
             <button
               type="button"
@@ -971,6 +1105,298 @@ export function AppsView({
       ) : (
         <div className="apps-grid-v2">{filteredApps.map(renderGridCard)}</div>
       )}
+
+      {/* Application Details Inspector Modal */}
+      {detailApp &&
+        createPortal(
+          (() => {
+            const detailIcon = icons[detailApp.id];
+            const detailUpgrade = appUpgradeMap.get(detailApp.id);
+            const isUpdatingDetail = detailUpgrade
+              ? upgradingIds.has(detailUpgrade.id) || batchProgress?.activeId === detailUpgrade.id
+              : false;
+            const detailPublisher =
+              detailApp.publisher === 'Bilinmeyen Yayıncı' && isEn
+                ? 'Unknown Publisher'
+                : detailApp.publisher;
+            const detailFolderPath =
+              detailApp.installLocation ||
+              (detailApp.launchType !== 'uri' && detailApp.launchType !== 'uwp' && detailApp.launchTarget
+                ? detailApp.launchTarget
+                : '');
+            const catMeta = CATEGORY_MAP[detailApp.category] ?? APP_CATEGORIES[0];
+
+            return (
+              <div className="modal-backdrop" onClick={() => setDetailAppId(null)}>
+                <div
+                  className="modal-box app-detail-modal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={detailApp.name}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {/* Top Header */}
+                  <div className="app-detail-head">
+                    <div className="app-detail-icon">
+                      {detailIcon ? (
+                        <img src={detailIcon} alt={detailApp.name} />
+                      ) : (
+                        <span>{getInitials(detailApp.name)}</span>
+                      )}
+                    </div>
+                    <div className="app-detail-title-wrap">
+                      <div className="app-detail-title-row">
+                        <h3>{detailApp.name}</h3>
+                        {detailApp.platformBadge && (
+                          <span className="app-badge">{detailApp.platformBadge}</span>
+                        )}
+                      </div>
+                      <div className="app-detail-sub">{detailPublisher}</div>
+                    </div>
+                    <div className="app-detail-head-actions">
+                      <button
+                        type="button"
+                        className={`icon-btn ${detailApp.isFavorite ? 'fav-active' : ''}`}
+                        title={detailApp.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
+                        onClick={() => onToggleFavorite(detailApp.id)}
+                      >
+                        <Star size={15} fill={detailApp.isFavorite ? 'currentColor' : 'none'} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={isEn ? 'Close' : 'Kapat'}
+                        onClick={() => setDetailAppId(null)}
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Actions Strip */}
+                  <div className="app-detail-actions-bar">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={!detailApp.launchTarget}
+                      onClick={() => onLaunch(detailApp)}
+                    >
+                      <Play size={11} fill="currentColor" />
+                      {t('launchBtn')}
+                    </button>
+
+                    {detailUpgrade && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-soft"
+                        disabled={isUpdatingDetail || batchUpdating}
+                        onClick={() => void handleUpgradeSingle(detailUpgrade)}
+                      >
+                        {isUpdatingDetail ? (
+                          <RefreshCw size={12} className="spin" />
+                        ) : (
+                          <Download size={12} />
+                        )}
+                        <span>
+                          {detailUpgrade.currentVersion} → {detailUpgrade.availableVersion}
+                        </span>
+                      </button>
+                    )}
+
+                    {detailFolderPath && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => onOpenFolder(detailFolderPath)}
+                      >
+                        <FolderOpen size={12} />
+                        {isEn ? 'Open Folder' : 'Klasörü Aç'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setLeftoverTarget(detailApp);
+                        setLeftoverResult(null);
+                        setSelectedLeftovers(new Set());
+                      }}
+                    >
+                      <Search size={12} />
+                      {isEn ? 'Scan Leftovers' : 'Artıkları Tara'}
+                    </button>
+                  </div>
+
+                  {/* System Critical Notice if any */}
+                  {detailApp.systemCriticalLevel !== 'none' && (
+                    <div className={`crit-alert-box ${detailApp.systemCriticalLevel}`}>
+                      <div className="mono" style={{ fontSize: 11, fontWeight: 700, marginBottom: 3 }}>
+                        {detailApp.systemCriticalLevel === 'critical'
+                          ? t('modalCriticalBanner')
+                          : t('modalWarningBanner')}
+                      </div>
+                      <div style={{ fontSize: 12, lineHeight: 1.45 }}>
+                        {reasonText(detailApp.systemCriticalReasonKey)}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Metadata Grid */}
+                  <div className="app-detail-grid">
+                    <div className="app-detail-cell">
+                      <span className="app-detail-label">
+                        <Tag size={11} />
+                        {isEn ? 'Version' : 'Sürüm'}
+                      </span>
+                      <strong className="mono">
+                        {detailApp.version ? `v${detailApp.version}` : '—'}
+                      </strong>
+                    </div>
+
+                    <div className="app-detail-cell">
+                      <span className="app-detail-label">
+                        <HardDrive size={11} />
+                        {isEn ? 'Disk Size' : 'Disk Boyutu'}
+                      </span>
+                      <strong className="mono">
+                        {detailApp.sizeBytes ? formatBytes(detailApp.sizeBytes) : '—'}
+                      </strong>
+                    </div>
+
+                    <div className="app-detail-cell">
+                      <span className="app-detail-label">
+                        <Terminal size={11} />
+                        {isEn ? 'Launch Type' : 'Başlatma Türü'}
+                      </span>
+                      <strong>{formatLaunchTypeLabel(detailApp.launchType)}</strong>
+                    </div>
+
+                    <div className="app-detail-cell">
+                      <span className="app-detail-label">
+                        <Package size={11} />
+                        {isEn ? 'Source' : 'Kaynak'}
+                      </span>
+                      <strong>
+                        {detailApp.sources && detailApp.sources.length > 0
+                          ? detailApp.sources.map(formatSourceLabel).join(', ')
+                          : '—'}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {/* Category Editor Row */}
+                  <div className="app-detail-cat-row">
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <span className="cat-dot" style={{ background: catMeta.accent, width: 7, height: 7 }} />
+                      <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                        {isEn ? 'Category' : 'Kategori'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <select
+                        className="cat-select"
+                        style={{ maxWidth: 190 }}
+                        value={detailApp.category}
+                        onChange={(e) =>
+                          onChangeCategory(detailApp.id, e.target.value as AppCategoryId)
+                        }
+                      >
+                        {APP_CATEGORIES.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {catText[c.id].label}
+                          </option>
+                        ))}
+                      </select>
+                      {detailApp.categoryOverridden && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={t('resetCatTitle')}
+                          onClick={() => onChangeCategory(detailApp.id, null)}
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Technical Paths */}
+                  {(detailApp.installLocation || detailApp.launchTarget) && (
+                    <div className="app-detail-paths">
+                      {detailApp.installLocation && (
+                        <div className="app-detail-path-row">
+                          <span className="app-detail-path-label">
+                            {isEn ? 'Install Location' : 'Kurulum Konumu'}
+                          </span>
+                          <div className="app-detail-path-val">
+                            <span className="mono" title={detailApp.installLocation}>
+                              {detailApp.installLocation}
+                            </span>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 24, height: 24 }}
+                              title={isEn ? 'Copy path' : 'Yolu kopyala'}
+                              onClick={() => void copyPathToClipboard(detailApp.installLocation!)}
+                            >
+                              <Copy size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {detailApp.launchTarget && (
+                        <div className="app-detail-path-row">
+                          <span className="app-detail-path-label">
+                            {isEn ? 'Launch Target' : 'Başlatma Hedefi'}
+                          </span>
+                          <div className="app-detail-path-val">
+                            <span className="mono" title={detailApp.launchTarget}>
+                              {detailApp.launchTarget}
+                            </span>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 24, height: 24 }}
+                              title={isEn ? 'Copy path' : 'Yolu kopyala'}
+                              onClick={() => void copyPathToClipboard(detailApp.launchTarget)}
+                            >
+                              <Copy size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Footer with Remove from Computer */}
+                  <div className="app-detail-foot">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => {
+                        setDetailAppId(null);
+                        setRiskAck(false);
+                        setUninstallTarget(detailApp);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      {isEn ? 'Remove from Computer' : 'Bilgisayardan Kaldır'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setDetailAppId(null)}
+                    >
+                      {isEn ? 'Close' : 'Kapat'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })(),
+          document.body
+        )}
 
       {/* Uninstall Confirmation Modal */}
       <ConfirmModal

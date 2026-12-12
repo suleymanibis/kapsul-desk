@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoWatchFolderPrefixNumbers: false,
   antiScrambleDesktop: false,
   desktopGroupsEnabled: false,
+  desktopGroupsGridSnap: true,
   desktopContextMenuEnabled: false,
   minimizeToTray: false,
   launchAtStartup: false,

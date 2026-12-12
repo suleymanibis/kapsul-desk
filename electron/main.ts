@@ -603,6 +603,16 @@ function createWindow(): void {
     mainWindow?.show();
   });
 
+  // Keep desktop groups overlay strictly beneath every open app (including during screenshots)
+  const keepOverlayBehindApps = () => {
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      desktopWindowBridge.sendToBottom();
+    }
+  };
+  mainWindow.on('focus', keepOverlayBehindApps);
+  mainWindow.on('blur', keepOverlayBehindApps);
+  mainWindow.on('show', keepOverlayBehindApps);
+
   // Security guardrails: deny unexpected popups and external in-window navigation
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
@@ -1015,7 +1025,8 @@ function registerIpcHandlers(): void {
     ) => {
       const beforeGroups = await listDesktopGroups();
       const beforeGroup = beforeGroups.find((g) => g.id === groupId);
-      const groups = await updateDesktopGroupProps(groupId, patch);
+      const wa = getPrimaryWorkArea();
+      const groups = await updateDesktopGroupProps(groupId, patch, wa);
       const afterGroup = groups.find((g) => g.id === groupId);
       if (beforeGroup && afterGroup) {
         const beforePatch: Partial<
@@ -1054,11 +1065,11 @@ function registerIpcHandlers(): void {
             id: `grp-upd-${groupId}-${Date.now()}`,
             label: `${currentLanguage === 'en' ? 'Update group' : 'Grubu düzenle'}: ${afterGroup.title}`,
             undo: async () => {
-              await updateDesktopGroupProps(groupId, beforePatch);
+              await updateDesktopGroupProps(groupId, beforePatch, getPrimaryWorkArea());
               await broadcastDesktopGroupsState();
             },
             redo: async () => {
-              await updateDesktopGroupProps(groupId, afterPatch);
+              await updateDesktopGroupProps(groupId, afterPatch, getPrimaryWorkArea());
               await broadcastDesktopGroupsState();
             },
           });

@@ -11,6 +11,13 @@ import type {
   SystemDesktopIconId,
 } from '../../shared/types';
 import { DESKTOP_GROUP_COLORS, DESKTOP_GROUP_TEMPLATES } from '../../shared/groupTemplates';
+import {
+  pickNonOverlappingGroupCoords,
+  resolveDesktopGroupReflow,
+  resolveGroupDragPosition,
+  resolveGroupResize,
+  type LayoutWorkArea,
+} from '../../shared/groupLayoutEngine';
 import { getDataDir, loadUserData, updateDesktopGroups } from './storageService';
 import { getDesktopPaths } from './desktopOrganizer';
 import { classifyDesktopIcon } from './zonePlanner';
@@ -360,25 +367,20 @@ function pickDefaultCoords(
   workArea: { x: number; y: number; width: number; height: number },
   preferred?: { x?: number; y?: number; width?: number; height?: number }
 ): { x: number; y: number; width: number; height: number } {
-  const width = Math.max(220, Math.min(workArea.width - 24, Math.round(preferred?.width ?? 340)));
-  const height = Math.max(150, Math.min(workArea.height - 24, Math.round(preferred?.height ?? 280)));
-
-  let x: number;
-  let y: number;
-
-  if (preferred?.x !== undefined && preferred?.y !== undefined) {
-    // Convert global screen coordinates into workArea-relative coordinates
-    x = Math.round(preferred.x - workArea.x - 24);
-    y = Math.round(preferred.y - workArea.y - 18);
-  } else {
-    const offset = (existing.length % 8) * 34;
-    x = 36 + offset;
-    y = 36 + offset;
-  }
-
-  x = Math.max(8, Math.min(workArea.width - width - 8, x));
-  y = Math.max(8, Math.min(workArea.height - height - 8, y));
-  return { x, y, width, height };
+  const prefRelX =
+    preferred?.x !== undefined ? Math.round(preferred.x - workArea.x - 24) : undefined;
+  const prefRelY =
+    preferred?.y !== undefined ? Math.round(preferred.y - workArea.y - 18) : undefined;
+  return pickNonOverlappingGroupCoords(
+    existing,
+    { width: workArea.width, height: workArea.height },
+    {
+      x: prefRelX,
+      y: prefRelY,
+      width: preferred?.width,
+      height: preferred?.height,
+    }
+  );
 }
 
 export async function listDesktopGroups(): Promise<DesktopGroupWindow[]> {
@@ -442,6 +444,8 @@ export async function createDesktopGroup(params: {
       title: (params.title?.trim() || defaultTitle).slice(0, 48),
       x: coords.x,
       y: coords.y,
+      anchorX: coords.x,
+      anchorY: coords.y,
       width: coords.width,
       height: coords.height,
       color,
@@ -469,36 +473,89 @@ export async function createDesktopGroup(params: {
 
 export async function updateDesktopGroupProps(
   groupId: string,
-  patch: Partial<Pick<DesktopGroupWindow, 'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'>>
+  patch: Partial<
+    Pick<
+      DesktopGroupWindow,
+      'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+    >
+  >,
+  workArea?: LayoutWorkArea
 ): Promise<DesktopGroupWindow[]> {
-  return updateDesktopGroups((prev) =>
-    prev.map((g) => {
+  const bounds: LayoutWorkArea = {
+    width: Math.max(400, Math.round(workArea?.width ?? 1920)),
+    height: Math.max(300, Math.round(workArea?.height ?? 1032)),
+  };
+
+  return updateDesktopGroups((prev) => {
+    const target = prev.find((g) => g.id === groupId);
+    if (!target) return prev;
+
+    const isMove = patch.x !== undefined || patch.y !== undefined;
+    const isResize = patch.width !== undefined || patch.height !== undefined;
+    const isCollapseToggle = patch.collapsed !== undefined && patch.collapsed !== target.collapsed;
+    const now = new Date().toISOString();
+
+    let nextList = prev.map((g) => {
       if (g.id !== groupId) return g;
       return {
         ...g,
         title: patch.title !== undefined ? patch.title.trim().slice(0, 48) || g.title : g.title,
-        x: patch.x !== undefined && Number.isFinite(patch.x) ? Math.round(patch.x) : g.x,
-        y: patch.y !== undefined && Number.isFinite(patch.y) ? Math.round(patch.y) : g.y,
-        width:
-          patch.width !== undefined && Number.isFinite(patch.width)
-            ? Math.max(200, Math.round(patch.width))
-            : g.width,
-        height:
-          patch.height !== undefined && Number.isFinite(patch.height)
-            ? Math.max(130, Math.round(patch.height))
-            : g.height,
-        color:
-          patch.color && /^#[0-9a-f]{6}$/i.test(patch.color) ? patch.color : g.color,
+        color: patch.color && /^#[0-9a-f]{6}$/i.test(patch.color) ? patch.color : g.color,
         bgOpacity:
           patch.bgOpacity !== undefined && Number.isFinite(patch.bgOpacity)
             ? Math.max(0.15, Math.min(0.95, Number(patch.bgOpacity)))
             : g.bgOpacity,
         locked: patch.locked !== undefined ? Boolean(patch.locked) : g.locked,
         collapsed: patch.collapsed !== undefined ? Boolean(patch.collapsed) : g.collapsed,
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       };
-    })
-  );
+    });
+
+    if (isMove) {
+      const desiredX = patch.x !== undefined && Number.isFinite(patch.x) ? Math.round(patch.x) : target.x;
+      const desiredY = patch.y !== undefined && Number.isFinite(patch.y) ? Math.round(patch.y) : target.y;
+      const resolved = resolveGroupDragPosition(
+        nextList,
+        groupId,
+        desiredX,
+        desiredY,
+        bounds,
+        target.x,
+        target.y,
+        { gridSnap: false }
+      );
+      nextList = nextList.map((g) =>
+        g.id === groupId
+          ? {
+              ...g,
+              x: resolved.x,
+              y: resolved.y,
+              anchorX: resolved.x,
+              anchorY: resolved.y,
+            }
+          : g
+      );
+    }
+
+    if (isResize) {
+      const desiredW =
+        patch.width !== undefined && Number.isFinite(patch.width)
+          ? Math.max(220, Math.round(patch.width))
+          : target.width;
+      const desiredH =
+        patch.height !== undefined && Number.isFinite(patch.height)
+          ? Math.max(150, Math.round(patch.height))
+          : target.height;
+      const resized = resolveGroupResize(nextList, groupId, desiredW, desiredH, bounds, {
+        gridSnap: false,
+      });
+      nextList = resized.groups;
+    } else if (isCollapseToggle) {
+      nextList = resolveDesktopGroupReflow(nextList, bounds, groupId);
+    }
+
+    return nextList;
+  });
 }
 
 /**
@@ -1017,23 +1074,34 @@ export async function applyDesktopGroupTemplate(params: {
   const allowedNewSlots = Math.max(0, MAX_DESKTOP_GROUPS - preservedLocked.length);
 
   const now = new Date().toISOString();
-  const createdGroups: DesktopGroupWindow[] = tpl.groups.slice(0, allowedNewSlots).map((g, idx) => ({
-    id: `dgrp-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
-    title: params.lang === 'en' ? g.titleEn : g.titleTr,
-    x: Math.round((g.xPct / 100) * params.workArea.width),
-    y: Math.round((g.yPct / 100) * params.workArea.height),
-    width: Math.max(220, Math.round((g.wPct / 100) * params.workArea.width)),
-    height: Math.max(160, Math.round((g.hPct / 100) * params.workArea.height)),
-    color: g.color,
-    bgOpacity: g.bgOpacity,
-    locked: false,
-    collapsed: false,
-    items: [],
-    createdAt: now,
-    updatedAt: now,
-  }));
+  const createdGroups: DesktopGroupWindow[] = tpl.groups.slice(0, allowedNewSlots).map((g, idx) => {
+    const gx = Math.round((g.xPct / 100) * params.workArea.width);
+    const gy = Math.round((g.yPct / 100) * params.workArea.height);
+    return {
+      id: `dgrp-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
+      title: params.lang === 'en' ? g.titleEn : g.titleTr,
+      x: gx,
+      y: gy,
+      anchorX: gx,
+      anchorY: gy,
+      width: Math.max(220, Math.round((g.wPct / 100) * params.workArea.width)),
+      height: Math.max(160, Math.round((g.hPct / 100) * params.workArea.height)),
+      color: g.color,
+      bgOpacity: g.bgOpacity,
+      locked: false,
+      collapsed: false,
+      items: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
 
-  await updateDesktopGroups(() => [...preservedLocked, ...createdGroups]);
+  await updateDesktopGroups(() =>
+    resolveDesktopGroupReflow(
+      [...preservedLocked, ...createdGroups],
+      { width: params.workArea.width, height: params.workArea.height }
+    )
+  );
 
   let populatedCount = 0;
   if (params.autoPopulateDesktop && tpl.id !== 'blank-starter') {

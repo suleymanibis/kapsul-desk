@@ -39,11 +39,14 @@ using System.Text;
 using System.Threading;
 
 public static class KapsulOverlayWin32 {
+    const int GWL_STYLE = -16;
     const int GWL_HWNDPARENT = -8;
     const int GWL_EXSTYLE = -20;
+    const long WS_EX_TOPMOST    = 0x00000008L;
     const long WS_EX_TOOLWINDOW = 0x00000080L;
     const long WS_EX_APPWINDOW  = 0x00040000L;
     const long WS_EX_NOACTIVATE = 0x08000000L;
+    const int DWMWA_CLOAKED = 14;
 
     static readonly IntPtr HWND_TOP = IntPtr.Zero;
     static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
@@ -56,6 +59,7 @@ public static class KapsulOverlayWin32 {
     const uint GW_HWNDPREV = 3;
 
     const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    const uint EVENT_SYSTEM_CAPTURESTART = 0x0008;
     const uint EVENT_SYSTEM_SWITCHEND  = 0x0015;
     const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
     const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
@@ -63,6 +67,14 @@ public static class KapsulOverlayWin32 {
 
     delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
     delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
@@ -72,6 +84,12 @@ public static class KapsulOverlayWin32 {
 
     [DllImport("user32.dll")]
     static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll")]
     static extern bool IsWindow(IntPtr hWnd);
@@ -189,11 +207,50 @@ public static class KapsulOverlayWin32 {
         }
     }
 
+    static bool IsWindowCloaked(IntPtr hWnd) {
+        int cloaked = 0;
+        if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, Marshal.SizeOf(typeof(int))) == 0) {
+            return cloaked != 0;
+        }
+        return false;
+    }
+
+    static bool IsShellOrSystemHelperClass(string cls) {
+        if (string.IsNullOrEmpty(cls)) return true;
+        return cls == "Progman"
+            || cls == "WorkerW"
+            || cls == "Shell_TrayWnd"
+            || cls == "Shell_SecondaryTrayWnd"
+            || cls == "NotifyIconOverflowWindow"
+            || cls == "EdgeUiInputTopWndClass"
+            || cls == "ForegroundStaging"
+            || cls == "ApplicationManager_DesktopShellWindow"
+            || cls == "Windows.UI.Core.CoreWindow"
+            || cls == "DV2ControlHost"
+            || cls == "MsgrIMEWindowClass"
+            || cls == "SysShadow";
+    }
+
+    static bool IsNormalVisibleAppWindow(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero || hWnd == _targetHwnd || hWnd == _desktopHostHwnd) return false;
+        if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return false;
+        long exStyle = GetWindowLongPtr64(hWnd, GWL_EXSTYLE).ToInt64();
+        if ((exStyle & WS_EX_TOPMOST) != 0) return false;
+        if ((exStyle & WS_EX_TOOLWINDOW) != 0) return false;
+        if (IsWindowCloaked(hWnd)) return false;
+        string cls = GetWindowClass(hWnd);
+        if (IsShellOrSystemHelperClass(cls)) return false;
+        RECT r;
+        if (!GetWindowRect(hWnd, out r)) return false;
+        if ((r.Right - r.Left) < 20 || (r.Bottom - r.Top) < 20) return false;
+        return true;
+    }
+
     static void SetNoActivateStyle(bool noActivate) {
         if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
         EnsureDesktopOwner();
         long exStyle = GetWindowLongPtr64(_targetHwnd, GWL_EXSTYLE).ToInt64();
-        exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+        exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW & ~WS_EX_TOPMOST;
         if (noActivate) {
             exStyle |= WS_EX_NOACTIVATE;
         } else {
@@ -209,20 +266,67 @@ public static class KapsulOverlayWin32 {
         if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
             ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
         }
-        // Keep _targetHwnd strictly directly ABOVE _desktopHostHwnd (Progman/WorkerW with SHELLDLL_DefView):
-        // - Survives bottom-right Show Desktop button & Win+D (even when WorkerW is raised to top!)
-        // - Stays strictly BENEATH every normal application window.
+
+        // Walk top-level Z-order (top -> bottom) to determine two exact facts:
+        // 1. bottomNormalApp: lowest visible, non-minimized, non-topmost application window.
+        // 2. desktopRaisedAboveApps: true ONLY during Win+D / Show Desktop when Windows raises
+        //    Progman/WorkerW above all normal app windows.
+        IntPtr bottomNormalApp = IntPtr.Zero;
+        int targetOrder = -1;
+        int desktopOrder = -1;
+        int lastAppOrder = -1;
+        int firstAppOrder = -1;
+        int idx = 0;
+
+        EnumWindows((hWnd, lParam) => {
+            if (hWnd == _targetHwnd) {
+                targetOrder = idx;
+            } else if (hWnd == _desktopHostHwnd) {
+                desktopOrder = idx;
+            } else if (IsNormalVisibleAppWindow(hWnd)) {
+                if (firstAppOrder < 0) firstAppOrder = idx;
+                lastAppOrder = idx;
+                bottomNormalApp = hWnd;
+            }
+            idx++;
+            return true;
+        }, IntPtr.Zero);
+
+        bool desktopRaisedAboveApps =
+            desktopOrder >= 0 && (firstAppOrder < 0 || desktopOrder < firstAppOrder);
+
+        // Case 1: Normal state — at least one normal app window is visible above the Desktop.
+        // Insert strictly AFTER bottomNormalApp so desktop groups can NEVER appear above ANY
+        // application window (including during screenshots, Snipping Tool, or Kapsul focus changes).
+        if (bottomNormalApp != IntPtr.Zero && !desktopRaisedAboveApps) {
+            if (targetOrder >= 0 && lastAppOrder >= 0 && targetOrder > lastAppOrder && (desktopOrder < 0 || targetOrder < desktopOrder)) {
+                return;
+            }
+            SetWindowPos(_targetHwnd, bottomNormalApp, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return;
+        }
+
+        // Case 2: Genuine Show Desktop / Win+D (no normal apps above Desktop shell host).
+        // Position strictly directly above _desktopHostHwnd so groups remain visible on bare Desktop.
         if (_desktopHostHwnd != IntPtr.Zero && IsWindow(_desktopHostHwnd)) {
             IntPtr aboveHost = GetWindow(_desktopHostHwnd, GW_HWNDPREV);
             if (aboveHost == _targetHwnd) {
-                // Already positioned directly above Desktop shell host — do not demote!
                 return;
             }
-            IntPtr insertAfter = aboveHost != IntPtr.Zero ? aboveHost : HWND_TOP;
-            SetWindowPos(_targetHwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            return;
+            // Never insert directly after a topmost window unless genuinely in Show Desktop with no non-topmost peer
+            if (aboveHost != IntPtr.Zero) {
+                long aboveEx = GetWindowLongPtr64(aboveHost, GWL_EXSTYLE).ToInt64();
+                if ((aboveEx & WS_EX_TOPMOST) == 0) {
+                    SetWindowPos(_targetHwnd, aboveHost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    return;
+                }
+            }
+            if (desktopRaisedAboveApps) {
+                SetWindowPos(_targetHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                return;
+            }
         }
-        SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     static void ScheduleDelayedRepin(int delayMs) {
@@ -299,8 +403,9 @@ public static class KapsulOverlayWin32 {
                     ScheduleDelayedRepin(65);
                 } else {
                     PinToBottom();
+                    ScheduleDelayedRepin(55);
                 }
-            } else if (evType == EVENT_SYSTEM_SWITCHEND || evType == EVENT_SYSTEM_MINIMIZESTART || evType == EVENT_SYSTEM_MINIMIZEEND) {
+            } else if (evType == EVENT_SYSTEM_SWITCHEND || evType == EVENT_SYSTEM_MINIMIZESTART || evType == EVENT_SYSTEM_MINIMIZEEND || evType == EVENT_SYSTEM_CAPTURESTART) {
                 if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
                     ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
                 }
@@ -311,6 +416,7 @@ public static class KapsulOverlayWin32 {
             }
         };
         IntPtr hFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
+        IntPtr hCap = SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
         IntPtr hSw = SetWinEventHook(EVENT_SYSTEM_SWITCHEND, EVENT_SYSTEM_SWITCHEND, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
         IntPtr hMinStart = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
         IntPtr hMinEnd = SetWinEventHook(EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZEEND, IntPtr.Zero, _hookDelegate, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -356,6 +462,7 @@ public static class KapsulOverlayWin32 {
         }
 
         if (hFg != IntPtr.Zero) UnhookWinEvent(hFg);
+        if (hCap != IntPtr.Zero) UnhookWinEvent(hCap);
         if (hSw != IntPtr.Zero) UnhookWinEvent(hSw);
         if (hMinStart != IntPtr.Zero) UnhookWinEvent(hMinStart);
         if (hMinEnd != IntPtr.Zero) UnhookWinEvent(hMinEnd);

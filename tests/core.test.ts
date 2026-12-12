@@ -59,6 +59,21 @@ import {
 } from '../electron/services/desktopGroupManager';
 import { resolveVisibleSystemIconIds } from '../electron/services/systemDesktopIcons';
 import { formatRegionCommand } from '../electron/services/desktopWindowBridge';
+import {
+  boxesOverlap,
+  getEffectiveGroupHeight,
+  LAYOUT_EDGE_MARGIN,
+  LAYOUT_GRID_SIZE,
+  LAYOUT_HEADER_HEIGHT,
+  LAYOUT_MIN_GAP,
+  pickNonOverlappingGroupCoords,
+  resolveDesktopGroupReflow,
+  resolveGroupDragPosition,
+  resolveGroupResize,
+  snapCoordinateToGrid,
+  snapSizeToGrid,
+} from '../shared/groupLayoutEngine';
+import type { DesktopGroupWindow } from '../shared/types';
 import { buildContextMenuCommand } from '../electron/services/desktopContextMenu';
 import { isProtectedPath, isSafeSteamRedistPath } from '../electron/services/junkCleaner';
 import { parseWingetUpgradeOutput, matchWingetUpgradeToApp } from '../electron/services/wingetUpdater';
@@ -2594,5 +2609,205 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
     expect(st.maxFolders).toBe(2);
     expect(st.watchedDirs).toEqual([dirA, dirB]);
     watcher.stop();
+  });
+
+  it('prevents desktop group overlap, cascades stacked collapsed groups on expand, respects screen bounds, and restores exact positions on collapse', async () => {
+    const makeGroup = (
+      id: string,
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      collapsed: boolean
+    ): DesktopGroupWindow => ({
+      id,
+      title: id,
+      x,
+      y,
+      anchorX: x,
+      anchorY: y,
+      width,
+      height,
+      color: '#6b8cae',
+      bgOpacity: 0.8,
+      locked: false,
+      collapsed,
+      items: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const assertZeroOverlapAndInBounds = (
+      list: DesktopGroupWindow[],
+      bounds: { width: number; height: number }
+    ) => {
+      for (const g of list) {
+        const effH = getEffectiveGroupHeight(g);
+        expect(g.x).toBeGreaterThanOrEqual(LAYOUT_EDGE_MARGIN);
+        expect(g.y).toBeGreaterThanOrEqual(LAYOUT_EDGE_MARGIN);
+        expect(g.x + g.width).toBeLessThanOrEqual(bounds.width - LAYOUT_EDGE_MARGIN);
+        expect(g.y + effH).toBeLessThanOrEqual(bounds.height - LAYOUT_EDGE_MARGIN);
+      }
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const a = {
+            id: list[i].id,
+            x: list[i].x,
+            y: list[i].y,
+            width: list[i].width,
+            height: getEffectiveGroupHeight(list[i]),
+          };
+          const b = {
+            id: list[j].id,
+            x: list[j].x,
+            y: list[j].y,
+            width: list[j].width,
+            height: getEffectiveGroupHeight(list[j]),
+          };
+          expect(boxesOverlap(a, b, 0)).toBe(false);
+        }
+      }
+    };
+
+    const bounds = { width: 1920, height: 1032 };
+
+    // 1. Vertically stacked collapsed groups with minimal spacing (6px gap)
+    const stacked = [
+      makeGroup('g1', 40, 40, 320, 280, true),
+      makeGroup('g2', 40, 40 + LAYOUT_HEADER_HEIGHT + 6, 320, 260, true), // y = 82
+      makeGroup('g3', 40, 82 + LAYOUT_HEADER_HEIGHT + 6, 320, 240, true), // y = 124
+    ];
+
+    // Expand g1 -> g2 and g3 must shift downward cleanly
+    const expanded1 = resolveDesktopGroupReflow(
+      stacked.map((g) => (g.id === 'g1' ? { ...g, collapsed: false } : g)),
+      bounds,
+      'g1'
+    );
+    assertZeroOverlapAndInBounds(expanded1, bounds);
+    expect(expanded1[0].y).toBe(40);
+    expect(expanded1[1].y).toBe(40 + 280 + 6); // 326
+    expect(expanded1[2].y).toBe(326 + LAYOUT_HEADER_HEIGHT + 6); // 368
+
+    // Collapse g1 again -> g2 and g3 return to their EXACT original coordinates
+    const collapsedBack = resolveDesktopGroupReflow(
+      expanded1.map((g) => (g.id === 'g1' ? { ...g, collapsed: true } : g)),
+      bounds,
+      'g1'
+    );
+    assertZeroOverlapAndInBounds(collapsedBack, bounds);
+    expect(collapsedBack[0].y).toBe(40);
+    expect(collapsedBack[1].y).toBe(82);
+    expect(collapsedBack[2].y).toBe(124);
+
+    // 2. Bottom screen boundary recovery: stacked near bottom of 1032px workArea
+    const nearBottom = [
+      makeGroup('b1', 40, 820, 320, 280, true),
+      makeGroup('b2', 40, 862, 320, 220, true),
+      makeGroup('b3', 40, 904, 320, 220, true),
+    ];
+    const expandedBottom = resolveDesktopGroupReflow(
+      nearBottom.map((g) => (g.id === 'b1' ? { ...g, collapsed: false } : g)),
+      bounds,
+      'b1'
+    );
+    assertZeroOverlapAndInBounds(expandedBottom, bounds);
+    // Entire stack pulled upward so bottommost group sits flush inside screen bottom
+    expect(expandedBottom[2].y + LAYOUT_HEADER_HEIGHT).toBeLessThanOrEqual(bounds.height - LAYOUT_EDGE_MARGIN);
+    expect(expandedBottom[0].y).toBeLessThan(820);
+
+    // Collapsing b1 restores ALL THREE (including b1!) to exact original bottom positions
+    const restoredBottom = resolveDesktopGroupReflow(
+      expandedBottom.map((g) => (g.id === 'b1' ? { ...g, collapsed: true } : g)),
+      bounds,
+      'b1'
+    );
+    expect(restoredBottom[0].y).toBe(820);
+    expect(restoredBottom[1].y).toBe(862);
+    expect(restoredBottom[2].y).toBe(904);
+
+    // 3. Extreme vertical overflow (4 large expanded groups taller than a 760px screen) -> relocates cleanly
+    const smallScreen = { width: 1366, height: 760 };
+    const tallStack = [
+      makeGroup('t1', 30, 30, 300, 260, false),
+      makeGroup('t2', 30, 80, 300, 260, false),
+      makeGroup('t3', 30, 130, 300, 260, false),
+      makeGroup('t4', 30, 180, 300, 260, false),
+    ];
+    const resolvedTall = resolveDesktopGroupReflow(tallStack, smallScreen, 't1');
+    assertZeroOverlapAndInBounds(resolvedTall, smallScreen);
+
+    // 4. Live drag collision prevention: dragging g2 directly onto g1 snaps outside g1
+    const pair = [
+      makeGroup('d1', 100, 100, 320, 260, false),
+      makeGroup('d2', 500, 100, 320, 260, false),
+    ];
+    const draggedPos = resolveGroupDragPosition(pair, 'd2', 140, 140, bounds, 500, 100);
+    expect(
+      boxesOverlap(
+        { id: 'd1', x: 100, y: 100, width: 320, height: 260 },
+        { id: 'd2', x: draggedPos.x, y: draggedPos.y, width: 320, height: 260 },
+        LAYOUT_MIN_GAP - 1
+      )
+    ).toBe(false);
+
+    // 5. Resize prevents horizontal overlap & pushes vertical neighbor cleanly
+    const resizeSet = [
+      makeGroup('r1', 40, 40, 300, 200, false),
+      makeGroup('r2', 360, 40, 300, 200, false), // side neighbor at x=360
+      makeGroup('r3', 40, 250, 300, 180, true), // vertical neighbor below r1
+    ];
+    const resized = resolveGroupResize(resizeSet, 'r1', 460, 340, bounds, { gridSnap: false });
+    expect(resized.width).toBeLessThanOrEqual(360 - LAYOUT_MIN_GAP - 40);
+    assertZeroOverlapAndInBounds(resized.groups, bounds);
+    expect(resized.groups.find((g) => g.id === 'r3')!.y).toBeGreaterThanOrEqual(40 + 340 + LAYOUT_MIN_GAP);
+
+    // 6. Newly created group never spawns overlapping an existing group at same coords
+    const newCoords = pickNonOverlappingGroupCoords([pair[0]], bounds, {
+      x: 100,
+      y: 100,
+      width: 320,
+      height: 260,
+    });
+    expect(
+      boxesOverlap(
+        { id: 'd1', x: 100, y: 100, width: 320, height: 260 },
+        { id: 'new', x: newCoords.x, y: newCoords.y, width: newCoords.width, height: newCoords.height },
+        0
+      )
+    ).toBe(false);
+
+    // 7. Persisted updateDesktopGroupProps end-to-end expand -> collapse restoration
+    const gA = (await createDesktopGroup({ title: 'A', x: 40, y: 40, width: 300, height: 260, workArea: { x: 0, y: 0, ...bounds } })).group;
+    const gB = (await createDesktopGroup({ title: 'B', x: 40, y: 400, width: 300, height: 240, workArea: { x: 0, y: 0, ...bounds } })).group;
+    await updateDesktopGroupProps(gA.id, { collapsed: true }, bounds);
+    await updateDesktopGroupProps(gB.id, { collapsed: true }, bounds);
+    await updateDesktopGroupProps(gA.id, { x: 40, y: 40 }, bounds);
+    await updateDesktopGroupProps(gB.id, { x: 40, y: 82 }, bounds);
+
+    const afterExpand = await updateDesktopGroupProps(gA.id, { collapsed: false }, bounds);
+    expect(afterExpand.find((g) => g.id === gB.id)!.y).toBeGreaterThanOrEqual(40 + 260 + LAYOUT_MIN_GAP);
+
+    const afterCollapse = await updateDesktopGroupProps(gA.id, { collapsed: true }, bounds);
+    expect(afterCollapse.find((g) => g.id === gB.id)!.y).toBe(82);
+
+    // 8. Desktop grid snapping aligns drag coordinates & resize dimensions cleanly to 24px grid
+    expect(snapCoordinateToGrid(55)).toBe(LAYOUT_EDGE_MARGIN + 2 * LAYOUT_GRID_SIZE); // 8 + 48 = 56
+    expect(snapSizeToGrid(315, 220)).toBe(312); // 13 * 24 = 312
+    const gridDragged = resolveGroupDragPosition(pair, 'd2', 515, 117, bounds, 500, 100, {
+      gridSnap: true,
+    });
+    expect((gridDragged.x - LAYOUT_EDGE_MARGIN) % LAYOUT_GRID_SIZE).toBe(0);
+    expect((gridDragged.y - LAYOUT_EDGE_MARGIN) % LAYOUT_GRID_SIZE).toBe(0);
+    const gridResized = resolveGroupResize(
+      [makeGroup('gr1', LAYOUT_EDGE_MARGIN, LAYOUT_EDGE_MARGIN, 312, 240, false)],
+      'gr1',
+      350,
+      275,
+      bounds,
+      { gridSnap: true }
+    );
+    expect(gridResized.width % LAYOUT_GRID_SIZE).toBe(0);
+    expect(gridResized.height % LAYOUT_GRID_SIZE).toBe(0);
   });
 });

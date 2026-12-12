@@ -572,6 +572,7 @@ export interface AppSettings {
   autoWatchFolderPrefixNumbers: boolean;
   antiScrambleDesktop: boolean;
   desktopGroupsEnabled: boolean;
+  desktopGroupsGridSnap?: boolean;
   desktopContextMenuEnabled: boolean;
   minimizeToTray: boolean;
   launchAtStartup: boolean;
@@ -784,6 +785,10 @@ export interface DesktopGroupWindow {
   title: string;
   x: number;
   y: number;
+  /** User's intended resting X position before elastic reflow shifts */
+  anchorX?: number;
+  /** User's intended resting Y position before elastic reflow shifts */
+  anchorY?: number;
   width: number;
   height: number;
   color: string; // hex accent color e.g. '#6b8cae'

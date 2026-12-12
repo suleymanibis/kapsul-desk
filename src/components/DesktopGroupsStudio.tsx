@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   ChevronUp,
+  Grid2x2,
   KeyRound,
   Layers,
   Lock,
@@ -329,6 +330,25 @@ export function DesktopGroupsStudio({
             />
             <MousePointerClick size={13} />
             {isEn ? 'Desktop Right-Click' : 'Sağ Tık Menüsü'}
+          </label>
+          <span className="desk-bar-sep" />
+          <label
+            className="toggle-label"
+            title={
+              isEn
+                ? 'Snap desktop groups to a 24px alignment grid (hold Alt while dragging to position freely)'
+                : 'Masaüstü gruplarını 24px ızgaraya hizala (serbest taşıma için Alt tuşunu basılı tut)'
+            }
+          >
+            <input
+              type="checkbox"
+              checked={settings.desktopGroupsGridSnap !== false}
+              onChange={(e) =>
+                void onUpdateSettings({ desktopGroupsGridSnap: e.target.checked })
+              }
+            />
+            <Grid2x2 size={13} />
+            {isEn ? 'Snap to Grid' : 'Izgaraya Hizala'}
           </label>
         </div>
 
