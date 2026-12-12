@@ -10,6 +10,7 @@ import type {
   InstalledApp,
   UsageRange,
   UsageSnapshot,
+  UsageTimelinePoint,
 } from '../../shared/types';
 import { categorizeApp } from './categorizer';
 import { getDataDir } from './storageService';
@@ -128,6 +129,8 @@ interface DailyBucket {
   cpuSampleCount?: number;
   gpuPctSum: number;
   sampleCount: number;
+  hourlyActive?: Record<string, number>;
+  hourlyRunning?: Record<string, number>;
 }
 
 interface PersistedAppRecord {
@@ -177,6 +180,77 @@ function getTodayKey(date = new Date()): string {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function buildUsageTimeline(
+  records: Record<string, { daily?: Record<string, DailyBucket> }>,
+  range: UsageRange,
+  nowDate = new Date()
+): UsageTimelinePoint[] {
+  const todayKey = getTodayKey(nowDate);
+  const currentHourKey = String(nowDate.getHours()).padStart(2, '0');
+
+  if (range === 'today') {
+    const activeByHour = new Map<string, number>();
+    const runningMaxByHour = new Map<string, number>();
+
+    for (const rec of Object.values(records)) {
+      const bucket = rec?.daily?.[todayKey];
+      if (!bucket) continue;
+      if (bucket.hourlyActive) {
+        for (const [hr, secs] of Object.entries(bucket.hourlyActive)) {
+          activeByHour.set(hr, (activeByHour.get(hr) ?? 0) + Math.max(0, secs));
+        }
+      }
+      if (bucket.hourlyRunning) {
+        for (const [hr, secs] of Object.entries(bucket.hourlyRunning)) {
+          runningMaxByHour.set(hr, Math.max(runningMaxByHour.get(hr) ?? 0, Math.max(0, secs)));
+        }
+      }
+    }
+
+    const points: UsageTimelinePoint[] = [];
+    for (let h = 0; h < 24; h++) {
+      const hr = String(h).padStart(2, '0');
+      points.push({
+        key: `${todayKey}T${hr}`,
+        label: `${hr}:00`,
+        activeSeconds: Math.min(3600, Math.round(activeByHour.get(hr) ?? 0)),
+        runningSeconds: Math.min(3600, Math.round(runningMaxByHour.get(hr) ?? 0)),
+        isCurrent: hr === currentHourKey,
+      });
+    }
+    return points;
+  }
+
+  const dayCount = range === '7d' ? 7 : 14;
+  const activeByDay = new Map<string, number>();
+  const runningMaxByDay = new Map<string, number>();
+
+  for (const rec of Object.values(records)) {
+    if (!rec?.daily) continue;
+    for (const [dayKey, bucket] of Object.entries(rec.daily)) {
+      activeByDay.set(dayKey, (activeByDay.get(dayKey) ?? 0) + Math.max(0, bucket.activeSeconds || 0));
+      runningMaxByDay.set(
+        dayKey,
+        Math.max(runningMaxByDay.get(dayKey) ?? 0, Math.max(0, bucket.runningSeconds || 0))
+      );
+    }
+  }
+
+  const points: UsageTimelinePoint[] = [];
+  for (let offset = dayCount - 1; offset >= 0; offset--) {
+    const d = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() - offset);
+    const key = getTodayKey(d);
+    points.push({
+      key,
+      label: key,
+      activeSeconds: Math.round(activeByDay.get(key) ?? 0),
+      runningSeconds: Math.round(runningMaxByDay.get(key) ?? 0),
+      isCurrent: key === todayKey,
+    });
+  }
+  return points;
 }
 
 export function normalizeAppProcessKey(procName: string, desc?: string): { key: string; displayName: string } {
@@ -546,7 +620,9 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
       this.prevSampleTsMs = sample.tsMs;
       this.lastSampledAt = new Date().toISOString();
 
-      const today = getTodayKey();
+      const now = new Date();
+      const today = getTodayKey(now);
+      const hourKey = String(now.getHours()).padStart(2, '0');
       const nextLive = new Map<string, LiveMetricState>();
 
       for (const [key, item] of grouped.entries()) {
@@ -599,8 +675,12 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
         };
 
         bucket.runningSeconds += deltaSec;
+        if (!bucket.hourlyRunning) bucket.hourlyRunning = {};
+        bucket.hourlyRunning[hourKey] = (bucket.hourlyRunning[hourKey] ?? 0) + deltaSec;
         if (item.isForeground) {
           bucket.activeSeconds += deltaSec;
+          if (!bucket.hourlyActive) bucket.hourlyActive = {};
+          bucket.hourlyActive[hourKey] = (bucket.hourlyActive[hourKey] ?? 0) + deltaSec;
         }
         bucket.ramSumBytes += item.ramBytes;
         if (item.ramBytes > bucket.peakRamBytes) bucket.peakRamBytes = item.ramBytes;
@@ -702,9 +782,12 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
     const liveTotalCpuPct = Number(Math.min(100, items.reduce((s, i) => s + i.liveCpuPct, 0)).toFixed(1));
     const liveTotalGpuPct = Number(Math.min(100, items.reduce((s, i) => s + i.liveGpuPct, 0)).toFixed(1));
 
+    const timeline = buildUsageTimeline(this.records, range);
+
     return {
       range,
       items,
+      timeline,
       totalActiveSeconds,
       totalRunningSeconds,
       liveTotalRamBytes,

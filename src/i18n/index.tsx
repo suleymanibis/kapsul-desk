@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import type {
   AppCategoryId,
   AppLanguage,
@@ -1545,6 +1545,9 @@ export function I18nProvider({
   setLang: (l: AppLanguage) => void;
   children: ReactNode;
 }) {
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
   const t = (key: TranslationKeys) => DICT[lang][key] ?? TR_STRINGS[key];
   return <I18nContext.Provider value={{ lang, t, setLang }}>{children}</I18nContext.Provider>;
 }

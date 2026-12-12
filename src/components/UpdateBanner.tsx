@@ -14,6 +14,7 @@ import {
 import type { UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
 import { formatBytes } from '../utils/format';
+import { MarkdownNotes } from './MarkdownNotes';
 
 interface UpdateBannerProps {
   state: UpdateState;
@@ -269,7 +270,13 @@ export function UpdateModal({
               {t('updateNotesLabel').toUpperCase()}
               {release.assetSize > 0 ? ` · ${formatBytes(release.assetSize)}` : ''}
             </div>
-            <div className="update-notes-box">{release.notes || t('updateNoNotes')}</div>
+            <div className="update-notes-box">
+              {release.notes ? (
+                <MarkdownNotes markdown={release.notes} />
+              ) : (
+                <p className="md-p">{t('updateNoNotes')}</p>
+              )}
+            </div>
           </div>
         )}
 

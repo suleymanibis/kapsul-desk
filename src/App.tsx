@@ -67,6 +67,13 @@ const INITIAL_SETTINGS: AppSettings = {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const stageRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (stageRef.current) {
+      stageRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteEditFrequent, setPaletteEditFrequent] = useState(false);
   const [palettePinnedIds, setPalettePinnedIds] = useState<string[] | null>(null);
@@ -944,7 +951,7 @@ export function App() {
         />
 
         <div className="workspace-body">
-          <main className="stage">
+          <main className="stage" ref={stageRef}>
             <div className="stage-inner" key={activeTab}>
               {updateState && (
                 <UpdateBanner

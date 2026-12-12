@@ -1,0 +1,218 @@
+import type { AppUsageSummary, InstalledApp } from './types';
+
+function normalizeToken(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\.(exe|lnk|cmd|bat|msc)$/i, '')
+    .replace(/[^a-z0-9ğüşıöç]+/gi, '')
+    .trim();
+}
+
+function extractPathBasename(rawPath?: string): string {
+  if (!rawPath) return '';
+  const cleaned = rawPath.replace(/^"+|"+$/g, '').trim();
+  const parts = cleaned.split(/[\\/]/);
+  return parts[parts.length - 1] || '';
+}
+
+const SYSTEM_TOOL_EXACT_NAMES = new Set<string>([
+  'administrative tools',
+  'windows administrative tools',
+  'windows tools',
+  'yönetimsel araçlar',
+  'windows yönetimsel araçları',
+  'windows araçları',
+  'character map',
+  'karakter eşlem',
+  'settings',
+  'ayarlar',
+  'control panel',
+  'denetim masası',
+  'command prompt',
+  'komut istemi',
+  'windows powershell',
+  'windows powershell ise',
+  'powershell',
+  'registry editor',
+  'kayıt defteri düzenleyicisi',
+  'task manager',
+  'görev yöneticisi',
+  'device manager',
+  'aygıt yöneticisi',
+  'computer management',
+  'bilgisayar yönetimi',
+  'component services',
+  'bileşen hizmetleri',
+  'event viewer',
+  'olay görüntüleyicisi',
+  'services',
+  'hizmetler',
+  'system configuration',
+  'sistem yapılandırması',
+  'system information',
+  'sistem bilgisi',
+  'resource monitor',
+  'kaynak izleyicisi',
+  'performance monitor',
+  'performans izleyicisi',
+  'task scheduler',
+  'görev zamanlayıcı',
+  'disk cleanup',
+  'disk temizleme',
+  'defragment and optimize drives',
+  'sürücüleri birleştir ve iyileştir',
+  'windows memory diagnostic',
+  'windows bellek tanılama',
+  'windows defender firewall with advanced security',
+  'windows defender firewall',
+  'windows security',
+  'windows güvenliği',
+  'windows backup',
+  'windows yedekleme',
+  'recovery drive',
+  'kurtarma sürücüsü',
+  'print management',
+  'yazdırma yönetimi',
+  'local security policy',
+  'yerel güvenlik ilkesi',
+  'iscsi initiator',
+  'iscsi başlatıcısı',
+  'steps recorder',
+  'adım kaydedicisi',
+  'remote desktop connection',
+  'uzak masaüstü bağlantısı',
+  'file explorer',
+  'dosya gezgini',
+  'run',
+  'çalıştır',
+  'magnifier',
+  'büyüteç',
+  'narrator',
+  'ekran okuyucusu',
+  'on-screen keyboard',
+  'ekran klavyesi',
+  'live captions',
+  'canlı açıklamalı alt yazılar',
+  'voice access',
+  'sesli erişim',
+  'quick assist',
+  'hızlı yardım',
+  'windows fax and scan',
+  'windows faks ve tarama',
+  'windows media player legacy',
+  'sync center',
+  'eşitleme merkezi',
+  'hyper-v manager',
+  'hyper-v quick create',
+  'odbc data sources (32-bit)',
+  'odbc data sources (64-bit)',
+  'odbc veri kaynakları (32 bit)',
+  'odbc veri kaynakları (64 bit)',
+]);
+
+const SYSTEM_TOOL_PATTERNS: RegExp[] = [
+  /^windows (administrative|powershell|defender|security|memory diagnostic|tools|backup|fax|system|speech)/i,
+  /^(odbc data sources|odbc veri kaynakları)/i,
+  /\b(administrative tools|yönetimsel araçlar|character map|karakter eşlem|registry editor|kayıt defteri)\b/i,
+  /^microsoft\.windows\.(immersivecontrolpanel|sechealthui|shellexperiencehost)/i,
+];
+
+const WINDOWS_SYSTEM_BIN_RE =
+  /^[a-z]:\\windows\\(system32|syswow64|winsxs|immersivecontrolpanel|systemapps)\\/i;
+
+const WINDOWS_STARTMENU_SYS_RE =
+  /\\start menu\\programs\\(windows system|windows administrative tools|windows accessories|windows ease of access|accessibility|system tools|windows sistemi|windows yönetimsel araçları|windows donatıları|windows erişim kolaylığı)\\/i;
+
+/**
+ * Identifies built-in Windows system utilities and core components that should
+ * be separated from everyday user applications by default.
+ */
+export function isSystemComponentApp(app: InstalledApp): boolean {
+  if (app.systemCriticalLevel === 'critical' && app.systemCriticalReasonKey === 'windows-core') {
+    return true;
+  }
+
+  const lowerName = (app.name || '').trim().toLowerCase();
+  if (SYSTEM_TOOL_EXACT_NAMES.has(lowerName)) {
+    return true;
+  }
+  if (SYSTEM_TOOL_PATTERNS.some((rx) => rx.test(lowerName))) {
+    return true;
+  }
+
+  const target = (app.launchTarget || '').trim();
+  const installLoc = (app.installLocation || '').trim();
+  const combinedPath = `${target} ${installLoc}`.toLowerCase();
+
+  if (
+    /^ms-settings:/i.test(target) ||
+    /\.msc$/i.test(target) ||
+    WINDOWS_SYSTEM_BIN_RE.test(target) ||
+    WINDOWS_SYSTEM_BIN_RE.test(installLoc) ||
+    WINDOWS_STARTMENU_SYS_RE.test(target)
+  ) {
+    return true;
+  }
+
+  if (
+    /\\windows\\(explorer|regedit|notepad|hh|winhlp32)\.exe$/i.test(target) ||
+    combinedPath.includes('windows.immersivecontrolpanel')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Matches an InstalledApp to its tracked AppUsageSummary entry using real
+ * executable path, install directory, or normalized display name.
+ * Never fabricates data; returns null when no genuine tracking match exists.
+ */
+export function matchAppToUsage(
+  app: InstalledApp,
+  usageItems: AppUsageSummary[]
+): AppUsageSummary | null {
+  if (usageItems.length === 0) return null;
+
+  const appNameTok = normalizeToken(app.name);
+  const appBaseTok = normalizeToken(extractPathBasename(app.launchTarget));
+  const appInstall = (app.installLocation || '').trim().toLowerCase();
+
+  let best: AppUsageSummary | null = null;
+  let bestScore = 0;
+
+  for (const item of usageItems) {
+    let score = 0;
+    const itemNameTok = normalizeToken(item.displayName);
+    const itemProcTok = normalizeToken(item.processName);
+    const itemExe = (item.executablePath || '').trim().toLowerCase();
+
+    if (appInstall && itemExe && itemExe.startsWith(appInstall)) {
+      score = 100;
+    } else if (appBaseTok && appBaseTok.length >= 3 && itemProcTok && appBaseTok === itemProcTok) {
+      score = 90;
+    } else if (appNameTok && itemNameTok && appNameTok === itemNameTok) {
+      score = 85;
+    } else if (
+      appNameTok &&
+      itemNameTok &&
+      appNameTok.length >= 5 &&
+      itemNameTok.length >= 5 &&
+      (appNameTok.includes(itemNameTok) || itemNameTok.includes(appNameTok))
+    ) {
+      score = 65;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    } else if (score > 0 && score === bestScore && best) {
+      if ((item.lastSeenAt || '') > (best.lastSeenAt || '')) {
+        best = item;
+      }
+    }
+  }
+
+  return best;
+}

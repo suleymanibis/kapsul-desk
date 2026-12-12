@@ -76,25 +76,19 @@ export function HomeHub({
     ? isEn
       ? 'Checking...'
       : 'Taranıyor...'
-    : healthSummary.status === 'warning'
+    : healthSummary.status === 'good'
       ? isEn
-        ? 'Cleanup Suggested'
-        : 'Temizlik Önerilir'
-      : healthSummary.status === 'attention'
-        ? isEn
-          ? 'Review'
-          : 'İncelenebilir'
-        : isEn
-          ? 'Healthy'
-          : 'Sağlıklı';
+        ? 'Healthy'
+        : 'Sağlıklı'
+      : isEn
+        ? 'Space Suggestions'
+        : 'Alan Önerileri';
 
   const healthDotColor = !healthSummary
     ? 'var(--ink-muted)'
-    : healthSummary.status === 'warning'
-      ? 'var(--status-danger)'
-      : healthSummary.status === 'attention'
-        ? 'var(--status-warn)'
-        : 'var(--status-safe)';
+    : healthSummary.status === 'good'
+      ? 'var(--status-safe)'
+      : 'var(--status-warn)';
 
   const tiles: HubTileDef[] = [
     {

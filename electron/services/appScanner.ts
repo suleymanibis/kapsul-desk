@@ -20,6 +20,7 @@ interface RawAppEntry {
   launchType: 'exe' | 'lnk' | 'uri' | 'uwp';
   iconPath: string;
   sizeBytes?: number;
+  installDate?: string;
   source: AppSource;
   platformBadge?: string;
   uninstallString?: string;
@@ -114,6 +115,20 @@ function cleanIconPath(raw: string): string {
   return cleaned;
 }
 
+function parseRegistryInstallDate(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  const m = trimmed.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!m) return undefined;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return undefined;
+  }
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
 async function runPowerShellJson<T>(script: string): Promise<T[]> {
   try {
     const wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ErrorActionPreference = 'SilentlyContinue'; ${script}`;
@@ -154,6 +169,7 @@ foreach ($rp in $regPaths) {
         IconPath = [string]$_.DisplayIcon
         UninstallString = [string]$_.UninstallString
         QuietUninstallString = [string]$_.QuietUninstallString
+        InstallDate = [string]$_.InstallDate
         SizeKB = if ($_.EstimatedSize) { [int64]$_.EstimatedSize } else { 0 }
       })
     }
@@ -220,6 +236,7 @@ $results | ConvertTo-Json -Depth 3 -Compress
     IconPath: string;
     UninstallString?: string;
     QuietUninstallString?: string;
+    InstallDate?: string;
     SizeKB: number;
   }
 
@@ -256,6 +273,7 @@ $results | ConvertTo-Json -Depth 3 -Compress
       launchType,
       iconPath: icon,
       sizeBytes: row.SizeKB > 0 ? row.SizeKB * 1024 : undefined,
+      installDate: parseRegistryInstallDate(row.InstallDate),
       source: row.Source,
       platformBadge: row.Source === 'uwp' ? 'Store' : undefined,
       uninstallString: (row.UninstallString || '').trim() || undefined,
@@ -524,6 +542,7 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
         installLocation: raw.installLocation || undefined,
         iconPath: raw.iconPath || (raw.launchType === 'lnk' || /\.exe$/i.test(raw.launchTarget) ? raw.launchTarget : undefined),
         sizeBytes: raw.sizeBytes,
+        installDate: raw.installDate,
         isGame: finalCategory === 'games',
         isFavorite: userData.favorites.includes(id),
         platformBadge: raw.platformBadge,
@@ -543,6 +562,7 @@ export async function scanInstalledApps(): Promise<AppScanResult> {
       if (!existing.version && raw.version) existing.version = raw.version;
       if (!existing.installLocation && raw.installLocation) existing.installLocation = raw.installLocation;
       if (!existing.sizeBytes && raw.sizeBytes) existing.sizeBytes = raw.sizeBytes;
+      if (!existing.installDate && raw.installDate) existing.installDate = raw.installDate;
       if (!existing.platformBadge && raw.platformBadge) existing.platformBadge = raw.platformBadge;
       if (!existing.uninstallString && raw.uninstallString) existing.uninstallString = raw.uninstallString;
       if (!existing.quietUninstallString && raw.quietUninstallString) {

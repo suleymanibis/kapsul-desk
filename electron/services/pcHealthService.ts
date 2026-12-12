@@ -202,8 +202,7 @@ export function buildPcHealthSummary(input: {
   let status: PcHealthSummary['status'] = 'good';
   if (
     pendingJunkBytes >= JUNK_WARNING_BYTES ||
-    highImpactStartupApps.length >= 4 ||
-    unusedHeavyApps.length >= 4
+    highImpactStartupApps.length >= 4
   ) {
     status = 'warning';
   } else if (

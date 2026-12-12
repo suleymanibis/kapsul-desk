@@ -8,6 +8,7 @@ import { analyzeFolderStats, buildFolderPlan, matchesCustomFolderRule } from '..
 import { buildPcHealthSummary } from '../electron/services/pcHealthService';
 import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from '../electron/services/shortcutResolver';
 import { normalizeTurkishSearch } from '../src/utils/format';
+import { parseInlineMarkdown, parseMarkdownBlocks } from '../src/components/MarkdownNotes';
 import { applyPlannedMoves, redoHistoryTransaction, undoHistoryTransaction } from '../electron/services/moveExecutor';
 import { UndoRedoManager } from '../electron/services/undoRedoManager';
 import {
@@ -97,7 +98,8 @@ import {
   parseStoreStartupTaskState,
   resolvePersistentExecPath,
 } from '../electron/services/autoLaunchService';
-import { normalizeAppProcessKey } from '../electron/services/usageTracker';
+import { buildUsageTimeline, normalizeAppProcessKey } from '../electron/services/usageTracker';
+import { isSystemComponentApp, matchAppToUsage } from '../shared/appHelpers';
 import {
   AppUpdaterService,
   buildUpdaterPowerShellScript,
@@ -2809,5 +2811,179 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
     );
     expect(gridResized.width % LAYOUT_GRID_SIZE).toBe(0);
     expect(gridResized.height % LAYOUT_GRID_SIZE).toBe(0);
+  });
+
+  it('parses Markdown release notes blocks and safe inline tokens cleanly', () => {
+    const sample = [
+      '## Kapsül v1.9.3',
+      '',
+      '### Yenilikler (TR)',
+      '- **24px Izgara:** `Alt` tuşu ile serbest taşıma.',
+      '- *İtalik* ve [GitHub](https://github.com/suleymanibis/kapsul-desk) linki.',
+      '- Güvenlik: [XSS](javascript:alert(1)) engellenir.',
+      '---',
+      '1. Birinci adım',
+      '2. İkinci adım',
+    ].join('\n');
+
+    const blocks = parseMarkdownBlocks(sample);
+    expect(blocks.map((b) => b.type)).toEqual(['heading', 'heading', 'ul', 'hr', 'ol']);
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: 'Kapsül v1.9.3' });
+    expect(blocks[1]).toEqual({ type: 'heading', level: 3, text: 'Yenilikler (TR)' });
+    expect(blocks[2].type === 'ul' ? blocks[2].items.length : 0).toBe(3);
+
+    const inline1 = parseInlineMarkdown('**24px Izgara:** `Alt` tuşu');
+    expect(inline1).toEqual([
+      { type: 'bold', value: '24px Izgara:' },
+      { type: 'text', value: ' ' },
+      { type: 'code', value: 'Alt' },
+      { type: 'text', value: ' tuşu' },
+    ]);
+
+    const inlineSafeLink = parseInlineMarkdown('[GitHub](https://github.com/suleymanibis/kapsul-desk)');
+    expect(inlineSafeLink).toEqual([
+      { type: 'link', label: 'GitHub', url: 'https://github.com/suleymanibis/kapsul-desk' },
+    ]);
+
+    const inlineBlockedLink = parseInlineMarkdown('[XSS](javascript:alert(1))');
+    expect(inlineBlockedLink).toEqual([{ type: 'text', value: 'XSS' }]);
+  });
+
+  it('separates Windows system components, matches real app usage, builds usage timelines, and avoids warning status for unused apps alone', () => {
+    const mkApp = (overrides: Partial<import('../shared/types').InstalledApp>): import('../shared/types').InstalledApp => ({
+      id: 'id-1',
+      name: 'Visual Studio Code',
+      publisher: 'Microsoft',
+      version: '1.95.0',
+      category: 'dev',
+      categoryAuto: 'dev',
+      categoryOverridden: false,
+      sources: ['registry'],
+      launchTarget: 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe',
+      launchType: 'exe',
+      installLocation: 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Microsoft VS Code',
+      isGame: false,
+      systemCriticalLevel: 'none',
+      ...overrides,
+    });
+
+    // Built-in Windows system tools detected; everyday apps remain visible
+    expect(isSystemComponentApp(mkApp({ name: 'Administrative Tools', launchTarget: 'C:\\Windows\\System32\\control.exe' }))).toBe(true);
+    expect(isSystemComponentApp(mkApp({ name: 'Character Map', launchTarget: 'C:\\Windows\\System32\\charmap.exe' }))).toBe(true);
+    expect(isSystemComponentApp(mkApp({ name: 'Settings', launchTarget: 'ms-settings:' }))).toBe(true);
+    expect(isSystemComponentApp(mkApp({ name: 'Karakter Eşlem', launchTarget: '' }))).toBe(true);
+    expect(isSystemComponentApp(mkApp({ name: 'Visual Studio Code' }))).toBe(false);
+    expect(isSystemComponentApp(mkApp({ name: 'Spotify', launchTarget: 'C:\\Users\\Dev\\AppData\\Roaming\\Spotify\\Spotify.exe' }))).toBe(false);
+
+    // Real usage matching (zero speculative fallback)
+    const usageItems: import('../shared/types').AppUsageSummary[] = [
+      {
+        key: 'visual-studio-code',
+        displayName: 'Visual Studio Code',
+        processName: 'Code.exe',
+        executablePath: 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe',
+        category: 'dev',
+        isRunningNow: true,
+        isForegroundNow: true,
+        activeSeconds: 3600,
+        runningSeconds: 7200,
+        avgRamBytes: 600 * 1024 * 1024,
+        peakRamBytes: 900 * 1024 * 1024,
+        liveRamBytes: 650 * 1024 * 1024,
+        avgCpuPct: 4.5,
+        liveCpuPct: 3.2,
+        avgGpuPct: 1.0,
+        liveGpuPct: 0.5,
+        storageBytes: 420 * 1024 * 1024,
+        sampleCount: 100,
+        lastSeenAt: '2026-12-12T10:00:00.000Z',
+      },
+    ];
+    expect(matchAppToUsage(mkApp({}), usageItems)?.key).toBe('visual-studio-code');
+    expect(matchAppToUsage(mkApp({ id: 'untracked', name: 'Blender', launchTarget: 'C:\\Blender\\blender.exe', installLocation: 'C:\\Blender' }), usageItems)).toBeNull();
+
+    // Usage timeline builds 24 hourly buckets for 'today' and 7 daily buckets for '7d'
+    const nowDate = new Date(2026, 11, 12, 14, 30, 0);
+    const sampleRecords = {
+      code: {
+        daily: {
+          '2026-12-12': {
+            activeSeconds: 1800,
+            runningSeconds: 3600,
+            ramSumBytes: 0,
+            peakRamBytes: 0,
+            cpuPctSum: 0,
+            gpuPctSum: 0,
+            sampleCount: 10,
+            hourlyActive: { '09': 600, '14': 1200 },
+            hourlyRunning: { '09': 1800, '14': 1800 },
+          },
+          '2026-12-10': {
+            activeSeconds: 900,
+            runningSeconds: 1800,
+            ramSumBytes: 0,
+            peakRamBytes: 0,
+            cpuPctSum: 0,
+            gpuPctSum: 0,
+            sampleCount: 5,
+          },
+        },
+      },
+    };
+    const todayTimeline = buildUsageTimeline(sampleRecords, 'today', nowDate);
+    expect(todayTimeline.length).toBe(24);
+    expect(todayTimeline[9].activeSeconds).toBe(600);
+    expect(todayTimeline[14].activeSeconds).toBe(1200);
+    expect(todayTimeline[14].isCurrent).toBe(true);
+
+    const weekTimeline = buildUsageTimeline(sampleRecords, '7d', nowDate);
+    expect(weekTimeline.length).toBe(7);
+    expect(weekTimeline[6].key).toBe('2026-12-12');
+    expect(weekTimeline[6].activeSeconds).toBe(1800);
+    expect(weekTimeline[4].key).toBe('2026-12-10');
+    expect(weekTimeline[4].activeSeconds).toBe(900);
+
+    // Unused heavy apps alone never trigger aggressive 'warning' status
+    const nowMs = Date.parse('2026-12-12T12:00:00Z');
+    const GB = 1024 * 1024 * 1024;
+    const calmSummary = buildPcHealthSummary({
+      nowMs,
+      apps: Array.from({ length: 6 }, (_, i) =>
+        mkApp({
+          id: `unused-${i}`,
+          name: `Big Game ${i}`,
+          category: 'games',
+          categoryAuto: 'games',
+          isGame: true,
+          sizeBytes: 3 * GB,
+          launchTarget: `C:\\Games\\G${i}\\game.exe`,
+          installLocation: `C:\\Games\\G${i}`,
+        })
+      ),
+      usageItems: [],
+      startupApps: [],
+      junkScan: {
+        scannedAt: new Date(nowMs).toISOString(),
+        totalReclaimableBytes: 40 * 1024 * 1024,
+        totalFiles: 12,
+        durationMs: 50,
+        categories: [
+          {
+            id: 'user-temp',
+            group: 'standard',
+            title: 'User Temp',
+            description: 'Temp',
+            risk: 'safe',
+            defaultSelected: true,
+            totalSizeBytes: 40 * 1024 * 1024,
+            fileCount: 12,
+            sampleFiles: [],
+            allPaths: [],
+          },
+        ],
+      },
+    });
+    expect(calmSummary.unusedHeavyApps.length).toBe(6);
+    expect(calmSummary.status).toBe('attention');
   });
 });

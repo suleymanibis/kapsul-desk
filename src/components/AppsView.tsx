@@ -1,23 +1,29 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowUpCircle,
   ArrowUpDown,
+  Calendar,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   FolderOpen,
   Gamepad2,
   Grid2x2,
   HardDrive,
+  Info,
   List,
+  MoreHorizontal,
   Package,
+  Pin,
   Play,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
   Star,
   Tag,
@@ -28,6 +34,7 @@ import {
 import type {
   AppCategoryId,
   AppScanResult,
+  AppUsageSummary,
   InstalledApp,
   LeftoverScanResult,
   SystemCriticalReasonKey,
@@ -35,9 +42,16 @@ import type {
   WingetUpgradeProgress,
 } from '@shared/types';
 import { APP_CATEGORIES, CATEGORY_MAP } from '@shared/categories';
+import { isSystemComponentApp, matchAppToUsage } from '@shared/appHelpers';
 import { matchWingetUpgradeToApp } from '@shared/wingetMatch';
 import { CATEGORY_I18N, useI18n } from '../i18n';
-import { formatBytes, getInitials, normalizeTurkishSearch } from '../utils/format';
+import {
+  formatBytes,
+  formatDuration,
+  formatRelativeTime,
+  getInitials,
+  normalizeTurkishSearch,
+} from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 
 interface AppsViewProps {
@@ -61,7 +75,21 @@ interface AppsViewProps {
 
 type ViewMode = 'list' | 'grid';
 type FilterMode = 'all' | 'games' | 'favorites' | 'updates' | 'unused-heavy';
-type SortMode = 'default' | 'name-asc' | 'name-desc' | 'size-desc' | 'size-asc';
+type SortMode =
+  | 'most-used'
+  | 'recently-opened'
+  | 'recently-installed'
+  | 'size-desc'
+  | 'size-asc'
+  | 'name-asc'
+  | 'name-desc';
+
+interface RowMenuState {
+  appId: string;
+  top: number;
+  right: number;
+  placeAbove: boolean;
+}
 
 export function AppsView({
   scanResult,
@@ -85,10 +113,15 @@ export function AppsView({
   const [selectedCategory, setSelectedCategory] = useState<AppCategoryId | 'all'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('default');
+  const [sortMode, setSortMode] = useState<SortMode>('most-used');
+  const [showSystemComponents, setShowSystemComponents] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingCatAppId, setEditingCatAppId] = useState<string | null>(null);
   const [detailAppId, setDetailAppId] = useState<string | null>(null);
+  const [openMenu, setOpenMenu] = useState<RowMenuState | null>(null);
+  const [usageItems, setUsageItems] = useState<AppUsageSummary[]>([]);
+
+  const rowClickTimerRef = useRef<number | null>(null);
 
   // Uninstall & Post-Uninstall Safe Leftover Scanner State
   const [uninstallTarget, setUninstallTarget] = useState<InstalledApp | null>(null);
@@ -118,11 +151,39 @@ export function AppsView({
       .then((res) => setWingetAvailable(Boolean(res?.available)))
       .catch(() => setWingetAvailable(false));
 
+    window.kapsul.usage
+      .snapshot('all')
+      .then((snap) => setUsageItems(Array.isArray(snap?.items) ? snap.items : []))
+      .catch(() => setUsageItems([]));
+
     const unsub = window.kapsul.winget.onProgress((p) => {
       setBatchProgress(p);
     });
-    return () => unsub();
+    return () => {
+      unsub();
+      if (rowClickTimerRef.current !== null) {
+        window.clearTimeout(rowClickTimerRef.current);
+      }
+    };
   }, []);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const close = () => setOpenMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
 
   useEffect(() => {
     if (initialFilter) {
@@ -379,10 +440,50 @@ export function AppsView({
     }
   };
 
+  const formatInstallDate = (isoDate?: string): string => {
+    if (!isoDate) return '—';
+    const d = new Date(`${isoDate}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString(isEn ? 'en-US' : 'tr-TR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
+
   const apps = scanResult?.apps ?? [];
+
+  const systemComponentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const app of apps) {
+      if (isSystemComponentApp(app)) ids.add(app.id);
+    }
+    return ids;
+  }, [apps]);
+
+  const visiblePool = useMemo(() => {
+    if (showSystemComponents) return apps;
+    return apps.filter((a) => !systemComponentIds.has(a.id));
+  }, [apps, showSystemComponents, systemComponentIds]);
+
+  const appUsageMap = useMemo(() => {
+    const map = new Map<string, AppUsageSummary>();
+    if (usageItems.length === 0) return map;
+    for (const app of apps) {
+      const matched = matchAppToUsage(app, usageItems);
+      if (matched) map.set(app.id, matched);
+    }
+    return map;
+  }, [apps, usageItems]);
+
   const detailApp = useMemo(
     () => (detailAppId ? apps.find((a) => a.id === detailAppId) ?? null : null),
     [apps, detailAppId]
+  );
+
+  const menuApp = useMemo(
+    () => (openMenu ? apps.find((a) => a.id === openMenu.appId) ?? null : null),
+    [apps, openMenu]
   );
 
   const { appUpgradeMap, unmatchedUpgrades } = useMemo(() => {
@@ -405,7 +506,7 @@ export function AppsView({
 
   const filteredApps = useMemo(() => {
     const q = normalizeTurkishSearch(searchQuery.trim());
-    const list = apps.filter((app) => {
+    const list = visiblePool.filter((app) => {
       if (filterMode === 'games' && app.category !== 'games') return false;
       if (filterMode === 'favorites' && !app.isFavorite) return false;
       if (filterMode === 'updates' && !appUpgradeMap.has(app.id)) return false;
@@ -435,26 +536,114 @@ export function AppsView({
       if (sortMode === 'size-asc') {
         const sa = a.sizeBytes ?? 0;
         const sb = b.sizeBytes ?? 0;
-        // Keep unknown/0-byte apps cleanly at the bottom when sorting smallest-first
         if (sa === 0 && sb > 0) return 1;
         if (sb === 0 && sa > 0) return -1;
         if (sa !== sb) return sa - sb;
         return byName(a, b);
       }
-      const aUp = appUpgradeMap.has(a.id) ? 1 : 0;
-      const bUp = appUpgradeMap.has(b.id) ? 1 : 0;
-      if (aUp !== bUp) return bUp - aUp;
-      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+      if (sortMode === 'recently-opened') {
+        const ta = appUsageMap.get(a.id)?.lastSeenAt ? Date.parse(appUsageMap.get(a.id)!.lastSeenAt) : 0;
+        const tb = appUsageMap.get(b.id)?.lastSeenAt ? Date.parse(appUsageMap.get(b.id)!.lastSeenAt) : 0;
+        if (ta !== tb) return tb - ta;
+        return byName(a, b);
+      }
+      if (sortMode === 'recently-installed') {
+        const da = a.installDate || '';
+        const db = b.installDate || '';
+        if (da !== db) return db.localeCompare(da);
+        return byName(a, b);
+      }
+      // 'most-used': real foreground active time, then total open time, then A-Z
+      const ua = appUsageMap.get(a.id);
+      const ub = appUsageMap.get(b.id);
+      const actA = ua?.activeSeconds ?? 0;
+      const actB = ub?.activeSeconds ?? 0;
+      if (actA !== actB) return actB - actA;
+      const runA = ua?.runningSeconds ?? 0;
+      const runB = ub?.runningSeconds ?? 0;
+      if (runA !== runB) return runB - runA;
       return byName(a, b);
     });
-  }, [apps, filterMode, selectedCategory, searchQuery, catText, appUpgradeMap, unusedHeavySet, lang, sortMode]);
+  }, [
+    visiblePool,
+    filterMode,
+    selectedCategory,
+    searchQuery,
+    catText,
+    appUpgradeMap,
+    unusedHeavySet,
+    appUsageMap,
+    lang,
+    sortMode,
+  ]);
 
-  const gameCount = scanResult?.stats.games ?? 0;
-  const favCount = useMemo(() => apps.filter((a) => a.isFavorite).length, [apps]);
-  const availableCategories = useMemo(
-    () => APP_CATEGORIES.filter((cat) => (scanResult?.stats.byCategory[cat.id] ?? 0) > 0),
-    [scanResult]
+  const showPinnedSection = filterMode !== 'favorites';
+  const pinnedApps = useMemo(
+    () => (showPinnedSection ? filteredApps.filter((a) => a.isFavorite) : []),
+    [filteredApps, showPinnedSection]
   );
+  const regularApps = useMemo(
+    () => (showPinnedSection ? filteredApps.filter((a) => !a.isFavorite) : filteredApps),
+    [filteredApps, showPinnedSection]
+  );
+
+  const gameCount = useMemo(
+    () => visiblePool.filter((a) => a.category === 'games').length,
+    [visiblePool]
+  );
+  const favCount = useMemo(
+    () => visiblePool.filter((a) => a.isFavorite).length,
+    [visiblePool]
+  );
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const app of visiblePool) {
+      counts[app.category] = (counts[app.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [visiblePool]);
+
+  const availableCategories = useMemo(
+    () => APP_CATEGORIES.filter((cat) => (categoryCounts[cat.id] ?? 0) > 0),
+    [categoryCounts]
+  );
+
+  const handleRowClick = (app: InstalledApp) => {
+    if (rowClickTimerRef.current !== null) {
+      window.clearTimeout(rowClickTimerRef.current);
+    }
+    rowClickTimerRef.current = window.setTimeout(() => {
+      rowClickTimerRef.current = null;
+      setDetailAppId(app.id);
+    }, 200);
+  };
+
+  const handleRowDoubleClick = (app: InstalledApp) => {
+    if (rowClickTimerRef.current !== null) {
+      window.clearTimeout(rowClickTimerRef.current);
+      rowClickTimerRef.current = null;
+    }
+    if (app.launchTarget) {
+      onLaunch(app);
+    }
+  };
+
+  const handleOpenEllipsisMenu = (e: React.MouseEvent<HTMLButtonElement>, appId: string) => {
+    e.stopPropagation();
+    if (openMenu?.appId === appId) {
+      setOpenMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const placeAbove = spaceBelow < 180;
+    setOpenMenu({
+      appId,
+      top: placeAbove ? rect.top - 6 : rect.bottom + 6,
+      right: Math.max(12, window.innerWidth - rect.right),
+      placeAbove,
+    });
+  };
 
   const renderCategoryControl = (app: InstalledApp) => {
     const catMeta = CATEGORY_MAP[app.category] ?? APP_CATEGORIES[0];
@@ -512,27 +701,49 @@ export function AppsView({
     );
   };
 
+  const renderListHeader = () => (
+    <div className="apps-list-head" aria-hidden="true">
+      <div />
+      <div>{isEn ? 'Application' : 'Uygulama'}</div>
+      <div>{isEn ? 'Category' : 'Kategori'}</div>
+      <div className="apps-col-right">{isEn ? 'Size' : 'Boyut'}</div>
+      <div className="apps-col-right">{isEn ? 'Last Used' : 'Son Kullanım'}</div>
+      <div className="apps-col-right">{isEn ? 'Actions' : 'İşlemler'}</div>
+    </div>
+  );
+
   const renderListRow = (app: InstalledApp) => {
     const iconSrc = icons[app.id];
     const upgrade = appUpgradeMap.get(app.id);
+    const usage = appUsageMap.get(app.id);
     const isUpdatingThis = upgrade
       ? upgradingIds.has(upgrade.id) || batchProgress?.activeId === upgrade.id
       : false;
     const publisherDisplay =
       app.publisher === 'Bilinmeyen Yayıncı' && isEn ? 'Unknown Publisher' : app.publisher;
-    const hasFolder = Boolean(
-      app.installLocation || (app.launchType !== 'uri' && app.launchType !== 'uwp' && app.launchTarget)
-    );
+    const lastUsedText = usage?.lastSeenAt ? formatRelativeTime(usage.lastSeenAt, lang) : '';
+    const lastUsedTitle =
+      usage && usage.activeSeconds > 0
+        ? isEn
+          ? `Tracked foreground usage: ${formatDuration(usage.activeSeconds, 'en')}`
+          : `Takip edilen ön plan kullanımı: ${formatDuration(usage.activeSeconds, 'tr')}`
+        : undefined;
+    const menuOpenForRow = openMenu?.appId === app.id;
 
     return (
       <div
-        className={`app-row clickable ${upgrade ? 'has-update' : ''}`}
+        className={`app-row clickable ${upgrade ? 'has-update' : ''} ${menuOpenForRow ? 'menu-open' : ''}`}
         key={app.id}
         role="button"
         tabIndex={0}
-        onClick={() => setDetailAppId(app.id)}
+        title={isEn ? 'Click for details · Double-click to open' : 'Detaylar için tıkla · Açmak için çift tıkla'}
+        onClick={() => handleRowClick(app)}
+        onDoubleClick={() => handleRowDoubleClick(app)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (app.launchTarget) onLaunch(app);
+          } else if (e.key === ' ') {
             e.preventDefault();
             setDetailAppId(app.id);
           }
@@ -547,9 +758,7 @@ export function AppsView({
             <span className="app-row-name" title={app.name}>
               {app.name}
             </span>
-            {app.platformBadge && (
-              <span className="app-badge">{app.platformBadge}</span>
-            )}
+            {app.platformBadge && <span className="app-badge">{app.platformBadge}</span>}
             {app.systemCriticalLevel === 'critical' && (
               <span className="risk-pill danger" title={reasonText(app.systemCriticalReasonKey)}>
                 <ShieldAlert size={10} style={{ marginRight: 3, verticalAlign: -1 }} />
@@ -560,15 +769,39 @@ export function AppsView({
           <div className="app-row-meta">
             <span title={publisherDisplay}>{publisherDisplay}</span>
             {app.version && <span className="mono">v{app.version}</span>}
-            {app.sizeBytes ? <span className="mono">{formatBytes(app.sizeBytes)}</span> : null}
           </div>
         </div>
 
-        <div className="app-row-cat" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="app-row-cat"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
           {renderCategoryControl(app)}
         </div>
 
-        <div className="app-row-actions" onClick={(e) => e.stopPropagation()}>
+        <div className="app-row-size mono">
+          {app.sizeBytes && app.sizeBytes > 0 ? formatBytes(app.sizeBytes) : '—'}
+        </div>
+
+        <div className="app-row-lastused" title={lastUsedTitle}>
+          {usage?.isRunningNow ? (
+            <span className="app-live-indicator">
+              <span className="app-live-dot" />
+              {isEn ? 'Active now' : 'Şu an açık'}
+            </span>
+          ) : lastUsedText ? (
+            <span>{lastUsedText}</span>
+          ) : (
+            <span className="app-cell-empty">—</span>
+          )}
+        </div>
+
+        <div
+          className="app-row-actions"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
           {upgrade && (
             <button
               type="button"
@@ -586,32 +819,10 @@ export function AppsView({
             type="button"
             className={`icon-btn app-row-subtle-btn ${app.isFavorite ? 'fav-active visible' : ''}`}
             title={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
+            aria-label={app.isFavorite ? t('removeFavTitle') : t('addFavTitle')}
             onClick={() => onToggleFavorite(app.id)}
           >
             <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
-          </button>
-
-          {hasFolder && (
-            <button
-              type="button"
-              className="icon-btn app-row-subtle-btn"
-              title={t('openFolderTitle')}
-              onClick={() => onOpenFolder(app.installLocation || app.launchTarget)}
-            >
-              <FolderOpen size={14} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="icon-btn app-row-subtle-btn"
-            title={t('uninstallTitle')}
-            onClick={() => {
-              setRiskAck(false);
-              setUninstallTarget(app);
-            }}
-          >
-            <Trash2 size={14} />
           </button>
 
           <button
@@ -624,6 +835,18 @@ export function AppsView({
             <Play size={10} fill="currentColor" />
             {t('launchBtn')}
           </button>
+
+          <button
+            type="button"
+            className={`icon-btn app-row-more-btn ${menuOpenForRow ? 'active' : ''}`}
+            title={isEn ? 'More actions' : 'Diğer işlemler'}
+            aria-label={isEn ? 'More actions' : 'Diğer işlemler'}
+            aria-haspopup="menu"
+            aria-expanded={menuOpenForRow}
+            onClick={(e) => handleOpenEllipsisMenu(e, app.id)}
+          >
+            <MoreHorizontal size={15} />
+          </button>
         </div>
       </div>
     );
@@ -632,14 +855,13 @@ export function AppsView({
   const renderGridCard = (app: InstalledApp) => {
     const iconSrc = icons[app.id];
     const upgrade = appUpgradeMap.get(app.id);
+    const usage = appUsageMap.get(app.id);
     const isUpdatingThis = upgrade
       ? upgradingIds.has(upgrade.id) || batchProgress?.activeId === upgrade.id
       : false;
     const publisherDisplay =
       app.publisher === 'Bilinmeyen Yayıncı' && isEn ? 'Unknown Publisher' : app.publisher;
-    const hasFolder = Boolean(
-      app.installLocation || (app.launchType !== 'uri' && app.launchType !== 'uwp' && app.launchTarget)
-    );
+    const menuOpenForCard = openMenu?.appId === app.id;
 
     return (
       <article
@@ -647,9 +869,14 @@ export function AppsView({
         key={app.id}
         role="button"
         tabIndex={0}
-        onClick={() => setDetailAppId(app.id)}
+        title={isEn ? 'Click for details · Double-click to open' : 'Detaylar için tıkla · Açmak için çift tıkla'}
+        onClick={() => handleRowClick(app)}
+        onDoubleClick={() => handleRowDoubleClick(app)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (app.launchTarget) onLaunch(app);
+          } else if (e.key === ' ') {
             e.preventDefault();
             setDetailAppId(app.id);
           }
@@ -666,6 +893,9 @@ export function AppsView({
             <div className="app-meta">
               <span title={publisherDisplay}>{publisherDisplay}</span>
               {app.sizeBytes ? <span className="mono">{formatBytes(app.sizeBytes)}</span> : null}
+              {usage?.lastSeenAt ? (
+                <span>{formatRelativeTime(usage.lastSeenAt, lang)}</span>
+              ) : null}
             </div>
           </div>
           <button
@@ -677,13 +907,18 @@ export function AppsView({
               e.stopPropagation();
               onToggleFavorite(app.id);
             }}
+            onDoubleClick={(e) => e.stopPropagation()}
           >
             <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
           </button>
         </div>
 
         {upgrade && (
-          <div className="winget-update-row" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="winget-update-row"
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
             <span className="winget-version-pill">
               <ArrowUpCircle size={12} style={{ flexShrink: 0 }} />
               <span>
@@ -703,30 +938,13 @@ export function AppsView({
           </div>
         )}
 
-        <div className="app-card-v2-foot" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="app-card-v2-foot"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
           {renderCategoryControl(app)}
           <div className="app-actions">
-            {hasFolder && (
-              <button
-                type="button"
-                className="icon-btn"
-                title={t('openFolderTitle')}
-                onClick={() => onOpenFolder(app.installLocation || app.launchTarget)}
-              >
-                <FolderOpen size={13} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="icon-btn"
-              title={t('uninstallTitle')}
-              onClick={() => {
-                setRiskAck(false);
-                setUninstallTarget(app);
-              }}
-            >
-              <Trash2 size={13} />
-            </button>
             <button
               type="button"
               className="btn btn-sm btn-primary app-launch-btn"
@@ -736,6 +954,15 @@ export function AppsView({
             >
               <Play size={10} fill="currentColor" />
               {t('launchBtn')}
+            </button>
+            <button
+              type="button"
+              className={`icon-btn app-row-more-btn ${menuOpenForCard ? 'active' : ''}`}
+              title={isEn ? 'More actions' : 'Diğer işlemler'}
+              aria-label={isEn ? 'More actions' : 'Diğer işlemler'}
+              onClick={(e) => handleOpenEllipsisMenu(e, app.id)}
+            >
+              <MoreHorizontal size={14} />
             </button>
           </div>
         </div>
@@ -750,7 +977,7 @@ export function AppsView({
           <h1>{t('appsHeading')}</h1>
           <div className="inline-stats-line">
             <span>
-              <strong className="mono">{apps.length}</strong> {isEn ? 'apps' : 'uygulama'}
+              <strong className="mono">{visiblePool.length}</strong> {isEn ? 'apps' : 'uygulama'}
             </span>
             <span className="inline-stats-sep">·</span>
             <span>
@@ -760,7 +987,17 @@ export function AppsView({
               <>
                 <span className="inline-stats-sep">·</span>
                 <span>
-                  <strong className="mono">{favCount}</strong> {isEn ? 'favorites' : 'favori'}
+                  <strong className="mono">{favCount}</strong> {isEn ? 'pinned' : 'sabitlenen'}
+                </span>
+              </>
+            )}
+            {systemComponentIds.size > 0 && !showSystemComponents && (
+              <>
+                <span className="inline-stats-sep">·</span>
+                <span className="apps-hidden-sys-note">
+                  {isEn
+                    ? `${systemComponentIds.size} system components hidden`
+                    : `${systemComponentIds.size} sistem bileşeni gizli`}
                 </span>
               </>
             )}
@@ -901,7 +1138,7 @@ export function AppsView({
             onClick={() => setFilterMode('all')}
           >
             <span>{t('filterAll')}</span>
-            <span className="seg-count">{apps.length}</span>
+            <span className="seg-count">{visiblePool.length}</span>
           </button>
           {wingetAvailable && appUpgradeMap.size > 0 && (
             <button
@@ -921,12 +1158,17 @@ export function AppsView({
             <button
               type="button"
               className={filterMode === 'unused-heavy' ? 'active' : ''}
+              title={
+                isEn
+                  ? 'Not opened in the last 60 days and larger than 500 MB'
+                  : 'Son 60 gündür açılmamış ve 500 MB üstü uygulamalar'
+              }
               onClick={() => {
                 setFilterMode('unused-heavy');
                 setSelectedCategory('all');
               }}
             >
-              <span>{isEn ? 'Unused 500 MB+' : 'Kullanılmayan'}</span>
+              <span>{isEn ? 'Not opened in 60+ days' : '60+ gündür açılmayan'}</span>
               <span className="seg-count">{unusedHeavySet.size}</span>
             </button>
           )}
@@ -948,7 +1190,7 @@ export function AppsView({
             onClick={() => setFilterMode('favorites')}
           >
             <Star size={12} />
-            <span>{t('filterFavorites')}</span>
+            <span>{isEn ? 'Pinned' : 'Sabitlenenler'}</span>
             <span className="seg-count">{favCount}</span>
           </button>
         </div>
@@ -983,7 +1225,7 @@ export function AppsView({
             <option value="all">{t('allCategories')}</option>
             {availableCategories.map((cat) => (
               <option key={cat.id} value={cat.id}>
-                {catText[cat.id].shortLabel} ({scanResult?.stats.byCategory[cat.id] ?? 0})
+                {catText[cat.id].shortLabel} ({categoryCounts[cat.id] ?? 0})
               </option>
             ))}
           </select>
@@ -996,13 +1238,38 @@ export function AppsView({
               onChange={(e) => setSortMode(e.target.value as SortMode)}
               aria-label={isEn ? 'Sort applications' : 'Uygulamaları sırala'}
             >
-              <option value="default">{isEn ? 'Sort: Recommended' : 'Sırala: Önerilen'}</option>
-              <option value="name-asc">{isEn ? 'Name (A–Z)' : 'Ad (A–Z)'}</option>
-              <option value="name-desc">{isEn ? 'Name (Z–A)' : 'Ad (Z–A)'}</option>
-              <option value="size-desc">{isEn ? 'Size (Largest)' : 'Boyut (Büyük → Küçük)'}</option>
-              <option value="size-asc">{isEn ? 'Size (Smallest)' : 'Boyut (Küçük → Büyük)'}</option>
+              <option value="most-used">
+                {isEn ? 'Most Frequently Used' : 'En Sık Kullanılan'}
+              </option>
+              <option value="recently-opened">
+                {isEn ? 'Recently Opened' : 'Son Açılan'}
+              </option>
+              <option value="recently-installed">
+                {isEn ? 'Recently Installed' : 'Son Kurulan'}
+              </option>
+              <option value="size-desc">{isEn ? 'Size: Largest' : 'Boyut: En Büyük'}</option>
+              <option value="size-asc">{isEn ? 'Size: Smallest' : 'Boyut: En Küçük'}</option>
+              <option value="name-asc">{isEn ? 'Name: A–Z' : 'Ad: A–Z'}</option>
+              <option value="name-desc">{isEn ? 'Name: Z–A' : 'Ad: Z–A'}</option>
             </select>
           </div>
+
+          {systemComponentIds.size > 0 && (
+            <button
+              type="button"
+              className={`btn btn-sm apps-sys-toggle ${showSystemComponents ? 'active' : ''}`}
+              title={
+                isEn
+                  ? 'Show or hide built-in Windows tools such as Administrative Tools, Character Map, and Settings'
+                  : 'Yönetimsel Araçlar, Karakter Eşlem ve Ayarlar gibi yerleşik Windows bileşenlerini göster veya gizle'
+              }
+              onClick={() => setShowSystemComponents((v) => !v)}
+            >
+              <SlidersHorizontal size={12} />
+              <span>{isEn ? 'System components' : 'Sistem bileşenleri'}</span>
+              <span className="seg-count">{systemComponentIds.size}</span>
+            </button>
+          )}
 
           <div className="segmented apps-view-switch">
             <button
@@ -1024,6 +1291,18 @@ export function AppsView({
           </div>
         </div>
       </div>
+
+      {/* Transparent criteria note when Unused filter is active */}
+      {filterMode === 'unused-heavy' && (
+        <div className="apps-criteria-note">
+          <Info size={13} />
+          <span>
+            {isEn
+              ? 'Showing apps over 500 MB with no recorded launch in the last 60 days. Not all infrequent apps are unnecessary—review before uninstalling.'
+              : 'Son 60 gündür açıldığı kaydedilmeyen ve 500 MB üstündeki uygulamalar listeleniyor. Seyrek kullanılan her uygulama gereksiz değildir; kaldırmadan önce kontrol et.'}
+          </span>
+        </div>
+      )}
 
       {/* Unmatched WinGet packages (CLI / runtimes / SDKs) */}
       {wingetAvailable && unmatchedUpgrades.length > 0 && (filterMode === 'all' || filterMode === 'updates') && (
@@ -1086,25 +1365,154 @@ export function AppsView({
       ) : filteredApps.length === 0 ? (
         <div className="empty-state">
           <div>{t('appsEmptyMsg')}</div>
-          {(searchQuery || selectedCategory !== 'all' || filterMode !== 'all') && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setSearchQuery('');
-                setSelectedCategory('all');
-                setFilterMode('all');
-              }}
-            >
-              {isEn ? 'Reset Filters' : 'Filtreleri Sıfırla'}
-            </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {(searchQuery || selectedCategory !== 'all' || filterMode !== 'all') && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedCategory('all');
+                  setFilterMode('all');
+                }}
+              >
+                {isEn ? 'Reset Filters' : 'Filtreleri Sıfırla'}
+              </button>
+            )}
+            {!showSystemComponents && systemComponentIds.size > 0 && searchQuery.trim().length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm btn-soft"
+                onClick={() => setShowSystemComponents(true)}
+              >
+                {isEn ? 'Show system components' : 'Sistem bileşenlerini göster'}
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="apps-sections-stack">
+          {/* Dedicated Pinned / Favorites Section */}
+          {pinnedApps.length > 0 && (
+            <section className="apps-section" aria-label={isEn ? 'Pinned applications' : 'Sabitlenen uygulamalar'}>
+              <div className="apps-section-head">
+                <Pin size={12} />
+                <span>{isEn ? 'Pinned' : 'Sabitlenenler'}</span>
+                <span className="apps-section-count mono">{pinnedApps.length}</span>
+              </div>
+              {viewMode === 'list' ? (
+                <div className="apps-list-shell">
+                  {renderListHeader()}
+                  {pinnedApps.map(renderListRow)}
+                </div>
+              ) : (
+                <div className="apps-grid-v2">{pinnedApps.map(renderGridCard)}</div>
+              )}
+            </section>
+          )}
+
+          {/* Main Applications Section */}
+          {regularApps.length > 0 && (
+            <section className="apps-section" aria-label={isEn ? 'Applications' : 'Uygulamalar'}>
+              {pinnedApps.length > 0 && (
+                <div className="apps-section-head">
+                  <span>
+                    {filterMode === 'games'
+                      ? isEn
+                        ? 'All Games'
+                        : 'Tüm Oyunlar'
+                      : isEn
+                        ? 'All Applications'
+                        : 'Tüm Uygulamalar'}
+                  </span>
+                  <span className="apps-section-count mono">{regularApps.length}</span>
+                </div>
+              )}
+              {viewMode === 'list' ? (
+                <div className="apps-list-shell">
+                  {renderListHeader()}
+                  {regularApps.map(renderListRow)}
+                </div>
+              ) : (
+                <div className="apps-grid-v2">{regularApps.map(renderGridCard)}</div>
+              )}
+            </section>
           )}
         </div>
-      ) : viewMode === 'list' ? (
-        <div className="apps-list-shell">{filteredApps.map(renderListRow)}</div>
-      ) : (
-        <div className="apps-grid-v2">{filteredApps.map(renderGridCard)}</div>
       )}
+
+      {/* Portal Ellipsis (⋯) Action Menu */}
+      {openMenu &&
+        menuApp &&
+        createPortal(
+          (() => {
+            const hasFolder = Boolean(
+              menuApp.installLocation ||
+                (menuApp.launchType !== 'uri' && menuApp.launchType !== 'uwp' && menuApp.launchTarget)
+            );
+            const isCritical = menuApp.systemCriticalLevel === 'critical';
+            return (
+              <div
+                className="app-row-popover"
+                role="menu"
+                style={{
+                  top: openMenu.top,
+                  right: openMenu.right,
+                  transform: openMenu.placeAbove ? 'translateY(-100%)' : undefined,
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="app-row-popover-item"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setDetailAppId(menuApp.id);
+                  }}
+                >
+                  <Info size={13} />
+                  <span>{isEn ? 'Details' : 'Detaylar'}</span>
+                </button>
+
+                {hasFolder && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="app-row-popover-item"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenFolder(menuApp.installLocation || menuApp.launchTarget);
+                    }}
+                  >
+                    <FolderOpen size={13} />
+                    <span>{isEn ? 'File Location' : 'Dosya Konumu'}</span>
+                  </button>
+                )}
+
+                {!isCritical && (
+                  <>
+                    <div className="app-row-popover-sep" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="app-row-popover-item danger"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        setRiskAck(false);
+                        setUninstallTarget(menuApp);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      <span>{isEn ? 'Uninstall' : 'Kaldır'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })(),
+          document.body
+        )}
 
       {/* Application Details Inspector Modal */}
       {detailApp &&
@@ -1112,6 +1520,7 @@ export function AppsView({
           (() => {
             const detailIcon = icons[detailApp.id];
             const detailUpgrade = appUpgradeMap.get(detailApp.id);
+            const detailUsage = appUsageMap.get(detailApp.id);
             const isUpdatingDetail = detailUpgrade
               ? upgradingIds.has(detailUpgrade.id) || batchProgress?.activeId === detailUpgrade.id
               : false;
@@ -1125,6 +1534,7 @@ export function AppsView({
                 ? detailApp.launchTarget
                 : '');
             const catMeta = CATEGORY_MAP[detailApp.category] ?? APP_CATEGORIES[0];
+            const isCritical = detailApp.systemCriticalLevel === 'critical';
 
             return (
               <div className="modal-backdrop" onClick={() => setDetailAppId(null)}>
@@ -1210,22 +1620,24 @@ export function AppsView({
                         onClick={() => onOpenFolder(detailFolderPath)}
                       >
                         <FolderOpen size={12} />
-                        {isEn ? 'Open Folder' : 'Klasörü Aç'}
+                        {isEn ? 'File Location' : 'Dosya Konumu'}
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        setLeftoverTarget(detailApp);
-                        setLeftoverResult(null);
-                        setSelectedLeftovers(new Set());
-                      }}
-                    >
-                      <Search size={12} />
-                      {isEn ? 'Scan Leftovers' : 'Artıkları Tara'}
-                    </button>
+                    {!isCritical && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setLeftoverTarget(detailApp);
+                          setLeftoverResult(null);
+                          setSelectedLeftovers(new Set());
+                        }}
+                      >
+                        <Search size={12} />
+                        {isEn ? 'Scan Leftovers' : 'Artıkları Tara'}
+                      </button>
+                    )}
                   </div>
 
                   {/* System Critical Notice if any */}
@@ -1262,6 +1674,26 @@ export function AppsView({
                       <strong className="mono">
                         {detailApp.sizeBytes ? formatBytes(detailApp.sizeBytes) : '—'}
                       </strong>
+                    </div>
+
+                    <div className="app-detail-cell">
+                      <span className="app-detail-label">
+                        <Clock size={11} />
+                        {isEn ? 'Last Used' : 'Son Kullanım'}
+                      </span>
+                      <strong>
+                        {detailUsage?.lastSeenAt
+                          ? formatRelativeTime(detailUsage.lastSeenAt, lang)
+                          : '—'}
+                      </strong>
+                    </div>
+
+                    <div className="app-detail-cell">
+                      <span className="app-detail-label">
+                        <Calendar size={11} />
+                        {isEn ? 'Installed' : 'Kurulum Tarihi'}
+                      </span>
+                      <strong>{formatInstallDate(detailApp.installDate)}</strong>
                     </div>
 
                     <div className="app-detail-cell">
@@ -1369,20 +1801,27 @@ export function AppsView({
                     </div>
                   )}
 
-                  {/* Footer with Remove from Computer */}
+                  {/* Footer — Uninstall strictly omitted for System Critical items */}
                   <div className="app-detail-foot">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      onClick={() => {
-                        setDetailAppId(null);
-                        setRiskAck(false);
-                        setUninstallTarget(detailApp);
-                      }}
-                    >
-                      <Trash2 size={13} />
-                      {isEn ? 'Remove from Computer' : 'Bilgisayardan Kaldır'}
-                    </button>
+                    {isCritical ? (
+                      <span className="app-detail-protected">
+                        <ShieldCheck size={13} />
+                        {isEn ? 'Protected system component' : 'Korumalı sistem bileşeni'}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        onClick={() => {
+                          setDetailAppId(null);
+                          setRiskAck(false);
+                          setUninstallTarget(detailApp);
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        {isEn ? 'Uninstall' : 'Kaldır'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"

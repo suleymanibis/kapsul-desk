@@ -51,6 +51,7 @@ export interface InstalledApp {
   iconPath?: string;
   iconDataUrl?: string;
   sizeBytes?: number;
+  installDate?: string;
   isGame: boolean;
   isFavorite?: boolean;
   platformBadge?: string;
@@ -329,9 +330,18 @@ export interface AppUsageSummary {
   lastSeenAt: string;
 }
 
+export interface UsageTimelinePoint {
+  key: string;
+  label: string;
+  activeSeconds: number;
+  runningSeconds: number;
+  isCurrent?: boolean;
+}
+
 export interface UsageSnapshot {
   range: UsageRange;
   items: AppUsageSummary[];
+  timeline?: UsageTimelinePoint[];
   totalActiveSeconds: number;
   totalRunningSeconds: number;
   liveTotalRamBytes: number;
