@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.9.6",
+  "version": "1.9.7",
   "license": "MIT",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
@@ -35,6 +35,10 @@
       {
         "from": "build/icon.png",
         "to": "icon.png"
+      },
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
       }
     ],
     "win": {

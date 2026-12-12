@@ -1,8 +1,10 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import type {
+  ActiveWallpaperInfo,
   AddStartupAppInput,
   AppCategoryId,
   AppLanguage,
@@ -161,17 +163,47 @@ import {
   stopWallpaperWatcher,
 } from './services/wallpaperService';
 
-function broadcastWallpaperUpdate(dataUrl: string | null): void {
+// Set Windows AppUserModelId BEFORE app.whenReady() so Taskbar & Notifications bind cleanly.
+// Dev uses a separate AUMID so running `npm run dev` (electron.exe) never poisons the
+// packaged production icon cache; Microsoft Store MSIX owns its own AUMID automatically.
+if (process.platform === 'win32') {
+  const isStorePkg = Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
+  if (!isStorePkg) {
+    app.setAppUserModelId(app.isPackaged ? 'com.kapsul.desk' : 'com.kapsul.desk.dev');
+  }
+}
+
+function broadcastWallpaperUpdate(info: ActiveWallpaperInfo): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('groups:wallpaper-changed', dataUrl);
+    mainWindow.webContents.send('groups:wallpaper-changed', info.dataUrl);
+    mainWindow.webContents.send('groups:wallpaper-info-changed', info);
   }
   if (overlayWindow && !overlayWindow.isDestroyed()) {
-    overlayWindow.webContents.send('groups:wallpaper-changed', dataUrl);
+    overlayWindow.webContents.send('groups:wallpaper-changed', info.dataUrl);
+    overlayWindow.webContents.send('groups:wallpaper-info-changed', info);
   }
 }
 
 async function getDesktopWallpaperBlurDataUrl(force = false): Promise<string | null> {
   return getActiveWallpaperDataUrl(force, 1440);
+}
+
+function getAppWindowIconPath(): string {
+  const icoPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.ico')
+    : path.join(__dirname, '..', '..', 'build', 'icon.ico');
+  if (fsSync.existsSync(icoPath)) return icoPath;
+  return getAppIconPath();
+}
+
+function registerWindowsAppUserModelIcon(): void {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const isStorePkg = Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
+  if (isStorePkg) return;
+  const icoPath = getAppWindowIconPath();
+  const key = 'HKCU\\Software\\Classes\\AppUserModelId\\com.kapsul.desk';
+  execFile('reg.exe', ['add', key, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', 'Kapsül', '/f'], { windowsHide: true }, () => {});
+  execFile('reg.exe', ['add', key, '/v', 'IconUri', '/t', 'REG_SZ', '/d', icoPath, '/f'], { windowsHide: true }, () => {});
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -314,11 +346,13 @@ function ensureOverlayWindow(): void {
   }
 
   const wa = getPrimaryWorkArea();
+  const winIcon = nativeImage.createFromPath(getAppWindowIconPath());
   overlayWindow = new BrowserWindow({
     x: wa.x,
     y: wa.y,
     width: wa.width,
     height: wa.height,
+    icon: winIcon.isEmpty() ? getAppIconPath() : winIcon,
     transparent: true,
     frame: false,
     skipTaskbar: true,
@@ -782,7 +816,8 @@ function destroyTray(): void {
 }
 
 function createWindow(): void {
-  const iconPath = getAppIconPath();
+  const winIconPath = getAppWindowIconPath();
+  const winIcon = nativeImage.createFromPath(winIconPath);
 
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -790,7 +825,7 @@ function createWindow(): void {
     minWidth: 1080,
     minHeight: 700,
     backgroundColor: '#070708',
-    icon: iconPath,
+    icon: winIcon.isEmpty() ? winIconPath : winIcon,
     frame: false,
     titleBarStyle: 'hidden',
     show: false,
@@ -801,6 +836,14 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+
+  if (!winIcon.isEmpty()) {
+    try {
+      mainWindow.setIcon(winIcon);
+    } catch {
+      // ignore if unsupported
+    }
+  }
 
   mainWindow.on('close', (event) => {
     if (!isQuitting && shouldKeepTray() && process.env.KAPSUL_SMOKE_TEST !== '1') {
@@ -1154,7 +1197,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('zones:restore', async (_event, snapshotId: string) => {
     const res = await restoreDesktopZoneSnapshot(snapshotId);
     invalidateWallpaperCache();
-    void getDesktopWallpaperBlurDataUrl(true).then(broadcastWallpaperUpdate).catch(() => {});
+    void getActiveWallpaperInfo(true, 1440).then(broadcastWallpaperUpdate).catch(() => {});
     return res;
   });
   ipcMain.handle('zones:pickImage', async () => {
@@ -1690,6 +1733,9 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('groups:getWallpaper', async (_event, force = false) =>
     getDesktopWallpaperBlurDataUrl(Boolean(force))
+  );
+  ipcMain.handle('groups:getWallpaperInfo', async (_event, force = false) =>
+    getActiveWallpaperInfo(Boolean(force), 1440)
   );
   ipcMain.handle('groups:openItem', async (_event, itemPath: string) => {
     if (!itemPath) return { ok: false, error: 'Dosya yolu boş.' };
@@ -2359,9 +2405,7 @@ app.whenReady().then(async () => {
   cachedSavedGroupProfiles = data.savedGroupProfiles ?? [];
   cachedActiveProfileId = data.activeZoneProfile?.profileId ?? null;
   desktopAutoWatcher.setDelayMs(data.settings.autoWatchDelayMs);
-  if (process.platform === 'win32') {
-    app.setAppUserModelId('com.kapsul.desk');
-  }
+  registerWindowsAppUserModelIcon();
   uptimeNotifier.setIconPath(getAppIconPath());
   uptimeNotifier.onNotify((payload) => {
     safeSend('uptime:notify', payload);
@@ -2483,13 +2527,13 @@ app.whenReady().then(async () => {
           desktopWindowBridge.sendToBottom();
         }
         invalidateWallpaperCache();
-        void getDesktopWallpaperBlurDataUrl(true).then(broadcastWallpaperUpdate).catch(() => {});
+        void getActiveWallpaperInfo(true, 1440).then(broadcastWallpaperUpdate).catch(() => {});
         const res = getPhysicalPrimaryResolution();
         if (res) antiScrambleGuard.handleDisplayMetricsChanged(res);
       }
     });
-    startWallpaperWatcher((dataUrl) => {
-      broadcastWallpaperUpdate(dataUrl);
+    startWallpaperWatcher((info) => {
+      broadcastWallpaperUpdate(info);
     });
     screen.on('display-added', () => {
       const res = getPhysicalPrimaryResolution();

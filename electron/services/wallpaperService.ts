@@ -4,16 +4,9 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { nativeImage } from 'electron';
+import type { ActiveWallpaperInfo } from '../../shared/types';
 
 const execFileAsync = promisify(execFile);
-
-export interface ActiveWallpaperInfo {
-  dataUrl: string | null;
-  sourcePath: string | null;
-  isSolidColor: boolean;
-  solidColorHex: string | null;
-  objectFit: 'cover' | 'contain' | 'fill' | 'none';
-}
 
 interface WallpaperCacheEntry {
   key: string;
@@ -23,6 +16,9 @@ interface WallpaperCacheEntry {
 let cachedWallpaper: WallpaperCacheEntry | null = null;
 let themesWatcher: fsSync.FSWatcher | null = null;
 let watcherDebounce: NodeJS.Timeout | null = null;
+let regPollTimer: NodeJS.Timeout | null = null;
+let lastRegSignature: string | null = null;
+let pollInFlight = false;
 
 async function queryRegValue(keyPath: string, valueName: string): Promise<string> {
   try {
@@ -31,7 +27,7 @@ async function queryRegValue(keyPath: string, valueName: string): Promise<string
       ['query', keyPath, '/v', valueName],
       { timeout: 3000, windowsHide: true }
     );
-    const re = new RegExp(`${valueName}\\s+REG_(?:SZ|EXPAND_SZ|DWORD|BINARY)\\s+(.+)`, 'i');
+    const re = new RegExp(`${valueName}\\s+REG_(?:SZ|EXPAND_SZ|DWORD|BINARY)\\s*(.*)`, 'i');
     const m = re.exec(stdout);
     return m?.[1]?.trim() || '';
   } catch {
@@ -85,7 +81,7 @@ export function mapWallpaperStyleToObjectFit(
   }
 }
 
-function makeSolidColorSvgDataUrl(hex: string): string {
+export function makeSolidColorSvgDataUrl(hex: string): string {
   const safe = /^#[0-9a-f]{6}$/i.test(hex) ? hex : '#0b0c10';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="${safe}"/></svg>`;
   return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf-8').toString('base64')}`;
@@ -141,6 +137,17 @@ async function decodeImageFileToJpegDataUrl(filePath: string, maxWidth = 1440): 
   }
 }
 
+async function readQuickRegistrySignature(): Promise<string> {
+  const [bgTypeRaw, regWallpaper, regColor, regStyle, regTile] = await Promise.all([
+    queryRegValue('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Wallpapers', 'BackgroundType'),
+    queryRegValue('HKCU\\Control Panel\\Desktop', 'WallPaper'),
+    queryRegValue('HKCU\\Control Panel\\Colors', 'Background'),
+    queryRegValue('HKCU\\Control Panel\\Desktop', 'WallpaperStyle'),
+    queryRegValue('HKCU\\Control Panel\\Desktop', 'TileWallpaper'),
+  ]);
+  return `${bgTypeRaw}|${regWallpaper}|${regColor}|${regStyle}|${regTile}`;
+}
+
 export function invalidateWallpaperCache(): void {
   cachedWallpaper = null;
 }
@@ -155,12 +162,14 @@ export async function getActiveWallpaperInfo(force = false, maxWidth = 1440): Pr
     queryRegValue('HKCU\\Control Panel\\Desktop', 'TranscodedImageCache'),
   ]);
 
+  lastRegSignature = `${bgTypeRaw}|${regWallpaper}|${regColor}|${regStyle}|${regTile}`;
+
   const bgType = bgTypeRaw ? Number.parseInt(bgTypeRaw, 16) : 0; // reg.exe outputs 0x0 / 0x1 / 0x2 / 0x3
   const objectFit = mapWallpaperStyleToObjectFit(regStyle, regTile);
   const solidHex = parseWindowsRgbToHex(regColor) || '#0b0c10';
 
-  // Windows BackgroundType === 1 is Solid Color, or empty WallPaper with BackgroundType === 0
-  if (bgType === 1 || (!regWallpaper && bgType === 0)) {
+  // Windows BackgroundType === 1 is Solid Color, or empty WallPaper when not Slideshow/Spotlight
+  if (bgType === 1 || (!regWallpaper && bgType !== 2 && bgType !== 3)) {
     const cacheKey = `solid:${solidHex}`;
     if (!force && cachedWallpaper && cachedWallpaper.key === cacheKey) {
       return cachedWallpaper.info;
@@ -182,9 +191,6 @@ export async function getActiveWallpaperInfo(force = false, maxWidth = 1440): Pr
   const ticPath = decodeTranscodedImageCacheHex(regTic);
   const newestCached = themesDir ? await findNewestCachedWallpaperFile(themesDir) : null;
 
-  // Build ordered candidate list:
-  // For Slideshow (2) or Spotlight (3), TranscodedWallpaper & CachedFiles hold the LIVE active image.
-  // For Picture (0), check whether TranscodedWallpaper exists and is newer/valid; also honor direct registry path.
   const orderedCandidates: string[] = [];
   const pushUnique = (p?: string | null) => {
     if (!p) return;
@@ -201,8 +207,6 @@ export async function getActiveWallpaperInfo(force = false, maxWidth = 1440): Pr
     pushUnique(regWallpaper);
     pushUnique(ticPath);
   } else {
-    // Picture mode: TranscodedWallpaper is always what Windows actually renders on screen
-    // (including DPI scaling/rotation/Spotlight overrides), falling back to regWallpaper and TIC.
     pushUnique(transcodedPath);
     pushUnique(regWallpaper);
     pushUnique(ticPath);
@@ -233,7 +237,6 @@ export async function getActiveWallpaperInfo(force = false, maxWidth = 1440): Pr
     }
   }
 
-  // Final fallback: render the user's configured desktop background color
   return {
     dataUrl: makeSolidColorSvgDataUrl(solidHex),
     sourcePath: null,
@@ -248,36 +251,65 @@ export async function getActiveWallpaperDataUrl(force = false, maxWidth = 1440):
   return info.dataUrl;
 }
 
-export function startWallpaperWatcher(onChanged: (dataUrl: string | null) => void): void {
+export function startWallpaperWatcher(onChanged: (info: ActiveWallpaperInfo) => void): void {
   stopWallpaperWatcher();
-  const appData = process.env.APPDATA || '';
-  if (!appData) return;
-  const themesDir = path.join(appData, 'Microsoft', 'Windows', 'Themes');
-  if (!fsSync.existsSync(themesDir)) return;
 
-  try {
-    themesWatcher = fsSync.watch(themesDir, { persistent: false }, (_eventType, filename) => {
-      if (filename && !/TranscodedWallpaper|Cached/i.test(String(filename))) return;
-      if (watcherDebounce) clearTimeout(watcherDebounce);
-      watcherDebounce = setTimeout(() => {
-        invalidateWallpaperCache();
-        void getActiveWallpaperDataUrl(true)
-          .then((url) => onChanged(url))
-          .catch(() => {});
-      }, 400);
-    });
-    themesWatcher.on('error', () => {
-      // ignore transient watcher errors
-    });
-  } catch {
-    // ignore if directory cannot be watched
+  const triggerReload = () => {
+    if (watcherDebounce) clearTimeout(watcherDebounce);
+    watcherDebounce = setTimeout(() => {
+      invalidateWallpaperCache();
+      void getActiveWallpaperInfo(true)
+        .then((info) => onChanged(info))
+        .catch(() => {});
+    }, 350);
+  };
+
+  // 1. Watch Themes directory for picture / slideshow / spotlight updates
+  const appData = process.env.APPDATA || '';
+  if (appData) {
+    const themesDir = path.join(appData, 'Microsoft', 'Windows', 'Themes');
+    if (fsSync.existsSync(themesDir)) {
+      try {
+        themesWatcher = fsSync.watch(themesDir, { persistent: false }, (_eventType, filename) => {
+          if (filename && !/TranscodedWallpaper|Cached/i.test(String(filename))) return;
+          triggerReload();
+        });
+        themesWatcher.on('error', () => {});
+      } catch {
+        // ignore
+      }
+    }
   }
+
+  // 2. Poll registry signature every 4s to detect Solid Color switches & color picks
+  //    (Windows does not touch TranscodedWallpaper when changing Solid Color backgrounds)
+  regPollTimer = setInterval(() => {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    void readQuickRegistrySignature()
+      .then((sig) => {
+        if (lastRegSignature !== null && sig !== lastRegSignature) {
+          lastRegSignature = sig;
+          triggerReload();
+        } else if (lastRegSignature === null) {
+          lastRegSignature = sig;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        pollInFlight = false;
+      });
+  }, 4000);
 }
 
 export function stopWallpaperWatcher(): void {
   if (watcherDebounce) {
     clearTimeout(watcherDebounce);
     watcherDebounce = null;
+  }
+  if (regPollTimer) {
+    clearInterval(regPollTimer);
+    regPollTimer = null;
   }
   if (themesWatcher) {
     try {

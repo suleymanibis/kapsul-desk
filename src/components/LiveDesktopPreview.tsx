@@ -472,13 +472,16 @@ export function GroupsLivePreview({
                     top: `${topPct}%`,
                     width: `${widthPct}%`,
                     height: g.collapsed ? 'auto' : `${heightPct}%`,
-                    background: `rgba(11, 11, 13, ${
+                    background:
                       g.blurEnabled !== false
-                        ? Math.max(0.26, Math.min(0.66, g.bgOpacity * 0.6)).toFixed(2)
-                        : Math.max(0.42, Math.min(0.92, g.bgOpacity)).toFixed(2)
-                    })`,
-                    backdropFilter: g.blurEnabled !== false ? 'blur(8px) saturate(1.2)' : 'none',
-                    WebkitBackdropFilter: g.blurEnabled !== false ? 'blur(8px) saturate(1.2)' : 'none',
+                        ? `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.16) 0%, rgba(16, 18, 24, ${Math.max(0.28, Math.min(0.68, g.bgOpacity * 0.62)).toFixed(2)}) 62%, rgba(10, 11, 15, ${Math.max(0.36, Math.min(0.76, g.bgOpacity * 0.72)).toFixed(2)}) 100%)`
+                        : `rgba(11, 11, 13, ${Math.max(0.42, Math.min(0.92, g.bgOpacity)).toFixed(2)})`,
+                    backdropFilter: g.blurEnabled !== false ? 'blur(10px) saturate(1.22)' : 'none',
+                    WebkitBackdropFilter: g.blurEnabled !== false ? 'blur(10px) saturate(1.22)' : 'none',
+                    boxShadow:
+                      g.blurEnabled !== false
+                        ? 'inset 0 1px 0 rgba(255, 255, 255, 0.2)'
+                        : undefined,
                     borderColor: isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.2)',
                     opacity: enabled ? 1 : 0.45,
                   }}

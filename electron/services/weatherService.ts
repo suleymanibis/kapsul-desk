@@ -31,7 +31,7 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 8000): Promise<T
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'Kapsul-Desktop/1.9.6',
+        'User-Agent': 'Kapsul-Desktop/1.9.7',
         Accept: 'application/json',
       },
     });

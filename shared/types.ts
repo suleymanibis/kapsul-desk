@@ -1023,6 +1023,14 @@ export interface DesktopGroupsState {
   groups: DesktopGroupWindow[];
 }
 
+export interface ActiveWallpaperInfo {
+  dataUrl: string | null;
+  sourcePath: string | null;
+  isSolidColor: boolean;
+  solidColorHex: string | null;
+  objectFit: 'cover' | 'contain' | 'fill' | 'none';
+}
+
 // v1.8.0: WinGet App Updater (Official Microsoft Package Manager)
 export interface WingetUpgradeItem {
   id: string;

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
+  ActiveWallpaperInfo,
   ActiveZoneProfile,
   AddStartupAppInput,
   AntiScrambleStatus,
@@ -340,10 +341,17 @@ const kapsulApi = {
       ipcRenderer.invoke('groups:weatherSearchCities', query),
     getWallpaper: (force?: boolean): Promise<string | null> =>
       ipcRenderer.invoke('groups:getWallpaper', force),
+    getWallpaperInfo: (force?: boolean): Promise<ActiveWallpaperInfo> =>
+      ipcRenderer.invoke('groups:getWallpaperInfo', force),
     onWallpaperChanged: (cb: (dataUrl: string | null) => void): (() => void) => {
       const listener = (_event: Electron.IpcRendererEvent, dataUrl: string | null) => cb(dataUrl);
       ipcRenderer.on('groups:wallpaper-changed', listener);
       return () => ipcRenderer.removeListener('groups:wallpaper-changed', listener);
+    },
+    onWallpaperInfoChanged: (cb: (info: ActiveWallpaperInfo) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, info: ActiveWallpaperInfo) => cb(info);
+      ipcRenderer.on('groups:wallpaper-info-changed', listener);
+      return () => ipcRenderer.removeListener('groups:wallpaper-info-changed', listener);
     },
     openItem: (itemPath: string): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('groups:openItem', itemPath),

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { TodoWidgetBody, WeatherWidgetBody } from './DesktopGroupWidgets';
 import type {
+  ActiveWallpaperInfo,
   AppLanguage,
   DesktopGroupItem,
   DesktopGroupRect,
@@ -124,6 +125,41 @@ function SystemIconGlyph({ id }: { id: SystemDesktopIconId }) {
   }
 }
 
+function parseHexRgb(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
+  if (!m) return [18, 20, 26];
+  return [
+    parseInt(m[1].slice(0, 2), 16),
+    parseInt(m[1].slice(2, 4), 16),
+    parseInt(m[1].slice(4, 6), 16),
+  ];
+}
+
+function buildSolidFrostedStyle(solidHex: string, bgOpacity: number): CSSProperties {
+  const [r, g, b] = parseHexRgb(solidHex);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const clamped = Math.max(0.2, Math.min(0.92, bgOpacity));
+  if (lum < 0.35) {
+    const lr = Math.min(255, r + 34);
+    const lg = Math.min(255, g + 36);
+    const lb = Math.min(255, b + 44);
+    const baseAlpha = Math.min(0.84, Math.max(0.42, clamped * 0.82)).toFixed(2);
+    return {
+      background: `radial-gradient(125% 110% at 12% 0%, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(0, 0, 0, 0.16) 100%), linear-gradient(155deg, rgba(${lr}, ${lg}, ${lb}, ${baseAlpha}) 0%, rgba(${Math.min(255, r + 14)}, ${Math.min(255, g + 16)}, ${Math.min(255, b + 22)}, ${baseAlpha}) 100%)`,
+    };
+  }
+  if (lum < 0.72) {
+    const tintAlpha = Math.min(0.62, Math.max(0.26, clamped * 0.58)).toFixed(2);
+    return {
+      background: `radial-gradient(125% 105% at 14% 0%, rgba(255, 255, 255, 0.24) 0%, rgba(${r}, ${g}, ${b}, 0.28) 50%, rgba(10, 12, 18, ${tintAlpha}) 100%), linear-gradient(160deg, rgba(${r}, ${g}, ${b}, 0.42) 0%, rgba(12, 14, 20, ${tintAlpha}) 100%)`,
+    };
+  }
+  const darkAlpha = Math.min(0.76, Math.max(0.46, clamped * 0.72)).toFixed(2);
+  return {
+    background: `radial-gradient(125% 105% at 12% 0%, rgba(255, 255, 255, 0.24) 0%, rgba(28, 32, 40, ${darkAlpha}) 54%, rgba(14, 16, 22, ${Math.min(0.82, clamped * 0.8).toFixed(2)}) 100%)`,
+  };
+}
+
 function readableHeaderAccent(hex: string): string {
   const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
   if (!m) return '#d4d4d8';
@@ -199,6 +235,7 @@ export function DesktopOverlayApp() {
   const [recoverNewPwd, setRecoverNewPwd] = useState('');
   const [recoverError, setRecoverError] = useState<string | null>(null);
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
+  const [wallpaperInfo, setWallpaperInfo] = useState<ActiveWallpaperInfo | null>(null);
   const [dropHighlightGroupId, setDropHighlightGroupId] = useState<string | null>(null);
   const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
   const [dropBeforeItemId, setDropBeforeItemId] = useState<string | null>(null);
@@ -291,6 +328,13 @@ export function DesktopOverlayApp() {
     setGroups(fresh);
     await hydrateIcons(fresh, true);
     window.kapsul.groups.getWallpaper?.(true).then(setWallpaperUrl).catch(() => {});
+    window.kapsul.groups
+      .getWallpaperInfo?.(true)
+      .then((info) => {
+        setWallpaperInfo(info);
+        setWallpaperUrl(info.dataUrl);
+      })
+      .catch(() => {});
   }, [hydrateIcons]);
 
   useEffect(() => {
@@ -299,8 +343,19 @@ export function DesktopOverlayApp() {
       void hydrateIcons(st.groups);
     });
     window.kapsul.groups.getWallpaper?.(true).then(setWallpaperUrl).catch(() => {});
+    window.kapsul.groups
+      .getWallpaperInfo?.(true)
+      .then((info) => {
+        setWallpaperInfo(info);
+        setWallpaperUrl(info.dataUrl);
+      })
+      .catch(() => {});
     const unsubWallpaper = window.kapsul.groups.onWallpaperChanged?.((url) => {
       setWallpaperUrl(url);
+    });
+    const unsubWallpaperInfo = window.kapsul.groups.onWallpaperInfoChanged?.((info) => {
+      setWallpaperInfo(info);
+      setWallpaperUrl(info.dataUrl);
     });
     void window.kapsul.settings
       .get()
@@ -327,6 +382,7 @@ export function DesktopOverlayApp() {
       unsubGroups();
       unsubSettings();
       unsubWallpaper?.();
+      unsubWallpaperInfo?.();
     };
   }, [hydrateIcons]);
 
@@ -887,21 +943,26 @@ export function DesktopOverlayApp() {
                 : group.items.length;
         const effectiveHeight = group.collapsed ? HEADER_HEIGHT : group.height;
         const useSmoothBlur = group.blurEnabled !== false;
+        const isSolidBackground = Boolean(
+          wallpaperInfo?.isSolidColor ||
+            (!wallpaperUrl && !wallpaperInfo) ||
+            (wallpaperUrl && wallpaperUrl.startsWith('data:image/svg+xml'))
+        );
+        const solidBgHex = wallpaperInfo?.solidColorHex || '#0b0c10';
 
         return (
           <section
             key={group.id}
-            className={`dg-window ${useSmoothBlur ? 'has-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''}`}
+            className={`dg-window ${useSmoothBlur ? 'has-blur' : ''} ${useSmoothBlur && isSolidBackground ? 'has-solid-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''}`}
             style={
               {
                 left: group.x,
                 top: group.y,
                 width: group.width,
                 height: effectiveHeight,
-                backgroundColor:
-                  useSmoothBlur && wallpaperUrl
-                    ? 'transparent'
-                    : `rgba(10, 10, 12, ${group.bgOpacity})`,
+                backgroundColor: useSmoothBlur
+                  ? 'transparent'
+                  : `rgba(10, 10, 12, ${group.bgOpacity})`,
                 boxShadow: '0 8px 24px rgba(0, 0, 0, 0.34)',
                 '--dg-accent': group.color,
               } as CSSProperties
@@ -923,26 +984,37 @@ export function DesktopOverlayApp() {
               setGroupMenu({ group, x: mx, y: my });
             }}
           >
-            {/* Real wallpaper-backed smooth frosted glass blur layer aligned to full monitor */}
-            {useSmoothBlur && wallpaperUrl && (
+            {/* Real wallpaper-backed blur OR luminosity-adaptive Acrylic frosted glass for solid backgrounds */}
+            {useSmoothBlur && (
               <div className="dg-blur-layer" aria-hidden="true">
-                <img
-                  src={wallpaperUrl}
-                  alt=""
-                  draggable={false}
-                  style={{
-                    left: -(group.x + viewport.offsetX),
-                    top: -(group.y + viewport.offsetY),
-                    width: viewport.screenW,
-                    height: viewport.screenH,
-                  }}
-                />
-                <div
-                  className="dg-blur-tint"
-                  style={{
-                    backgroundColor: `rgba(10, 11, 15, ${Math.min(0.62, Math.max(0.16, group.bgOpacity * 0.52)).toFixed(2)})`,
-                  }}
-                />
+                {!isSolidBackground && wallpaperUrl ? (
+                  <>
+                    <img
+                      src={wallpaperUrl}
+                      alt=""
+                      draggable={false}
+                      style={{
+                        left: -(group.x + viewport.offsetX),
+                        top: -(group.y + viewport.offsetY),
+                        width: viewport.screenW,
+                        height: viewport.screenH,
+                        objectFit: wallpaperInfo?.objectFit || 'cover',
+                      }}
+                    />
+                    <div
+                      className="dg-blur-tint"
+                      style={{
+                        backgroundColor: `rgba(10, 11, 15, ${Math.min(0.62, Math.max(0.16, group.bgOpacity * 0.52)).toFixed(2)})`,
+                      }}
+                    />
+                  </>
+                ) : (
+                  <div
+                    className="dg-blur-solid-glass"
+                    style={buildSolidFrostedStyle(solidBgHex, group.bgOpacity)}
+                  />
+                )}
+                <div className="dg-blur-grain" />
               </div>
             )}
 
