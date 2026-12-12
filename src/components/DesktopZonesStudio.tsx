@@ -37,6 +37,7 @@ import { ZonesLivePreview } from './LiveDesktopPreview';
 
 interface DesktopZonesStudioProps {
   settings: AppSettings;
+  wallpaperUrl?: string | null;
   watchStatus: AutoWatchStatus | null;
   antiScrambleStatus: AntiScrambleStatus | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -48,6 +49,7 @@ const ACCENT_SWATCHES = ['#38bdf8', '#f59e0b', '#f43f5e', '#34d399', '#e879f9', 
 
 export function DesktopZonesStudio({
   settings,
+  wallpaperUrl,
   watchStatus,
   antiScrambleStatus,
   onUpdateSettings,
@@ -55,7 +57,7 @@ export function DesktopZonesStudio({
   onToast,
 }: DesktopZonesStudioProps) {
   const { lang, t } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
   const localizedPatterns = useMemo(() => getLocalizedZonePatterns(lang), [lang]);
   const semText = SEMANTIC_GROUP_I18N[lang];
   const onToastRef = useRef(onToast);
@@ -372,12 +374,12 @@ export function DesktopZonesStudio({
       style.theme === 'custom-image'
         ? customPreviewUrl
         : style.theme === 'current-wallpaper'
-          ? liveState?.wallpaperPreviewDataUrl
+          ? liveState?.wallpaperPreviewDataUrl || wallpaperUrl
           : null;
 
     if (activeImg) {
       return {
-        backgroundImage: `linear-gradient(rgba(8,10,15,0.22), rgba(8,10,15,0.22)), url("${activeImg}")`,
+        backgroundImage: `linear-gradient(rgba(8,10,15,0.12), rgba(8,10,15,0.16)), url("${activeImg}")`,
         backgroundSize: 'cover',
         backgroundPosition: 'center',
       };
@@ -393,7 +395,7 @@ export function DesktopZonesStudio({
       backgroundImage: 'radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px)',
       backgroundSize: '14px 14px',
     };
-  }, [style.theme, customPreviewUrl, liveState?.wallpaperPreviewDataUrl]);
+  }, [style.theme, customPreviewUrl, liveState?.wallpaperPreviewDataUrl, wallpaperUrl]);
 
   const iconLookup = useMemo(() => {
     const map = new Map<string, LiveDesktopState['icons'][number]>();

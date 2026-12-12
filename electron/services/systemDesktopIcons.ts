@@ -56,10 +56,55 @@ export const SYSTEM_ICON_BY_ID = new Map<SystemDesktopIconId, SystemDesktopIconM
   SYSTEM_DESKTOP_ICONS.map((m) => [m.id, m])
 );
 
+const SYSTEM_ICON_LABELS: Record<SystemDesktopIconId, Record<AppLanguage, string>> = {
+  'this-pc': {
+    tr: 'Bu Bilgisayar',
+    en: 'This PC',
+    de: 'Dieser PC',
+    es: 'Este equipo',
+    fr: 'Ce PC',
+    pt: 'Este Computador',
+  },
+  'control-panel': {
+    tr: 'Denetim Masası',
+    en: 'Control Panel',
+    de: 'Systemsteuerung',
+    es: 'Panel de control',
+    fr: 'Panneau de configuration',
+    pt: 'Painel de Controle',
+  },
+  'recycle-bin': {
+    tr: 'Geri Dönüşüm Kutusu',
+    en: 'Recycle Bin',
+    de: 'Papierkorb',
+    es: 'Papelera de reciclaje',
+    fr: 'Corbeille',
+    pt: 'Lixeira',
+  },
+  'user-files': {
+    tr: 'Kullanıcı Dosyaları',
+    en: "User's Files",
+    de: 'Benutzerdateien',
+    es: 'Archivos de usuario',
+    fr: 'Fichiers utilisateur',
+    pt: 'Arquivos do Usuário',
+  },
+  network: {
+    tr: 'Ağ',
+    en: 'Network',
+    de: 'Netzwerk',
+    es: 'Red',
+    fr: 'Réseau',
+    pt: 'Rede',
+  },
+};
+
 export function getSystemIconLabel(id: SystemDesktopIconId, lang: AppLanguage): string {
+  const labels = SYSTEM_ICON_LABELS[id];
+  if (labels) return labels[lang] ?? labels.en;
   const meta = SYSTEM_ICON_BY_ID.get(id);
   if (!meta) return id;
-  return lang === 'en' ? meta.nameEn : meta.nameTr;
+  return lang === 'tr' ? meta.nameTr : meta.nameEn;
 }
 
 /**

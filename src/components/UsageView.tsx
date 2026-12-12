@@ -45,7 +45,7 @@ export function UsageView({
   onOpenCleaner,
 }: UsageViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
   const catText = CATEGORY_I18N[lang];
 
   const [range, setRange] = useState<UsageRange>('today');

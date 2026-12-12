@@ -5,24 +5,30 @@ import { spawn } from 'node:child_process';
 import type {
   AddStartupAppInput,
   AppCategoryId,
+  AppLanguage,
   AppSettings,
   BackupExportResult,
   BackupImportResult,
   BulkRenameOptions,
   CustomFolderRule,
+  DesktopGroupKind,
+  DesktopGroupProfileSlot,
   DesktopGroupRect,
   DesktopGroupTemplateId,
   DesktopGroupWindow,
   DesktopItem,
   DesktopPatternId,
+  DesktopWeatherConfig,
   DesktopZoneDef,
   FolderAnalyzeOptions,
   InstalledApp,
   JunkCategoryId,
   LiveDesktopState,
+  NamedDesktopGroupProfile,
   NamedZoneProfile,
   OrganizePlanOptions,
   PlannedMove,
+  SemanticDesktopGroup,
   StartupAppEntry,
   SubfolderEntry,
   SystemDesktopIconId,
@@ -50,24 +56,34 @@ import { buildPortableBackup, parseAndValidateBackup } from './services/backupSe
 import {
   addItemsToDesktopGroup,
   addSystemIconsToDesktopGroup,
+  addTodoToDesktopGroup,
+  applyDesktopGroupProfile,
   applyDesktopGroupTemplate,
+  buildGroupProfileSlotsFromGroups,
   createDesktopGroup,
   deleteDesktopGroup,
+  deleteTodoFromDesktopGroup,
+  emergencyResetLegacyLockedGroup,
   isGroupPasswordLocked,
   isPathInsideLockedGroup,
   isPointOutsideAllGroups,
   listDesktopGroups,
   lockDesktopGroup,
   moveItemBetweenDesktopGroups,
+  recoverDesktopGroupPassword,
   refreshDesktopGroups,
   removeDesktopGroupPassword,
   removeItemFromDesktopGroup,
   restoreAllVaultedDesktopItems,
   sanitizeDesktopGroupsForRenderer,
   setDesktopGroupPassword,
+  toggleTodoInDesktopGroup,
   unlockDesktopGroup,
   updateDesktopGroupProps,
+  updateWeatherConfigInDesktopGroup,
 } from './services/desktopGroupManager';
+import { fetchWeatherForConfig, searchWeatherCities } from './services/weatherService';
+import { uptimeNotifier } from './services/uptimeNotifier';
 import {
   launchSystemDesktopIcon,
   readVisibleSystemDesktopIcons,
@@ -119,14 +135,17 @@ import { appUpdater } from './services/appUpdater';
 import {
   applyImportedBackup,
   clearHistoryLog,
+  deleteNamedGroupProfile,
   deleteNamedZoneProfile,
   getDataDir,
+  listSavedGroupProfiles,
   listSavedZoneProfiles,
   loadUserData,
   recordLastJunkCleanedAt,
   savePalettePinnedApps,
   resetCategoryOverrides,
   saveCustomFolderRules,
+  saveNamedGroupProfile,
   saveNamedZoneProfile,
   setAppCategoryOverride,
   setDataDir,
@@ -134,6 +153,26 @@ import {
   updateAppSettings,
 } from './services/storageService';
 import { getSystemTelemetry } from './services/systemInfo';
+import {
+  getActiveWallpaperDataUrl,
+  getActiveWallpaperInfo,
+  invalidateWallpaperCache,
+  startWallpaperWatcher,
+  stopWallpaperWatcher,
+} from './services/wallpaperService';
+
+function broadcastWallpaperUpdate(dataUrl: string | null): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('groups:wallpaper-changed', dataUrl);
+  }
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('groups:wallpaper-changed', dataUrl);
+  }
+}
+
+async function getDesktopWallpaperBlurDataUrl(force = false): Promise<string | null> {
+  return getActiveWallpaperDataUrl(force, 1440);
+}
 
 let mainWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
@@ -142,9 +181,11 @@ let isQuitting = false;
 let currentMinimizeToTray = false;
 let currentAutoCheckUpdates = true;
 let currentDesktopGroupsEnabled = false;
-let currentLanguage: 'tr' | 'en' = 'tr';
+let currentLanguage: AppLanguage = 'tr';
 let cachedSavedProfiles: NamedZoneProfile[] = [];
+let cachedSavedGroupProfiles: NamedDesktopGroupProfile[] = [];
 let cachedActiveProfileId: string | null = null;
+let currentUptimeAlertsEnabled = false;
 let lastJunkScanCache: Awaited<ReturnType<typeof scanJunkFiles>> | null = null;
 let updateCheckInterval: NodeJS.Timeout | null = null;
 let initialUpdateCheckTimer: NodeJS.Timeout | null = null;
@@ -172,6 +213,9 @@ function syncGlobalPaletteShortcut(enabled: boolean): void {
 }
 const isAutostartLaunch = process.argv.includes('--autostart');
 const isNewGroupLaunch = process.argv.includes('--new-desktop-group');
+const isNewTodoLaunch = process.argv.includes('--new-todo-group');
+const isNewWeatherLaunch = process.argv.includes('--new-weather-group');
+const isAnyGroupSpawnLaunch = isNewGroupLaunch || isNewTodoLaunch || isNewWeatherLaunch;
 const UPDATE_POLL_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 function getPrimaryWorkArea(): { x: number; y: number; width: number; height: number } {
@@ -218,7 +262,8 @@ function shouldKeepTray(settings?: AppSettings): boolean {
   const watchDir = settings ? settings.autoWatchFolder : folderAutoWatcher.isRunning();
   const antiScr = settings ? settings.antiScrambleDesktop : antiScrambleGuard.getStatus().enabled;
   const grpEnabled = settings ? settings.desktopGroupsEnabled : currentDesktopGroupsEnabled;
-  return Boolean(minTray || watchDesk || watchDir || antiScr || grpEnabled);
+  const uptimeOn = settings ? settings.uptimeAlertsEnabled : currentUptimeAlertsEnabled;
+  return Boolean(minTray || watchDesk || watchDir || antiScr || grpEnabled || uptimeOn);
 }
 
 function safeSendToOverlay(channel: string, ...args: unknown[]): void {
@@ -331,7 +376,7 @@ function destroyOverlayWindow(): void {
   overlayWindow = null;
 }
 
-async function spawnNewGroupAtCursor(): Promise<void> {
+async function spawnNewGroupAtCursor(kind: DesktopGroupKind = 'files'): Promise<void> {
   const workArea = getPrimaryWorkArea();
   let cursor: { x: number; y: number } | undefined;
   try {
@@ -348,6 +393,7 @@ async function spawnNewGroupAtCursor(): Promise<void> {
 
   try {
     await createDesktopGroup({
+      kind,
       x: cursor?.x,
       y: cursor?.y,
       isScreenPoint: Boolean(cursor),
@@ -355,7 +401,7 @@ async function spawnNewGroupAtCursor(): Promise<void> {
       lang: currentLanguage,
     });
   } catch {
-    // Already at MAX_DESKTOP_GROUPS (5) — keep existing overlay visible without error
+    // Already at group or widget instance limit — keep existing overlay visible without error
     ensureOverlayWindow();
     return;
   }
@@ -381,7 +427,15 @@ if (!hasSingleInstanceLock) {
 } else {
   app.on('second-instance', (_event, argv) => {
     if (argv.includes('--new-desktop-group')) {
-      void spawnNewGroupAtCursor();
+      void spawnNewGroupAtCursor('files');
+      return;
+    }
+    if (argv.includes('--new-todo-group')) {
+      void spawnNewGroupAtCursor('todo');
+      return;
+    }
+    if (argv.includes('--new-weather-group')) {
+      void spawnNewGroupAtCursor('weather');
       return;
     }
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -411,7 +465,7 @@ async function applyNamedProfileById(profileId: string): Promise<{
   }
   try {
     const res = await applyDesktopZoneLayout({
-      label: `${currentLanguage === 'en' ? 'Profile' : 'Profil'}: ${target.name}`,
+      label: `${currentLanguage !== 'tr' ? 'Profile' : 'Profil'}: ${target.name}`,
       profileId: target.id,
       profileName: target.name,
       patternId: target.patternId,
@@ -441,12 +495,121 @@ async function applyNamedProfileById(profileId: string): Promise<{
 
 function updateTrayMenu(): void {
   if (!tray) return;
-  const isEn = currentLanguage === 'en';
+  const trayCopy: Record<
+    AppLanguage,
+    {
+      open: string;
+      addGroup: string;
+      fileGroup: string;
+      todoGroup: string;
+      weatherGroup: string;
+      groupsWin: string;
+      applyGrpProfile: string;
+      switchProfile: string;
+      deskWatch: string;
+      folderWatch: string;
+      on: string;
+      off: string;
+      quit: string;
+    }
+  > = {
+    tr: {
+      open: 'Kapsül Penceresini Aç',
+      addGroup: 'Yeni Masaüstü Grubu Ekle',
+      fileGroup: 'Dosya ve Uygulama Grubu',
+      todoGroup: 'Yapılacaklar Grubu',
+      weatherGroup: 'Hava Durumu Grubu',
+      groupsWin: 'Masaüstü Grup Pencereleri',
+      applyGrpProfile: 'Grup Profilini Uygula',
+      switchProfile: 'Masaüstü Profili Değiştir',
+      deskWatch: 'Masaüstü İzleyici',
+      folderWatch: 'İndirilenler Gözcüsü',
+      on: 'AÇIK',
+      off: 'KAPALI',
+      quit: 'Çıkış',
+    },
+    en: {
+      open: 'Open Kapsül',
+      addGroup: 'Add New Desktop Group',
+      fileGroup: 'File & App Group',
+      todoGroup: 'To-Do List Group',
+      weatherGroup: 'Weather Group',
+      groupsWin: 'Desktop Group Windows',
+      applyGrpProfile: 'Apply Group Profile',
+      switchProfile: 'Switch Desktop Profile',
+      deskWatch: 'Desktop Auto-Watch',
+      folderWatch: 'Folder Auto-Watch',
+      on: 'ON',
+      off: 'OFF',
+      quit: 'Quit',
+    },
+    de: {
+      open: 'Kapsül öffnen',
+      addGroup: 'Neue Desktop-Gruppe hinzufügen',
+      fileGroup: 'Datei- & App-Gruppe',
+      todoGroup: 'Aufgabenliste',
+      weatherGroup: 'Wetter-Gruppe',
+      groupsWin: 'Desktop-Gruppenfenster',
+      applyGrpProfile: 'Gruppenprofil anwenden',
+      switchProfile: 'Desktop-Profil wechseln',
+      deskWatch: 'Desktop-Auto-Überwachung',
+      folderWatch: 'Ordner-Auto-Überwachung',
+      on: 'EIN',
+      off: 'AUS',
+      quit: 'Beenden',
+    },
+    es: {
+      open: 'Abrir Kapsül',
+      addGroup: 'Agregar grupo de escritorio',
+      fileGroup: 'Grupo de archivos y apps',
+      todoGroup: 'Grupo de tareas',
+      weatherGroup: 'Grupo del clima',
+      groupsWin: 'Ventanas de grupo',
+      applyGrpProfile: 'Aplicar perfil de grupo',
+      switchProfile: 'Cambiar perfil de escritorio',
+      deskWatch: 'Observador de escritorio',
+      folderWatch: 'Observador de carpetas',
+      on: 'ACTIVO',
+      off: 'INACTIVO',
+      quit: 'Salir',
+    },
+    fr: {
+      open: 'Ouvrir Kapsül',
+      addGroup: 'Ajouter un groupe de bureau',
+      fileGroup: 'Groupe fichiers et apps',
+      todoGroup: 'Groupe de tâches',
+      weatherGroup: 'Groupe météo',
+      groupsWin: 'Fenêtres de groupe',
+      applyGrpProfile: 'Appliquer un profil de groupe',
+      switchProfile: 'Changer de profil de bureau',
+      deskWatch: 'Surveillance du bureau',
+      folderWatch: 'Surveillance des dossiers',
+      on: 'ACTIF',
+      off: 'INACTIF',
+      quit: 'Quitter',
+    },
+    pt: {
+      open: 'Abrir Kapsül',
+      addGroup: 'Adicionar grupo na área de trabalho',
+      fileGroup: 'Grupo de arquivos e apps',
+      todoGroup: 'Grupo de tarefas',
+      weatherGroup: 'Grupo de clima',
+      groupsWin: 'Janelas de grupo',
+      applyGrpProfile: 'Aplicar perfil de grupo',
+      switchProfile: 'Trocar perfil da área de trabalho',
+      deskWatch: 'Monitor da área de trabalho',
+      folderWatch: 'Monitor de pastas',
+      on: 'LIGADO',
+      off: 'DESLIGADO',
+      quit: 'Sair',
+    },
+  };
+  const tc = trayCopy[currentLanguage] ?? trayCopy.en;
   const watchingDesktop = desktopAutoWatcher.isRunning();
   const watchingFolder = folderAutoWatcher.isRunning();
   const template: Electron.MenuItemConstructorOptions[] = [
     {
-      label: isEn ? 'Open Kapsül' : 'Kapsül Penceresini Aç',
+      label: tc.open,
       click: () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           if (mainWindow.isMinimized()) mainWindow.restore();
@@ -458,15 +621,30 @@ function updateTrayMenu(): void {
       },
     },
     {
-      label: isEn ? 'Add New Desktop Group' : 'Yeni Masaüstü Grubu Ekle',
-      click: () => {
-        void spawnNewGroupAtCursor();
-      },
+      label: tc.addGroup,
+      submenu: [
+        {
+          label: tc.fileGroup,
+          click: () => {
+            void spawnNewGroupAtCursor('files');
+          },
+        },
+        {
+          label: tc.todoGroup,
+          click: () => {
+            void spawnNewGroupAtCursor('todo');
+          },
+        },
+        {
+          label: tc.weatherGroup,
+          click: () => {
+            void spawnNewGroupAtCursor('weather');
+          },
+        },
+      ],
     },
     {
-      label: isEn
-        ? `Desktop Group Windows: ${currentDesktopGroupsEnabled ? 'ON' : 'OFF'}`
-        : `Masaüstü Grup Pencereleri: ${currentDesktopGroupsEnabled ? 'AÇIK' : 'KAPALI'}`,
+      label: `${tc.groupsWin}: ${currentDesktopGroupsEnabled ? tc.on : tc.off}`,
       click: async () => {
         const next = !currentDesktopGroupsEnabled;
         currentDesktopGroupsEnabled = next;
@@ -481,9 +659,35 @@ function updateTrayMenu(): void {
     },
   ];
 
+  if (cachedSavedGroupProfiles.length > 0) {
+    template.push({
+      label: tc.applyGrpProfile,
+      submenu: cachedSavedGroupProfiles.map((p) => ({
+        label: p.name,
+        click: async () => {
+          await applyDesktopGroupProfile({
+            profile: p,
+            workArea: getPrimaryWorkArea(),
+            lang: currentLanguage,
+            autoPopulateDesktop: true,
+          });
+          if (!currentDesktopGroupsEnabled) {
+            currentDesktopGroupsEnabled = true;
+            await updateAppSettings({ desktopGroupsEnabled: true });
+            safeSend('settings:changed');
+          }
+          ensureOverlayWindow();
+          ensureTray();
+          updateTrayMenu();
+          await broadcastDesktopGroupsState();
+        },
+      })),
+    });
+  }
+
   if (cachedSavedProfiles.length > 0) {
     template.push({
-      label: isEn ? 'Switch Desktop Profile' : 'Masaüstü Profili Değiştir',
+      label: tc.switchProfile,
       submenu: cachedSavedProfiles.map((p) => ({
         label: p.name,
         type: 'radio' as const,
@@ -498,9 +702,7 @@ function updateTrayMenu(): void {
   template.push(
     { type: 'separator' },
     {
-      label: isEn
-        ? `Desktop Auto-Watch: ${watchingDesktop ? 'ON' : 'OFF'}`
-        : `Masaüstü İzleyici: ${watchingDesktop ? 'AÇIK' : 'KAPALI'}`,
+      label: `${tc.deskWatch}: ${watchingDesktop ? tc.on : tc.off}`,
       click: async () => {
         const next = !desktopAutoWatcher.isRunning();
         await updateAppSettings({ autoWatchDesktop: next });
@@ -512,9 +714,7 @@ function updateTrayMenu(): void {
       },
     },
     {
-      label: isEn
-        ? `Folder Auto-Watch: ${watchingFolder ? 'ON' : 'OFF'}`
-        : `İndirilenler Gözcüsü: ${watchingFolder ? 'AÇIK' : 'KAPALI'}`,
+      label: `${tc.folderWatch}: ${watchingFolder ? tc.on : tc.off}`,
       click: async () => {
         const next = !folderAutoWatcher.isRunning();
         const updated = await updateAppSettings({ autoWatchFolder: next });
@@ -533,7 +733,7 @@ function updateTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: isEn ? 'Quit' : 'Çıkış',
+      label: tc.quit,
       click: () => {
         isQuitting = true;
         desktopAutoWatcher.stop();
@@ -616,7 +816,7 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     if (process.env.KAPSUL_SMOKE_TEST === '1') return;
-    if ((isAutostartLaunch || isNewGroupLaunch) && shouldKeepTray()) {
+    if ((isAutostartLaunch || isAnyGroupSpawnLaunch) && shouldKeepTray()) {
       ensureTray();
       return;
     }
@@ -857,7 +1057,18 @@ function registerIpcHandlers(): void {
   );
 
   // Visual Desktop Zones (Wallpaper + Native Icon Positioning)
-  ipcMain.handle('zones:readState', async () => readLiveDesktopState());
+  ipcMain.handle('zones:readState', async () => {
+    const st = await readLiveDesktopState();
+    try {
+      const wpInfo = await getActiveWallpaperInfo(false, 960);
+      if (wpInfo.dataUrl && (!st.wallpaperPreviewDataUrl || wpInfo.isSolidColor)) {
+        st.wallpaperPreviewDataUrl = wpInfo.dataUrl;
+      }
+    } catch {
+      // keep state as-is
+    }
+    return st;
+  });
   ipcMain.handle(
     'zones:plan',
     async (
@@ -940,9 +1151,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('zones:applyProfile', async (_event, profileId: string) =>
     applyNamedProfileById(profileId)
   );
-  ipcMain.handle('zones:restore', async (_event, snapshotId: string) =>
-    restoreDesktopZoneSnapshot(snapshotId)
-  );
+  ipcMain.handle('zones:restore', async (_event, snapshotId: string) => {
+    const res = await restoreDesktopZoneSnapshot(snapshotId);
+    invalidateWallpaperCache();
+    void getDesktopWallpaperBlurDataUrl(true).then(broadcastWallpaperUpdate).catch(() => {});
+    return res;
+  });
   ipcMain.handle('zones:pickImage', async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return null;
     const res = await dialog.showOpenDialog(mainWindow, {
@@ -971,13 +1185,18 @@ function registerIpcHandlers(): void {
       _event,
       params?: {
         title?: string;
+        kind?: DesktopGroupKind;
         x?: number;
         y?: number;
         width?: number;
         height?: number;
         color?: string;
         bgOpacity?: number;
+        blurEnabled?: boolean;
+        matchGroups?: SemanticDesktopGroup[];
         password?: string;
+        securityQuestion?: string;
+        securityAnswer?: string;
       }
     ) => {
       const res = await createDesktopGroup({
@@ -990,7 +1209,7 @@ function registerIpcHandlers(): void {
       if (!res.group.passwordProtected) {
         undoRedoManager.push({
           id: `grp-create-${createdId}-${Date.now()}`,
-          label: `${currentLanguage === 'en' ? 'Create group' : 'Grup oluştur'}: ${res.group.title}`,
+          label: `${currentLanguage !== 'tr' ? 'Create group' : 'Grup oluştur'}: ${res.group.title}`,
           undo: async () => {
             const beforeDel = (await listDesktopGroups()).find((g) => g.id === createdId);
             for (const it of beforeDel?.items ?? []) {
@@ -1004,12 +1223,15 @@ function registerIpcHandlers(): void {
           redo: async () => {
             const recreated = await createDesktopGroup({
               title: createdSnapshot.title,
+              kind: createdSnapshot.kind,
               x: createdSnapshot.x,
               y: createdSnapshot.y,
               width: createdSnapshot.width,
               height: createdSnapshot.height,
               color: createdSnapshot.color,
               bgOpacity: createdSnapshot.bgOpacity,
+              blurEnabled: createdSnapshot.blurEnabled,
+              matchGroups: createdSnapshot.matchGroups,
               workArea: getPrimaryWorkArea(),
               lang: currentLanguage,
             });
@@ -1034,6 +1256,7 @@ function registerIpcHandlers(): void {
       return {
         group: safeGroups.find((g) => g.id === res.group.id) ?? sanitizeDesktopGroupsForRenderer([res.group])[0],
         groups: safeGroups,
+        recoveryKey: res.recoveryKey,
       };
     }
   );
@@ -1045,7 +1268,7 @@ function registerIpcHandlers(): void {
       patch: Partial<
         Pick<
           DesktopGroupWindow,
-          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed' | 'matchGroups'
         >
       >
     ) => {
@@ -1089,7 +1312,7 @@ function registerIpcHandlers(): void {
         if (changed) {
           undoRedoManager.push({
             id: `grp-upd-${groupId}-${Date.now()}`,
-            label: `${currentLanguage === 'en' ? 'Update group' : 'Grubu düzenle'}: ${afterGroup.title}`,
+            label: `${currentLanguage !== 'tr' ? 'Update group' : 'Grubu düzenle'}: ${afterGroup.title}`,
             undo: async () => {
               await updateDesktopGroupProps(groupId, beforePatch, getPrimaryWorkArea());
               await broadcastDesktopGroupsState();
@@ -1190,7 +1413,7 @@ function registerIpcHandlers(): void {
         const afterIndex = payload.targetIndex ?? 0;
         undoRedoManager.push({
           id: `grp-move-${payload.itemId}-${Date.now()}`,
-          label: `${currentLanguage === 'en' ? 'Move item' : 'Öğe taşı'}: ${movedItemName}`,
+          label: `${currentLanguage !== 'tr' ? 'Move item' : 'Öğe taşı'}: ${movedItemName}`,
           undo: async () => {
             await moveItemBetweenDesktopGroups({
               fromGroupId: payload.toGroupId,
@@ -1242,15 +1465,80 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle(
     'groups:setPassword',
-    async (_event, groupId: string, newPassword: string, currentPassword?: string) => {
+    async (
+      _event,
+      groupId: string,
+      newPassword: string,
+      currentPassword?: string,
+      securityQuestion?: string,
+      securityAnswer?: string
+    ) => {
       const res = await setDesktopGroupPassword({
         groupId,
         newPassword,
         currentPassword,
+        securityQuestion,
+        securityAnswer,
         lang: currentLanguage,
       });
       await broadcastDesktopGroupsState();
-      return { ok: res.ok, error: res.error, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+      return {
+        ok: res.ok,
+        error: res.error,
+        recoveryKey: res.recoveryKey,
+        groups: sanitizeDesktopGroupsForRenderer(res.groups),
+      };
+    }
+  );
+  ipcMain.handle(
+    'groups:recoverPassword',
+    async (
+      _event,
+      payload: {
+        groupId: string;
+        method: 'recovery-key' | 'security-question';
+        secret: string;
+        newPassword: string;
+      }
+    ) => {
+      const res = await recoverDesktopGroupPassword({
+        ...payload,
+        lang: currentLanguage,
+      });
+      if (res.ok) {
+        await broadcastDesktopGroupsState();
+      }
+      return {
+        ok: res.ok,
+        error: res.error,
+        newRecoveryKey: res.newRecoveryKey,
+        groups: sanitizeDesktopGroupsForRenderer(res.groups),
+      };
+    }
+  );
+  ipcMain.handle(
+    'groups:emergencyResetLegacy',
+    async (_event, groupId: string, confirmTitle: string) => {
+      const before = (await listDesktopGroups()).find((g) => g.id === groupId);
+      for (const it of before?.items ?? []) {
+        if (it.storageMode === 'vaulted' && it.originalPath) {
+          desktopAutoWatcher.markKnownPath(it.originalPath);
+        }
+      }
+      const res = await emergencyResetLegacyLockedGroup({
+        groupId,
+        confirmTitle,
+        lang: currentLanguage,
+      });
+      if (res.ok) {
+        await broadcastDesktopGroupsState();
+      }
+      return {
+        ok: res.ok,
+        restoredCount: res.restoredCount,
+        error: res.error,
+        groups: sanitizeDesktopGroupsForRenderer(res.groups),
+      };
     }
   );
   ipcMain.handle(
@@ -1302,6 +1590,107 @@ function registerIpcHandlers(): void {
       return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
     }
   );
+  ipcMain.handle('groups:listProfiles', async () => {
+    const profiles = await listSavedGroupProfiles();
+    cachedSavedGroupProfiles = profiles;
+    return profiles;
+  });
+  ipcMain.handle(
+    'groups:saveProfile',
+    async (
+      _event,
+      input: {
+        id?: string;
+        name: string;
+        groups?: DesktopGroupProfileSlot[];
+        captureCurrent?: boolean;
+      }
+    ) => {
+      const slots =
+        input.captureCurrent || !input.groups
+          ? buildGroupProfileSlotsFromGroups(await listDesktopGroups(), getPrimaryWorkArea())
+          : input.groups;
+      const res = await saveNamedGroupProfile({
+        id: input.id,
+        name: input.name,
+        groups: slots,
+      });
+      cachedSavedGroupProfiles = res.profiles;
+      updateTrayMenu();
+      return res;
+    }
+  );
+  ipcMain.handle('groups:deleteProfile', async (_event, profileId: string) => {
+    const profiles = await deleteNamedGroupProfile(profileId);
+    cachedSavedGroupProfiles = profiles;
+    updateTrayMenu();
+    return profiles;
+  });
+  ipcMain.handle(
+    'groups:applyProfile',
+    async (_event, profileId: string, autoPopulateDesktop = true) => {
+      const profiles = await listSavedGroupProfiles();
+      const target = profiles.find((p) => p.id === profileId);
+      if (!target) {
+        throw new Error(
+          currentLanguage !== 'tr' ? 'Group profile not found.' : 'Grup profili bulunamadı.'
+        );
+      }
+      const res = await applyDesktopGroupProfile({
+        profile: target,
+        workArea: getPrimaryWorkArea(),
+        lang: currentLanguage,
+        autoPopulateDesktop,
+      });
+      if (!currentDesktopGroupsEnabled) {
+        currentDesktopGroupsEnabled = true;
+        await updateAppSettings({ desktopGroupsEnabled: true });
+        safeSend('settings:changed');
+      }
+      ensureOverlayWindow();
+      ensureTray();
+      updateTrayMenu();
+      await broadcastDesktopGroupsState();
+      return { ...res, profileName: target.name, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+    }
+  );
+  ipcMain.handle(
+    'groups:todoAdd',
+    async (_event, groupId: string, input: { text: string; dueDate: string }) => {
+      const groups = await addTodoToDesktopGroup(groupId, input);
+      await broadcastDesktopGroupsState();
+      return sanitizeDesktopGroupsForRenderer(groups);
+    }
+  );
+  ipcMain.handle('groups:todoToggle', async (_event, groupId: string, todoId: string) => {
+    const groups = await toggleTodoInDesktopGroup(groupId, todoId);
+    await broadcastDesktopGroupsState();
+    return sanitizeDesktopGroupsForRenderer(groups);
+  });
+  ipcMain.handle('groups:todoDelete', async (_event, groupId: string, todoId: string) => {
+    const groups = await deleteTodoFromDesktopGroup(groupId, todoId);
+    await broadcastDesktopGroupsState();
+    return sanitizeDesktopGroupsForRenderer(groups);
+  });
+  ipcMain.handle(
+    'groups:weatherUpdateConfig',
+    async (_event, groupId: string, patch: Partial<DesktopWeatherConfig>) => {
+      const groups = await updateWeatherConfigInDesktopGroup(groupId, patch);
+      await broadcastDesktopGroupsState();
+      return sanitizeDesktopGroupsForRenderer(groups);
+    }
+  );
+  ipcMain.handle(
+    'groups:weatherFetch',
+    async (_event, config: DesktopWeatherConfig, forceRefresh = false) =>
+      fetchWeatherForConfig(config, { forceRefresh, lang: currentLanguage })
+  );
+  ipcMain.handle('groups:weatherSearchCities', async (_event, query: string) =>
+    searchWeatherCities(query, currentLanguage)
+  );
+  ipcMain.handle('groups:getWallpaper', async (_event, force = false) =>
+    getDesktopWallpaperBlurDataUrl(Boolean(force))
+  );
   ipcMain.handle('groups:openItem', async (_event, itemPath: string) => {
     if (!itemPath) return { ok: false, error: 'Dosya yolu boş.' };
     const storedGroups = await listDesktopGroups();
@@ -1309,7 +1698,7 @@ function registerIpcHandlers(): void {
       return {
         ok: false,
         error:
-          currentLanguage === 'en'
+          currentLanguage !== 'tr'
             ? 'This group is password-locked. Unlock it first.'
             : 'Bu grup şifre ile kilitli. Önce kilidi açın.',
       };
@@ -1441,7 +1830,7 @@ function registerIpcHandlers(): void {
         undoRedoManager.push(
           makeHistoryTxOperation(
             res.transactionId,
-            payload.label || (currentLanguage === 'en' ? 'Rename subfolders' : 'Alt klasör adlandır')
+            payload.label || (currentLanguage !== 'tr' ? 'Rename subfolders' : 'Alt klasör adlandır')
           )
         );
         broadcastUndoRedoStatus();
@@ -1469,7 +1858,7 @@ function registerIpcHandlers(): void {
         undoRedoManager.push(
           makeHistoryTxOperation(
             res.transactionId,
-            payload.label || (currentLanguage === 'en' ? 'Move subfolders' : 'Alt klasör taşı')
+            payload.label || (currentLanguage !== 'tr' ? 'Move subfolders' : 'Alt klasör taşı')
           )
         );
         broadcastUndoRedoStatus();
@@ -1532,10 +1921,18 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle(
     'junk:clean',
-    async (_event, payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }) => {
+    async (
+      _event,
+      payload: {
+        categoryIds: JunkCategoryId[];
+        mode: 'trash' | 'permanent';
+        excludedPaths?: string[];
+      }
+    ) => {
       const res = await cleanSelectedJunk({
         categoryIds: payload.categoryIds,
         mode: payload.mode,
+        excludedPaths: payload.excludedPaths,
         trashItemFn: (targetPath) => shell.trashItem(targetPath),
         onProgress: (progress) => {
           safeSend('junk:progress', progress);
@@ -1655,6 +2052,23 @@ function registerIpcHandlers(): void {
     currentLanguage = updated.language;
     currentMinimizeToTray = updated.minimizeToTray;
     currentAutoCheckUpdates = updated.autoCheckUpdates;
+    currentUptimeAlertsEnabled = Boolean(updated.uptimeAlertsEnabled);
+
+    if (
+      patch.uptimeAlertsEnabled !== undefined ||
+      patch.uptimeThresholdHours !== undefined ||
+      patch.uptimeMaxNotifications !== undefined ||
+      patch.uptimeIntervalMinutes !== undefined ||
+      patch.language !== undefined
+    ) {
+      uptimeNotifier.configure({
+        enabled: Boolean(updated.uptimeAlertsEnabled),
+        thresholdHours: updated.uptimeThresholdHours,
+        maxNotifications: updated.uptimeMaxNotifications,
+        intervalMinutes: updated.uptimeIntervalMinutes,
+        lang: updated.language,
+      });
+    }
 
     if (patch.theme !== undefined && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setBackgroundColor(updated.theme === 'light' ? '#f7f7f8' : '#070708');
@@ -1774,13 +2188,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle('folderwatch:status', async () => folderAutoWatcher.getStatus());
   ipcMain.handle('antiscramble:status', async () => antiScrambleGuard.getStatus());
   ipcMain.handle('antiscramble:restoreNow', async () => antiScrambleGuard.triggerRestore());
+  ipcMain.handle('uptime:status', async () => uptimeNotifier.getStatus());
+  ipcMain.handle('uptime:test', async () => uptimeNotifier.triggerTestNotification());
 
   // Portable JSON Backup (Export / Import)
   ipcMain.handle('backup:export', async (): Promise<BackupExportResult> => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Pencere hazır değil.' };
     const dateStamp = new Date().toISOString().slice(0, 10);
     const res = await dialog.showSaveDialog(mainWindow, {
-      title: currentLanguage === 'en' ? 'Export Kapsül Profile Backup' : 'Kapsül Profil Yedeğini Dışa Aktar',
+      title: currentLanguage !== 'tr' ? 'Export Kapsül Profile Backup' : 'Kapsül Profil Yedeğini Dışa Aktar',
       defaultPath: `kapsul-profile-${dateStamp}.json`,
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
@@ -1800,7 +2216,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:import', async (): Promise<BackupImportResult> => {
     if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Pencere hazır değil.' };
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: currentLanguage === 'en' ? 'Import Kapsül Profile Backup' : 'Kapsül Profil Yedeğini İçe Aktar',
+      title: currentLanguage !== 'tr' ? 'Import Kapsül Profile Backup' : 'Kapsül Profil Yedeğini İçe Aktar',
       properties: ['openFile'],
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
@@ -1817,8 +2233,17 @@ function registerIpcHandlers(): void {
       currentLanguage = nextData.settings.language;
       currentMinimizeToTray = nextData.settings.minimizeToTray;
       currentAutoCheckUpdates = nextData.settings.autoCheckUpdates;
+      currentUptimeAlertsEnabled = Boolean(nextData.settings.uptimeAlertsEnabled);
       cachedSavedProfiles = nextData.savedZoneProfiles;
+      cachedSavedGroupProfiles = nextData.savedGroupProfiles ?? [];
       desktopAutoWatcher.setDelayMs(nextData.settings.autoWatchDelayMs);
+      uptimeNotifier.configure({
+        enabled: Boolean(nextData.settings.uptimeAlertsEnabled),
+        thresholdHours: nextData.settings.uptimeThresholdHours,
+        maxNotifications: nextData.settings.uptimeMaxNotifications,
+        intervalMinutes: nextData.settings.uptimeIntervalMinutes,
+        lang: nextData.settings.language,
+      });
 
       if (nextData.settings.autoWatchDesktop) await desktopAutoWatcher.start();
       else desktopAutoWatcher.stop();
@@ -1929,9 +2354,18 @@ app.whenReady().then(async () => {
   currentMinimizeToTray = data.settings.minimizeToTray;
   currentAutoCheckUpdates = data.settings.autoCheckUpdates;
   currentDesktopGroupsEnabled = data.settings.desktopGroupsEnabled;
+  currentUptimeAlertsEnabled = Boolean(data.settings.uptimeAlertsEnabled);
   cachedSavedProfiles = data.savedZoneProfiles;
+  cachedSavedGroupProfiles = data.savedGroupProfiles ?? [];
   cachedActiveProfileId = data.activeZoneProfile?.profileId ?? null;
   desktopAutoWatcher.setDelayMs(data.settings.autoWatchDelayMs);
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.kapsul.desk');
+  }
+  uptimeNotifier.setIconPath(getAppIconPath());
+  uptimeNotifier.onNotify((payload) => {
+    safeSend('uptime:notify', payload);
+  });
 
   // Seed unified Ctrl+Z / Ctrl+Y stack with persisted undoable file/folder transactions (oldest -> newest)
   const seedOps = [...data.history]
@@ -2019,9 +2453,22 @@ app.whenReady().then(async () => {
       ensureOverlayWindow();
     }
     if (isNewGroupLaunch) {
-      await spawnNewGroupAtCursor();
+      await spawnNewGroupAtCursor('files');
+    } else if (isNewTodoLaunch) {
+      await spawnNewGroupAtCursor('todo');
+    } else if (isNewWeatherLaunch) {
+      await spawnNewGroupAtCursor('weather');
     }
-    if (shouldKeepTray(data.settings) || isNewGroupLaunch) {
+    if (data.settings.uptimeAlertsEnabled) {
+      uptimeNotifier.configure({
+        enabled: true,
+        thresholdHours: data.settings.uptimeThresholdHours,
+        maxNotifications: data.settings.uptimeMaxNotifications,
+        intervalMinutes: data.settings.uptimeIntervalMinutes,
+        lang: data.settings.language,
+      });
+    }
+    if (shouldKeepTray(data.settings) || isAnyGroupSpawnLaunch) {
       ensureTray();
     }
 
@@ -2035,9 +2482,14 @@ app.whenReady().then(async () => {
           overlayWindow.setBounds(getPrimaryWorkArea());
           desktopWindowBridge.sendToBottom();
         }
+        invalidateWallpaperCache();
+        void getDesktopWallpaperBlurDataUrl(true).then(broadcastWallpaperUpdate).catch(() => {});
         const res = getPhysicalPrimaryResolution();
         if (res) antiScrambleGuard.handleDisplayMetricsChanged(res);
       }
+    });
+    startWallpaperWatcher((dataUrl) => {
+      broadcastWallpaperUpdate(dataUrl);
     });
     screen.on('display-added', () => {
       const res = getPhysicalPrimaryResolution();
@@ -2109,6 +2561,8 @@ app.on('before-quit', () => {
     updateCheckInterval = null;
   }
   appUpdater.cancelDownload();
+  stopWallpaperWatcher();
+  uptimeNotifier.stop();
   desktopAutoWatcher.stop();
   folderAutoWatcher.stop();
   antiScrambleGuard.cancelPending();

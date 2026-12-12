@@ -8,12 +8,14 @@ import type {
   AppSettings,
   AutoWatchEvent,
   CustomFolderRule,
+  DesktopGroupProfileSlot,
   DesktopGroupWindow,
   DesktopZoneDef,
   DesktopZoneSnapshot,
   FolderAutoWatchEvent,
   HistoryTransaction,
   KapsulBackupPayload,
+  NamedDesktopGroupProfile,
   NamedZoneProfile,
   ZonePatternId,
   ZoneVisualStyle,
@@ -29,6 +31,7 @@ export interface PersistedUserData {
   settings: AppSettings;
   activeZoneProfile: ActiveZoneProfile | null;
   savedZoneProfiles: NamedZoneProfile[];
+  savedGroupProfiles: NamedDesktopGroupProfile[];
   desktopGroups: DesktopGroupWindow[];
   autoWatchEvents: AutoWatchEvent[];
   folderWatchEvents: FolderAutoWatchEvent[];
@@ -55,6 +58,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
   globalPaletteShortcut: false,
+  uptimeAlertsEnabled: false,
+  uptimeThresholdHours: 4,
+  uptimeMaxNotifications: 3,
+  uptimeIntervalMinutes: 30,
+  onboardingCompleted: false,
 };
 
 const DEFAULT_CUSTOM_RULES: CustomFolderRule[] = [
@@ -94,6 +102,7 @@ const DEFAULT_DATA: PersistedUserData = {
   settings: DEFAULT_SETTINGS,
   activeZoneProfile: null,
   savedZoneProfiles: [],
+  savedGroupProfiles: [],
   desktopGroups: [],
   autoWatchEvents: [],
   folderWatchEvents: [],
@@ -149,6 +158,7 @@ export async function loadUserData(): Promise<PersistedUserData> {
       settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
       activeZoneProfile: parsed.activeZoneProfile ?? null,
       savedZoneProfiles: Array.isArray(parsed.savedZoneProfiles) ? parsed.savedZoneProfiles : [],
+      savedGroupProfiles: Array.isArray(parsed.savedGroupProfiles) ? parsed.savedGroupProfiles : [],
       desktopGroups: Array.isArray(parsed.desktopGroups) ? parsed.desktopGroups : [],
       autoWatchEvents: Array.isArray(parsed.autoWatchEvents) ? parsed.autoWatchEvents : [],
       folderWatchEvents: Array.isArray(parsed.folderWatchEvents) ? parsed.folderWatchEvents : [],
@@ -169,6 +179,7 @@ export async function loadUserData(): Promise<PersistedUserData> {
       settings: { ...DEFAULT_SETTINGS },
       activeZoneProfile: null,
       savedZoneProfiles: [],
+      savedGroupProfiles: [],
       desktopGroups: [],
       autoWatchEvents: [],
       folderWatchEvents: [],
@@ -395,6 +406,12 @@ export async function applyImportedBackup(payload: KapsulBackupPayload): Promise
       style: { ...p.style },
       manualOverrides: { ...p.manualOverrides },
     }));
+    if (Array.isArray(payload.savedGroupProfiles)) {
+      data.savedGroupProfiles = payload.savedGroupProfiles.map((p) => ({
+        ...p,
+        groups: p.groups.map((g) => ({ ...g, matchGroups: [...g.matchGroups] })),
+      }));
+    }
     return data;
   });
 }
@@ -462,6 +479,71 @@ export async function savePalettePinnedApps(appIds: string[] | null): Promise<st
     ).slice(0, 24);
     data.palettePinnedApps = clean;
     return clean;
+  });
+}
+
+export async function listSavedGroupProfiles(): Promise<NamedDesktopGroupProfile[]> {
+  const data = await loadUserData();
+  return data.savedGroupProfiles;
+}
+
+export async function saveNamedGroupProfile(input: {
+  id?: string;
+  name: string;
+  groups: DesktopGroupProfileSlot[];
+}): Promise<{ profile: NamedDesktopGroupProfile; profiles: NamedDesktopGroupProfile[] }> {
+  const cleanName = input.name.trim().slice(0, 48);
+  if (!cleanName) {
+    throw new Error('Profil adı boş olamaz.');
+  }
+  if (!Array.isArray(input.groups) || input.groups.length === 0) {
+    throw new Error('Profilde en az bir grup bulunmalıdır.');
+  }
+  const clonedGroups: DesktopGroupProfileSlot[] = input.groups.slice(0, 7).map((g) => ({
+    title: (g.title || 'Grup').trim().slice(0, 48) || 'Grup',
+    kind: g.kind === 'todo' || g.kind === 'weather' ? g.kind : 'files',
+    color: /^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#6b8cae',
+    bgOpacity: Math.max(0.15, Math.min(0.95, Number(g.bgOpacity) || 0.72)),
+    xPct: Math.max(0, Math.min(92, Number(g.xPct) || 2)),
+    yPct: Math.max(0, Math.min(92, Number(g.yPct) || 3)),
+    wPct: Math.max(12, Math.min(96, Number(g.wPct) || 28)),
+    hPct: Math.max(14, Math.min(96, Number(g.hPct) || 40)),
+    matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
+    isFallback: g.isFallback ? true : undefined,
+  }));
+
+  return mutateUserData((data) => {
+    const now = new Date().toISOString();
+    const normName = (s: string) => s.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '');
+    const existingById = input.id ? data.savedGroupProfiles.find((p) => p.id === input.id) : undefined;
+    const existingByName = !existingById
+      ? data.savedGroupProfiles.find((p) => normName(p.name) === normName(cleanName))
+      : undefined;
+    const target = existingById ?? existingByName;
+
+    if (target) {
+      target.name = cleanName;
+      target.groups = clonedGroups;
+      target.updatedAt = now;
+      return { profile: target, profiles: data.savedGroupProfiles };
+    }
+
+    const created: NamedDesktopGroupProfile = {
+      id: `gprof-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      name: cleanName,
+      groups: clonedGroups,
+      createdAt: now,
+      updatedAt: now,
+    };
+    data.savedGroupProfiles = [created, ...data.savedGroupProfiles].slice(0, 20);
+    return { profile: created, profiles: data.savedGroupProfiles };
+  });
+}
+
+export async function deleteNamedGroupProfile(profileId: string): Promise<NamedDesktopGroupProfile[]> {
+  return mutateUserData((data) => {
+    data.savedGroupProfiles = data.savedGroupProfiles.filter((p) => p.id !== profileId);
+    return data.savedGroupProfiles;
   });
 }
 

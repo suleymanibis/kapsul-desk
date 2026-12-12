@@ -29,7 +29,7 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
         yPct: 3,
         wPct: 31,
         hPct: 45,
-        matchGroups: ['browsers', 'communication', 'productivity', 'security', 'utilities', 'system'],
+        matchGroups: ['browsers', 'communication', 'productivity', 'security', 'utilities', 'system', 'other'],
       },
       {
         titleTr: 'Geliştirme & Araçlar',
@@ -51,7 +51,7 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
         yPct: 3,
         wPct: 31,
         hPct: 45,
-        matchGroups: ['folders', 'documents', 'other', 'misc'],
+        matchGroups: ['folders', 'documents', 'misc'],
         isFallback: true,
       },
       {
@@ -83,7 +83,7 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
         yPct: 4,
         wPct: 23,
         hPct: 90,
-        matchGroups: ['dev', 'browsers', 'communication', 'games', 'creative', 'productivity', 'security', 'utilities', 'system'],
+        matchGroups: ['dev', 'browsers', 'communication', 'games', 'creative', 'productivity', 'security', 'utilities', 'system', 'other'],
       },
       {
         titleTr: 'Dosyalar & Projeler',
@@ -94,7 +94,7 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
         yPct: 4,
         wPct: 23,
         hPct: 90,
-        matchGroups: ['folders', 'documents', 'media', 'other', 'misc'],
+        matchGroups: ['folders', 'documents', 'media', 'misc'],
         isFallback: true,
       },
     ],

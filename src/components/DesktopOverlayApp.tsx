@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import {
   AppWindow,
   Check,
+  CheckSquare,
   ChevronDown,
+  CloudSun,
+  Copy,
   ExternalLink,
   Folder,
   FolderOpen,
@@ -17,9 +20,11 @@ import {
   RotateCcw,
   Shield,
   ShieldOff,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { TodoWidgetBody, WeatherWidgetBody } from './DesktopGroupWidgets';
 import type {
   AppLanguage,
   DesktopGroupItem,
@@ -119,6 +124,15 @@ function SystemIconGlyph({ id }: { id: SystemDesktopIconId }) {
   }
 }
 
+function readableHeaderAccent(hex: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
+  if (!m) return '#d4d4d8';
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 85 ? '#d4d4d8' : `#${m[1]}`;
+}
+
 interface DragInteraction {
   kind: 'move' | 'resize';
   groupId: string;
@@ -173,9 +187,18 @@ export function DesktopOverlayApp() {
   const [pwdMode, setPwdMode] = useState<'set' | 'remove'>('set');
   const [pwdCurrent, setPwdCurrent] = useState('');
   const [pwdNew, setPwdNew] = useState('');
+  const [pwdSecQuestion, setPwdSecQuestion] = useState('');
+  const [pwdSecAnswer, setPwdSecAnswer] = useState('');
+  const [pwdRecoveryNotice, setPwdRecoveryNotice] = useState<{ groupId: string; key: string } | null>(null);
   const [pwdError, setPwdError] = useState<string | null>(null);
   const [unlockInputs, setUnlockInputs] = useState<Record<string, string>>({});
   const [unlockErrors, setUnlockErrors] = useState<Record<string, string>>({});
+  const [recoverGroupId, setRecoverGroupId] = useState<string | null>(null);
+  const [recoverMethod, setRecoverMethod] = useState<'recovery-key' | 'security-question'>('recovery-key');
+  const [recoverSecret, setRecoverSecret] = useState('');
+  const [recoverNewPwd, setRecoverNewPwd] = useState('');
+  const [recoverError, setRecoverError] = useState<string | null>(null);
+  const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
   const [dropHighlightGroupId, setDropHighlightGroupId] = useState<string | null>(null);
   const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
   const [dropBeforeItemId, setDropBeforeItemId] = useState<string | null>(null);
@@ -267,12 +290,17 @@ export function DesktopOverlayApp() {
     const fresh = await window.kapsul.groups.refresh();
     setGroups(fresh);
     await hydrateIcons(fresh, true);
+    window.kapsul.groups.getWallpaper?.(true).then(setWallpaperUrl).catch(() => {});
   }, [hydrateIcons]);
 
   useEffect(() => {
     void window.kapsul.groups.getState().then((st) => {
       setGroups(st.groups);
       void hydrateIcons(st.groups);
+    });
+    window.kapsul.groups.getWallpaper?.(true).then(setWallpaperUrl).catch(() => {});
+    const unsubWallpaper = window.kapsul.groups.onWallpaperChanged?.((url) => {
+      setWallpaperUrl(url);
     });
     void window.kapsul.settings
       .get()
@@ -298,12 +326,17 @@ export function DesktopOverlayApp() {
     return () => {
       unsubGroups();
       unsubSettings();
+      unsubWallpaper?.();
     };
   }, [hydrateIcons]);
 
   const [viewport, setViewport] = useState(() => ({
     w: Math.max(400, window.innerWidth),
     h: Math.max(300, window.innerHeight),
+    screenW: Math.max(window.innerWidth, window.screen?.width || window.innerWidth),
+    screenH: Math.max(window.innerHeight, window.screen?.height || window.innerHeight),
+    offsetX: Number.isFinite(window.screenX) ? window.screenX : 0,
+    offsetY: Number.isFinite(window.screenY) ? window.screenY : 0,
   }));
 
   useEffect(() => {
@@ -311,6 +344,10 @@ export function DesktopOverlayApp() {
       setViewport({
         w: Math.max(400, window.innerWidth),
         h: Math.max(300, window.innerHeight),
+        screenW: Math.max(window.innerWidth, window.screen?.width || window.innerWidth),
+        screenH: Math.max(window.innerHeight, window.screen?.height || window.innerHeight),
+        offsetX: Number.isFinite(window.screenX) ? window.screenX : 0,
+        offsetY: Number.isFinite(window.screenY) ? window.screenY : 0,
       });
     };
     window.addEventListener('resize', onResize);
@@ -626,6 +663,8 @@ export function DesktopOverlayApp() {
     setPwdMode(mode);
     setPwdCurrent('');
     setPwdNew('');
+    setPwdSecQuestion(lang !== 'tr' ? 'What was the name of your first pet?' : 'İlk evcil hayvanının adı nedir?');
+    setPwdSecAnswer('');
     setPwdError(null);
     if (group.collapsed) {
       void window.kapsul.groups.update(group.id, { collapsed: false });
@@ -637,6 +676,7 @@ export function DesktopOverlayApp() {
     setPwdOpenGroupId(null);
     setPwdCurrent('');
     setPwdNew('');
+    setPwdSecAnswer('');
     setPwdError(null);
     window.kapsul.groups.setFocusable(false);
   };
@@ -646,7 +686,7 @@ export function DesktopOverlayApp() {
     if (pwdMode === 'remove') {
       const res = await window.kapsul.groups.removePassword(group.id, pwdCurrent);
       if (!res.ok) {
-        setPwdError(res.error || (lang === 'en' ? 'Incorrect password.' : 'Şifre hatalı.'));
+        setPwdError(res.error || (lang !== 'tr' ? 'Incorrect password.' : 'Şifre hatalı.'));
         return;
       }
       closePasswordDrawer();
@@ -655,13 +695,51 @@ export function DesktopOverlayApp() {
     const res = await window.kapsul.groups.setPassword(
       group.id,
       pwdNew,
-      group.passwordProtected ? pwdCurrent : undefined
+      group.passwordProtected ? pwdCurrent : undefined,
+      pwdSecAnswer.trim() ? pwdSecQuestion.trim() : undefined,
+      pwdSecAnswer.trim() || undefined
     );
     if (!res.ok) {
-      setPwdError(res.error || (lang === 'en' ? 'Could not save password.' : 'Şifre kaydedilemedi.'));
+      setPwdError(res.error || (lang !== 'tr' ? 'Could not save password.' : 'Şifre kaydedilemedi.'));
       return;
     }
+    if (res.recoveryKey) {
+      setPwdRecoveryNotice({ groupId: group.id, key: res.recoveryKey });
+    }
     closePasswordDrawer();
+  };
+
+  const submitRecoverGroup = async (group: DesktopGroupWindow) => {
+    setRecoverError(null);
+    if (!group.hasRecovery) {
+      const res = await window.kapsul.groups.emergencyResetLegacy(group.id, recoverSecret);
+      if (!res.ok) {
+        setRecoverError(res.error || (lang !== 'tr' ? 'Group name does not match.' : 'Grup adı eşleşmiyor.'));
+        return;
+      }
+      setRecoverGroupId(null);
+      setRecoverSecret('');
+      setRecoverNewPwd('');
+      window.kapsul.groups.setFocusable(false);
+      return;
+    }
+    const res = await window.kapsul.groups.recoverPassword({
+      groupId: group.id,
+      method: recoverMethod,
+      secret: recoverSecret,
+      newPassword: recoverNewPwd,
+    });
+    if (!res.ok) {
+      setRecoverError(res.error || (lang !== 'tr' ? 'Verification failed.' : 'Doğrulama başarısız.'));
+      return;
+    }
+    if (res.newRecoveryKey) {
+      setPwdRecoveryNotice({ groupId: group.id, key: res.newRecoveryKey });
+    }
+    setRecoverGroupId(null);
+    setRecoverSecret('');
+    setRecoverNewPwd('');
+    window.kapsul.groups.setFocusable(false);
   };
 
   const submitUnlockGroup = async (groupId: string) => {
@@ -671,7 +749,7 @@ export function DesktopOverlayApp() {
     if (!res.ok) {
       setUnlockErrors((prev) => ({
         ...prev,
-        [groupId]: res.error || (lang === 'en' ? 'Incorrect password.' : 'Şifre hatalı.'),
+        [groupId]: res.error || (lang !== 'tr' ? 'Incorrect password.' : 'Şifre hatalı.'),
       }));
       return;
     }
@@ -729,7 +807,7 @@ export function DesktopOverlayApp() {
 
   const handleGroupDragOver = (e: React.DragEvent, groupId: string) => {
     const target = groupsRef.current.find((g) => g.id === groupId);
-    if (target?.isPasswordLocked) return;
+    if (target?.isPasswordLocked || target?.kind === 'todo' || target?.kind === 'weather') return;
     e.preventDefault();
     e.dataTransfer.dropEffect = e.dataTransfer.types.includes(INTERNAL_DRAG_MIME) ? 'move' : 'copy';
     if (dropHighlightGroupId !== groupId) {
@@ -739,7 +817,7 @@ export function DesktopOverlayApp() {
 
   const handleGroupDrop = async (e: React.DragEvent, groupId: string, targetIndex?: number) => {
     const target = groupsRef.current.find((g) => g.id === groupId);
-    if (target?.isPasswordLocked) return;
+    if (target?.isPasswordLocked || target?.kind === 'todo' || target?.kind === 'weather') return;
     e.preventDefault();
     e.stopPropagation();
     setDropHighlightGroupId(null);
@@ -776,7 +854,7 @@ export function DesktopOverlayApp() {
     }
   };
 
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
 
   return (
     <div
@@ -798,20 +876,32 @@ export function DesktopOverlayApp() {
         const isDragging = interaction?.groupId === group.id;
         const isClosing = closingGroupIds.has(group.id);
         const isVaultLocked = Boolean(group.isPasswordLocked);
-        const visibleCount = isVaultLocked ? (group.hiddenItemCount ?? 0) : group.items.length;
+        const isWidget = group.kind === 'todo' || group.kind === 'weather';
+        const visibleCount =
+          group.kind === 'todo'
+            ? (group.todoItems ?? []).filter((t) => !t.completed).length
+            : group.kind === 'weather'
+              ? null
+              : isVaultLocked
+                ? (group.hiddenItemCount ?? 0)
+                : group.items.length;
         const effectiveHeight = group.collapsed ? HEADER_HEIGHT : group.height;
+        const useSmoothBlur = group.blurEnabled !== false;
 
         return (
           <section
             key={group.id}
-            className={`dg-window ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''}`}
+            className={`dg-window ${useSmoothBlur ? 'has-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''}`}
             style={
               {
                 left: group.x,
                 top: group.y,
                 width: group.width,
                 height: effectiveHeight,
-                backgroundColor: `rgba(10, 10, 12, ${group.bgOpacity})`,
+                backgroundColor:
+                  useSmoothBlur && wallpaperUrl
+                    ? 'transparent'
+                    : `rgba(10, 10, 12, ${group.bgOpacity})`,
                 boxShadow: '0 8px 24px rgba(0, 0, 0, 0.34)',
                 '--dg-accent': group.color,
               } as CSSProperties
@@ -833,6 +923,29 @@ export function DesktopOverlayApp() {
               setGroupMenu({ group, x: mx, y: my });
             }}
           >
+            {/* Real wallpaper-backed smooth frosted glass blur layer aligned to full monitor */}
+            {useSmoothBlur && wallpaperUrl && (
+              <div className="dg-blur-layer" aria-hidden="true">
+                <img
+                  src={wallpaperUrl}
+                  alt=""
+                  draggable={false}
+                  style={{
+                    left: -(group.x + viewport.offsetX),
+                    top: -(group.y + viewport.offsetY),
+                    width: viewport.screenW,
+                    height: viewport.screenH,
+                  }}
+                />
+                <div
+                  className="dg-blur-tint"
+                  style={{
+                    backgroundColor: `rgba(10, 11, 15, ${Math.min(0.62, Math.max(0.16, group.bgOpacity * 0.52)).toFixed(2)})`,
+                  }}
+                />
+              </div>
+            )}
+
             {/* Header Strip */}
             <header
               className="dg-header"
@@ -843,7 +956,21 @@ export function DesktopOverlayApp() {
                 void window.kapsul.groups.update(group.id, { collapsed: !group.collapsed });
               }}
             >
-              <span className="dg-accent-dot" style={{ background: group.color }} />
+              {group.kind === 'todo' ? (
+                <CheckSquare
+                  size={12}
+                  color={readableHeaderAccent(group.color)}
+                  style={{ flexShrink: 0 }}
+                />
+              ) : group.kind === 'weather' ? (
+                <CloudSun
+                  size={12.5}
+                  color={readableHeaderAccent(group.color)}
+                  style={{ flexShrink: 0 }}
+                />
+              ) : (
+                <span className="dg-accent-dot" style={{ background: group.color }} />
+              )}
 
               {group.passwordProtected && (
                 <span
@@ -902,7 +1029,7 @@ export function DesktopOverlayApp() {
                 </span>
               )}
 
-              <span className="dg-count">{visibleCount}</span>
+              {visibleCount !== null && <span className="dg-count">{visibleCount}</span>}
 
               <div className="dg-actions">
                 {group.passwordProtected && !isVaultLocked && (
@@ -1074,7 +1201,17 @@ export function DesktopOverlayApp() {
                     }}
                   />
                   <span className="mono">{Math.round(group.bgOpacity * 100)}%</span>
-                  {!isVaultLocked && (
+                  <button
+                    type="button"
+                    className={`dg-icon-btn ${useSmoothBlur ? 'active' : ''}`}
+                    title={isEn ? 'Toggle smooth blur' : 'Yumuşak bulanıklığı aç/kapat'}
+                    onClick={() =>
+                      void window.kapsul.groups.update(group.id, { blurEnabled: !useSmoothBlur })
+                    }
+                  >
+                    <Sparkles size={11.5} />
+                  </button>
+                  {!isVaultLocked && !isWidget && (
                     <button
                       type="button"
                       className="dg-icon-btn"
@@ -1130,28 +1267,39 @@ export function DesktopOverlayApp() {
                   </div>
                 )}
                 {pwdMode === 'set' && (
-                  <div className="dg-pwd-row">
-                    <input
-                      type="password"
-                      className="dg-pwd-input"
-                      placeholder={
-                        group.passwordProtected
-                          ? isEn
-                            ? 'New password (min 3)'
-                            : 'Yeni şifre (en az 3)'
-                          : isEn
-                            ? 'Set password (min 3)'
-                            : 'Şifre belirle (en az 3)'
-                      }
-                      value={pwdNew}
-                      autoFocus={!group.passwordProtected}
-                      onChange={(e) => setPwdNew(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') closePasswordDrawer();
-                        if (e.key === 'Enter') void submitPasswordDrawer(group);
-                      }}
-                    />
-                  </div>
+                  <>
+                    <div className="dg-pwd-row">
+                      <input
+                        type="password"
+                        className="dg-pwd-input"
+                        placeholder={
+                          group.passwordProtected
+                            ? isEn
+                              ? 'New password (min 3)'
+                              : 'Yeni şifre (en az 3)'
+                            : isEn
+                              ? 'Set password (min 3)'
+                              : 'Şifre belirle (en az 3)'
+                        }
+                        value={pwdNew}
+                        autoFocus={!group.passwordProtected}
+                        onChange={(e) => setPwdNew(e.target.value)}
+                      />
+                    </div>
+                    <div className="dg-pwd-row">
+                      <input
+                        className="dg-pwd-input"
+                        placeholder={isEn ? 'Security answer (optional)' : 'Güvenlik sorusu cevabı (opsiyonel)'}
+                        title={pwdSecQuestion}
+                        value={pwdSecAnswer}
+                        onChange={(e) => setPwdSecAnswer(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') closePasswordDrawer();
+                          if (e.key === 'Enter') void submitPasswordDrawer(group);
+                        }}
+                      />
+                    </div>
+                  </>
                 )}
                 <div className="dg-pwd-row">
                   <button
@@ -1187,51 +1335,209 @@ export function DesktopOverlayApp() {
               </div>
             )}
 
-            {/* Icon Grid Body OR Private Vault Lock Screen */}
+            {/* One-Time Recovery Key Banner */}
+            {pwdRecoveryNotice && pwdRecoveryNotice.groupId === group.id && !group.collapsed && (
+              <div className="dg-pwd-drawer">
+                <div style={{ fontSize: 10.5, color: '#e4e4e7', fontWeight: 600 }}>
+                  {isEn ? 'Save your recovery key:' : 'Kurtarma anahtarını kaydet:'}
+                </div>
+                <div className="dg-pwd-row">
+                  <code className="dg-recovery-code">{pwdRecoveryNotice.key}</code>
+                  <button
+                    type="button"
+                    className="dg-pwd-btn"
+                    onClick={() => void navigator.clipboard.writeText(pwdRecoveryNotice.key)}
+                    title={isEn ? 'Copy' : 'Kopyala'}
+                  >
+                    <Copy size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="dg-pwd-btn ghost"
+                    onClick={() => setPwdRecoveryNotice(null)}
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Icon Grid Body, Widget Body, OR Private Vault Lock Screen */}
             <div className={`dg-body ${group.collapsed ? 'collapsed' : ''}`}>
-              {isVaultLocked ? (
+              {group.kind === 'todo' ? (
+                <TodoWidgetBody group={group} lang={lang} />
+              ) : group.kind === 'weather' ? (
+                <WeatherWidgetBody group={group} lang={lang} />
+              ) : isVaultLocked ? (
                 <div className="dg-locked-vault">
-                  <div className="dg-locked-icon">
-                    <Lock size={16} />
-                  </div>
-                  <div className="dg-locked-meta">
-                    {isEn
-                      ? `Protected · ${visibleCount} hidden item${visibleCount === 1 ? '' : 's'}`
-                      : `Şifre korumalı · ${visibleCount} gizli öğe`}
-                  </div>
-                  <div className="dg-locked-form">
-                    <input
-                      type="password"
-                      className="dg-pwd-input"
-                      placeholder={isEn ? 'Enter password...' : 'Şifreyi gir...'}
-                      value={unlockInputs[group.id] || ''}
-                      onFocus={() => window.kapsul.groups.setFocusable(true)}
-                      onBlur={() => window.kapsul.groups.setFocusable(false)}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setUnlockInputs((prev) => ({ ...prev, [group.id]: val }));
-                        if (unlockErrors[group.id]) {
-                          setUnlockErrors((prev) => {
-                            const next = { ...prev };
-                            delete next[group.id];
-                            return next;
-                          });
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void submitUnlockGroup(group.id);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="dg-pwd-btn"
-                      onClick={() => void submitUnlockGroup(group.id)}
-                    >
-                      {isEn ? 'Unlock' : 'Aç'}
-                    </button>
-                  </div>
-                  {unlockErrors[group.id] && (
-                    <div className="dg-pwd-error">{unlockErrors[group.id]}</div>
+                  {recoverGroupId === group.id ? (
+                    <>
+                      <div className="dg-locked-meta" style={{ fontWeight: 600, color: '#f4f4f5' }}>
+                        {isEn ? 'Password Recovery' : 'Şifre Kurtarma'}
+                      </div>
+                      {group.hasRecovery ? (
+                        <>
+                          <div className="dg-todo-tabs" style={{ width: '100%' }}>
+                            <button
+                              type="button"
+                              className={`dg-todo-tab ${recoverMethod === 'recovery-key' ? 'active' : ''}`}
+                              onClick={() => {
+                                setRecoverMethod('recovery-key');
+                                setRecoverSecret('');
+                                setRecoverError(null);
+                              }}
+                            >
+                              {isEn ? 'Key' : 'Anahtar'}
+                            </button>
+                            {group.securityQuestion && (
+                              <button
+                                type="button"
+                                className={`dg-todo-tab ${recoverMethod === 'security-question' ? 'active' : ''}`}
+                                onClick={() => {
+                                  setRecoverMethod('security-question');
+                                  setRecoverSecret('');
+                                  setRecoverError(null);
+                                }}
+                              >
+                                {isEn ? 'Question' : 'Soru'}
+                              </button>
+                            )}
+                          </div>
+                          {recoverMethod === 'security-question' && group.securityQuestion && (
+                            <div className="dg-locked-meta">{group.securityQuestion}</div>
+                          )}
+                          <input
+                            className="dg-pwd-input"
+                            style={{ width: '100%' }}
+                            placeholder={
+                              recoverMethod === 'recovery-key'
+                                ? 'KPS-XXXX-XXXX-XXXX'
+                                : isEn
+                                  ? 'Security answer'
+                                  : 'Cevap'
+                            }
+                            value={recoverSecret}
+                            onFocus={() => window.kapsul.groups.setFocusable(true)}
+                            onBlur={() => window.kapsul.groups.setFocusable(false)}
+                            onChange={(e) => setRecoverSecret(e.target.value)}
+                          />
+                          <input
+                            type="password"
+                            className="dg-pwd-input"
+                            style={{ width: '100%' }}
+                            placeholder={isEn ? 'New password' : 'Yeni şifre'}
+                            value={recoverNewPwd}
+                            onFocus={() => window.kapsul.groups.setFocusable(true)}
+                            onBlur={() => window.kapsul.groups.setFocusable(false)}
+                            onChange={(e) => setRecoverNewPwd(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void submitRecoverGroup(group);
+                            }}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <div className="dg-locked-meta">
+                            {isEn
+                              ? `Type "${group.title}" to unlock & restore items:`
+                              : `Kilidi sıfırlamak için "${group.title}" yaz:`}
+                          </div>
+                          <input
+                            className="dg-pwd-input"
+                            style={{ width: '100%' }}
+                            placeholder={group.title}
+                            value={recoverSecret}
+                            onFocus={() => window.kapsul.groups.setFocusable(true)}
+                            onBlur={() => window.kapsul.groups.setFocusable(false)}
+                            onChange={(e) => setRecoverSecret(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void submitRecoverGroup(group);
+                            }}
+                          />
+                        </>
+                      )}
+                      <div className="dg-pwd-row" style={{ width: '100%' }}>
+                        <button
+                          type="button"
+                          className="dg-pwd-btn"
+                          style={{ flex: 1 }}
+                          onClick={() => void submitRecoverGroup(group)}
+                        >
+                          {isEn ? 'Reset' : 'Sıfırla'}
+                        </button>
+                        <button
+                          type="button"
+                          className="dg-pwd-btn ghost"
+                          onClick={() => {
+                            setRecoverGroupId(null);
+                            setRecoverError(null);
+                            window.kapsul.groups.setFocusable(false);
+                          }}
+                        >
+                          {isEn ? 'Back' : 'Geri'}
+                        </button>
+                      </div>
+                      {recoverError && <div className="dg-pwd-error">{recoverError}</div>}
+                    </>
+                  ) : (
+                    <>
+                      <div className="dg-locked-icon">
+                        <Lock size={16} />
+                      </div>
+                      <div className="dg-locked-meta">
+                        {isEn
+                          ? `Protected · ${visibleCount} hidden item${visibleCount === 1 ? '' : 's'}`
+                          : `Şifre korumalı · ${visibleCount} gizli öğe`}
+                      </div>
+                      <div className="dg-locked-form">
+                        <input
+                          type="password"
+                          className="dg-pwd-input"
+                          placeholder={isEn ? 'Enter password...' : 'Şifreyi gir...'}
+                          value={unlockInputs[group.id] || ''}
+                          onFocus={() => window.kapsul.groups.setFocusable(true)}
+                          onBlur={() => window.kapsul.groups.setFocusable(false)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setUnlockInputs((prev) => ({ ...prev, [group.id]: val }));
+                            if (unlockErrors[group.id]) {
+                              setUnlockErrors((prev) => {
+                                const next = { ...prev };
+                                delete next[group.id];
+                                return next;
+                              });
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void submitUnlockGroup(group.id);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="dg-pwd-btn"
+                          onClick={() => void submitUnlockGroup(group.id)}
+                        >
+                          {isEn ? 'Unlock' : 'Aç'}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="dg-forgot-link"
+                        onClick={() => {
+                          setRecoverGroupId(group.id);
+                          setRecoverMethod('recovery-key');
+                          setRecoverSecret('');
+                          setRecoverNewPwd('');
+                          setRecoverError(null);
+                          window.kapsul.groups.setFocusable(true);
+                        }}
+                      >
+                        {isEn ? 'Forgot password?' : 'Şifremi unuttum?'}
+                      </button>
+                      {unlockErrors[group.id] && (
+                        <div className="dg-pwd-error">{unlockErrors[group.id]}</div>
+                      )}
+                    </>
                   )}
                 </div>
               ) : (
@@ -1366,7 +1672,9 @@ export function DesktopOverlayApp() {
             <Pencil size={12} />
             {isEn ? 'Rename Group' : 'İsimlendir'}
           </button>
-          {!groupMenu.group.isPasswordLocked && (
+          {!groupMenu.group.isPasswordLocked &&
+            groupMenu.group.kind !== 'todo' &&
+            groupMenu.group.kind !== 'weather' && (
             <button
               type="button"
               onClick={() => {
@@ -1398,7 +1706,9 @@ export function DesktopOverlayApp() {
               {isEn ? 'Remove Password' : 'Şifreyi Kaldır'}
             </button>
           )}
-          {!groupMenu.group.isPasswordLocked && (
+          {!groupMenu.group.isPasswordLocked &&
+            groupMenu.group.kind !== 'todo' &&
+            groupMenu.group.kind !== 'weather' && (
             <button
               type="button"
               onClick={() => {

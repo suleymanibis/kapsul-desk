@@ -125,7 +125,7 @@ export function CommandPalette({
   const [editFrequent, setEditFrequent] = useState(false);
   const [addAppQuery, setAddAppQuery] = useState('');
 
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
 
   const frequentIds = useMemo(() => frequentApps.map((a) => a.id), [frequentApps]);
   const frequentIdSet = useMemo(() => new Set(frequentIds), [frequentIds]);
@@ -177,7 +177,7 @@ export function CommandPalette({
       .sort((a, b) => {
         const favDiff = Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite));
         if (favDiff !== 0) return favDiff;
-        return a.name.localeCompare(b.name, lang === 'en' ? 'en-US' : 'tr-TR');
+        return a.name.localeCompare(b.name, lang !== 'tr' ? 'en-US' : 'tr-TR');
       })
       .slice(0, 18);
   }, [addAppQuery, apps, editFrequent, frequentIdSet, lang]);

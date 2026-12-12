@@ -110,7 +110,7 @@ export function AppsView({
   onToast,
 }: AppsViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
   const catText = CATEGORY_I18N[lang];
   const [selectedCategory, setSelectedCategory] = useState<AppCategoryId | 'all'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');

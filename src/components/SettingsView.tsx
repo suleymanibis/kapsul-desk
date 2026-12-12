@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  BellRing,
   Command,
+  Compass,
   Download,
   ExternalLink,
   FolderOpen,
@@ -20,18 +22,20 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import type {
-  AntiScrambleStatus,
-  AppLanguage,
-  AppSettings,
-  AppTheme,
-  AutoLaunchStatus,
-  AutoWatchStatus,
-  FolderAutoWatchMode,
-  FolderAutoWatchStatus,
-  UpdateState,
+import {
+  LANGUAGE_META,
+  SUPPORTED_LANGUAGES,
+  type AntiScrambleStatus,
+  type AppSettings,
+  type AppTheme,
+  type AutoLaunchStatus,
+  type AutoWatchStatus,
+  type FolderAutoWatchMode,
+  type FolderAutoWatchStatus,
+  type UpdateState,
+  type UptimeAlertStatus,
 } from '@shared/types';
-import { useI18n } from '../i18n';
+import { getLocaleTag, useI18n } from '../i18n';
 import { formatRelativeTime } from '../utils/format';
 
 interface SettingsViewProps {
@@ -50,6 +54,7 @@ interface SettingsViewProps {
   onDownloadUpdate: () => Promise<void>;
   onInstallUpdate: () => Promise<void>;
   onOpenUpdateModal: () => void;
+  onStartTour?: () => void;
 }
 
 export function SettingsView({
@@ -68,9 +73,29 @@ export function SettingsView({
   onDownloadUpdate,
   onInstallUpdate,
   onOpenUpdateModal,
+  onStartTour,
 }: SettingsViewProps) {
   const { lang, t } = useI18n();
   const [autoLaunchStatus, setAutoLaunchStatus] = useState<AutoLaunchStatus | null>(null);
+  const [uptimeStatus, setUptimeStatus] = useState<UptimeAlertStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    window.kapsul.uptime
+      ?.status()
+      .then((res) => {
+        if (active) setUptimeStatus(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    settings.uptimeAlertsEnabled,
+    settings.uptimeThresholdHours,
+    settings.uptimeMaxNotifications,
+    settings.uptimeIntervalMinutes,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -132,14 +157,14 @@ export function SettingsView({
             <Globe size={16} color="var(--accent-amber)" />
             <h3>{t('secLanguage')}</h3>
           </div>
-          <div className="segmented">
-            {(['tr', 'en'] as AppLanguage[]).map((code) => (
+          <div className="segmented" style={{ flexWrap: 'wrap' }}>
+            {SUPPORTED_LANGUAGES.map((code) => (
               <button
                 key={code}
                 className={settings.language === code ? 'active' : ''}
                 onClick={() => void onUpdateSettings({ language: code })}
               >
-                {code === 'tr' ? 'Türkçe' : 'English'}
+                {LANGUAGE_META[code].nativeName}
               </button>
             ))}
           </div>
@@ -161,9 +186,7 @@ export function SettingsView({
           </span>
         </div>
         <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-          {lang === 'en'
-            ? 'Press Ctrl+K anywhere inside Kapsül to launch apps, switch desktop profiles, or run quick actions. Enable Alt+Space to summon it globally across Windows.'
-            : 'Kapsül içinde her yerden Ctrl+K ile uygulama başlat, masaüstü profili değiştir veya hızlı işlem çalıştır. Windows genelinde çağırmak için Alt+Space kısayolunu açabilirsin.'}
+          {t('secPaletteShortcutDesc')}
         </p>
         <label className="toggle-label">
           <input
@@ -224,7 +247,7 @@ export function SettingsView({
           {watchStatus && watchStatus.recentEvents.length > 0 && (
             <div style={{ marginTop: 4 }}>
               <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                {t('recentAutoWatchTitle').toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US')}
+                {t('recentAutoWatchTitle').toLocaleUpperCase(getLocaleTag(lang))}
               </div>
               <div className="history-list">
                 {watchStatus.recentEvents.slice(0, 6).map((ev) => (
@@ -303,7 +326,7 @@ export function SettingsView({
                             fontSize: 12,
                             lineHeight: 1,
                           }}
-                          title={lang === 'en' ? 'Remove folder' : 'Klasörü kaldır'}
+                          title={lang !== 'tr' ? 'Remove folder' : 'Klasörü kaldır'}
                           onClick={() => {
                             const next = watchedDirs.filter((d) => d.toLowerCase() !== dir.toLowerCase());
                             void onUpdateSettings({ autoWatchFolderPaths: next });
@@ -404,6 +427,106 @@ export function SettingsView({
         </div>
       </div>
 
+      {/* PC Uptime Notifications */}
+      <div className="panel">
+        <div className="panel-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <BellRing
+              size={16}
+              color={settings.uptimeAlertsEnabled ? 'var(--status-safe)' : 'var(--ink-muted)'}
+            />
+            <h3>{lang !== 'tr' ? 'PC Uptime Notifications' : 'Bilgisayar Açık Kalma Bildirimleri'}</h3>
+          </div>
+          <span className={`risk-pill ${settings.uptimeAlertsEnabled ? 'safe' : 'review'}`}>
+            {settings.uptimeAlertsEnabled ? t('onLabel') : t('offLabel')}
+          </span>
+        </div>
+        <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+          {lang === 'en'
+            ? 'Send a reminder when your PC stays powered on past your threshold, then repeat at your chosen interval.'
+            : 'Bilgisayar belirlediğin süreden uzun açık kaldığında ilk bildirimi gönderir, ardından seçtiğin aralıkla hatırlatır.'}
+        </p>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={Boolean(settings.uptimeAlertsEnabled)}
+                onChange={(e) => void onUpdateSettings({ uptimeAlertsEnabled: e.target.checked })}
+              />
+              {lang !== 'tr' ? 'Enable PC uptime reminders' : 'Bilgisayar açık kalma hatırlatmalarını aç'}
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {uptimeStatus && (
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  {lang !== 'tr' ? 'Current uptime:' : 'Şu an açık:'}{' '}
+                  {Math.floor(uptimeStatus.uptimeSeconds / 3600)}
+                  {lang !== 'tr' ? 'h ' : ' sa '}
+                  {Math.floor((uptimeStatus.uptimeSeconds % 3600) / 60)}
+                  {lang !== 'tr' ? 'm' : ' dk'}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void window.kapsul.uptime?.test()}
+              >
+                <BellRing size={12} />
+                {lang !== 'tr' ? 'Test' : 'Test Et'}
+              </button>
+            </div>
+          </div>
+
+          <div className="uptime-grid">
+            <label className="field-label">
+              <span>{lang !== 'tr' ? 'Uptime threshold (hours)' : 'Eşik süresi (saat)'}</span>
+              <input
+                type="number"
+                className="text-input mono"
+                min={1}
+                max={48}
+                value={settings.uptimeThresholdHours ?? 4}
+                onChange={(e) => {
+                  const v = Math.max(1, Math.min(48, Math.round(Number(e.target.value) || 1)));
+                  void onUpdateSettings({ uptimeThresholdHours: v });
+                }}
+              />
+            </label>
+
+            <label className="field-label">
+              <span>{lang !== 'tr' ? 'Total notifications' : 'Toplam bildirim sayısı'}</span>
+              <input
+                type="number"
+                className="text-input mono"
+                min={1}
+                max={20}
+                value={settings.uptimeMaxNotifications ?? 3}
+                onChange={(e) => {
+                  const v = Math.max(1, Math.min(20, Math.round(Number(e.target.value) || 1)));
+                  void onUpdateSettings({ uptimeMaxNotifications: v });
+                }}
+              />
+            </label>
+
+            <label className="field-label">
+              <span>{lang !== 'tr' ? 'Interval (minutes)' : 'Bildirim aralığı (dakika)'}</span>
+              <input
+                type="number"
+                className="text-input mono"
+                min={5}
+                max={240}
+                value={settings.uptimeIntervalMinutes ?? 30}
+                onChange={(e) => {
+                  const v = Math.max(5, Math.min(240, Math.round(Number(e.target.value) || 5)));
+                  void onUpdateSettings({ uptimeIntervalMinutes: v });
+                }}
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
       {/* Tray & Startup */}
       <div className="panel">
         <div className="panel-head">
@@ -456,7 +579,7 @@ export function SettingsView({
                 onClick={() => void window.kapsul.system.openExternal('ms-settings:startupapps')}
               >
                 <ExternalLink size={13} />
-                {lang === 'en' ? 'Open Windows Startup Settings' : 'Windows Başlangıç Ayarlarını Aç'}
+                {lang !== 'tr' ? 'Open Windows Startup Settings' : 'Windows Başlangıç Ayarlarını Aç'}
               </button>
             </div>
           )}
@@ -545,7 +668,7 @@ export function SettingsView({
                     }
                   >
                     <ExternalLink size={13} />
-                    {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+                    {lang !== 'tr' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
                     <span className="btn-count">v{updateState.release.version}</span>
                   </button>
                 ) : updateState.release.downloadUrl ? (
@@ -645,6 +768,12 @@ export function SettingsView({
           <h3>{t('secDataReset')}</h3>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {onStartTour && (
+            <button className="btn btn-sm" onClick={onStartTour}>
+              <Compass size={13} />
+              {lang !== 'tr' ? 'Start Guided Tour' : 'Rehber Turunu Başlat'}
+            </button>
+          )}
           <button className="btn btn-sm" onClick={() => void window.kapsul.settings.openDataDir()}>
             <FolderOpen size={13} />
             {t('openDataDirBtn')}

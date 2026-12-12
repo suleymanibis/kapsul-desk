@@ -141,7 +141,7 @@ export function FolderOrganizerView({
       } catch (err) {
         if (reqId !== statsReqRef.current) return;
         onApplyComplete(
-          err instanceof Error ? err.message : lang === 'en' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
+          err instanceof Error ? err.message : lang !== 'tr' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
           true
         );
       }
@@ -169,7 +169,7 @@ export function FolderOrganizerView({
       } catch (err) {
         if (reqId !== planReqRef.current) return;
         onApplyComplete(
-          err instanceof Error ? err.message : lang === 'en' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
+          err instanceof Error ? err.message : lang !== 'tr' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
           true
         );
       } finally {
@@ -240,7 +240,7 @@ export function FolderOrganizerView({
     try {
       const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
       const res = await window.kapsul.folder.apply({
-        label: `${lang === 'en' ? 'Folder' : 'Klasör'} (${folderName}): ${plan.patternName}`,
+        label: `${lang !== 'tr' ? 'Folder' : 'Klasör'} (${folderName}): ${plan.patternName}`,
         rootPath: plan.rootPath,
         moves: plan.moves,
       });
@@ -263,7 +263,7 @@ export function FolderOrganizerView({
       );
     } catch (err) {
       onApplyComplete(
-        err instanceof Error ? err.message : lang === 'en' ? 'Categorization failed.' : 'Klasör kategorileme başarısız.',
+        err instanceof Error ? err.message : lang !== 'tr' ? 'Categorization failed.' : 'Klasör kategorileme başarısız.',
         true
       );
     } finally {
@@ -275,7 +275,7 @@ export function FolderOrganizerView({
     const id = `rule-${Date.now()}`;
     const next: CustomFolderRule = {
       id,
-      folderName: lang === 'en' ? 'New_Category' : 'Yeni_Kategori',
+      folderName: lang !== 'tr' ? 'New_Category' : 'Yeni_Kategori',
       extensions: ['pdf', 'txt'],
       enabled: true,
     };
@@ -287,7 +287,7 @@ export function FolderOrganizerView({
     const saved = await window.kapsul.folder.saveRules(customRules);
     setCustomRules(saved);
     setRawExtInputs(Object.fromEntries(saved.map((r) => [r.id, r.extensions.join(', ')])));
-    onApplyComplete(lang === 'en' ? 'Custom folder rules saved.' : 'Özel klasör kuralları kaydedildi.');
+    onApplyComplete(lang !== 'tr' ? 'Custom folder rules saved.' : 'Özel klasör kuralları kaydedildi.');
   };
 
   const handleGoParent = () => {
@@ -368,7 +368,7 @@ export function FolderOrganizerView({
               </h3>
             </div>
             <button className="btn btn-sm" onClick={() => setLastOpSummary(null)}>
-              {lang === 'en' ? 'Dismiss' : 'Kapat'}
+              {lang !== 'tr' ? 'Dismiss' : 'Kapat'}
             </button>
           </div>
           {lastOpSummary.errors.length > 0 && (
@@ -562,7 +562,7 @@ export function FolderOrganizerView({
                           fontSize: 12,
                           lineHeight: 1,
                         }}
-                        title={lang === 'en' ? 'Remove folder' : 'Klasörü kaldır'}
+                        title={lang !== 'tr' ? 'Remove folder' : 'Klasörü kaldır'}
                         onClick={() => {
                           const next = watchedDirs.filter((d) => d.toLowerCase() !== dir.toLowerCase());
                           void onUpdateSettings({ autoWatchFolderPaths: next });
@@ -581,7 +581,7 @@ export function FolderOrganizerView({
                     }
                   >
                     <Plus size={12} />
-                    {lang === 'en' ? 'Watch Current Folder' : 'Bu Klasörü Ekle'}
+                    {lang !== 'tr' ? 'Watch Current Folder' : 'Bu Klasörü Ekle'}
                   </button>
                 )}
                 <button
@@ -800,7 +800,7 @@ export function FolderOrganizerView({
                       <input
                         className="text-input mono"
                         value={rawExtInputs[rule.id] ?? rule.extensions.join(', ')}
-                        placeholder={lang === 'en' ? 'Extensions: pdf, docx, zip' : 'Uzantılar: pdf, docx, zip'}
+                        placeholder={lang !== 'tr' ? 'Extensions: pdf, docx, zip' : 'Uzantılar: pdf, docx, zip'}
                         onChange={(e) => {
                           const raw = e.target.value;
                           setRawExtInputs((prev) => ({ ...prev, [rule.id]: raw }));
@@ -851,7 +851,7 @@ export function FolderOrganizerView({
                         type="number"
                         min={0}
                         value={rule.minAgeDays ?? ''}
-                        placeholder={lang === 'en' ? 'Min age days' : 'Min. yaş gün'}
+                        placeholder={lang !== 'tr' ? 'Min age days' : 'Min. yaş gün'}
                         onChange={(e) => {
                           const n = Number(e.target.value);
                           setCustomRules(
@@ -868,7 +868,7 @@ export function FolderOrganizerView({
                         type="number"
                         min={0}
                         value={rule.minSizeMb ?? ''}
-                        placeholder={lang === 'en' ? 'Min size MB' : 'Min. boyut MB'}
+                        placeholder={lang !== 'tr' ? 'Min size MB' : 'Min. boyut MB'}
                         onChange={(e) => {
                           const n = Number(e.target.value);
                           setCustomRules(
@@ -1050,7 +1050,7 @@ export function FolderOrganizerView({
         open={confirmOpen}
         title={t('modalFolderTitle')}
         description={
-          lang === 'en' ? (
+          lang !== 'tr' ? (
             <>
               <strong>{activeMoves.length}</strong> files in{' '}
               <span className="mono">{folderPath}</span> will be moved into{' '}

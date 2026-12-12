@@ -126,7 +126,7 @@ export const ZONE_PATTERNS: ZonePatternMeta[] = [
         yPct: 3,
         wPct: 24,
         hPct: 93,
-        matchGroups: ['dev', 'browsers', 'communication', 'productivity', 'creative', 'utilities', 'security'],
+        matchGroups: ['dev', 'browsers', 'communication', 'productivity', 'creative', 'utilities', 'security', 'other'],
       },
       {
         id: 'right-rail',
@@ -137,7 +137,7 @@ export const ZONE_PATTERNS: ZonePatternMeta[] = [
         yPct: 3,
         wPct: 24,
         hPct: 93,
-        matchGroups: ['games', 'folders', 'documents', 'media', 'system', 'other', 'misc'],
+        matchGroups: ['games', 'folders', 'documents', 'media', 'system', 'misc'],
         isFallback: true,
       },
     ],

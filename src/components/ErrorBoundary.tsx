@@ -38,19 +38,27 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.children;
     }
 
-    const isEn = this.props.lang === 'en';
+    const copy: Record<AppLanguage, { title: string; reload: string }> = {
+      tr: { title: 'Bu görünümde beklenmeyen bir hata oluştu', reload: 'Görünümü Yenile' },
+      en: { title: 'Something went wrong in this view', reload: 'Reload View' },
+      de: { title: 'In dieser Ansicht ist ein Fehler aufgetreten', reload: 'Ansicht neu laden' },
+      es: { title: 'Ocurrió un error inesperado en esta vista', reload: 'Recargar vista' },
+      fr: { title: 'Une erreur inattendue est survenue dans cette vue', reload: 'Recharger la vue' },
+      pt: { title: 'Ocorreu um erro inesperado nesta visualização', reload: 'Recarregar visualização' },
+    };
+    const txt = copy[this.props.lang] ?? copy.en;
     return (
       <div className="empty-state" style={{ marginTop: 24 }}>
         <AlertTriangle size={28} color="var(--status-danger)" />
         <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--ink-primary)' }}>
-          {isEn ? 'Something went wrong in this view' : 'Bu görünümde beklenmeyen bir hata oluştu'}
+          {txt.title}
         </div>
         <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', maxWidth: 520 }}>
           {this.state.errorMessage}
         </div>
         <button className="btn btn-sm btn-primary" onClick={this.handleRecover}>
           <RotateCcw size={13} />
-          {isEn ? 'Reload View' : 'Görünümü Yenile'}
+          {txt.reload}
         </button>
       </div>
     );

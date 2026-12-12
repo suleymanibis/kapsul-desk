@@ -58,10 +58,11 @@ export function DesktopView({
   onUndo,
 }: DesktopViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
   const patText = DESKTOP_PATTERN_I18N[lang];
   const [subMode, setSubMode] = useState<'groups' | 'zones' | 'folders'>('groups');
   const [liveDesktop, setLiveDesktop] = useState<LiveDesktopState | null>(null);
+  const [liveWallpaperUrl, setLiveWallpaperUrl] = useState<string | null>(null);
   const [patternId, setPatternId] = useState<DesktopPatternId>('smart-categories');
   const [options, setOptions] = useState<OrganizePlanOptions>({
     keepShortcutsLoose: false,
@@ -74,6 +75,24 @@ export function DesktopView({
   const [showFolderHistory, setShowFolderHistory] = useState(false);
   const [applying, setApplying] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // Load active Windows wallpaper immediately (fast nativeImage path) and watch for live changes
+  useEffect(() => {
+    let cancelled = false;
+    window.kapsul.groups
+      .getWallpaper?.(true)
+      .then((url) => {
+        if (!cancelled && url) setLiveWallpaperUrl(url);
+      })
+      .catch(() => {});
+    const unsub = window.kapsul.groups.onWallpaperChanged?.((url) => {
+      if (!cancelled) setLiveWallpaperUrl(url);
+    });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, []);
 
   // Fetch live desktop wallpaper & icon snapshot once for Groups & Folders previews
   useEffect(() => {
@@ -189,7 +208,7 @@ export function DesktopView({
                 : t('desktopDescFolders')}
           </p>
         </div>
-        <div className="page-actions">
+        <div className="page-actions" data-tour="desktop-modes">
           <div className="segmented">
             <button
               type="button"
@@ -223,12 +242,14 @@ export function DesktopView({
         <DesktopGroupsStudio
           settings={settings}
           liveDesktop={liveDesktop}
+          wallpaperUrl={liveWallpaperUrl || liveDesktop?.wallpaperPreviewDataUrl || null}
           onUpdateSettings={onUpdateSettings}
           onToast={onApplyComplete}
         />
       ) : subMode === 'zones' ? (
         <DesktopZonesStudio
           settings={settings}
+          wallpaperUrl={liveWallpaperUrl || liveDesktop?.wallpaperPreviewDataUrl || null}
           watchStatus={watchStatus}
           antiScrambleStatus={antiScrambleStatus}
           onUpdateSettings={onUpdateSettings}
@@ -295,7 +316,7 @@ export function DesktopView({
             <FoldersLivePreview
               desktopData={desktopData}
               activeMoves={activeMoves}
-              wallpaperDataUrl={liveDesktop?.wallpaperPreviewDataUrl}
+              wallpaperDataUrl={liveWallpaperUrl || liveDesktop?.wallpaperPreviewDataUrl}
               selectedBucket={selectedBucket}
               onSelectBucket={(b) => {
                 setSelectedBucket(b);

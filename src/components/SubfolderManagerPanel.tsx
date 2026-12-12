@@ -225,7 +225,7 @@ export function SubfolderManagerPanel({
         items: [{ fullPath: item.fullPath, newName: trimmed }],
       });
       if (res.failedCount > 0) {
-        await onChanged(res.errors[0]?.message || (lang === 'en' ? 'Rename failed.' : 'Yeniden adlandırma başarısız.'), true);
+        await onChanged(res.errors[0]?.message || (lang !== 'tr' ? 'Rename failed.' : 'Yeniden adlandırma başarısız.'), true);
       } else {
         await loadSubfolders();
         await onChanged(
@@ -251,7 +251,7 @@ export function SubfolderManagerPanel({
       setNewFolderName('');
       await loadSubfolders();
       await onChanged(
-        lang === 'en' ? `Created subfolder "${trimmed}".` : `"${trimmed}" alt klasörü oluşturuldu.`
+        lang !== 'tr' ? `Created subfolder "${trimmed}".` : `"${trimmed}" alt klasörü oluşturuldu.`
       );
     } catch (err) {
       await onChanged(err instanceof Error ? err.message : 'Error', true);
@@ -278,7 +278,7 @@ export function SubfolderManagerPanel({
     } else if (moveTargetMode === 'new') {
       const clean = newGroupTarget.trim();
       if (!clean) {
-        await onChanged(lang === 'en' ? 'Enter a target folder name.' : 'Yeni hedef klasör adını gir.', true);
+        await onChanged(lang !== 'tr' ? 'Enter a target folder name.' : 'Yeni hedef klasör adını gir.', true);
         return;
       }
       if (clean === '.' || clean === '..' || /[<>:"/\\|?*\x00-\x1f]/.test(clean)) {
@@ -297,7 +297,7 @@ export function SubfolderManagerPanel({
     }
 
     if (!destinationDir) {
-      await onChanged(lang === 'en' ? 'No destination selected.' : 'Hedef klasör seçilmedi.', true);
+      await onChanged(lang !== 'tr' ? 'No destination selected.' : 'Hedef klasör seçilmedi.', true);
       return;
     }
 
@@ -364,7 +364,7 @@ export function SubfolderManagerPanel({
     try {
       const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
       const res = await window.kapsul.folder.apply({
-        label: `${lang === 'en' ? 'Subfolder Auto-Group' : 'Alt Klasör Gruplama'} · ${folderName}`,
+        label: `${lang !== 'tr' ? 'Subfolder Auto-Group' : 'Alt Klasör Gruplama'} · ${folderName}`,
         rootPath: autoPlan.rootPath,
         moves: autoPlan.moves,
       });
@@ -500,7 +500,7 @@ export function SubfolderManagerPanel({
               <input
                 className="text-input"
                 style={{ minWidth: 280 }}
-                placeholder={lang === 'en' ? '01_Projects / Archive_2026' : '01_Projeler / Arsiv_2026'}
+                placeholder={lang !== 'tr' ? '01_Projects / Archive_2026' : '01_Projeler / Arsiv_2026'}
                 value={newGroupTarget}
                 onChange={(e) => setNewGroupTarget(e.target.value)}
                 onKeyDown={(e) => {
@@ -547,7 +547,7 @@ export function SubfolderManagerPanel({
               <span>{t('prefixLabel')}</span>
               <input
                 className="text-input"
-                placeholder={lang === 'en' ? 'Project_' : 'Proje_'}
+                placeholder={lang !== 'tr' ? 'Project_' : 'Proje_'}
                 value={renameOpts.prefix}
                 onChange={(e) => setRenameOpts({ ...renameOpts, prefix: e.target.value })}
               />

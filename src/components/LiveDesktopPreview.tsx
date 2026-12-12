@@ -230,7 +230,7 @@ export function useDesktopIconHydrator(paths: string[]): Record<string, string> 
 function getWallpaperBackdrop(wallpaperDataUrl?: string | null): CSSProperties {
   if (wallpaperDataUrl) {
     return {
-      backgroundImage: `linear-gradient(180deg, rgba(7, 7, 8, 0.2), rgba(7, 7, 8, 0.34)), url(${wallpaperDataUrl})`,
+      backgroundImage: `linear-gradient(180deg, rgba(7, 7, 8, 0.08), rgba(7, 7, 8, 0.16)), url("${wallpaperDataUrl}")`,
       backgroundSize: 'cover',
       backgroundPosition: 'center',
     };
@@ -264,6 +264,7 @@ interface GroupsLivePreviewProps {
   onSelectGroup: (groupId: string) => void;
   previewTemplateId?: DesktopGroupTemplateId | null;
   liveDesktop: LiveDesktopState | null;
+  wallpaperUrl?: string | null;
   enabled: boolean;
 }
 
@@ -273,10 +274,11 @@ export function GroupsLivePreview({
   onSelectGroup,
   previewTemplateId,
   liveDesktop,
+  wallpaperUrl,
   enabled,
 }: GroupsLivePreviewProps) {
   const { lang } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
 
   const screenW = liveDesktop?.screenWidth || 1920;
   const screenH = liveDesktop?.screenHeight || 1080;
@@ -381,7 +383,7 @@ export function GroupsLivePreview({
       <div
         className="live-desk-screen"
         style={{
-          ...getWallpaperBackdrop(liveDesktop?.wallpaperPreviewDataUrl),
+          ...getWallpaperBackdrop(wallpaperUrl || liveDesktop?.wallpaperPreviewDataUrl),
           aspectRatio: `${screenW} / ${screenH}`,
         }}
       >
@@ -450,7 +452,14 @@ export function GroupsLivePreview({
                 ? 8
                 : Math.max(14, Math.min(96 - topPct, (g.height / screenH) * 100));
               const isVaultLocked = Boolean(g.isPasswordLocked);
-              const count = isVaultLocked ? (g.hiddenItemCount ?? 0) : g.items.length;
+              const count =
+                g.kind === 'todo'
+                  ? (g.todoItems ?? []).filter((it) => !it.completed).length
+                  : g.kind === 'weather'
+                    ? null
+                    : isVaultLocked
+                      ? (g.hiddenItemCount ?? 0)
+                      : g.items.length;
 
               return (
                 <button
@@ -463,7 +472,13 @@ export function GroupsLivePreview({
                     top: `${topPct}%`,
                     width: `${widthPct}%`,
                     height: g.collapsed ? 'auto' : `${heightPct}%`,
-                    background: `rgba(11, 11, 13, ${Math.max(0.42, Math.min(0.92, g.bgOpacity))})`,
+                    background: `rgba(11, 11, 13, ${
+                      g.blurEnabled !== false
+                        ? Math.max(0.26, Math.min(0.66, g.bgOpacity * 0.6)).toFixed(2)
+                        : Math.max(0.42, Math.min(0.92, g.bgOpacity)).toFixed(2)
+                    })`,
+                    backdropFilter: g.blurEnabled !== false ? 'blur(8px) saturate(1.2)' : 'none',
+                    WebkitBackdropFilter: g.blurEnabled !== false ? 'blur(8px) saturate(1.2)' : 'none',
                     borderColor: isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.2)',
                     opacity: enabled ? 1 : 0.45,
                   }}
@@ -474,12 +489,22 @@ export function GroupsLivePreview({
                     <span className="live-group-win-title">{g.title}</span>
                     {g.locked && <Pin size={9} color="#a1a1aa" />}
                     {g.passwordProtected && <Lock size={9} color="#a1a1aa" />}
-                    <span className="live-group-win-count">{count}</span>
+                    {count !== null && <span className="live-group-win-count">{count}</span>}
                   </div>
 
                   {!g.collapsed && (
                     <div className="live-group-win-body">
-                      {isVaultLocked ? (
+                      {g.kind === 'todo' ? (
+                        <div className="live-group-win-empty">
+                          {isEn
+                            ? `${(g.todoItems ?? []).filter((it) => !it.completed).length} active tasks`
+                            : `${(g.todoItems ?? []).filter((it) => !it.completed).length} aktif görev`}
+                        </div>
+                      ) : g.kind === 'weather' ? (
+                        <div className="live-group-win-empty">
+                          {g.weatherConfig?.city || (isEn ? 'Auto location' : 'Otomatik konum')}
+                        </div>
+                      ) : isVaultLocked ? (
                         <div className="live-group-locked">
                           <Lock size={14} />
                           <span>
@@ -549,7 +574,7 @@ export function ZonesLivePreview({
   onSelectZone,
 }: ZonesLivePreviewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
 
   const allPaths = useMemo(() => {
     const out: string[] = [];
@@ -697,7 +722,7 @@ export function FoldersLivePreview({
   onSelectBucket,
 }: FoldersLivePreviewProps) {
   const { lang } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
 
   // Group planned moves into destination folders
   const buckets = useMemo(() => {

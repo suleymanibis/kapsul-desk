@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Compass,
   Copy,
+  Globe,
   Minus,
   Moon,
   Redo2,
@@ -14,8 +18,14 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import type { AppTheme, UndoRedoStatus, UpdateState } from '@shared/types';
-import { useI18n } from '../i18n';
+import {
+  LANGUAGE_META,
+  SUPPORTED_LANGUAGES,
+  type AppTheme,
+  type UndoRedoStatus,
+  type UpdateState,
+} from '@shared/types';
+import { pickLang, useI18n } from '../i18n';
 
 export type ActiveTab =
   | 'home'
@@ -39,6 +49,7 @@ interface TitleBarProps {
   undoRedoStatus?: UndoRedoStatus;
   onUndoAction?: () => void;
   onRedoAction?: () => void;
+  onStartTour?: () => void;
 }
 
 export function TitleBar({
@@ -52,12 +63,40 @@ export function TitleBar({
   undoRedoStatus,
   onUndoAction,
   onRedoAction,
+  onStartTour,
 }: TitleBarProps) {
   const { lang, setLang, t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const mainMenuLabel = pickLang(lang, {
+    tr: 'Ana Menü',
+    en: 'Main Menu',
+    de: 'Hauptmenü',
+    es: 'Menú principal',
+    fr: 'Menu principal',
+    pt: 'Menu principal',
+  });
+  const tourLabel = pickLang(lang, {
+    tr: 'Rehber Turu',
+    en: 'Guided Tour',
+    de: 'Geführte Tour',
+    es: 'Guía rápida',
+    fr: 'Visite guidée',
+    pt: 'Tour guiado',
+  });
+  const redoLabel = pickLang(lang, {
+    tr: 'Yinele',
+    en: 'Redo',
+    de: 'Wiederholen',
+    es: 'Rehacer',
+    fr: 'Rétablir',
+    pt: 'Refazer',
+  });
 
   const tabTitles: Record<ActiveTab, string> = {
-    home: lang === 'en' ? 'Main Menu' : 'Ana Menü',
+    home: mainMenuLabel,
     apps: t('titleApps'),
     desktop: t('titleDesktop'),
     folder: t('titleFolder'),
@@ -67,6 +106,24 @@ export function TitleBar({
     settings: t('titleSettings'),
     about: t('titleAbout'),
   };
+
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLangMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [langMenuOpen]);
 
   useEffect(() => {
     window.kapsul?.window.isMaximized().then(setIsMaximized).catch(() => {});
@@ -92,7 +149,7 @@ export function TitleBar({
           type="button"
           className="brand-btn"
           onClick={onGoHome}
-          title={lang === 'en' ? 'Main Menu' : 'Ana Menü'}
+          title={mainMenuLabel}
         >
           <div className="brand-mark" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
@@ -112,7 +169,7 @@ export function TitleBar({
               onClick={onGoHome}
             >
               <ArrowLeft size={13} />
-              <span>{lang === 'en' ? 'Main Menu' : 'Ana Menü'}</span>
+              <span>{mainMenuLabel}</span>
             </button>
             <span className="brand-sep">/</span>
             <span className="brand-section">{tabTitles[activeTab]}</span>
@@ -128,6 +185,7 @@ export function TitleBar({
       <button
         type="button"
         className="titlebar-search palette-trigger"
+        data-tour="palette-trigger"
         onClick={onOpenPalette}
         style={{
           display: 'flex',
@@ -179,8 +237,20 @@ export function TitleBar({
             </button>
           )}
 
+        {onStartTour && (
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            style={{ padding: '0 8px' }}
+            title={tourLabel}
+            onClick={onStartTour}
+          >
+            <Compass size={13} />
+          </button>
+        )}
+
         {(onUndoAction || onRedoAction) && (
-          <div className="lang-pill" style={{ gap: 2 }}>
+          <div className="lang-pill" style={{ gap: 2 }} data-tour="undo-controls">
             <button
               type="button"
               disabled={!undoRedoStatus?.canUndo}
@@ -192,8 +262,8 @@ export function TitleBar({
               }}
               title={
                 undoRedoStatus?.nextUndoLabel
-                  ? `${lang === 'en' ? 'Undo' : 'Geri Al'} (Ctrl+Z): ${undoRedoStatus.nextUndoLabel}`
-                  : `${lang === 'en' ? 'Undo' : 'Geri Al'} (Ctrl+Z)`
+                  ? `${t('undoBtn')} (Ctrl+Z): ${undoRedoStatus.nextUndoLabel}`
+                  : `${t('undoBtn')} (Ctrl+Z)`
               }
             >
               <Undo2 size={12.5} />
@@ -209,8 +279,8 @@ export function TitleBar({
               }}
               title={
                 undoRedoStatus?.nextRedoLabel
-                  ? `${lang === 'en' ? 'Redo' : 'Yinele'} (Ctrl+Y): ${undoRedoStatus.nextRedoLabel}`
-                  : `${lang === 'en' ? 'Redo' : 'Yinele'} (Ctrl+Y)`
+                  ? `${redoLabel} (Ctrl+Y): ${undoRedoStatus.nextRedoLabel}`
+                  : `${redoLabel} (Ctrl+Y)`
               }
             >
               <Redo2 size={12.5} />
@@ -225,32 +295,47 @@ export function TitleBar({
           onClick={() => onToggleTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
         >
           {resolvedTheme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-          <span>
-            {resolvedTheme === 'dark'
-              ? lang === 'en'
-                ? 'Light'
-                : 'Açık'
-              : lang === 'en'
-                ? 'Dark'
-                : 'Koyu'}
-          </span>
+          <span>{resolvedTheme === 'dark' ? t('themeLight') : t('themeDark')}</span>
         </button>
 
-        <div className="lang-pill" title={t('secLanguage')}>
+        <div className="lang-dropdown-wrap" ref={langMenuRef}>
           <button
             type="button"
-            className={lang === 'tr' ? 'active' : ''}
-            onClick={() => setLang('tr')}
+            className="theme-toggle-btn lang-dropdown-trigger"
+            title={t('secLanguage')}
+            aria-expanded={langMenuOpen}
+            aria-haspopup="listbox"
+            onClick={() => setLangMenuOpen((v) => !v)}
           >
-            TR
+            <Globe size={12.5} />
+            <span className="mono">{LANGUAGE_META[lang]?.code ?? 'EN'}</span>
+            <ChevronDown size={11} />
           </button>
-          <button
-            type="button"
-            className={lang === 'en' ? 'active' : ''}
-            onClick={() => setLang('en')}
-          >
-            EN
-          </button>
+          {langMenuOpen && (
+            <div className="lang-dropdown-menu" role="listbox" aria-label={t('secLanguage')}>
+              {SUPPORTED_LANGUAGES.map((code) => {
+                const meta = LANGUAGE_META[code];
+                const active = lang === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`lang-dropdown-item ${active ? 'active' : ''}`}
+                    onClick={() => {
+                      setLang(code);
+                      setLangMenuOpen(false);
+                    }}
+                  >
+                    <span className="mono lang-code-tag">{meta.code}</span>
+                    <span className="lang-native-name">{meta.nativeName}</span>
+                    {active && <Check size={12} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="titlebar-controls">

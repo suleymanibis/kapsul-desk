@@ -37,6 +37,7 @@ import { SettingsView } from './components/SettingsView';
 import { AboutView } from './components/AboutView';
 import { UpdateBanner, UpdateModal } from './components/UpdateBanner';
 import { CommandPalette, type CommandPaletteQuickAction } from './components/CommandPalette';
+import { OnboardingTour } from './components/OnboardingTour';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { formatBytes } from './utils/format';
 
@@ -63,6 +64,11 @@ const INITIAL_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   skippedUpdateVersion: null,
   globalPaletteShortcut: false,
+  uptimeAlertsEnabled: false,
+  uptimeThresholdHours: 4,
+  uptimeMaxNotifications: 3,
+  uptimeIntervalMinutes: 30,
+  onboardingCompleted: true,
 };
 
 export function App() {
@@ -116,6 +122,8 @@ export function App() {
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const tourAutoCheckedRef = useRef(false);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -166,6 +174,12 @@ export function App() {
       setWatchStatus(ws);
       setFolderWatchStatus(fws);
       setAntiScrambleStatus(anti);
+      if (!tourAutoCheckedRef.current) {
+        tourAutoCheckedRef.current = true;
+        if (s.onboardingCompleted === false) {
+          setTourOpen(true);
+        }
+      }
     } catch {
       // ignore
     }
@@ -233,7 +247,7 @@ export function App() {
     } catch (err) {
       if (reqId !== scanAppsReqRef.current) return;
       showToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Scan failed.' : 'Tarama başarısız.',
+        err instanceof Error ? err.message : lang !== 'tr' ? 'Scan failed.' : 'Tarama başarısız.',
         'error'
       );
     } finally {
@@ -250,7 +264,7 @@ export function App() {
       setDesktopData(res);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Desktop scan failed.' : 'Masaüstü taraması başarısız.',
+        err instanceof Error ? err.message : lang !== 'tr' ? 'Desktop scan failed.' : 'Masaüstü taraması başarısız.',
         'error'
       );
     } finally {
@@ -265,7 +279,7 @@ export function App() {
       setJunkScan(res);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Junk scan failed.' : 'Temizlik taraması başarısız.',
+        err instanceof Error ? err.message : lang !== 'tr' ? 'Junk scan failed.' : 'Temizlik taraması başarısız.',
         'error'
       );
     } finally {
@@ -337,6 +351,9 @@ export function App() {
     const unsubUndoRedo = window.kapsul.actions?.onStatusChanged((st) => {
       setUndoRedoStatus(st);
     });
+    const unsubUptime = window.kapsul.uptime?.onNotify((payload) => {
+      showToast(`${payload.title} — ${payload.body}`);
+    });
 
     const telemetryInterval = setInterval(() => {
       if (!document.hidden) {
@@ -371,6 +388,7 @@ export function App() {
       unsubSettings();
       unsubUpdater();
       unsubUndoRedo?.();
+      unsubUptime?.();
     };
   }, [loadSettingsAndWatch, loadTelemetry, loadHistory, loadProfiles, loadHealthSummary, scanApps, analyzeDesktop, showToast]);
 
@@ -470,7 +488,7 @@ export function App() {
       );
     } else {
       showToast(
-        res.error || (lang === 'en' ? 'Export failed.' : 'Dışa aktarma başarısız.'),
+        res.error || (lang !== 'tr' ? 'Export failed.' : 'Dışa aktarma başarısız.'),
         'error'
       );
     }
@@ -495,7 +513,7 @@ export function App() {
       );
     } else {
       showToast(
-        res.error || (lang === 'en' ? 'Import failed.' : 'İçe aktarma başarısız.'),
+        res.error || (lang !== 'tr' ? 'Import failed.' : 'İçe aktarma başarısız.'),
         'error'
       );
     }
@@ -579,7 +597,7 @@ export function App() {
       );
     } else {
       showToast(
-        res.error || (lang === 'en' ? `Could not launch ${app.name}.` : `${app.name} başlatılamadı.`),
+        res.error || (lang !== 'tr' ? `Could not launch ${app.name}.` : `${app.name} başlatılamadı.`),
         'error'
       );
     }
@@ -599,7 +617,7 @@ export function App() {
       if (res.method === 'uwp' || res.waited) {
         await scanApps();
         void loadHealthSummary(false);
-        showToast(lang === 'en' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
+        showToast(lang !== 'tr' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
       } else if (res.method === 'settings') {
         showToast(
           lang === 'en'
@@ -615,7 +633,7 @@ export function App() {
       }
     } else {
       showToast(
-        res.message || (lang === 'en' ? `Could not uninstall ${app.name}.` : `${app.name} kaldırılamadı.`),
+        res.message || (lang !== 'tr' ? `Could not uninstall ${app.name}.` : `${app.name} kaldırılamadı.`),
         'error'
       );
     }
@@ -627,7 +645,7 @@ export function App() {
       await window.kapsul.apps.setCategory(appId, category);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Could not update category.' : 'Kategori güncellenemedi.',
+        err instanceof Error ? err.message : lang !== 'tr' ? 'Could not update category.' : 'Kategori güncellenemedi.',
         'error'
       );
       return;
@@ -680,7 +698,7 @@ export function App() {
       });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Could not update pinned state.' : 'Sabitleme güncellenemedi.',
+        err instanceof Error ? err.message : lang !== 'tr' ? 'Could not update pinned state.' : 'Sabitleme güncellenemedi.',
         'error'
       );
     }
@@ -703,7 +721,7 @@ export function App() {
       return res;
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang === 'en' ? 'Undo failed.' : 'Geri alma başarısız.',
+        err instanceof Error ? err.message : lang !== 'tr' ? 'Undo failed.' : 'Geri alma başarısız.',
         'error'
       );
       return null;
@@ -760,14 +778,14 @@ export function App() {
     await window.kapsul.settings.resetOverrides();
     await scanApps();
     showToast(
-      lang === 'en' ? 'Custom app categories reset.' : 'Uygulama kategori değişiklikleri sıfırlandı.'
+      lang !== 'tr' ? 'Custom app categories reset.' : 'Uygulama kategori değişiklikleri sıfırlandı.'
     );
   };
 
   const handleClearHistory = async () => {
     await window.kapsul.settings.clearHistory();
     await loadHistory();
-    showToast(lang === 'en' ? 'History log cleared.' : 'İşlem geçmişi temizlendi.');
+    showToast(lang !== 'tr' ? 'History log cleared.' : 'İşlem geçmişi temizlendi.');
   };
 
   const handleCheckUpdates = async () => {
@@ -801,7 +819,7 @@ export function App() {
       );
     } else if (next.status === 'error') {
       showToast(
-        next.errorMessage || (lang === 'en' ? 'Update check failed.' : 'Güncelleme kontrolü başarısız.'),
+        next.errorMessage || (lang !== 'tr' ? 'Update check failed.' : 'Güncelleme kontrolü başarısız.'),
         'error'
       );
     }
@@ -819,7 +837,7 @@ export function App() {
       );
     } else if (next.status === 'error') {
       showToast(
-        next.errorMessage || (lang === 'en' ? 'Download failed.' : 'İndirme başarısız.'),
+        next.errorMessage || (lang !== 'tr' ? 'Download failed.' : 'İndirme başarısız.'),
         'error'
       );
     }
@@ -828,14 +846,14 @@ export function App() {
   const handleCancelDownload = async () => {
     const next = await window.kapsul.updater.cancel();
     setUpdateState(next);
-    showToast(lang === 'en' ? 'Update download cancelled.' : 'Güncelleme indirmesi iptal edildi.');
+    showToast(lang !== 'tr' ? 'Update download cancelled.' : 'Güncelleme indirmesi iptal edildi.');
   };
 
   const handleInstallUpdate = async () => {
     const res = await window.kapsul.updater.install();
     if (!res.ok) {
       showToast(
-        res.error || (lang === 'en' ? 'Could not start update installer.' : 'Güncelleme başlatılamadı.'),
+        res.error || (lang !== 'tr' ? 'Could not start update installer.' : 'Güncelleme başlatılamadı.'),
         'error'
       );
     }
@@ -998,6 +1016,7 @@ export function App() {
           undoRedoStatus={undoRedoStatus}
           onUndoAction={() => void handleGlobalUndo()}
           onRedoAction={() => void handleGlobalRedo()}
+          onStartTour={() => setTourOpen(true)}
         />
 
         <div className="workspace-body">
@@ -1138,6 +1157,7 @@ export function App() {
                 onDownloadUpdate={handleDownloadUpdate}
                 onInstallUpdate={handleInstallUpdate}
                 onOpenUpdateModal={() => setUpdateModalOpen(true)}
+                onStartTour={() => setTourOpen(true)}
               />
             )}
 
@@ -1193,6 +1213,18 @@ export function App() {
           />
         )}
 
+        <OnboardingTour
+          open={tourOpen}
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          onFinish={() => {
+            setTourOpen(false);
+            if (!settings.onboardingCompleted) {
+              void handleUpdateSettings({ onboardingCompleted: true });
+            }
+          }}
+        />
+
         {toast && (
           <div className={`toast ${toast.kind}`} role="status" aria-live="polite">
             <span className={`toast-icon ${toast.kind}`} aria-hidden="true">
@@ -1207,7 +1239,7 @@ export function App() {
               type="button"
               className="toast-close"
               onClick={() => setToast(null)}
-              aria-label={lang === 'en' ? 'Dismiss notification' : 'Bildirimi kapat'}
+              aria-label={lang !== 'tr' ? 'Dismiss notification' : 'Bildirimi kapat'}
             >
               <X size={13} />
             </button>

@@ -112,7 +112,7 @@ export function UpdateBanner({
                 onClick={() => void window.kapsul.system.openExternal(STORE_PDP_URI)}
               >
                 <ExternalLink size={13} />
-                {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+                {lang !== 'tr' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
               </button>
             ) : release.downloadUrl ? (
               <button className="btn btn-sm btn-primary" onClick={onDownload}>
@@ -351,7 +351,7 @@ export function UpdateModal({
                 onClick={() => void window.kapsul.system.openExternal(STORE_PDP_URI)}
               >
                 <ExternalLink size={13} />
-                {lang === 'en' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+                {lang !== 'tr' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
               </button>
             )}
 

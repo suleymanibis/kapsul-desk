@@ -17,7 +17,7 @@ import {
 import type { InstalledApp, PcHealthSummary, SystemTelemetry } from '@shared/types';
 import { hasHealthSuggestions } from '@shared/appHelpers';
 import type { ActiveTab } from './TitleBar';
-import { useI18n } from '../i18n';
+import { pickLang, useI18n } from '../i18n';
 import { formatBytes, getInitials } from '../utils/format';
 
 interface HomeHubProps {
@@ -59,7 +59,57 @@ export function HomeHub({
   icons,
 }: HomeHubProps) {
   const { lang, t } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
+  const homeCopy = pickLang(lang, {
+    tr: {
+      heading: 'Komuta Merkezi',
+      sub: 'Bir araç seç veya Ctrl+K ile doğrudan komut paletini aç.',
+      checking: 'Taranıyor...',
+      suggestions: 'Alan Önerileri',
+      healthy: 'Sağlıklı',
+      mainMenu: 'Ana Menü',
+    },
+    en: {
+      heading: 'Command Center',
+      sub: 'Choose a workspace tile below or press Ctrl+K to jump anywhere.',
+      checking: 'Checking...',
+      suggestions: 'Space Suggestions',
+      healthy: 'Healthy',
+      mainMenu: 'Main Menu',
+    },
+    de: {
+      heading: 'Kontrollzentrum',
+      sub: 'Wähle ein Werkzeug oder drücke Strg+K für die Befehlspalette.',
+      checking: 'Prüfe...',
+      suggestions: 'Speicher-Tipps',
+      healthy: 'Gut',
+      mainMenu: 'Hauptmenü',
+    },
+    es: {
+      heading: 'Centro de control',
+      sub: 'Elige una herramienta o pulsa Ctrl+K para ir a cualquier acción.',
+      checking: 'Comprobando...',
+      suggestions: 'Sugerencias de espacio',
+      healthy: 'Saludable',
+      mainMenu: 'Menú principal',
+    },
+    fr: {
+      heading: 'Centre de commande',
+      sub: 'Choisissez un outil ci-dessous ou appuyez sur Ctrl+K.',
+      checking: 'Analyse...',
+      suggestions: "Suggestions d'espace",
+      healthy: 'Sain',
+      mainMenu: 'Menu principal',
+    },
+    pt: {
+      heading: 'Central de comando',
+      sub: 'Escolha uma ferramenta abaixo ou pressione Ctrl+K.',
+      checking: 'Verificando...',
+      suggestions: 'Sugestões de espaço',
+      healthy: 'Saudável',
+      mainMenu: 'Menu principal',
+    },
+  });
 
   const diskUsed = telemetry ? Math.max(0, telemetry.diskTotalBytes - telemetry.diskFreeBytes) : 0;
   const diskPct =
@@ -76,16 +126,10 @@ export function HomeHub({
   const healthHasSuggestions = hasHealthSuggestions(healthSummary);
 
   const healthLabel = !healthSummary
-    ? isEn
-      ? 'Checking...'
-      : 'Taranıyor...'
+    ? homeCopy.checking
     : healthHasSuggestions
-      ? isEn
-        ? 'Space Suggestions'
-        : 'Alan Önerileri'
-      : isEn
-        ? 'Healthy'
-        : 'Sağlıklı';
+      ? homeCopy.suggestions
+      : homeCopy.healthy;
 
   const healthDotColor = !healthSummary
     ? 'var(--ink-muted)'
@@ -185,14 +229,8 @@ export function HomeHub({
     <div className="home-hub">
       <div className="home-deck-header">
         <div>
-          <h1 className="home-deck-title">
-            {isEn ? 'Command Deck' : 'Komuta Merkezi'}
-          </h1>
-          <p className="home-deck-sub">
-            {isEn
-              ? 'Choose a workspace tile below or press Ctrl+K to jump anywhere.'
-              : 'Bir araç seç veya Ctrl+K ile doğrudan komut paletini aç.'}
-          </p>
+          <h1 className="home-deck-title">{homeCopy.heading}</h1>
+          <p className="home-deck-sub">{homeCopy.sub}</p>
         </div>
 
         <div className="home-telemetry-strip">
@@ -243,19 +281,20 @@ export function HomeHub({
                 background: autoWatchRunning ? 'var(--status-safe)' : 'var(--ink-muted)',
               }}
             />
-            <span>{isEn ? 'Auto-Watch' : 'Oto-İzleyici'}</span>
+            <span>{t('telemetryWatch')}</span>
             <strong>{autoWatchRunning ? t('onLabel') : t('offLabel')}</strong>
           </button>
         </div>
       </div>
 
       {/* Square Symbol Launchpad Grid */}
-      <div className="hub-tile-grid" role="navigation" aria-label={isEn ? 'Main Menu' : 'Ana Menü'}>
+      <div className="hub-tile-grid" data-tour="home-grid" role="navigation" aria-label={homeCopy.mainMenu}>
         {tiles.map((tile) => (
           <button
             key={tile.id}
             type="button"
             className="hub-tile"
+            data-tour={`tile-${tile.id}`}
             style={
               {
                 '--tile-accent': tile.accent,

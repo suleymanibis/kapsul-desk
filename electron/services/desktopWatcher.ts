@@ -10,6 +10,7 @@ import { classifyDesktopIcon, findFreeSlotInZone, isIconInsideZone, pickZoneForI
 import { addItemsToDesktopGroup } from './desktopGroupManager';
 import { appendAutoWatchEventsBatch, loadUserData } from './storageService';
 import { getKnownWindowsPaths } from './windowsPaths';
+import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from './shortcutResolver';
 
 const GROUP_TITLE_MATCHERS: Array<{ pattern: RegExp; groups: SemanticDesktopGroup[] }> = [
   { pattern: /(geliştirme|dev|ide|kod|yazılım|terminal|code)/i, groups: ['dev'] },
@@ -17,20 +18,25 @@ const GROUP_TITLE_MATCHERS: Array<{ pattern: RegExp; groups: SemanticDesktopGrou
   { pattern: /(belge|doc|klasör|folder|proje|project)/i, groups: ['documents', 'folders'] },
   { pattern: /(medya|media|video|müzik|music|foto|photo|tasarım|creative)/i, groups: ['media', 'creative'] },
   { pattern: /(tarayıcı|browser|iletişim|sohbet|comm|stream|yayın)/i, groups: ['browsers', 'communication'] },
-  { pattern: /(uygulama|app|hızlı|quick|araç|tool|sistem|system)/i, groups: ['utilities', 'productivity', 'security', 'browsers', 'communication', 'system'] },
+  {
+    pattern: /(uygulama|app|hızlı|quick|araç|tool|sistem|system)/i,
+    groups: ['utilities', 'productivity', 'security', 'browsers', 'communication', 'system', 'other'],
+  },
 ];
 
 const FALLBACK_GROUP_TITLE_RE = /(gelen|inbox|diğer|other|misc|belge|dosya|file)/i;
 
 /**
- * Selects the best unlocked, non-private Desktop Group window for a newly arrived Desktop item.
- * Never auto-drops random files into password-protected private groups.
+ * Selects the best unlocked, non-private file Desktop Group window for a newly arrived Desktop item.
+ * Never auto-drops random files into password-protected private groups or widget groups (todo/weather).
  */
 export function pickDesktopGroupForItem(
-  item: { name: string; parsingPath: string; isDirectory: boolean },
+  item: { name: string; parsingPath: string; isDirectory: boolean; shortcutTarget?: string },
   groups: DesktopGroupWindow[]
 ): DesktopGroupWindow | null {
-  const candidates = groups.filter((g) => !g.passwordProtected);
+  const candidates = groups.filter(
+    (g) => !g.passwordProtected && (!g.kind || g.kind === 'files')
+  );
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
 
@@ -40,12 +46,22 @@ export function pickDesktopGroupForItem(
 
   for (const g of candidates) {
     let score = 0;
+
+    // 1. Explicit group category assignment from template or custom profile (highest priority)
+    if (Array.isArray(g.matchGroups) && g.matchGroups.length > 0) {
+      if (g.matchGroups.includes(sem)) {
+        score += 25;
+      }
+    }
+
+    // 2. Title keyword heuristic (for manually created/renamed groups)
     for (const rule of GROUP_TITLE_MATCHERS) {
       if (rule.pattern.test(g.title) && rule.groups.includes(sem)) {
         score += 10;
       }
     }
-    // Check existing items inside this group so custom-named groups attract similar files/apps
+
+    // 3. Existing items inside this group so custom-named groups attract similar files/apps
     let sameSemCount = 0;
     for (const it of g.items) {
       const itSem = classifyDesktopIcon({
@@ -58,9 +74,11 @@ export function pickDesktopGroupForItem(
     if (sameSemCount > 0) {
       score += Math.min(8, sameSemCount * 2);
     }
-    if (score === 0 && FALLBACK_GROUP_TITLE_RE.test(g.title)) {
+
+    if (score === 0 && (g.isFallback || FALLBACK_GROUP_TITLE_RE.test(g.title))) {
       score = 1;
     }
+
     if (score > bestScore) {
       bestScore = score;
       bestGroup = g;
@@ -127,7 +145,7 @@ class DesktopAutoWatcher {
     const data = await loadUserData();
     const hasGroupsMode =
       Boolean(data.settings.desktopGroupsEnabled) &&
-      data.desktopGroups.some((g) => !g.passwordProtected);
+      data.desktopGroups.some((g) => !g.passwordProtected && (!g.kind || g.kind === 'files'));
     return {
       running: this.watchers.length > 0,
       hasActiveProfile: Boolean(data.activeZoneProfile || hasGroupsMode),
@@ -253,7 +271,10 @@ class DesktopAutoWatcher {
     try {
       const data = await loadUserData();
       if (!data.settings.autoWatchDesktop) return 0;
-      if (data.settings.desktopGroupsEnabled && data.desktopGroups.some((g) => !g.passwordProtected)) {
+      if (
+        data.settings.desktopGroupsEnabled &&
+        data.desktopGroups.some((g) => !g.passwordProtected && (!g.kind || g.kind === 'files'))
+      ) {
         return 0;
       }
       if (!data.activeZoneProfile) return 0;
@@ -373,14 +394,27 @@ class DesktopAutoWatcher {
       const data = await loadUserData();
       if (!data.settings.autoWatchDesktop) return;
 
-      // Mode 1: Floating Desktop Group Windows mode (takes priority when enabled with non-private groups)
+      // Mode 1: Floating Desktop Group Windows mode (takes priority when enabled with non-private file groups)
       const useDesktopGroups =
         Boolean(data.settings.desktopGroupsEnabled) &&
-        data.desktopGroups.some((g) => !g.passwordProtected);
+        data.desktopGroups.some((g) => !g.passwordProtected && (!g.kind || g.kind === 'files'));
 
       if (useDesktopGroups) {
         const events: AutoWatchEvent[] = [];
         let groupsMutated = false;
+
+        // Resolve .lnk and .url shortcut targets in batch so apps & games categorize accurately
+        const lnkPaths: string[] = [];
+        const urlTargets = new Map<string, string>();
+        for (const [, item] of existingBatch) {
+          const ext = path.extname(item.fullPath).toLowerCase();
+          if (ext === '.lnk') lnkPaths.push(item.fullPath);
+          else if (ext === '.url') {
+            const target = await readUrlShortcutTarget(item.fullPath);
+            if (target) urlTargets.set(item.fullPath, target);
+          }
+        }
+        const lnkTargets = lnkPaths.length > 0 ? await resolveShortcutTargetsBatch(lnkPaths) : new Map<string, string>();
 
         for (const [key, item] of existingBatch) {
           let stat: fs.Stats;
@@ -389,11 +423,13 @@ class DesktopAutoWatcher {
           } catch {
             continue;
           }
+          const shortcutTarget = lnkTargets.get(item.fullPath) ?? urlTargets.get(item.fullPath);
           const targetGroup = pickDesktopGroupForItem(
             {
               name: path.basename(item.fullPath),
               parsingPath: item.fullPath,
               isDirectory: stat.isDirectory(),
+              shortcutTarget,
             },
             data.desktopGroups
           );

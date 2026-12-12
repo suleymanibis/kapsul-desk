@@ -18,12 +18,15 @@ import type {
   BulkRenameResult,
   CustomFolderRule,
   DesktopAnalyzeResult,
+  DesktopGroupKind,
+  DesktopGroupProfileSlot,
   DesktopGroupRect,
   DesktopGroupsState,
   DesktopGroupTemplateId,
   DesktopGroupWindow,
   DesktopItem,
   DesktopPatternId,
+  DesktopWeatherConfig,
   DesktopZoneDef,
   DesktopZoneRestoreResult,
   DesktopZoneSnapshot,
@@ -42,6 +45,7 @@ import type {
   LeftoverCleanResult,
   LeftoverScanResult,
   LiveDesktopState,
+  NamedDesktopGroupProfile,
   NamedZoneProfile,
   OrganizePlan,
   OrganizePlanOptions,
@@ -49,6 +53,7 @@ import type {
   PlannedMove,
   RedoResult,
   RuntimeAboutInfo,
+  SemanticDesktopGroup,
   StaleNodeModulesScanResult,
   StartupAppEntry,
   SubfolderEntry,
@@ -58,8 +63,11 @@ import type {
   UndoRedoStatus,
   UndoResult,
   UpdateState,
+  UptimeAlertStatus,
   UsageRange,
   UsageSnapshot,
+  WeatherCityMatch,
+  WeatherData,
   WingetBatchUpgradeResult,
   WingetCheckResult,
   WingetUpgradeProgress,
@@ -197,21 +205,26 @@ const kapsulApi = {
     getState: (): Promise<DesktopGroupsState> => ipcRenderer.invoke('groups:getState'),
     create: (params?: {
       title?: string;
+      kind?: DesktopGroupKind;
       x?: number;
       y?: number;
       width?: number;
       height?: number;
       color?: string;
       bgOpacity?: number;
+      blurEnabled?: boolean;
+      matchGroups?: SemanticDesktopGroup[];
       password?: string;
-    }): Promise<{ group: DesktopGroupWindow; groups: DesktopGroupWindow[] }> =>
+      securityQuestion?: string;
+      securityAnswer?: string;
+    }): Promise<{ group: DesktopGroupWindow; groups: DesktopGroupWindow[]; recoveryKey?: string }> =>
       ipcRenderer.invoke('groups:create', params),
     update: (
       groupId: string,
       patch: Partial<
         Pick<
           DesktopGroupWindow,
-          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed' | 'matchGroups'
         >
       >
     ): Promise<DesktopGroupWindow[]> => ipcRenderer.invoke('groups:update', groupId, patch),
@@ -251,9 +264,30 @@ const kapsulApi = {
     setPassword: (
       groupId: string,
       newPassword: string,
-      currentPassword?: string
-    ): Promise<{ ok: boolean; error?: string; groups: DesktopGroupWindow[] }> =>
-      ipcRenderer.invoke('groups:setPassword', groupId, newPassword, currentPassword),
+      currentPassword?: string,
+      securityQuestion?: string,
+      securityAnswer?: string
+    ): Promise<{ ok: boolean; error?: string; recoveryKey?: string; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke(
+        'groups:setPassword',
+        groupId,
+        newPassword,
+        currentPassword,
+        securityQuestion,
+        securityAnswer
+      ),
+    recoverPassword: (payload: {
+      groupId: string;
+      method: 'recovery-key' | 'security-question';
+      secret: string;
+      newPassword: string;
+    }): Promise<{ ok: boolean; error?: string; newRecoveryKey?: string; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:recoverPassword', payload),
+    emergencyResetLegacy: (
+      groupId: string,
+      confirmTitle: string
+    ): Promise<{ ok: boolean; restoredCount: number; error?: string; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:emergencyResetLegacy', groupId, confirmTitle),
     removePassword: (
       groupId: string,
       currentPassword: string
@@ -271,6 +305,46 @@ const kapsulApi = {
       autoPopulateDesktop?: boolean
     ): Promise<{ groups: DesktopGroupWindow[]; populatedCount: number }> =>
       ipcRenderer.invoke('groups:applyTemplate', templateId, autoPopulateDesktop),
+    listProfiles: (): Promise<NamedDesktopGroupProfile[]> =>
+      ipcRenderer.invoke('groups:listProfiles'),
+    saveProfile: (input: {
+      id?: string;
+      name: string;
+      groups?: DesktopGroupProfileSlot[];
+      captureCurrent?: boolean;
+    }): Promise<{ profile: NamedDesktopGroupProfile; profiles: NamedDesktopGroupProfile[] }> =>
+      ipcRenderer.invoke('groups:saveProfile', input),
+    deleteProfile: (profileId: string): Promise<NamedDesktopGroupProfile[]> =>
+      ipcRenderer.invoke('groups:deleteProfile', profileId),
+    applyProfile: (
+      profileId: string,
+      autoPopulateDesktop?: boolean
+    ): Promise<{ groups: DesktopGroupWindow[]; populatedCount: number; profileName: string }> =>
+      ipcRenderer.invoke('groups:applyProfile', profileId, autoPopulateDesktop),
+    todoAdd: (
+      groupId: string,
+      input: { text: string; dueDate: string }
+    ): Promise<DesktopGroupWindow[]> => ipcRenderer.invoke('groups:todoAdd', groupId, input),
+    todoToggle: (groupId: string, todoId: string): Promise<DesktopGroupWindow[]> =>
+      ipcRenderer.invoke('groups:todoToggle', groupId, todoId),
+    todoDelete: (groupId: string, todoId: string): Promise<DesktopGroupWindow[]> =>
+      ipcRenderer.invoke('groups:todoDelete', groupId, todoId),
+    weatherUpdateConfig: (
+      groupId: string,
+      patch: Partial<DesktopWeatherConfig>
+    ): Promise<DesktopGroupWindow[]> =>
+      ipcRenderer.invoke('groups:weatherUpdateConfig', groupId, patch),
+    weatherFetch: (config: DesktopWeatherConfig, forceRefresh?: boolean): Promise<WeatherData> =>
+      ipcRenderer.invoke('groups:weatherFetch', config, forceRefresh),
+    weatherSearchCities: (query: string): Promise<WeatherCityMatch[]> =>
+      ipcRenderer.invoke('groups:weatherSearchCities', query),
+    getWallpaper: (force?: boolean): Promise<string | null> =>
+      ipcRenderer.invoke('groups:getWallpaper', force),
+    onWallpaperChanged: (cb: (dataUrl: string | null) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, dataUrl: string | null) => cb(dataUrl);
+      ipcRenderer.on('groups:wallpaper-changed', listener);
+      return () => ipcRenderer.removeListener('groups:wallpaper-changed', listener);
+    },
     openItem: (itemPath: string): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('groups:openItem', itemPath),
     showItemInFolder: (itemPath: string): Promise<void> =>
@@ -358,8 +432,11 @@ const kapsulApi = {
   junk: {
     scan: (): Promise<JunkScanResult> => ipcRenderer.invoke('junk:scan'),
     cancel: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('junk:cancel'),
-    clean: (payload: { categoryIds: JunkCategoryId[]; mode: 'trash' | 'permanent' }): Promise<JunkCleanResult> =>
-      ipcRenderer.invoke('junk:clean', payload),
+    clean: (payload: {
+      categoryIds: JunkCategoryId[];
+      mode: 'trash' | 'permanent';
+      excludedPaths?: string[];
+    }): Promise<JunkCleanResult> => ipcRenderer.invoke('junk:clean', payload),
     onProgress: (cb: (progress: JunkCleanProgress) => void): (() => void) => {
       const listener = (_event: Electron.IpcRendererEvent, p: JunkCleanProgress) => cb(p);
       ipcRenderer.on('junk:progress', listener);
@@ -453,6 +530,34 @@ const kapsulApi = {
       ) => cb(info);
       ipcRenderer.on('antiscramble:restored', listener);
       return () => ipcRenderer.removeListener('antiscramble:restored', listener);
+    },
+  },
+  uptime: {
+    status: (): Promise<UptimeAlertStatus> => ipcRenderer.invoke('uptime:status'),
+    test: (): Promise<{ title: string; body: string }> => ipcRenderer.invoke('uptime:test'),
+    onNotify: (
+      cb: (payload: {
+        title: string;
+        body: string;
+        uptimeSeconds: number;
+        notificationIndex: number;
+        maxNotifications: number;
+        timestamp: string;
+      }) => void
+    ): (() => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        payload: {
+          title: string;
+          body: string;
+          uptimeSeconds: number;
+          notificationIndex: number;
+          maxNotifications: number;
+          timestamp: string;
+        }
+      ) => cb(payload);
+      ipcRenderer.on('uptime:notify', listener);
+      return () => ipcRenderer.removeListener('uptime:notify', listener);
     },
   },
   backup: {

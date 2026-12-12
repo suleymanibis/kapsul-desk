@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Code2,
@@ -12,9 +13,11 @@ import {
   Sparkles,
   Square,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   DiskAnalysisResult,
+  AppLanguage,
   JunkCategoryId,
   JunkCleanProgress,
   JunkCleanResult,
@@ -22,7 +25,7 @@ import type {
   StaleNodeModulesScanResult,
   SystemTelemetry,
 } from '@shared/types';
-import { JUNK_CATEGORY_I18N, useI18n } from '../i18n';
+import { getLocaleTag, JUNK_CATEGORY_I18N, useI18n } from '../i18n';
 import { formatBytes } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -39,9 +42,26 @@ interface CleanerViewProps {
 
 type CleanerTab = 'system' | 'disk' | 'dev-gamer';
 
+function getParentDir(fullPath: string): string {
+  const idx = Math.max(fullPath.lastIndexOf('\\'), fullPath.lastIndexOf('/'));
+  if (idx <= 0) return fullPath;
+  return fullPath.slice(0, idx);
+}
+
+function formatShortDate(iso: string, lang: AppLanguage): string {
+  if (!iso) return '—';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '—';
+  return new Date(ms).toLocaleDateString(getLocaleTag(lang), {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 export function CleanerView({
   scanResult,
-  defaultMode,
+  defaultMode: _defaultMode,
   loading,
   telemetry,
   onScan,
@@ -50,17 +70,21 @@ export function CleanerView({
   onToast,
 }: CleanerViewProps) {
   const { lang, t } = useI18n();
+  const isEn = lang !== 'tr';
   const catText = JUNK_CATEGORY_I18N[lang];
 
   const [activeSubTab, setActiveSubTab] = useState<CleanerTab>('system');
   const [selectedIds, setSelectedIds] = useState<Set<JunkCategoryId>>(new Set());
+  const [excludedPaths, setExcludedPaths] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<JunkCategoryId>>(new Set());
-  const [mode, setMode] = useState<'trash' | 'permanent'>(defaultMode);
+  // Recycle Bin is always the safe default (never pre-select Permanent deletion)
+  const [mode, setMode] = useState<'trash' | 'permanent'>('trash');
   const [cleaning, setCleaning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<JunkCleanProgress | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [lastResult, setLastResult] = useState<JunkCleanResult | null>(null);
+  const [showResultBanner, setShowResultBanner] = useState(false);
 
   // Duplicate & Large File Analyzer State
   const [diskRoots, setDiskRoots] = useState<string[]>([]);
@@ -80,7 +104,6 @@ export function CleanerView({
   const [nmCleaning, setNmCleaning] = useState(false);
   const [nmConfirmOpen, setNmConfirmOpen] = useState(false);
 
-  // Initialize default disk roots to Downloads + Documents once telemetry loads
   useEffect(() => {
     if (!telemetry?.quickPaths || diskRoots.length > 0) return;
     const initial = [telemetry.quickPaths.downloads, telemetry.quickPaths.documents].filter(Boolean);
@@ -95,26 +118,61 @@ export function CleanerView({
   }, []);
 
   useEffect(() => {
-    setMode(defaultMode);
-  }, [defaultMode]);
-
-  useEffect(() => {
     if (!scanResult) return;
     const defaults = new Set<JunkCategoryId>();
     for (const c of scanResult.categories) {
-      // Dev & gamer specialist packs are strictly opt-in (defaultSelected: false)
       if (c.defaultSelected && c.fileCount > 0) {
         defaults.add(c.id);
       }
     }
     setSelectedIds(defaults);
+    setExcludedPaths(new Set());
   }, [scanResult]);
 
-  const toggleSelect = (id: JunkCategoryId) => {
+  const toggleSelect = (cat: JunkScanResult['categories'][number]) => {
     const next = new Set(selectedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    if (next.has(cat.id)) {
+      next.delete(cat.id);
+    } else {
+      next.add(cat.id);
+      // Re-selecting a category clears any individual exclusions inside it
+      if (cat.sampleFiles.length > 0) {
+        setExcludedPaths((prev) => {
+          const updated = new Set(prev);
+          for (const f of cat.sampleFiles) updated.delete(f.path);
+          return updated;
+        });
+      }
+    }
     setSelectedIds(next);
+  };
+
+  const toggleIndividualFile = (
+    cat: JunkScanResult['categories'][number],
+    filePath: string
+  ) => {
+    if (cat.id === 'recycle-bin') return;
+    const isCatSelected = selectedIds.has(cat.id);
+    if (!isCatSelected) {
+      // Selecting a single file inside an unselected category activates the category and excludes other shown samples
+      setSelectedIds((prev) => new Set(prev).add(cat.id));
+      setExcludedPaths((prev) => {
+        const next = new Set(prev);
+        for (const f of cat.sampleFiles) {
+          if (f.path !== filePath) next.add(f.path);
+          else next.delete(f.path);
+        }
+        return next;
+      });
+      return;
+    }
+
+    setExcludedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(filePath)) next.delete(filePath);
+      else next.add(filePath);
+      return next;
+    });
   };
 
   const toggleExpand = (id: JunkCategoryId) => {
@@ -135,10 +193,45 @@ export function CleanerView({
   );
 
   const visibleJunkCategories = activeSubTab === 'dev-gamer' ? specialistCategories : standardCategories;
-  const activeSelectedCategories = visibleJunkCategories.filter((c) => selectedIds.has(c.id));
-  const selectedSizeBytes = activeSelectedCategories.reduce((sum, c) => sum + c.totalSizeBytes, 0);
-  const selectedFileCount = activeSelectedCategories.reduce((sum, c) => sum + c.fileCount, 0);
 
+  const categoryEffectiveStats = (cat: JunkScanResult['categories'][number]) => {
+    if (!selectedIds.has(cat.id)) {
+      return { selectedCount: 0, selectedBytes: 0, excludedCount: 0 };
+    }
+    if (cat.id === 'recycle-bin') {
+      return { selectedCount: cat.fileCount, selectedBytes: cat.totalSizeBytes, excludedCount: 0 };
+    }
+    let exclCount = 0;
+    let exclBytes = 0;
+    for (const f of cat.sampleFiles) {
+      if (excludedPaths.has(f.path)) {
+        exclCount++;
+        exclBytes += f.sizeBytes;
+      }
+    }
+    return {
+      selectedCount: Math.max(0, cat.fileCount - exclCount),
+      selectedBytes: Math.max(0, cat.totalSizeBytes - exclBytes),
+      excludedCount: exclCount,
+    };
+  };
+
+  const activeSelectedCategories = visibleJunkCategories.filter((c) => {
+    const st = categoryEffectiveStats(c);
+    return selectedIds.has(c.id) && st.selectedCount > 0;
+  });
+
+  const selectedSizeBytes = activeSelectedCategories.reduce(
+    (sum, c) => sum + categoryEffectiveStats(c).selectedBytes,
+    0
+  );
+  const selectedFileCount = activeSelectedCategories.reduce(
+    (sum, c) => sum + categoryEffectiveStats(c).selectedCount,
+    0
+  );
+
+  const standardTotalBytes = standardCategories.reduce((s, c) => s + c.totalSizeBytes, 0);
+  const standardTotalFiles = standardCategories.reduce((s, c) => s + c.fileCount, 0);
   const specialistTotalBytes = specialistCategories.reduce((sum, c) => sum + c.totalSizeBytes, 0);
 
   const handleClean = async () => {
@@ -163,13 +256,15 @@ export function CleanerView({
       const res = await window.kapsul.junk.clean({
         categoryIds: targetIds,
         mode,
+        excludedPaths: excludedPaths.size > 0 ? Array.from(excludedPaths) : undefined,
       });
       setLastResult(res);
+      setShowResultBanner(true);
       onCleaned(res);
       await onScan();
     } catch (err) {
       onError(
-        err instanceof Error ? err.message : lang === 'en' ? 'Cleanup failed.' : 'Temizlik sırasında hata oluştu.'
+        err instanceof Error ? err.message : isEn ? 'Cleanup failed.' : 'Temizlik sırasında hata oluştu.'
       );
     } finally {
       setCleaning(false);
@@ -199,7 +294,7 @@ export function CleanerView({
   const handleAnalyzeDisk = async () => {
     if (diskRoots.length === 0) {
       onToast(
-        lang === 'en' ? 'Select at least one folder to scan.' : 'Taramak için en az bir klasör seç.',
+        isEn ? 'Select at least one folder to scan.' : 'Taramak için en az bir klasör seç.',
         true
       );
       return;
@@ -213,7 +308,6 @@ export function CleanerView({
         minLargeFileBytes: Math.round(minLargeMb * 1024 * 1024),
       });
       setDiskResult(res);
-      // Auto-select non-original copies so user can review & clean in 1 click (original stays protected)
       const autoCopies = new Set<string>();
       for (const grp of res.duplicateGroups) {
         for (const f of grp.files) {
@@ -234,7 +328,7 @@ export function CleanerView({
     try {
       const res = await window.kapsul.disk.trashFiles(Array.from(selectedDiskFiles));
       onToast(
-        lang === 'en'
+        isEn
           ? `Moved ${res.cleanedCount} file(s) (${formatBytes(res.freedBytes)}) to Recycle Bin.`
           : `${res.cleanedCount} dosya (${formatBytes(res.freedBytes)}) Geri Dönüşüm Kutusuna taşındı.`,
         res.cleanedCount === 0 && res.failedCount > 0
@@ -270,7 +364,7 @@ export function CleanerView({
   const handleScanNodeModules = async () => {
     if (!nmRootPath) {
       onToast(
-        lang === 'en' ? 'Pick a projects folder first.' : 'Önce bir proje klasörü seç.',
+        isEn ? 'Pick a projects folder first.' : 'Önce bir proje klasörü seç.',
         true
       );
       return;
@@ -287,7 +381,7 @@ export function CleanerView({
       onError(
         err instanceof Error
           ? err.message
-          : lang === 'en'
+          : isEn
             ? 'node_modules scan failed.'
             : 'node_modules taraması başarısız.'
       );
@@ -306,7 +400,7 @@ export function CleanerView({
         mode,
       });
       onToast(
-        lang === 'en'
+        isEn
           ? `Cleaned ${res.cleanedCount} node_modules folder(s) (${formatBytes(res.freedBytes)} freed).`
           : `${res.cleanedCount} eski node_modules klasörü temizlendi (${formatBytes(res.freedBytes)} alan açıldı).`,
         res.cleanedCount === 0 && res.failedCount > 0
@@ -328,30 +422,48 @@ export function CleanerView({
     const isSelected = selectedIds.has(cat.id);
     const isExpanded = expandedIds.has(cat.id);
     const hasFiles = cat.fileCount > 0;
-    const localized = catText[cat.id] ?? { title: cat.title, description: cat.description };
+    const stats = categoryEffectiveStats(cat);
+    const localized = catText[cat.id] ?? {
+      title: cat.title,
+      description: cat.description,
+      badge: cat.risk === 'review' ? t('riskReview') : t('riskSafe'),
+      badgeTone: cat.risk === 'review' ? 'review' : 'info',
+    };
+    const isRecycleBin = cat.id === 'recycle-bin';
 
     return (
-      <div key={cat.id} className={`junk-card ${isSelected ? 'selected' : ''}`}>
+      <div key={cat.id} className={`junk-card ${isSelected && stats.selectedCount > 0 ? 'selected' : ''}`}>
         <div className="junk-card-main">
           <input
             type="checkbox"
-            checked={isSelected}
+            checked={isSelected && stats.selectedCount > 0}
             disabled={!hasFiles}
-            onChange={() => toggleSelect(cat.id)}
+            onChange={() => toggleSelect(cat)}
             style={{ accentColor: 'var(--accent-primary)', width: 16, height: 16 }}
           />
           <button
-            className="icon-btn"
+            type="button"
+            className="junk-expand-trigger"
             onClick={() => toggleExpand(cat.id)}
             disabled={cat.sampleFiles.length === 0}
+            aria-expanded={isExpanded}
           >
-            {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            <span>
+              {isExpanded
+                ? isEn
+                  ? 'Hide files'
+                  : 'Dosyaları gizle'
+                : isEn
+                  ? 'Show files'
+                  : 'Dosyaları göster'}
+            </span>
           </button>
           <div className="junk-info">
             <div className="junk-title-row">
               <span className="junk-title">{localized.title}</span>
-              <span className={`risk-pill ${cat.risk}`}>
-                {cat.risk === 'safe' ? t('riskSafe') : t('riskReview')}
+              <span className={`risk-pill ${localized.badgeTone}`}>
+                {localized.badge}
               </span>
               {cat.group === 'developer' && (
                 <span className="risk-pill info">
@@ -381,35 +493,113 @@ export function CleanerView({
 
             {cat.accessNote && (
               <div className="mono" style={{ fontSize: 10.5, color: 'var(--status-warn-ink)', marginTop: 4 }}>
-                {lang === 'en'
+                {isEn
                   ? 'Some system files may require administrator privileges.'
                   : cat.accessNote}
               </div>
             )}
           </div>
           <div className="junk-metrics">
-            <div className="junk-size">{formatBytes(cat.totalSizeBytes)}</div>
+            <div className="junk-size">
+              {isSelected && stats.excludedCount > 0
+                ? formatBytes(stats.selectedBytes)
+                : formatBytes(cat.totalSizeBytes)}
+            </div>
             <div className="junk-count">
-              {cat.fileCount.toLocaleString()} {t('itemsWord')}
+              {isSelected && stats.excludedCount > 0
+                ? `${stats.selectedCount.toLocaleString()} / ${cat.fileCount.toLocaleString()} ${t('itemsWord')}`
+                : `${cat.fileCount.toLocaleString()} ${t('itemsWord')}`}
             </div>
           </div>
         </div>
 
         {isExpanded && cat.sampleFiles.length > 0 && (
           <div className="junk-samples">
-            <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 4 }}>
-              {t('largestSamplesHeading')} ({cat.sampleFiles.length} / {cat.fileCount})
+            <div className="junk-samples-head">
+              <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                {isEn
+                  ? `Showing ${cat.sampleFiles.length} of ${cat.fileCount.toLocaleString()} item(s)`
+                  : `${cat.fileCount.toLocaleString()} öğeden ${cat.sampleFiles.length} tanesi gösteriliyor`}
+                {isRecycleBin
+                  ? isEn
+                    ? ' · Recycle Bin is emptied as a whole'
+                    : ' · Geri Dönüşüm Kutusu toplu olarak boşaltılır'
+                  : ''}
+              </span>
+              {!isRecycleBin && (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="tour-skip-link"
+                    onClick={() => {
+                      setSelectedIds((prev) => new Set(prev).add(cat.id));
+                      setExcludedPaths((prev) => {
+                        const next = new Set(prev);
+                        for (const f of cat.sampleFiles) next.delete(f.path);
+                        return next;
+                      });
+                    }}
+                  >
+                    {isEn ? 'Select all' : 'Tümünü seç'}
+                  </button>
+                  <button
+                    type="button"
+                    className="tour-skip-link"
+                    onClick={() => {
+                      setExcludedPaths((prev) => {
+                        const next = new Set(prev);
+                        for (const f of cat.sampleFiles) next.add(f.path);
+                        return next;
+                      });
+                    }}
+                  >
+                    {isEn ? 'Clear selection' : 'Seçimi temizle'}
+                  </button>
+                </div>
+              )}
             </div>
-            {cat.sampleFiles.map((file, idx) => (
-              <div className="junk-sample-row" key={`${file.path}-${idx}`}>
-                <span className="junk-sample-path" title={file.path}>
-                  {file.path}
-                </span>
-                <span className="mono" style={{ flexShrink: 0 }}>
-                  {file.isDirectory ? t('emptyFolderBadge') : formatBytes(file.sizeBytes)}
-                </span>
+
+            <div className="junk-file-table">
+              <div className="junk-file-thead">
+                <span />
+                <span>{isEn ? 'Name' : 'Dosya adı'}</span>
+                <span>{isEn ? 'Location' : 'Konum'}</span>
+                <span>{isEn ? 'Modified' : 'Değiştirilme'}</span>
+                <span style={{ textAlign: 'right' }}>{isEn ? 'Size' : 'Boyut'}</span>
               </div>
-            ))}
+              {cat.sampleFiles.map((file, idx) => {
+                const fileChecked = isSelected && !excludedPaths.has(file.path);
+                const parentDir = getParentDir(file.path);
+                return (
+                  <div className="junk-file-row" key={`${file.path}-${idx}`}>
+                    <span>
+                      {!isRecycleBin ? (
+                        <input
+                          type="checkbox"
+                          checked={fileChecked}
+                          onChange={() => toggleIndividualFile(cat, file.path)}
+                          style={{ accentColor: 'var(--accent-primary)', width: 14, height: 14 }}
+                        />
+                      ) : (
+                        <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>•</span>
+                      )}
+                    </span>
+                    <span className="junk-file-name" title={file.name}>
+                      {file.name}
+                    </span>
+                    <span className="junk-file-loc mono" title={file.path}>
+                      {parentDir}
+                    </span>
+                    <span className="junk-file-date mono">
+                      {formatShortDate(file.modifiedAt, lang)}
+                    </span>
+                    <span className="junk-file-size mono">
+                      {file.isDirectory ? t('emptyFolderBadge') : formatBytes(file.sizeBytes)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -417,7 +607,7 @@ export function CleanerView({
   };
 
   return (
-    <div>
+    <div style={{ paddingBottom: 36 }}>
       <div className="page-header">
         <div className="page-title-block">
           <h1>{t('cleanerHeading')}</h1>
@@ -436,7 +626,13 @@ export function CleanerView({
                 onClick={() => setConfirmOpen(true)}
               >
                 <Trash2 size={14} />
-                <span>{cleaning ? t('cleaningBtn') : t('cleanSelectedBtn')}</span>
+                <span>
+                  {cleaning
+                    ? t('cleaningBtn')
+                    : mode === 'permanent'
+                      ? t('modalPermConfirm')
+                      : t('cleanSelectedBtn')}
+                </span>
                 {!cleaning && selectedSizeBytes > 0 && (
                   <span className="btn-count">{formatBytes(selectedSizeBytes)}</span>
                 )}
@@ -444,7 +640,11 @@ export function CleanerView({
             </>
           ) : (
             <>
-              <button className="btn btn-soft" onClick={() => void handleAnalyzeDisk()} disabled={diskLoading || diskCleaning}>
+              <button
+                className="btn btn-soft"
+                onClick={() => void handleAnalyzeDisk()}
+                disabled={diskLoading || diskCleaning}
+              >
                 <RefreshCw size={14} className={diskLoading ? 'spin' : ''} />
                 {diskLoading ? t('diskScanningBtn') : t('diskScanBtn')}
               </button>
@@ -473,9 +673,7 @@ export function CleanerView({
           <Sparkles size={15} />
           <span>{t('cleanerTabSystem')}</span>
           {scanResult && (
-            <span className="nav-badge">
-              {formatBytes(standardCategories.reduce((s, c) => s + c.totalSizeBytes, 0))}
-            </span>
+            <span className="nav-badge">{formatBytes(standardTotalBytes)}</span>
           )}
         </button>
 
@@ -501,6 +699,55 @@ export function CleanerView({
           )}
         </button>
       </div>
+
+      {/* Complete Cleanup Result Report Banner */}
+      {showResultBanner && lastResult && !cleaning && (
+        <div className="cleaner-result-banner" role="status">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <CheckCircle2 size={16} color="var(--status-safe)" />
+            <strong style={{ fontSize: 13 }}>
+              {lastResult.cancelled
+                ? isEn
+                  ? 'Cleanup stopped'
+                  : 'Temizlik durduruldu'
+                : isEn
+                  ? 'Cleanup completed'
+                  : 'Temizlik tamamlandı'}
+            </strong>
+            <span className="summary-dot">·</span>
+            <span className="mono" style={{ fontSize: 12, color: 'var(--status-safe)', fontWeight: 700 }}>
+              {formatBytes(lastResult.freedBytes)} {isEn ? 'reclaimed' : 'alan açıldı'}
+            </span>
+            <span className="summary-dot">·</span>
+            <span className="mono" style={{ fontSize: 12 }}>
+              {lastResult.cleanedFiles.toLocaleString()} {isEn ? 'deleted' : 'silindi'}
+            </span>
+            <span className="summary-dot">·</span>
+            <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+              {lastResult.skippedFiles.toLocaleString()} {isEn ? 'skipped' : 'atlandı'}
+            </span>
+            <span className="summary-dot">·</span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 12,
+                color: (lastResult.failedFiles ?? 0) > 0 ? 'var(--status-warn-ink)' : 'var(--ink-secondary)',
+              }}
+            >
+              {(lastResult.failedFiles ?? 0).toLocaleString()}{' '}
+              {isEn ? 'unable to delete' : 'silinemedi'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setShowResultBanner(false)}
+            aria-label={isEn ? 'Dismiss result' : 'Sonucu kapat'}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Live Cleanup Progress Deck */}
       {cleaning && progress && (
@@ -574,54 +821,52 @@ export function CleanerView({
       {/* ==================== TAB 1: SYSTEM CLEANER ==================== */}
       {activeSubTab === 'system' && (
         <>
-          <div className="kpi-strip">
-            <div className="kpi-card">
-              <span className="kpi-label">{t('kpiReclaimable')}</span>
-              <span className="kpi-value" style={{ color: 'var(--accent-primary)' }}>
-                {scanResult
-                  ? formatBytes(standardCategories.reduce((s, c) => s + c.totalSizeBytes, 0))
-                  : '—'}
+          {/* Simplified 2-Field Summary Bar (combined Found/Selected + honest Last Cleanup) */}
+          <div className="cleaner-summary-bar">
+            <div className="cleaner-summary-cell">
+              <span className="cleaner-summary-label">
+                {isEn ? 'Found & Selected' : 'Bulunan ve Seçili'}
               </span>
-              <span className="kpi-sub">
-                {scanResult
-                  ? `${standardCategories.reduce((s, c) => s + c.fileCount, 0).toLocaleString()} ${t('junkFoundSuffix')}`
-                  : t('scanPending')}
-              </span>
+              <div className="cleaner-summary-main">
+                {scanResult ? (
+                  <>
+                    <strong className="mono">{formatBytes(standardTotalBytes)}</strong>{' '}
+                    <span>{isEn ? 'found' : 'bulundu'}</span>
+                    <span className="summary-dot">·</span>
+                    <strong className="mono" style={{ color: 'var(--ink-primary)' }}>
+                      {formatBytes(selectedSizeBytes)}
+                    </strong>{' '}
+                    <span>
+                      {isEn
+                        ? `selected (${selectedFileCount.toLocaleString()} of ${standardTotalFiles.toLocaleString()} items)`
+                        : `seçili (${selectedFileCount.toLocaleString()} / ${standardTotalFiles.toLocaleString()} öğe)`}
+                    </span>
+                  </>
+                ) : (
+                  <span style={{ color: 'var(--ink-muted)' }}>{t('scanPending')}</span>
+                )}
+              </div>
             </div>
-            <div className="kpi-card">
-              <span className="kpi-label">{t('kpiSelectedClean')}</span>
-              <span className="kpi-value">{formatBytes(selectedSizeBytes)}</span>
-              <span className="kpi-sub">
-                {selectedFileCount.toLocaleString()} {t('itemsSelectedSuffix')}
-              </span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">{t('kpiSafetyMode')}</span>
-              <span
-                className="kpi-value"
-                style={{
-                  fontSize: 17,
-                  color: mode === 'trash' ? 'var(--status-safe)' : 'var(--status-danger)',
-                }}
-              >
-                {mode === 'trash' ? t('modeTrashShort') : t('modePermShort')}
-              </span>
-              <span className="kpi-sub">
-                {mode === 'trash' ? t('modeTrashSub') : t('modePermSub')}
-              </span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">{t('kpiLastClean')}</span>
-              <span className="kpi-value" style={{ color: 'var(--status-safe)' }}>
-                {lastResult ? formatBytes(lastResult.freedBytes) : '0 B'}
-              </span>
-              <span className="kpi-sub">
-                {lastResult
-                  ? lang === 'en'
-                    ? `${lastResult.cleanedFiles} cleaned · ${lastResult.skippedFiles} locked skipped`
-                    : `${lastResult.cleanedFiles} silindi · ${lastResult.skippedFiles} kilitli atlandı`
-                  : t('noCleanYet')}
-              </span>
+
+            <div className="cleaner-summary-cell">
+              <span className="cleaner-summary-label">{t('kpiLastClean')}</span>
+              <div className="cleaner-summary-main">
+                {lastResult ? (
+                  <>
+                    <strong className="mono" style={{ color: 'var(--status-safe)' }}>
+                      {formatBytes(lastResult.freedBytes)}
+                    </strong>
+                    <span className="summary-dot">·</span>
+                    <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                      {isEn
+                        ? `${lastResult.cleanedFiles} deleted · ${lastResult.skippedFiles} skipped · ${lastResult.failedFiles ?? 0} unable to delete`
+                        : `${lastResult.cleanedFiles} silindi · ${lastResult.skippedFiles} atlandı · ${lastResult.failedFiles ?? 0} silinemedi`}
+                    </span>
+                  </>
+                ) : (
+                  <span style={{ color: 'var(--ink-secondary)' }}>{t('noCleanYet')}</span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -875,7 +1120,16 @@ export function CleanerView({
                             key={f.path}
                             className={`dup-file-row ${f.isOriginal ? 'original' : ''}`}
                           >
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, cursor: f.isOriginal ? 'default' : 'pointer' }}>
+                            <label
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 9,
+                                flex: 1,
+                                minWidth: 0,
+                                cursor: f.isOriginal ? 'default' : 'pointer',
+                              }}
+                            >
                               <input
                                 type="checkbox"
                                 checked={checked}
@@ -1114,8 +1368,8 @@ export function CleanerView({
               </div>
             </div>
 
-            {nmResult && (
-              nmResult.entries.length === 0 ? (
+            {nmResult &&
+              (nmResult.entries.length === 0 ? (
                 <div className="empty-state" style={{ padding: '22px 16px' }}>
                   <div>{t('nmEmptyMsg')}</div>
                 </div>
@@ -1180,35 +1434,57 @@ export function CleanerView({
                     </tbody>
                   </table>
                 </div>
-              )
-            )}
+              ))}
           </div>
         </>
       )}
 
+      {/* Detailed Confirmation Modal (Permanent deletion lists exact categories, file count, total size & "Permanently delete") */}
       <ConfirmModal
         open={confirmOpen}
         title={mode === 'permanent' ? t('modalPermTitle') : t('modalCleanTitle')}
         description={
-          lang === 'en' ? (
-            <>
-              <strong>{selectedFileCount.toLocaleString()}</strong> items (
-              <strong>{formatBytes(selectedSizeBytes)}</strong>) across{' '}
-              <strong>{activeSelectedCategories.length}</strong> selected categories will be{' '}
-              {mode === 'permanent'
-                ? 'permanently deleted. This cannot be undone.'
-                : 'moved to the Windows Recycle Bin.'}
-            </>
-          ) : (
-            <>
-              Seçili <strong>{activeSelectedCategories.length}</strong> kategorideki toplam{' '}
-              <strong>{selectedFileCount.toLocaleString()}</strong> öğe, toplam{' '}
-              <strong>{formatBytes(selectedSizeBytes)}</strong>{' '}
-              {mode === 'permanent'
-                ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
-                : 'Geri Dönüşüm Kutusuna taşınacak.'}
-            </>
-          )
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              {isEn ? (
+                <>
+                  <strong>{selectedFileCount.toLocaleString()}</strong> files totaling{' '}
+                  <strong>{formatBytes(selectedSizeBytes)}</strong> will be{' '}
+                  {mode === 'permanent'
+                    ? 'permanently deleted. This cannot be undone.'
+                    : 'moved to the Windows Recycle Bin.'}
+                </>
+              ) : (
+                <>
+                  Toplam <strong>{selectedFileCount.toLocaleString()}</strong> dosya (
+                  <strong>{formatBytes(selectedSizeBytes)}</strong>){' '}
+                  {mode === 'permanent'
+                    ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
+                    : 'Windows Geri Dönüşüm Kutusuna taşınacak.'}
+                </>
+              )}
+            </div>
+            <div className="confirm-cat-summary">
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 4 }}>
+                {isEn ? 'Selected categories:' : 'Seçili kategoriler:'}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {activeSelectedCategories.map((c) => {
+                  const st = categoryEffectiveStats(c);
+                  return (
+                    <span key={c.id} className="breakdown-chip">
+                      <strong style={{ color: 'var(--ink-primary)' }}>
+                        {catText[c.id]?.title ?? c.title}
+                      </strong>
+                      <span className="mono">
+                        {st.selectedCount.toLocaleString()} · {formatBytes(st.selectedBytes)}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         }
         variant={mode === 'permanent' ? 'danger' : 'primary'}
         confirmLabel={mode === 'permanent' ? t('modalPermConfirm') : t('modalCleanConfirm')}
@@ -1222,7 +1498,7 @@ export function CleanerView({
         open={nmConfirmOpen}
         title={mode === 'permanent' ? t('modalPermTitle') : t('nmHeading')}
         description={
-          lang === 'en' ? (
+          isEn ? (
             <>
               <strong>{selectedNmPaths.size}</strong> stale <code>node_modules</code> folder(s) (
               <strong>{formatBytes(selectedNmBytes)}</strong>) will be{' '}

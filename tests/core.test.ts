@@ -26,6 +26,9 @@ import {
   saveNamedZoneProfile,
   listSavedZoneProfiles,
   deleteNamedZoneProfile,
+  saveNamedGroupProfile,
+  listSavedGroupProfiles,
+  deleteNamedGroupProfile,
   applyImportedBackup,
   saveCustomFolderRules,
   savePalettePinnedApps,
@@ -49,14 +52,20 @@ import { buildPortableBackup, parseAndValidateBackup } from '../electron/service
 import {
   addItemsToDesktopGroup,
   addSystemIconsToDesktopGroup,
+  addTodoToDesktopGroup,
+  applyDesktopGroupProfile,
   applyDesktopGroupTemplate,
+  buildGroupProfileSlotsFromGroups,
   createDesktopGroup,
   deleteDesktopGroup,
+  deleteTodoFromDesktopGroup,
+  emergencyResetLegacyLockedGroup,
   hashGroupPassword,
   isPathInsideLockedGroup,
   isPointOutsideAllGroups,
   lockDesktopGroup,
   moveItemBetweenDesktopGroups,
+  recoverDesktopGroupPassword,
   refreshDesktopGroups,
   removeDesktopGroupPassword,
   removeItemFromDesktopGroup,
@@ -64,11 +73,30 @@ import {
   restoreAllVaultedDesktopItems,
   sanitizeDesktopGroupsForRenderer,
   setDesktopGroupPassword,
+  toggleTodoInDesktopGroup,
   unlockDesktopGroup,
   updateDesktopGroupProps,
+  updateWeatherConfigInDesktopGroup,
   verifyGroupPassword,
 } from '../electron/services/desktopGroupManager';
-import { resolveVisibleSystemIconIds } from '../electron/services/systemDesktopIcons';
+import { evaluateUptimeNotification, formatUptimeText } from '../electron/services/uptimeNotifier';
+import {
+  decodeTranscodedImageCacheHex,
+  mapWallpaperStyleToObjectFit,
+  parseWindowsRgbToHex,
+} from '../electron/services/wallpaperService';
+import { DE_LOCALE } from '../src/i18n/locales/de';
+import { ES_LOCALE } from '../src/i18n/locales/es';
+import { FR_LOCALE } from '../src/i18n/locales/fr';
+import { PT_LOCALE } from '../src/i18n/locales/pt';
+import { isSupportedLanguage, SUPPORTED_LANGUAGES } from '../shared/types';
+import { classifyDesktopIcon } from '../electron/services/zonePlanner';
+import {
+  estimateStartupImpact,
+  extractCommandArguments,
+  getStartupSourceDetail,
+} from '../electron/services/startupManager';
+import { getSystemIconLabel, resolveVisibleSystemIconIds } from '../electron/services/systemDesktopIcons';
 import { formatRegionCommand } from '../electron/services/desktopWindowBridge';
 import {
   boxesOverlap,
@@ -710,7 +738,8 @@ describe('App Uninstaller Criticality, Startup Manager & Usage Telemetry Helpers
       'C:\\Program Files\\Discord\\Update.exe'
     );
     expect(estimateStartupImpact('Docker Desktop', 'C:\\Program Files\\Docker\\Docker.exe')).toBe('high');
-    expect(estimateStartupImpact('TinyHelper', 'C:\\Tools\\tiny.exe')).toBe('low');
+    expect(estimateStartupImpact('AutoHotkey', 'C:\\Program Files\\AutoHotkey\\AutoHotkey.exe')).toBe('low');
+    expect(estimateStartupImpact('TinyHelper', 'C:\\Tools\\tiny.exe')).toBe('unknown');
   });
 
   it('normalizes multi-process app names into unified display entries', () => {
@@ -3199,5 +3228,402 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
     const tel = await getSystemTelemetry();
     expect(tel.totalMemBytes).toBeGreaterThan(0);
     expect(tel.hostname.length).toBeGreaterThan(0);
+    expect(tel.uptimeSeconds).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup helpers', () => {
+  let tmpRoot: string;
+
+  beforeEach(async () => {
+    tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kapsul-v196-'));
+    setDataDir(path.join(tmpRoot, 'userdata'));
+    resetUnlockedDesktopGroups();
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it('evaluates PC uptime notifications with threshold, max count, interval, and session reset', () => {
+    const base = 1_700_000_000_000;
+    // Below 4h threshold -> no fire
+    expect(
+      evaluateUptimeNotification({
+        enabled: true,
+        uptimeSeconds: 3.5 * 3600,
+        thresholdHours: 4,
+        maxNotifications: 3,
+        intervalMinutes: 30,
+        sentCount: 0,
+        lastSentAtMs: null,
+        nowMs: base,
+      })
+    ).toEqual({ shouldNotify: false, nextSentCount: 0, resetSession: false });
+
+    // Crosses 4h threshold -> fire #1
+    expect(
+      evaluateUptimeNotification({
+        enabled: true,
+        uptimeSeconds: 4 * 3600 + 10,
+        thresholdHours: 4,
+        maxNotifications: 3,
+        intervalMinutes: 30,
+        sentCount: 0,
+        lastSentAtMs: null,
+        nowMs: base,
+      })
+    ).toEqual({ shouldNotify: true, nextSentCount: 1, resetSession: false });
+
+    // 10 mins later (< 30m interval) -> wait
+    expect(
+      evaluateUptimeNotification({
+        enabled: true,
+        uptimeSeconds: 4 * 3600 + 610,
+        thresholdHours: 4,
+        maxNotifications: 3,
+        intervalMinutes: 30,
+        sentCount: 1,
+        lastSentAtMs: base,
+        nowMs: base + 10 * 60_000,
+      }).shouldNotify
+    ).toBe(false);
+
+    // 30 mins later -> fire #2
+    expect(
+      evaluateUptimeNotification({
+        enabled: true,
+        uptimeSeconds: 4 * 3600 + 1810,
+        thresholdHours: 4,
+        maxNotifications: 3,
+        intervalMinutes: 30,
+        sentCount: 1,
+        lastSentAtMs: base,
+        nowMs: base + 30 * 60_000,
+      })
+    ).toEqual({ shouldNotify: true, nextSentCount: 2, resetSession: false });
+
+    // Already reached maxNotifications (3) -> stop
+    expect(
+      evaluateUptimeNotification({
+        enabled: true,
+        uptimeSeconds: 8 * 3600,
+        thresholdHours: 4,
+        maxNotifications: 3,
+        intervalMinutes: 30,
+        sentCount: 3,
+        lastSentAtMs: base,
+        nowMs: base + 120 * 60_000,
+      }).shouldNotify
+    ).toBe(false);
+
+    // Rebooted (uptime below threshold) -> resets session
+    expect(
+      evaluateUptimeNotification({
+        enabled: true,
+        uptimeSeconds: 600,
+        thresholdHours: 4,
+        maxNotifications: 3,
+        intervalMinutes: 30,
+        sentCount: 2,
+        lastSentAtMs: base,
+        nowMs: base + 60_000,
+      })
+    ).toEqual({ shouldNotify: false, nextSentCount: 0, resetSession: true });
+  });
+
+  it('categorizes uncategorized desktop apps into Applications instead of Docs & Folders and resolves target executables', async () => {
+    // Shortcut named "Work" pointing to Code.exe should classify as dev via shortcutTarget
+    expect(
+      classifyDesktopIcon({
+        name: 'Work.lnk',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\Work.lnk',
+        isDirectory: false,
+        shortcutTarget: 'C:\\Users\\Test\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe',
+      })
+    ).toBe('dev');
+
+    // Steam URL shortcut classifies as games
+    expect(
+      classifyDesktopIcon({
+        name: 'MyIndieGame.url',
+        parsingPath: 'C:\\Users\\Test\\Desktop\\MyIndieGame.url',
+        isDirectory: false,
+        shortcutTarget: 'steam://rungameid/12345',
+      })
+    ).toBe('games');
+
+    // Unrecognized app shortcut classifies as 'other' and lands in Applications (NOT Docs & Folders!)
+    const fakeDesktop = path.join(tmpRoot, 'cat-desktop');
+    await fs.mkdir(fakeDesktop, { recursive: true });
+    await fs.writeFile(path.join(fakeDesktop, 'MysteryApp.lnk'), 'lnk', 'utf-8');
+    await fs.writeFile(path.join(fakeDesktop, 'Budget.pdf'), 'pdf', 'utf-8');
+
+    const res = await applyDesktopGroupTemplate({
+      templateId: 'command-quad',
+      workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+      lang: 'en',
+      autoPopulateDesktop: true,
+      userDesktopOverride: fakeDesktop,
+    });
+
+    const appsGroup = res.groups.find((g) => g.title === 'Applications')!;
+    const docsGroup = res.groups.find((g) => g.title === 'Docs & Folders')!;
+    expect(appsGroup.items.some((i) => i.name === 'MysteryApp')).toBe(true);
+    expect(docsGroup.items.some((i) => i.name === 'Budget.pdf')).toBe(true);
+    expect(docsGroup.items.some((i) => i.name === 'MysteryApp')).toBe(false);
+  });
+
+  it('supports password recovery via one-time recovery key and security question without leaking hashes', async () => {
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    const created = await createDesktopGroup({
+      title: 'Secret Box',
+      password: 'old-password',
+      securityQuestion: 'First pet?',
+      securityAnswer: 'Pamuk',
+      workArea: wa,
+      lang: 'en',
+    });
+    expect(created.recoveryKey).toMatch(/^KPS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+    // Lock and verify renderer sanitization strips all hashes while exposing hasRecovery + securityQuestion
+    await lockDesktopGroup(created.group.id);
+    const sanitized = sanitizeDesktopGroupsForRenderer((await loadUserData()).desktopGroups);
+    const safeGrp = sanitized.find((g) => g.id === created.group.id)!;
+    expect(safeGrp.isPasswordLocked).toBe(true);
+    expect(safeGrp.hasRecovery).toBe(true);
+    expect(safeGrp.securityQuestion).toBe('First pet?');
+    expect('passwordHash' in safeGrp).toBe(false);
+    expect('recoveryKeyHash' in safeGrp).toBe(false);
+    expect('securityAnswerHash' in safeGrp).toBe(false);
+
+    // Wrong recovery key fails
+    const badRec = await recoverDesktopGroupPassword({
+      groupId: created.group.id,
+      method: 'recovery-key',
+      secret: 'KPS-0000-0000-0000',
+      newPassword: 'new-password-1',
+      lang: 'en',
+    });
+    expect(badRec.ok).toBe(false);
+
+    // Valid security question (case-insensitive) resets password and unlocks
+    const sqRec = await recoverDesktopGroupPassword({
+      groupId: created.group.id,
+      method: 'security-question',
+      secret: '  pamuk  ',
+      newPassword: 'new-password-1',
+      lang: 'en',
+    });
+    expect(sqRec.ok).toBe(true);
+
+    // Lock again and unlock with new password
+    await lockDesktopGroup(created.group.id);
+    expect((await unlockDesktopGroup({ groupId: created.group.id, password: 'old-password' })).ok).toBe(false);
+    expect((await unlockDesktopGroup({ groupId: created.group.id, password: 'new-password-1' })).ok).toBe(true);
+
+    // Valid recovery key resets password and rotates the recovery key
+    await lockDesktopGroup(created.group.id);
+    const keyRec = await recoverDesktopGroupPassword({
+      groupId: created.group.id,
+      method: 'recovery-key',
+      secret: created.recoveryKey!,
+      newPassword: 'new-password-2',
+      lang: 'en',
+    });
+    expect(keyRec.ok).toBe(true);
+    expect(keyRec.newRecoveryKey).toMatch(/^KPS-/);
+    expect(keyRec.newRecoveryKey).not.toBe(created.recoveryKey);
+
+    // Legacy group without recovery can be reset by typing exact group name
+    const legacy = await createDesktopGroup({ title: 'Old Vault', workArea: wa, lang: 'en' });
+    const rawPwd = hashGroupPassword('legacy123');
+    const dataBefore = await loadUserData();
+    const updatedLegacy = dataBefore.desktopGroups.map((g) =>
+      g.id === legacy.group.id
+        ? { ...g, passwordProtected: true, passwordHash: rawPwd.hash, passwordSalt: rawPwd.salt }
+        : g
+    );
+    await (await import('../electron/services/storageService')).saveDesktopGroups(updatedLegacy);
+    await lockDesktopGroup(legacy.group.id);
+
+    const badLegacy = await emergencyResetLegacyLockedGroup({
+      groupId: legacy.group.id,
+      confirmTitle: 'Wrong',
+      lang: 'en',
+    });
+    expect(badLegacy.ok).toBe(false);
+
+    const okLegacy = await emergencyResetLegacyLockedGroup({
+      groupId: legacy.group.id,
+      confirmTitle: 'Old Vault',
+      lang: 'en',
+    });
+    expect(okLegacy.ok).toBe(true);
+  });
+
+  it('enforces 1-instance limit for To-Do and Weather widgets, manages tasks/weather config, and builds consolidated context menu commands', async () => {
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    const todo1 = await createDesktopGroup({ kind: 'todo', workArea: wa, lang: 'en' });
+    expect(todo1.group.kind).toBe('todo');
+    await expect(createDesktopGroup({ kind: 'todo', workArea: wa, lang: 'en' })).rejects.toThrow();
+
+    const weather1 = await createDesktopGroup({ kind: 'weather', workArea: wa, lang: 'en' });
+    expect(weather1.group.kind).toBe('weather');
+    await expect(createDesktopGroup({ kind: 'weather', workArea: wa, lang: 'en' })).rejects.toThrow();
+
+    // Auto-watch never routes files into widget groups
+    expect(
+      pickDesktopGroupForItem(
+        { name: 'Report.pdf', parsingPath: 'C:\\Desktop\\Report.pdf', isDirectory: false },
+        [todo1.group, weather1.group]
+      )
+    ).toBeNull();
+
+    // Add, toggle, delete To-Do items
+    let next = await addTodoToDesktopGroup(todo1.group.id, {
+      text: 'Finish v1.9.6',
+      dueDate: '2026-12-13',
+    });
+    const addedTodo = next.find((g) => g.id === todo1.group.id)!.todoItems![0];
+    expect(addedTodo.text).toBe('Finish v1.9.6');
+    expect(addedTodo.completed).toBe(false);
+
+    next = await toggleTodoInDesktopGroup(todo1.group.id, addedTodo.id);
+    expect(next.find((g) => g.id === todo1.group.id)!.todoItems![0].completed).toBe(true);
+
+    next = await deleteTodoFromDesktopGroup(todo1.group.id, addedTodo.id);
+    expect(next.find((g) => g.id === todo1.group.id)!.todoItems!.length).toBe(0);
+
+    // Update weather config
+    const weatherUpdated = await updateWeatherConfigInDesktopGroup(weather1.group.id, {
+      mode: 'manual',
+      city: 'Ankara',
+      country: 'Turkey',
+      latitude: 39.93,
+      longitude: 32.85,
+      unit: 'f',
+    });
+    expect(weatherUpdated.find((g) => g.id === weather1.group.id)?.weatherConfig).toMatchObject({
+      mode: 'manual',
+      city: 'Ankara',
+      unit: 'f',
+    });
+
+    // Context menu submenu flags
+    expect(
+      buildContextMenuCommand(
+        { isPackaged: true, execPath: 'C:\\App\\Kapsul.exe', appPath: '' },
+        '--new-todo-group'
+      )
+    ).toBe('"C:\\App\\Kapsul.exe" --new-todo-group');
+    expect(
+      buildContextMenuCommand(
+        { isPackaged: true, execPath: 'C:\\App\\Kapsul.exe', appPath: '' },
+        '--new-weather-group'
+      )
+    ).toBe('"C:\\App\\Kapsul.exe" --new-weather-group');
+  });
+
+  it('creates, applies, exports/imports, and deletes Custom Desktop Group Profiles', async () => {
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    const g1 = await createDesktopGroup({ title: 'Coding', matchGroups: ['dev'], workArea: wa, lang: 'en' });
+    const g2 = await createDesktopGroup({ kind: 'todo', workArea: wa, lang: 'en' });
+    const slots = buildGroupProfileSlotsFromGroups([g1.group, g2.group], wa);
+    expect(slots.length).toBe(2);
+
+    const saved = await saveNamedGroupProfile({ name: 'Focus Mode', groups: slots });
+    expect(saved.profiles.length).toBe(1);
+    expect((await listSavedGroupProfiles())[0].name).toBe('Focus Mode');
+
+    // Portable backup includes custom group profiles
+    const backup = buildPortableBackup(await loadUserData(), '1.9.6');
+    expect(backup.savedGroupProfiles?.length).toBe(1);
+    const parsed = parseAndValidateBackup(JSON.stringify(backup));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.payload.savedGroupProfiles?.[0].name).toBe('Focus Mode');
+    }
+
+    // Apply custom profile recreates its groups
+    const applied = await applyDesktopGroupProfile({
+      profile: saved.profile,
+      workArea: wa,
+      lang: 'en',
+      autoPopulateDesktop: false,
+    });
+    expect(applied.groups.length).toBe(2);
+    expect(applied.groups.some((g) => g.title === 'Coding')).toBe(true);
+    expect(applied.groups.some((g) => g.kind === 'todo')).toBe(true);
+
+    const afterDel = await deleteNamedGroupProfile(saved.profile.id);
+    expect(afterDel.length).toBe(0);
+  });
+
+  it('extracts startup command arguments, source detail, and distinguishes unknown impact', () => {
+    expect(
+      extractCommandArguments('"C:\\Program Files\\App\\app.exe" --minimized --silent', 'C:\\Program Files\\App\\app.exe')
+    ).toBe('--minimized --silent');
+    expect(extractCommandArguments('"C:\\App\\app.exe"', 'C:\\App\\app.exe')).toBe('');
+    expect(getStartupSourceDetail('hkcu-run')).toContain('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run');
+    expect(estimateStartupImpact('Docker Desktop', 'C:\\Docker\\Docker.exe')).toBe('high');
+    expect(estimateStartupImpact('CustomInternalToolXYZ', 'D:\\Tools\\custom.exe')).toBe('unknown');
+  });
+
+  it('supports DE, ES, FR, PT languages with complete locale bundles and backup round-trip', async () => {
+    expect(SUPPORTED_LANGUAGES).toEqual(['tr', 'en', 'de', 'es', 'fr', 'pt']);
+    expect(isSupportedLanguage('de')).toBe(true);
+    expect(isSupportedLanguage('es')).toBe(true);
+    expect(isSupportedLanguage('fr')).toBe(true);
+    expect(isSupportedLanguage('pt')).toBe(true);
+    expect(isSupportedLanguage('xx')).toBe(false);
+
+    const bundles = [DE_LOCALE, ES_LOCALE, FR_LOCALE, PT_LOCALE];
+    const baseKeys = Object.keys(DE_LOCALE.strings).sort();
+    expect(baseKeys.length).toBeGreaterThan(450);
+    for (const bundle of bundles) {
+      expect(Object.keys(bundle.strings).sort()).toEqual(baseKeys);
+      for (const k of baseKeys) {
+        expect((bundle.strings as Record<string, string>)[k].trim().length).toBeGreaterThan(0);
+      }
+      expect(Object.keys(bundle.categories).length).toBe(9);
+      expect(Object.keys(bundle.junkCategories).length).toBe(10);
+      expect(Object.keys(bundle.zonePatterns).length).toBe(5);
+    }
+
+    expect(formatUptimeText(5400, 'de')).toBe('1 Std. 30 Min.');
+    expect(formatUptimeText(5400, 'es')).toBe('1h 30 min');
+    expect(getSystemIconLabel('recycle-bin', 'de')).toBe('Papierkorb');
+    expect(getSystemIconLabel('recycle-bin', 'fr')).toBe('Corbeille');
+    expect(getSystemIconLabel('recycle-bin', 'es')).toBe('Papelera de reciclaje');
+    expect(getSystemIconLabel('recycle-bin', 'pt')).toBe('Lixeira');
+
+    for (const lang of ['de', 'es', 'fr', 'pt'] as const) {
+      await updateAppSettings({ language: lang });
+      const backup = buildPortableBackup(await loadUserData(), '1.9.6');
+      expect(backup.settings.language).toBe(lang);
+      const parsed = parseAndValidateBackup(JSON.stringify(backup));
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.payload.settings.language).toBe(lang);
+      }
+    }
+  });
+
+  it('parses Windows wallpaper RGB colors, TranscodedImageCache UTF-16LE paths, and fit styles', () => {
+    expect(parseWindowsRgbToHex('0 120 215')).toBe('#0078d7');
+    expect(parseWindowsRgbToHex('0 0 0')).toBe('#000000');
+    expect(parseWindowsRgbToHex('invalid')).toBeNull();
+
+    const header = Buffer.alloc(24, 0);
+    const pathBuf = Buffer.from('C:\\Wallpapers\\mountain.png\0\0', 'utf16le');
+    const hex = Buffer.concat([header, pathBuf]).toString('hex');
+    expect(decodeTranscodedImageCacheHex(hex)).toBe('C:\\Wallpapers\\mountain.png');
+
+    expect(mapWallpaperStyleToObjectFit('10', '0')).toBe('cover');
+    expect(mapWallpaperStyleToObjectFit('6', '0')).toBe('contain');
+    expect(mapWallpaperStyleToObjectFit('2', '0')).toBe('fill');
+    expect(mapWallpaperStyleToObjectFit('0', '0')).toBe('none');
+    expect(mapWallpaperStyleToObjectFit('10', '1')).toBe('none');
   });
 });

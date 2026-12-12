@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type {
+  AppCategoryId,
   DesktopZoneDef,
   LiveDesktopIcon,
   LiveDesktopState,
@@ -9,13 +10,20 @@ import type {
 } from '../../shared/types';
 import { categorizeApp, categorizeFileExtension } from './categorizer';
 
+function normMatchKey(v: string): string {
+  return v.toLocaleLowerCase('tr-TR').replace(/\u0307/g, '').trim();
+}
+
 export function classifyDesktopIcon(params: {
   name: string;
   parsingPath: string;
   isDirectory: boolean;
   shortcutTarget?: string;
+  categoryOverrides?: Record<string, AppCategoryId>;
+  installedAppCategories?: Map<string, AppCategoryId>;
 }): SemanticDesktopGroup {
-  const { name, parsingPath, isDirectory, shortcutTarget } = params;
+  const { name, parsingPath, isDirectory, shortcutTarget, categoryOverrides, installedAppCategories } =
+    params;
 
   // Windows Shell GUID icons (This PC, Recycle Bin, Control Panel, Network, User Files)
   if (parsingPath.startsWith('::')) {
@@ -36,21 +44,65 @@ export function classifyDesktopIcon(params: {
 
   const ext = path.extname(parsingPath || name).toLowerCase().replace(/^\./, '');
   const isShortcut = ext === 'lnk' || ext === 'url' || ext === 'appref-ms';
+  const isExecutable = ext === 'exe' || ext === 'bat' || ext === 'cmd' || ext === 'com';
 
-  if (isShortcut) {
+  if (isShortcut || isExecutable) {
     const cleanName = path.parse(name).name;
+    const cleanNorm = normMatchKey(cleanName);
     const targetLower = (shortcutTarget || '').toLowerCase();
+    const targetBase = shortcutTarget ? path.parse(shortcutTarget).name : '';
+    const targetNorm = targetBase ? normMatchKey(targetBase) : '';
+
+    // 1. Honor explicit installed app category (including user overrides in Apps Hub)
+    if (installedAppCategories) {
+      const matched =
+        installedAppCategories.get(cleanNorm) ??
+        (targetNorm ? installedAppCategories.get(targetNorm) : undefined);
+      if (matched) return matched;
+    }
+    if (categoryOverrides) {
+      const direct = categoryOverrides[cleanName] ?? categoryOverrides[cleanNorm];
+      if (direct) return direct;
+    }
+
+    // 2. Game launcher URI shortcuts (.url / Steam / Epic / Riot / Ubisoft / Battle.net / Roblox)
+    const isGameUri =
+      targetLower.startsWith('steam://') ||
+      targetLower.startsWith('com.epicgames.launcher://') ||
+      targetLower.startsWith('uplay://') ||
+      targetLower.startsWith('battlenet://') ||
+      targetLower.startsWith('riotclient://') ||
+      targetLower.startsWith('roblox-player://');
     const sources = targetLower.startsWith('steam://')
       ? (['steam'] as const)
       : targetLower.startsWith('com.epicgames.launcher://')
         ? (['epic'] as const)
-        : (['desktop'] as const);
-    const cat = categorizeApp({
+        : isGameUri
+          ? (['riot'] as const)
+          : (['desktop'] as const);
+
+    const catByName = categorizeApp({
       name: cleanName,
       launchTarget: shortcutTarget || parsingPath,
       sources: [...sources],
     });
-    return cat.category;
+    if (catByName.category !== 'other') {
+      return catByName.category;
+    }
+
+    // 3. Fallback: try categorizing by resolved target executable filename (e.g. shortcut named "Work" -> "Code.exe")
+    if (targetBase && targetNorm !== cleanNorm) {
+      const catByTarget = categorizeApp({
+        name: targetBase,
+        launchTarget: shortcutTarget || parsingPath,
+        sources: [...sources],
+      });
+      if (catByTarget.category !== 'other') {
+        return catByTarget.category;
+      }
+    }
+
+    return 'other';
   }
 
   const domain = categorizeFileExtension(ext);

@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  BookmarkPlus,
+  Check,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
+  CloudSun,
+  Copy,
   Grid2x2,
   KeyRound,
   Layers,
@@ -12,17 +17,24 @@ import {
   PinOff,
   Plus,
   RotateCcw,
+  Save,
   Shield,
   ShieldOff,
+  Sparkles,
   Trash2,
   Unlock,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   AppSettings,
+  DesktopGroupKind,
+  DesktopGroupProfileSlot,
   DesktopGroupsState,
   DesktopGroupTemplateId,
   DesktopGroupWindow,
   LiveDesktopState,
+  NamedDesktopGroupProfile,
+  SemanticDesktopGroup,
 } from '@shared/types';
 import { DESKTOP_GROUP_COLORS, DESKTOP_GROUP_TEMPLATES } from '@shared/groupTemplates';
 import { useI18n } from '../i18n';
@@ -35,6 +47,7 @@ import {
 interface DesktopGroupsStudioProps {
   settings: AppSettings;
   liveDesktop: LiveDesktopState | null;
+  wallpaperUrl?: string | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
 }
@@ -43,18 +56,77 @@ type PasswordModalState =
   | { mode: 'create-private' }
   | { mode: 'set'; group: DesktopGroupWindow }
   | { mode: 'unlock'; group: DesktopGroupWindow }
-  | { mode: 'remove'; group: DesktopGroupWindow };
+  | { mode: 'recover'; group: DesktopGroupWindow }
+  | { mode: 'remove'; group: DesktopGroupWindow }
+  | { mode: 'show-recovery-key'; title: string; recoveryKey: string };
 
 const MAX_DESKTOP_GROUPS = 5;
+
+const PRESET_SECURITY_QUESTIONS: Record<AppLanguage, string[]> = {
+  tr: [
+    'İlk evcil hayvanının adı nedir?',
+    'Doğduğun şehir neresidir?',
+    'En sevdiğin okul öğretmenin kimdi?',
+    'Çocukluk lakabın nedir?',
+  ],
+  en: [
+    'What was the name of your first pet?',
+    'In which city were you born?',
+    'Who was your favorite school teacher?',
+    'What was your childhood nickname?',
+  ],
+  de: [
+    'Wie hieß dein erstes Haustier?',
+    'In welcher Stadt wurdest du geboren?',
+    'Wer war dein Lieblingslehrer?',
+    'Was war dein Spitzname in der Kindheit?',
+  ],
+  es: [
+    '¿Cómo se llamaba tu primera mascota?',
+    '¿En qué ciudad naciste?',
+    '¿Quién fue tu profesor favorito?',
+    '¿Cuál era tu apodo de infancia?',
+  ],
+  fr: [
+    'Quel était le nom de votre premier animal ?',
+    'Dans quelle ville êtes-vous né(e) ?',
+    'Qui était votre enseignant préféré ?',
+    "Quel était votre surnom d'enfance ?",
+  ],
+  pt: [
+    'Qual era o nome do seu primeiro animal de estimação?',
+    'Em qual cidade você nasceu?',
+    'Quem foi seu professor favorito?',
+    'Qual era seu apelido de infância?',
+  ],
+};
+
+const PROFILE_CATEGORY_OPTIONS: Array<{ id: SemanticDesktopGroup; tr: string; en: string }> = [
+  { id: 'browsers', tr: 'Tarayıcı', en: 'Browsers' },
+  { id: 'dev', tr: 'Geliştirme', en: 'Dev' },
+  { id: 'games', tr: 'Oyunlar', en: 'Games' },
+  { id: 'communication', tr: 'İletişim', en: 'Comms' },
+  { id: 'productivity', tr: 'Ofis', en: 'Office' },
+  { id: 'creative', tr: 'Tasarım', en: 'Creative' },
+  { id: 'utilities', tr: 'Araçlar', en: 'Utilities' },
+  { id: 'security', tr: 'Güvenlik', en: 'Security' },
+  { id: 'folders', tr: 'Klasörler', en: 'Folders' },
+  { id: 'documents', tr: 'Belgeler', en: 'Documents' },
+  { id: 'media', tr: 'Medya', en: 'Media' },
+  { id: 'system', tr: 'Sistem', en: 'System' },
+  { id: 'other', tr: 'Diğer Uygulamalar', en: 'Other Apps' },
+  { id: 'misc', tr: 'Diğer Dosyalar', en: 'Other Files' },
+];
 
 export function DesktopGroupsStudio({
   settings,
   liveDesktop,
+  wallpaperUrl,
   onUpdateSettings,
   onToast,
 }: DesktopGroupsStudioProps) {
   const { lang, t } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
   const [state, setState] = useState<DesktopGroupsState>({
     enabled: settings.desktopGroupsEnabled,
     contextMenuEnabled: settings.desktopContextMenuEnabled,
@@ -70,7 +142,28 @@ export function DesktopGroupsStudio({
   const [modalTitle, setModalTitle] = useState('');
   const [modalCurrentPwd, setModalCurrentPwd] = useState('');
   const [modalNewPwd, setModalNewPwd] = useState('');
+  const [modalSecQuestion, setModalSecQuestion] = useState('');
+  const [modalSecAnswer, setModalSecAnswer] = useState('');
+  const [recoverMethod, setRecoverMethod] = useState<'recovery-key' | 'security-question'>('recovery-key');
+  const [recoverSecret, setRecoverSecret] = useState('');
+  const [legacyConfirmName, setLegacyConfirmName] = useState('');
+  const [copiedRecoveryKey, setCopiedRecoveryKey] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+
+  // Custom Desktop Layout Profiles
+  const [customProfiles, setCustomProfiles] = useState<NamedDesktopGroupProfile[]>([]);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileNameDraft, setProfileNameDraft] = useState('');
+  const [profileBuilderSlots, setProfileBuilderSlots] = useState<DesktopGroupProfileSlot[]>([]);
+
+  const loadCustomProfiles = useCallback(async () => {
+    try {
+      const list = await window.kapsul.groups.listProfiles();
+      setCustomProfiles(list);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const loadGroups = useCallback(async () => {
     try {
@@ -83,11 +176,12 @@ export function DesktopGroupsStudio({
 
   useEffect(() => {
     void loadGroups();
+    void loadCustomProfiles();
     const unsub = window.kapsul.groups.onChanged((next) => {
       setState(next);
     });
     return () => unsub();
-  }, [loadGroups]);
+  }, [loadGroups, loadCustomProfiles]);
 
   // Keep a valid selectedGroupId whenever groups change
   useEffect(() => {
@@ -137,18 +231,27 @@ export function DesktopGroupsStudio({
     0
   );
 
-  const isAtGroupLimit = state.groups.length >= MAX_DESKTOP_GROUPS;
+  const fileGroupCount = state.groups.filter((g) => !g.kind || g.kind === 'files').length;
+  const hasTodoGroup = state.groups.some((g) => g.kind === 'todo');
+  const hasWeatherGroup = state.groups.some((g) => g.kind === 'weather');
+  const isAtGroupLimit = fileGroupCount >= MAX_DESKTOP_GROUPS;
 
   const openPwdModal = (next: PasswordModalState) => {
     setModalTitle(next.mode === 'create-private' ? (isEn ? 'Private Vault' : 'Gizli Kasa') : '');
     setModalCurrentPwd('');
     setModalNewPwd('');
+    setModalSecQuestion(PRESET_SECURITY_QUESTIONS[lang][0]);
+    setModalSecAnswer('');
+    setRecoverMethod('recovery-key');
+    setRecoverSecret('');
+    setLegacyConfirmName('');
+    setCopiedRecoveryKey(false);
     setModalError(null);
     setPwdModal(next);
   };
 
   const handleSubmitPwdModal = async () => {
-    if (!pwdModal) return;
+    if (!pwdModal || pwdModal.mode === 'show-recovery-key') return;
     setModalError(null);
     try {
       if (pwdModal.mode === 'create-private') {
@@ -160,10 +263,20 @@ export function DesktopGroupsStudio({
         const res = await window.kapsul.groups.create({
           title: modalTitle.trim() || (isEn ? 'Private Vault' : 'Gizli Kasa'),
           password: pwd,
+          securityQuestion: modalSecAnswer.trim() ? modalSecQuestion.trim() : undefined,
+          securityAnswer: modalSecAnswer.trim() || undefined,
           color: '#94a3b8',
         });
         setSelectedGroupId(res.group.id);
-        setPwdModal(null);
+        if (res.recoveryKey) {
+          setPwdModal({
+            mode: 'show-recovery-key',
+            title: res.group.title,
+            recoveryKey: res.recoveryKey,
+          });
+        } else {
+          setPwdModal(null);
+        }
         onToast(
           isEn
             ? `Created password-protected group "${res.group.title}".`
@@ -187,6 +300,51 @@ export function DesktopGroupsStudio({
         return;
       }
 
+      if (pwdModal.mode === 'recover') {
+        if (!pwdModal.group.hasRecovery) {
+          const res = await window.kapsul.groups.emergencyResetLegacy(
+            pwdModal.group.id,
+            legacyConfirmName
+          );
+          if (!res.ok) {
+            setModalError(res.error || (isEn ? 'Group name does not match.' : 'Grup adı eşleşmiyor.'));
+            return;
+          }
+          setPwdModal(null);
+          onToast(
+            isEn
+              ? `Lock removed and ${res.restoredCount} item(s) returned to desktop.`
+              : `Kilit kaldırıldı ve ${res.restoredCount} öğe masaüstüne geri döndü.`
+          );
+          return;
+        }
+        const res = await window.kapsul.groups.recoverPassword({
+          groupId: pwdModal.group.id,
+          method: recoverMethod,
+          secret: recoverSecret,
+          newPassword: modalNewPwd,
+        });
+        if (!res.ok) {
+          setModalError(res.error || (isEn ? 'Recovery verification failed.' : 'Doğrulama başarısız.'));
+          return;
+        }
+        if (res.newRecoveryKey) {
+          setPwdModal({
+            mode: 'show-recovery-key',
+            title: pwdModal.group.title,
+            recoveryKey: res.newRecoveryKey,
+          });
+        } else {
+          setPwdModal(null);
+        }
+        onToast(
+          isEn
+            ? `Password reset and unlocked "${pwdModal.group.title}".`
+            : `"${pwdModal.group.title}" şifresi sıfırlandı ve kilidi açıldı.`
+        );
+        return;
+      }
+
       if (pwdModal.mode === 'remove') {
         const res = await window.kapsul.groups.removePassword(pwdModal.group.id, modalCurrentPwd);
         if (!res.ok) {
@@ -205,13 +363,23 @@ export function DesktopGroupsStudio({
       const res = await window.kapsul.groups.setPassword(
         pwdModal.group.id,
         modalNewPwd,
-        pwdModal.group.passwordProtected ? modalCurrentPwd : undefined
+        pwdModal.group.passwordProtected ? modalCurrentPwd : undefined,
+        modalSecAnswer.trim() ? modalSecQuestion.trim() : undefined,
+        modalSecAnswer.trim() || undefined
       );
       if (!res.ok) {
         setModalError(res.error || (isEn ? 'Could not update password.' : 'Şifre güncellenemedi.'));
         return;
       }
-      setPwdModal(null);
+      if (res.recoveryKey) {
+        setPwdModal({
+          mode: 'show-recovery-key',
+          title: pwdModal.group.title,
+          recoveryKey: res.recoveryKey,
+        });
+      } else {
+        setPwdModal(null);
+      }
       onToast(
         isEn
           ? `Password saved for "${pwdModal.group.title}".`
@@ -222,8 +390,8 @@ export function DesktopGroupsStudio({
     }
   };
 
-  const handleCreateGroup = async () => {
-    if (isAtGroupLimit) {
+  const handleCreateGroup = async (kind: DesktopGroupKind = 'files') => {
+    if (kind === 'files' && isAtGroupLimit) {
       onToast(
         isEn
           ? `Maximum ${MAX_DESKTOP_GROUPS} desktop group windows allowed.`
@@ -232,19 +400,136 @@ export function DesktopGroupsStudio({
       );
       return;
     }
+    if (kind === 'todo' && hasTodoGroup) {
+      onToast(
+        isEn ? 'Only one To-Do List group can be added.' : 'En fazla 1 Yapılacaklar grubu eklenebilir.',
+        true
+      );
+      return;
+    }
+    if (kind === 'weather' && hasWeatherGroup) {
+      onToast(
+        isEn ? 'Only one Weather group can be added.' : 'En fazla 1 Hava Durumu grubu eklenebilir.',
+        true
+      );
+      return;
+    }
     setBusy(true);
     try {
-      const res = await window.kapsul.groups.create();
+      const res = await window.kapsul.groups.create({ kind });
       setSelectedGroupId(res.group.id);
       onToast(
         isEn
-          ? `Added floating group "${res.group.title}" to your desktop.`
-          : `"${res.group.title}" grup penceresi masaüstüne eklendi.`
+          ? `Added "${res.group.title}" to your desktop.`
+          : `"${res.group.title}" masaüstüne eklendi.`
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openCustomProfileModal = (captureCurrent: boolean) => {
+    setProfileNameDraft(isEn ? 'My Layout' : 'Özel Düzenim');
+    if (captureCurrent && state.groups.some((g) => !g.passwordProtected)) {
+      const sw = liveDesktop?.workArea.width || 1920;
+      const sh = liveDesktop?.workArea.height || 1032;
+      setProfileBuilderSlots(
+        state.groups
+          .filter((g) => !g.passwordProtected)
+          .map((g) => ({
+            title: g.title,
+            kind: g.kind ?? 'files',
+            color: g.color,
+            bgOpacity: g.bgOpacity,
+            xPct: Math.round((g.x / sw) * 1000) / 10,
+            yPct: Math.round((g.y / sh) * 1000) / 10,
+            wPct: Math.round((g.width / sw) * 1000) / 10,
+            hPct: Math.round((g.height / sh) * 1000) / 10,
+            matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
+            isFallback: g.isFallback,
+          }))
+      );
+    } else {
+      setProfileBuilderSlots([
+        {
+          title: isEn ? 'Apps' : 'Uygulamalar',
+          kind: 'files',
+          color: '#6b8cae',
+          bgOpacity: 0.72,
+          xPct: 2,
+          yPct: 4,
+          wPct: 30,
+          hPct: 44,
+          matchGroups: ['browsers', 'communication', 'productivity', 'utilities', 'other'],
+        },
+        {
+          title: isEn ? 'Projects & Docs' : 'Projeler & Belgeler',
+          kind: 'files',
+          color: '#5f9a82',
+          bgOpacity: 0.72,
+          xPct: 68,
+          yPct: 4,
+          wPct: 30,
+          hPct: 44,
+          matchGroups: ['folders', 'documents', 'dev', 'misc'],
+          isFallback: true,
+        },
+      ]);
+    }
+    setProfileModalOpen(true);
+  };
+
+  const handleSaveCustomProfile = async () => {
+    const cleanName = profileNameDraft.trim();
+    if (!cleanName || profileBuilderSlots.length === 0) return;
+    setBusy(true);
+    try {
+      const res = await window.kapsul.groups.saveProfile({
+        name: cleanName,
+        groups: profileBuilderSlots,
+      });
+      setCustomProfiles(res.profiles);
+      setProfileModalOpen(false);
+      onToast(
+        isEn
+          ? `Saved custom profile "${res.profile.name}".`
+          : `"${res.profile.name}" özel profili kaydedildi.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApplyCustomProfile = async (profileId: string) => {
+    setBusy(true);
+    try {
+      const res = await window.kapsul.groups.applyProfile(profileId, autoPopulate);
+      if (res.groups[0]) setSelectedGroupId(res.groups[0].id);
+      onToast(
+        isEn
+          ? `Applied "${res.profileName}" (${res.groups.length} groups${res.populatedCount > 0 ? `, ${res.populatedCount} items` : ''}).`
+          : `"${res.profileName}" uygulandı (${res.groups.length} grup${res.populatedCount > 0 ? `, ${res.populatedCount} öğe` : ''}).`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteCustomProfile = async (profileId: string, name: string) => {
+    try {
+      const list = await window.kapsul.groups.deleteProfile(profileId);
+      setCustomProfiles(list);
+      onToast(
+        isEn ? `Deleted profile "${name}".` : `"${name}" profili silindi.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
     }
   };
 
@@ -368,22 +653,56 @@ export function DesktopGroupsStudio({
           <button
             type="button"
             className="btn btn-sm"
+            disabled={busy || hasTodoGroup}
+            onClick={() => void handleCreateGroup('todo')}
+            title={
+              hasTodoGroup
+                ? isEn
+                  ? 'Limit: 1 To-Do List widget'
+                  : 'Sınır: En fazla 1 Yapılacaklar widgetı'
+                : undefined
+            }
+          >
+            <CheckSquare size={12} />
+            <span>{isEn ? 'To-Do' : 'Yapılacaklar'}</span>
+            <span className="btn-count">{hasTodoGroup ? '1/1' : '0/1'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || hasWeatherGroup}
+            onClick={() => void handleCreateGroup('weather')}
+            title={
+              hasWeatherGroup
+                ? isEn
+                  ? 'Limit: 1 Weather widget'
+                  : 'Sınır: En fazla 1 Hava Durumu widgetı'
+                : undefined
+            }
+          >
+            <CloudSun size={12} />
+            <span>{isEn ? 'Weather' : 'Hava Durumu'}</span>
+            <span className="btn-count">{hasWeatherGroup ? '1/1' : '0/1'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
             disabled={busy || isAtGroupLimit}
             onClick={() => openPwdModal({ mode: 'create-private' })}
           >
             <Lock size={12} />
-            <span>{isEn ? 'Private Group' : 'Gizli Grup'}</span>
+            <span>{isEn ? 'Private' : 'Gizli'}</span>
           </button>
           <button
             type="button"
             className="btn btn-sm btn-primary"
             disabled={busy || isAtGroupLimit}
-            onClick={() => void handleCreateGroup()}
+            onClick={() => void handleCreateGroup('files')}
           >
             <Plus size={13} />
             <span>{t('groupsAddBtn')}</span>
             <span className="btn-count">
-              {state.groups.length}/{MAX_DESKTOP_GROUPS}
+              {fileGroupCount}/{MAX_DESKTOP_GROUPS}
             </span>
           </button>
         </div>
@@ -432,6 +751,67 @@ export function DesktopGroupsStudio({
         </label>
       </div>
 
+      {/* Custom Desktop Layout Profiles Bar */}
+      <div className="desk-template-bar" style={{ gap: 8 }}>
+        <div className="desk-template-pills" style={{ alignItems: 'center' }}>
+          <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)', marginRight: 2 }}>
+            {isEn ? 'My Profiles' : 'Özel Profiller'}:
+          </span>
+          {customProfiles.length === 0 ? (
+            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+              {isEn ? 'No saved custom layouts yet' : 'Henüz kayıtlı özel profil yok'}
+            </span>
+          ) : (
+            customProfiles.map((prof) => (
+              <div key={prof.id} className="desk-profile-chip">
+                <button
+                  type="button"
+                  className="desk-profile-chip-apply"
+                  disabled={busy}
+                  onClick={() => void handleApplyCustomProfile(prof.id)}
+                  title={`${prof.name} (${prof.groups.length})`}
+                >
+                  <span>{prof.name}</span>
+                  <span className="mono" style={{ fontSize: 10.5, opacity: 0.7 }}>
+                    {prof.groups.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="desk-profile-chip-del"
+                  title={isEn ? 'Delete profile' : 'Profili sil'}
+                  onClick={() => void handleDeleteCustomProfile(prof.id, prof.name)}
+                >
+                  ×
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+          {state.groups.some((g) => !g.passwordProtected) && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => openCustomProfileModal(true)}
+            >
+              <Save size={12} />
+              <span>{isEn ? 'Save Current' : 'Mevcutu Kaydet'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() => openCustomProfileModal(false)}
+          >
+            <BookmarkPlus size={12} />
+            <span>{isEn ? 'New Profile' : 'Yeni Profil'}</span>
+          </button>
+        </div>
+      </div>
+
       {/* Main 2-Column Live Preview + Focused Inspector Studio */}
       <div className="desk-studio-grid">
         <GroupsLivePreview
@@ -440,6 +820,7 @@ export function DesktopGroupsStudio({
           onSelectGroup={setSelectedGroupId}
           previewTemplateId={hoverTemplateId}
           liveDesktop={liveDesktop}
+          wallpaperUrl={wallpaperUrl}
           enabled={settings.desktopGroupsEnabled}
         />
 
@@ -590,6 +971,21 @@ export function DesktopGroupsStudio({
                     />
                   </div>
 
+                  {/* Smooth Blur Toggle */}
+                  <label className="toggle-label" style={{ fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedGroup.blurEnabled !== false}
+                      onChange={(e) =>
+                        void window.kapsul.groups.update(selectedGroup.id, {
+                          blurEnabled: e.target.checked,
+                        })
+                      }
+                    />
+                    <Sparkles size={12} />
+                    <span>{isEn ? 'Smooth Glass Blur' : 'Yumuşak Cam Bulanıklığı'}</span>
+                  </label>
+
                   {/* Quick Actions Row */}
                   <div className="desk-inspector-actions">
                     <button
@@ -626,7 +1022,7 @@ export function DesktopGroupsStudio({
                       </span>
                     </button>
 
-                    {isSelectedLocked ? (
+                    {selectedGroup.kind === 'todo' || selectedGroup.kind === 'weather' ? null : isSelectedLocked ? (
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
@@ -679,65 +1075,110 @@ export function DesktopGroupsStudio({
                     </button>
                   </div>
 
-                  {/* Selected Group Contents with Real Icons */}
+                  {/* Selected Group Contents / Widget Summary */}
                   <div className="desk-inspector-items">
-                    <div className="desk-inspector-items-head">
-                      <span>{isEn ? 'Items in Group' : 'Grup İçeriği'}</span>
-                      <span className="mono">
-                        {isSelectedLocked
-                          ? selectedGroup.hiddenItemCount ?? 0
-                          : selectedGroup.items.length}
-                      </span>
-                    </div>
-
-                    {isSelectedLocked ? (
-                      <div className="desk-locked-note">
-                        <Shield size={14} />
-                        <span>
-                          {isEn
-                            ? 'Contents are password locked.'
-                            : 'İçerik şifreyle gizlendi.'}
-                        </span>
-                      </div>
-                    ) : selectedGroup.items.length === 0 ? (
-                      <div className="desk-locked-note">
-                        <span>
-                          {isEn
-                            ? 'Drag desktop icons directly into this window on your desktop.'
-                            : 'Masaüstündeki ikonları doğrudan bu pencereye sürükle.'}
-                        </span>
-                      </div>
+                    {selectedGroup.kind === 'todo' ? (
+                      <>
+                        <div className="desk-inspector-items-head">
+                          <span>{isEn ? 'To-Do Widget' : 'Yapılacaklar Widgetı'}</span>
+                          <span className="mono">{selectedGroup.todoItems?.length ?? 0}</span>
+                        </div>
+                        <div className="desk-locked-note">
+                          <CheckSquare size={14} />
+                          <span>
+                            {isEn
+                              ? 'Manage today, tomorrow, and scheduled tasks directly on your desktop.'
+                              : 'Bugün, yarın veya ileri tarihli görevleri doğrudan masaüstünden yönet.'}
+                          </span>
+                        </div>
+                      </>
+                    ) : selectedGroup.kind === 'weather' ? (
+                      <>
+                        <div className="desk-inspector-items-head">
+                          <span>{isEn ? 'Weather Widget' : 'Hava Durumu Widgetı'}</span>
+                          <span className="mono">
+                            {selectedGroup.weatherConfig?.mode === 'manual' && selectedGroup.weatherConfig?.city
+                              ? selectedGroup.weatherConfig.city
+                              : isEn
+                                ? 'Auto (IP)'
+                                : 'Otomatik'}
+                          </span>
+                        </div>
+                        <div className="desk-locked-note">
+                          <CloudSun size={14} />
+                          <span>
+                            {isEn
+                              ? 'Displays live weather via Open-Meteo. Change city or unit right on the desktop widget.'
+                              : 'Open-Meteo ile canlı hava durumunu gösterir. Şehir veya birimi masaüstü widgetından değiştirebilirsin.'}
+                          </span>
+                        </div>
+                      </>
                     ) : (
-                      <div className="desk-item-chip-list">
-                        {selectedGroup.items.map((item) => (
-                          <div className="desk-item-chip" key={item.id} title={item.name}>
-                            <DesktopItemIcon
-                              iconUrl={
-                                (item.currentPath && chipIcons[item.currentPath]) ||
-                                (item.originalPath && chipIcons[item.originalPath]) ||
-                                undefined
-                              }
-                              name={item.name}
-                              parsingPath={item.currentPath || item.originalPath}
-                              systemIconId={item.systemIconId}
-                              isSystemIcon={item.storageMode === 'system'}
-                              isDirectory={item.isDirectory}
-                              size={15}
-                            />
-                            <span className="desk-item-chip-name">{item.name}</span>
+                      <>
+                        <div className="desk-inspector-items-head">
+                          <span>{isEn ? 'Items in Group' : 'Grup İçeriği'}</span>
+                          <span className="mono">
+                            {isSelectedLocked
+                              ? selectedGroup.hiddenItemCount ?? 0
+                              : selectedGroup.items.length}
+                          </span>
+                        </div>
+
+                        {isSelectedLocked ? (
+                          <div className="desk-locked-note" style={{ justifyContent: 'space-between' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <Shield size={14} />
+                              {isEn ? 'Contents are password locked.' : 'İçerik şifreyle gizlendi.'}
+                            </span>
                             <button
                               type="button"
-                              className="desk-item-chip-rm"
-                              title={isEn ? 'Return to Desktop' : 'Masaüstüne geri koy'}
-                              onClick={() =>
-                                void window.kapsul.groups.removeItem(selectedGroup.id, item.id)
-                              }
+                              className="btn btn-sm"
+                              onClick={() => openPwdModal({ mode: 'recover', group: selectedGroup })}
                             >
-                              <RotateCcw size={10} />
+                              {isEn ? 'Forgot password?' : 'Şifremi unuttum?'}
                             </button>
                           </div>
-                        ))}
-                      </div>
+                        ) : selectedGroup.items.length === 0 ? (
+                          <div className="desk-locked-note">
+                            <span>
+                              {isEn
+                                ? 'Drag desktop icons directly into this window on your desktop.'
+                                : 'Masaüstündeki ikonları doğrudan bu pencereye sürükle.'}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="desk-item-chip-list">
+                            {selectedGroup.items.map((item) => (
+                              <div className="desk-item-chip" key={item.id} title={item.name}>
+                                <DesktopItemIcon
+                                  iconUrl={
+                                    (item.currentPath && chipIcons[item.currentPath]) ||
+                                    (item.originalPath && chipIcons[item.originalPath]) ||
+                                    undefined
+                                  }
+                                  name={item.name}
+                                  parsingPath={item.currentPath || item.originalPath}
+                                  systemIconId={item.systemIconId}
+                                  isSystemIcon={item.storageMode === 'system'}
+                                  isDirectory={item.isDirectory}
+                                  size={15}
+                                />
+                                <span className="desk-item-chip-name">{item.name}</span>
+                                <button
+                                  type="button"
+                                  className="desk-item-chip-rm"
+                                  title={isEn ? 'Return to Desktop' : 'Masaüstüne geri koy'}
+                                  onClick={() =>
+                                    void window.kapsul.groups.removeItem(selectedGroup.id, item.id)
+                                  }
+                                >
+                                  <RotateCcw size={10} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -747,7 +1188,7 @@ export function DesktopGroupsStudio({
         </div>
       </div>
 
-      {/* Portal-Centered Password Dialog */}
+      {/* Portal-Centered Password & Recovery Dialog */}
       {pwdModal &&
         createPortal(
           <div className="modal-backdrop" onClick={() => setPwdModal(null)}>
@@ -756,96 +1197,423 @@ export function DesktopGroupsStudio({
               role="dialog"
               aria-modal="true"
               aria-label={isEn ? 'Group Password' : 'Grup Şifresi'}
+              style={{ maxWidth: 440 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 10 }}>
                 <Lock size={16} color="var(--ink-primary)" />
                 <h3 style={{ margin: 0, fontSize: 15 }}>
-                  {pwdModal.mode === 'create-private'
+                  {pwdModal.mode === 'show-recovery-key'
                     ? isEn
-                      ? 'Create Private Group'
-                      : 'Şifreli Gizli Grup Oluştur'
-                    : pwdModal.mode === 'unlock'
+                      ? 'Save Your Recovery Key'
+                      : 'Kurtarma Anahtarını Kaydet'
+                    : pwdModal.mode === 'create-private'
                       ? isEn
-                        ? `Unlock "${pwdModal.group.title}"`
-                        : `"${pwdModal.group.title}" Kilidini Aç`
-                      : pwdModal.mode === 'remove'
+                        ? 'Create Private Group'
+                        : 'Şifreli Gizli Grup Oluştur'
+                      : pwdModal.mode === 'unlock'
                         ? isEn
-                          ? `Remove Password from "${pwdModal.group.title}"`
-                          : `"${pwdModal.group.title}" Şifresini Kaldır`
-                        : isEn
-                          ? `Protect "${pwdModal.group.title}"`
-                          : `"${pwdModal.group.title}" İçin Şifre Belirle`}
+                          ? `Unlock "${pwdModal.group.title}"`
+                          : `"${pwdModal.group.title}" Kilidini Aç`
+                        : pwdModal.mode === 'recover'
+                          ? isEn
+                            ? `Recover "${pwdModal.group.title}"`
+                            : `"${pwdModal.group.title}" Şifre Kurtarma`
+                          : pwdModal.mode === 'remove'
+                            ? isEn
+                              ? `Remove Password from "${pwdModal.group.title}"`
+                              : `"${pwdModal.group.title}" Şifresini Kaldır`
+                            : isEn
+                              ? `Protect "${pwdModal.group.title}"`
+                              : `"${pwdModal.group.title}" İçin Şifre Belirle`}
                 </h3>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {pwdModal.mode === 'create-private' && (
-                  <input
-                    className="text-input"
-                    placeholder={isEn ? 'Group name' : 'Grup adı'}
-                    value={modalTitle}
-                    maxLength={48}
-                    onChange={(e) => setModalTitle(e.target.value)}
-                  />
-                )}
-
-                {(pwdModal.mode === 'unlock' ||
-                  pwdModal.mode === 'remove' ||
-                  (pwdModal.mode === 'set' && pwdModal.group.passwordProtected)) && (
-                  <input
-                    type="password"
-                    className="text-input"
-                    autoFocus
-                    placeholder={isEn ? 'Current password' : 'Şifre'}
-                    value={modalCurrentPwd}
-                    onChange={(e) => setModalCurrentPwd(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && pwdModal.mode !== 'set') void handleSubmitPwdModal();
-                    }}
-                  />
-                )}
-
-                {(pwdModal.mode === 'create-private' || pwdModal.mode === 'set') && (
-                  <input
-                    type="password"
-                    className="text-input"
-                    autoFocus={pwdModal.mode === 'create-private' || !pwdModal.group.passwordProtected}
-                    placeholder={isEn ? 'Password (min 3 characters)' : 'Şifre (en az 3 karakter)'}
-                    value={modalNewPwd}
-                    onChange={(e) => setModalNewPwd(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleSubmitPwdModal();
-                    }}
-                  />
-                )}
-
-                {modalError && (
-                  <div style={{ fontSize: 12, color: 'var(--status-danger)' }}>{modalError}</div>
-                )}
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-                  <button type="button" className="btn btn-sm" onClick={() => setPwdModal(null)}>
-                    {isEn ? 'Cancel' : 'Vazgeç'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => void handleSubmitPwdModal()}
-                  >
-                    {pwdModal.mode === 'unlock'
-                      ? isEn
-                        ? 'Unlock'
-                        : 'Kilidi Aç'
-                      : pwdModal.mode === 'remove'
-                        ? isEn
-                          ? 'Remove'
-                          : 'Kaldır'
-                        : isEn
-                          ? 'Save'
-                          : 'Kaydet'}
-                  </button>
+              {pwdModal.mode === 'show-recovery-key' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                    {isEn
+                      ? `Store this one-time recovery key for "${pwdModal.title}" in a safe place. It will not be shown again.`
+                      : `"${pwdModal.title}" için tek seferlik kurtarma anahtarını güvenli bir yere kaydet. Bu anahtar tekrar gösterilmez.`}
+                  </p>
+                  <div className="recovery-key-box">
+                    <code className="mono">{pwdModal.recoveryKey}</code>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(pwdModal.recoveryKey);
+                        setCopiedRecoveryKey(true);
+                      }}
+                    >
+                      {copiedRecoveryKey ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedRecoveryKey ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => setPwdModal(null)}>
+                      {isEn ? 'I Saved It' : 'Kaydettim'}
+                    </button>
+                  </div>
                 </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {pwdModal.mode === 'create-private' && (
+                    <input
+                      className="text-input"
+                      placeholder={isEn ? 'Group name' : 'Grup adı'}
+                      value={modalTitle}
+                      maxLength={48}
+                      onChange={(e) => setModalTitle(e.target.value)}
+                    />
+                  )}
+
+                  {(pwdModal.mode === 'unlock' ||
+                    pwdModal.mode === 'remove' ||
+                    (pwdModal.mode === 'set' && pwdModal.group.passwordProtected)) && (
+                    <input
+                      type="password"
+                      className="text-input"
+                      autoFocus
+                      placeholder={isEn ? 'Current password' : 'Şifre'}
+                      value={modalCurrentPwd}
+                      onChange={(e) => setModalCurrentPwd(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && pwdModal.mode !== 'set') void handleSubmitPwdModal();
+                      }}
+                    />
+                  )}
+
+                  {pwdModal.mode === 'unlock' && (
+                    <button
+                      type="button"
+                      className="tour-skip-link"
+                      style={{ alignSelf: 'flex-start', padding: 0 }}
+                      onClick={() => openPwdModal({ mode: 'recover', group: pwdModal.group })}
+                    >
+                      {isEn ? 'Forgot password?' : 'Şifremi unuttum?'}
+                    </button>
+                  )}
+
+                  {(pwdModal.mode === 'create-private' || pwdModal.mode === 'set') && (
+                    <>
+                      <input
+                        type="password"
+                        className="text-input"
+                        autoFocus={pwdModal.mode === 'create-private' || !pwdModal.group.passwordProtected}
+                        placeholder={isEn ? 'Password (min 3 characters)' : 'Şifre (en az 3 karakter)'}
+                        value={modalNewPwd}
+                        onChange={(e) => setModalNewPwd(e.target.value)}
+                      />
+                      <div className="recovery-setup-block">
+                        <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                          {isEn ? 'Security Question (for password recovery)' : 'Güvenlik Sorusu (şifre kurtarma için)'}
+                        </span>
+                        <select
+                          className="text-input"
+                          value={modalSecQuestion}
+                          onChange={(e) => setModalSecQuestion(e.target.value)}
+                        >
+                          {PRESET_SECURITY_QUESTIONS[lang].map((q) => (
+                            <option key={q} value={q}>
+                              {q}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          className="text-input"
+                          placeholder={isEn ? 'Your answer (optional, recovery key is always generated)' : 'Cevabın (isteğe bağlı, kurtarma anahtarı otomatik üretilir)'}
+                          value={modalSecAnswer}
+                          onChange={(e) => setModalSecAnswer(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSubmitPwdModal();
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {pwdModal.mode === 'recover' && (
+                    pwdModal.group.hasRecovery ? (
+                      <>
+                        <div className="segmented">
+                          <button
+                            type="button"
+                            className={recoverMethod === 'recovery-key' ? 'active' : ''}
+                            onClick={() => {
+                              setRecoverMethod('recovery-key');
+                              setRecoverSecret('');
+                              setModalError(null);
+                            }}
+                          >
+                            {isEn ? 'Recovery Key' : 'Kurtarma Anahtarı'}
+                          </button>
+                          {pwdModal.group.securityQuestion && (
+                            <button
+                              type="button"
+                              className={recoverMethod === 'security-question' ? 'active' : ''}
+                              onClick={() => {
+                                setRecoverMethod('security-question');
+                                setRecoverSecret('');
+                                setModalError(null);
+                              }}
+                            >
+                              {isEn ? 'Security Question' : 'Güvenlik Sorusu'}
+                            </button>
+                          )}
+                        </div>
+                        {recoverMethod === 'security-question' && pwdModal.group.securityQuestion && (
+                          <div style={{ fontSize: 12.5, color: 'var(--ink-primary)', fontWeight: 500 }}>
+                            {pwdModal.group.securityQuestion}
+                          </div>
+                        )}
+                        <input
+                          className={`text-input ${recoverMethod === 'recovery-key' ? 'mono' : ''}`}
+                          autoFocus
+                          placeholder={
+                            recoverMethod === 'recovery-key'
+                              ? 'KPS-XXXX-XXXX-XXXX'
+                              : isEn
+                                ? 'Security answer'
+                                : 'Güvenlik sorusu cevabı'
+                          }
+                          value={recoverSecret}
+                          onChange={(e) => setRecoverSecret(e.target.value)}
+                        />
+                        <input
+                          type="password"
+                          className="text-input"
+                          placeholder={isEn ? 'New password (min 3 characters)' : 'Yeni şifre (en az 3 karakter)'}
+                          value={modalNewPwd}
+                          onChange={(e) => setModalNewPwd(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSubmitPwdModal();
+                          }}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                          {isEn
+                            ? `This group was protected before recovery keys were added. Type "${pwdModal.group.title}" below to remove the lock and return all items back to your desktop.`
+                            : `Bu grup kurtarma anahtarı özelliği eklenmeden önce şifrelenmiş. Kilidi kaldırıp tüm öğeleri masaüstüne geri çıkarmak için aşağıya "${pwdModal.group.title}" yaz.`}
+                        </p>
+                        <input
+                          className="text-input"
+                          autoFocus
+                          placeholder={pwdModal.group.title}
+                          value={legacyConfirmName}
+                          onChange={(e) => setLegacyConfirmName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSubmitPwdModal();
+                          }}
+                        />
+                      </>
+                    )
+                  )}
+
+                  {modalError && (
+                    <div style={{ fontSize: 12, color: 'var(--status-danger)' }}>{modalError}</div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                    <button type="button" className="btn btn-sm" onClick={() => setPwdModal(null)}>
+                      {isEn ? 'Cancel' : 'Vazgeç'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => void handleSubmitPwdModal()}
+                    >
+                      {pwdModal.mode === 'unlock'
+                        ? isEn
+                          ? 'Unlock'
+                          : 'Kilidi Aç'
+                        : pwdModal.mode === 'recover'
+                          ? pwdModal.group.hasRecovery
+                            ? isEn
+                              ? 'Reset Password'
+                              : 'Şifreyi Sıfırla'
+                            : isEn
+                              ? 'Remove Lock & Restore'
+                              : 'Kilidi Kaldır ve Geri Al'
+                          : pwdModal.mode === 'remove'
+                            ? isEn
+                              ? 'Remove'
+                              : 'Kaldır'
+                            : isEn
+                              ? 'Save'
+                              : 'Kaydet'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Custom Desktop Layout Profile Builder Modal */}
+      {profileModalOpen &&
+        createPortal(
+          <div className="modal-backdrop" onClick={() => setProfileModalOpen(false)}>
+            <div
+              className="modal-box"
+              role="dialog"
+              aria-modal="true"
+              aria-label={isEn ? 'Custom Layout Profile' : 'Özel Masaüstü Profili'}
+              style={{ maxWidth: 620 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                <h3 style={{ margin: 0, fontSize: 15 }}>
+                  {isEn ? 'Create Custom Group Profile' : 'Özel Grup Profili Oluştur'}
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={profileBuilderSlots.length >= 6}
+                  onClick={() => {
+                    const idx = profileBuilderSlots.length;
+                    setProfileBuilderSlots((prev) => [
+                      ...prev,
+                      {
+                        title: isEn ? `Group ${idx + 1}` : `Grup ${idx + 1}`,
+                        kind: 'files',
+                        color: DESKTOP_GROUP_COLORS[idx % DESKTOP_GROUP_COLORS.length],
+                        bgOpacity: 0.72,
+                        xPct: (idx % 2) * 34 + 2,
+                        yPct: Math.floor(idx / 2) * 46 + 4,
+                        wPct: 30,
+                        hPct: 42,
+                        matchGroups: [],
+                      },
+                    ]);
+                  }}
+                >
+                  <Plus size={12} />
+                  {isEn ? 'Add Group' : 'Grup Ekle'}
+                </button>
+              </div>
+
+              <label className="field-label" style={{ marginBottom: 12 }}>
+                <span>{isEn ? 'Profile Name' : 'Profil Adı'}</span>
+                <input
+                  className="text-input"
+                  value={profileNameDraft}
+                  maxLength={48}
+                  onChange={(e) => setProfileNameDraft(e.target.value)}
+                  placeholder={isEn ? 'Work / Gaming / Focus' : 'İş / Oyun / Odak'}
+                />
+              </label>
+
+              <div className="profile-builder-list">
+                {profileBuilderSlots.map((slot, idx) => (
+                  <div key={idx} className="profile-builder-row">
+                    <div className="profile-builder-top">
+                      <input
+                        className="text-input"
+                        style={{ flex: 1 }}
+                        value={slot.title}
+                        maxLength={48}
+                        onChange={(e) =>
+                          setProfileBuilderSlots((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, title: e.target.value } : s))
+                          )
+                        }
+                      />
+                      <select
+                        className="text-input"
+                        style={{ width: 132 }}
+                        value={slot.kind ?? 'files'}
+                        onChange={(e) => {
+                          const nextKind = e.target.value as DesktopGroupKind;
+                          setProfileBuilderSlots((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, kind: nextKind } : s))
+                          );
+                        }}
+                      >
+                        <option value="files">{isEn ? 'Files & Apps' : 'Dosya & Uygulama'}</option>
+                        <option
+                          value="todo"
+                          disabled={profileBuilderSlots.some((s, i) => i !== idx && s.kind === 'todo')}
+                        >
+                          {isEn ? 'To-Do Widget' : 'Yapılacaklar'}
+                        </option>
+                        <option
+                          value="weather"
+                          disabled={profileBuilderSlots.some((s, i) => i !== idx && s.kind === 'weather')}
+                        >
+                          {isEn ? 'Weather Widget' : 'Hava Durumu'}
+                        </option>
+                      </select>
+                      <input
+                        type="color"
+                        value={slot.color}
+                        style={{ width: 28, height: 28, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                        onChange={(e) =>
+                          setProfileBuilderSlots((prev) =>
+                            prev.map((s, i) => (i === idx ? { ...s, color: e.target.value } : s))
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        disabled={profileBuilderSlots.length <= 1}
+                        onClick={() =>
+                          setProfileBuilderSlots((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        title={isEn ? 'Remove' : 'Kaldır'}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+
+                    {(!slot.kind || slot.kind === 'files') && (
+                      <div className="profile-cat-chips">
+                        {PROFILE_CATEGORY_OPTIONS.map((cat) => {
+                          const active = slot.matchGroups.includes(cat.id);
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              className={`profile-cat-chip ${active ? 'active' : ''}`}
+                              onClick={() =>
+                                setProfileBuilderSlots((prev) =>
+                                  prev.map((s, i) => {
+                                    if (i !== idx) return s;
+                                    const next = active
+                                      ? s.matchGroups.filter((m) => m !== cat.id)
+                                      : [...s.matchGroups, cat.id];
+                                    return { ...s, matchGroups: next };
+                                  })
+                                )
+                              }
+                            >
+                              {isEn ? cat.en : cat.tr}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="modal-actions" style={{ marginTop: 14 }}>
+                <button type="button" className="btn btn-sm" onClick={() => setProfileModalOpen(false)}>
+                  {isEn ? 'Cancel' : 'Vazgeç'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={!profileNameDraft.trim() || profileBuilderSlots.length === 0 || busy}
+                  onClick={() => void handleSaveCustomProfile()}
+                >
+                  <Save size={12} />
+                  {isEn ? 'Save Profile' : 'Profili Kaydet'}
+                </button>
               </div>
             </div>
           </div>,

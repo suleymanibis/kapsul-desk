@@ -23,6 +23,7 @@ export async function getSystemTelemetry(): Promise<SystemTelemetry> {
     hostname: os.hostname(),
     username: os.userInfo().username,
     osVersion: `${os.type()} ${os.release()}`,
+    uptimeSeconds: Math.floor(os.uptime()),
     totalMemBytes: os.totalmem(),
     freeMemBytes: os.freemem(),
     diskFreeBytes,

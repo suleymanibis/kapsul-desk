@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.9.5",
+  "version": "1.9.6",
   "license": "MIT",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
@@ -79,7 +79,11 @@
       "customManifestPath": "build/appx/appxmanifest.xml",
       "languages": [
         "tr-TR",
-        "en-US"
+        "en-US",
+        "de-DE",
+        "es-ES",
+        "fr-FR",
+        "pt-BR"
       ],
       "showNameOnTiles": false,
       "artifactName": "Kapsul-${version}-Store.appx"

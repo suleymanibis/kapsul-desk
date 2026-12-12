@@ -67,7 +67,7 @@ export function AboutView({
               <span className="pattern-tag">v{info?.appVersion || __APP_VERSION__}</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
-              {lang === 'en' ? 'Windows Desktop Command Center' : 'Windows Masaüstü Komuta Merkezi'}
+              {lang !== 'tr' ? 'Windows Desktop Command Center' : 'Windows Masaüstü Komuta Merkezi'}
             </div>
             {updateState && (
               <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
@@ -99,7 +99,7 @@ export function AboutView({
                   onClick={() => openUrl('ms-windows-store://pdp/?productid=9NHKP673L85Z')}
                 >
                   <ExternalLink size={13} />
-                  {lang === 'en' ? 'Update in Store' : "Store'da Güncelle"}
+                  {lang !== 'tr' ? 'Update in Store' : "Store'da Güncelle"}
                   <span className="btn-count">v{updateState.release.version}</span>
                 </button>
               ) : updateState.release.downloadUrl ? (
@@ -168,7 +168,7 @@ export function AboutView({
           <span className="kpi-value" style={{ fontSize: 18 }}>
             MIT
           </span>
-          <span className="kpi-sub">{lang === 'en' ? 'Open Source' : 'Açık Kaynak'}</span>
+          <span className="kpi-sub">{lang !== 'tr' ? 'Open Source' : 'Açık Kaynak'}</span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Electron / Chrome</span>

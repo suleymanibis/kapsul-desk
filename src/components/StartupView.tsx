@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Check,
+  Copy,
   FolderOpen,
+  Info,
+  MoreHorizontal,
   Plus,
-  Power,
   RefreshCw,
   Search,
   ShieldAlert,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { InstalledApp, StartupAppEntry, StartupScope } from '@shared/types';
 import { useI18n } from '../i18n';
@@ -20,15 +24,64 @@ interface StartupViewProps {
   onToast: (msg: string, isError?: boolean) => void;
 }
 
+type StatusFilter = 'all' | 'enabled' | 'disabled';
+type ScopeFilter = 'all' | 'user' | 'system';
+type SortMode = 'status' | 'impact' | 'name';
+
+interface RowMenuState {
+  entry: StartupAppEntry;
+  top: number;
+  left: number;
+}
+
+function isUserScope(scope: StartupScope): boolean {
+  return scope === 'hkcu-run' || scope === 'user-folder';
+}
+
+function impactRank(impact: StartupAppEntry['impact']): number {
+  switch (impact) {
+    case 'high':
+      return 0;
+    case 'medium':
+      return 1;
+    case 'low':
+      return 2;
+    case 'unknown':
+    default:
+      return 3;
+  }
+}
+
+function getSourceFallback(scope: StartupScope): string {
+  switch (scope) {
+    case 'hkcu-run':
+      return 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+    case 'hklm-run':
+      return 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+    case 'hklm-run32':
+      return 'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run';
+    case 'user-folder':
+      return '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup';
+    case 'common-folder':
+      return '%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup';
+  }
+}
+
 export function StartupView({ installedApps, onChanged, onToast }: StartupViewProps) {
   const { lang, t } = useI18n();
+  const isEn = lang !== 'tr';
   const [items, setItems] = useState<StartupAppEntry[]>([]);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
-  const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('status');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteItem, setConfirmDeleteItem] = useState<StartupAppEntry | null>(null);
+  const [detailEntry, setDetailEntry] = useState<StartupAppEntry | null>(null);
+  const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   // Add Modal
   const [addOpen, setAddOpen] = useState(false);
@@ -57,7 +110,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
       onToastRef.current(
         err instanceof Error
           ? err.message
-          : lang === 'en'
+          : isEn
             ? 'Failed to load startup apps.'
             : 'Başlangıç uygulamaları yüklenemedi.',
         true
@@ -65,36 +118,54 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isEn]);
 
   useEffect(() => {
     void loadStartup();
   }, [loadStartup]);
 
   useEffect(() => {
-    if (!addOpen) return;
+    if (!addOpen && !detailEntry && !rowMenu) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !adding) setAddOpen(false);
+      if (e.key === 'Escape') {
+        if (rowMenu) setRowMenu(null);
+        else if (detailEntry) setDetailEntry(null);
+        else if (addOpen && !adding) setAddOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [addOpen, adding]);
+  }, [addOpen, adding, detailEntry, rowMenu]);
 
-  const scopeLabel = (scope: StartupScope) => {
-    switch (scope) {
-      case 'hkcu-run':
-        return t('startupScopeUser');
-      case 'hklm-run':
-      case 'hklm-run32':
-        return t('startupScopeSystem');
-      case 'user-folder':
-        return t('startupScopeUserFolder');
-      case 'common-folder':
-        return t('startupScopeCommonFolder');
+  useEffect(() => {
+    if (!rowMenu) return;
+    const close = () => setRowMenu(null);
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [rowMenu]);
+
+  const copyValue = async (field: string, value: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => {
+        setCopiedField((cur) => (cur === field ? null : cur));
+      }, 1500);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
   const handleToggle = async (entry: StartupAppEntry) => {
+    if (!entry.canToggle) {
+      onToast(t('startupAdminNote'), true);
+      return;
+    }
     const nextEnabled = !entry.enabled;
     setBusyId(entry.id);
     try {
@@ -106,9 +177,10 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         setItems((prev) =>
           prev.map((i) => (i.id === entry.id ? { ...i, enabled: nextEnabled } : i))
         );
+        setDetailEntry((cur) => (cur && cur.id === entry.id ? { ...cur, enabled: nextEnabled } : cur));
         onChanged?.();
         onToast(
-          lang === 'en'
+          isEn
             ? `${entry.name} ${nextEnabled ? 'enabled' : 'disabled'} at startup.`
             : `${entry.name} başlangıçta ${nextEnabled ? 'aktif edildi' : 'devre dışı bırakıldı'}.`
         );
@@ -130,11 +202,12 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
       });
       if (res.ok) {
         setItems((prev) => prev.filter((i) => i.id !== entry.id));
+        setDetailEntry((cur) => (cur && cur.id === entry.id ? null : cur));
         onChanged?.();
         onToast(
-          lang === 'en'
-            ? `Removed ${entry.name} from startup.`
-            : `${entry.name} başlangıç listesinden kaldırıldı.`
+          isEn
+            ? `Deleted startup entry "${entry.name}".`
+            : `"${entry.name}" başlangıç kaydı silindi.`
         );
       } else {
         onToast(res.error || 'Error', true);
@@ -173,7 +246,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         await loadStartup();
         onChanged?.();
         onToast(
-          lang === 'en'
+          isEn
             ? `Added "${addedName}" to Windows startup.`
             : `"${addedName}" Windows başlangıcına eklendi.`
         );
@@ -203,11 +276,13 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
       .slice(0, 40);
   }, [installedApps, appSearch]);
 
-  const filtered = useMemo(() => {
+  const filteredAndSorted = useMemo(() => {
     const q = normalizeTurkishSearch(query.trim());
-    return items.filter((item) => {
-      if (filter === 'enabled' && !item.enabled) return false;
-      if (filter === 'disabled' && item.enabled) return false;
+    const list = items.filter((item) => {
+      if (statusFilter === 'enabled' && !item.enabled) return false;
+      if (statusFilter === 'disabled' && item.enabled) return false;
+      if (scopeFilter === 'user' && !isUserScope(item.scope)) return false;
+      if (scopeFilter === 'system' && isUserScope(item.scope)) return false;
       if (!q) return true;
       return (
         normalizeTurkishSearch(item.name).includes(q) ||
@@ -215,11 +290,68 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         normalizeTurkishSearch(item.targetPath).includes(q)
       );
     });
-  }, [items, filter, query]);
+
+    return [...list].sort((a, b) => {
+      if (sortMode === 'status') {
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en');
+      }
+      if (sortMode === 'impact') {
+        const diff = impactRank(a.impact) - impactRank(b.impact);
+        if (diff !== 0) return diff;
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en');
+      }
+      return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en');
+    });
+  }, [items, statusFilter, scopeFilter, sortMode, query, lang]);
 
   const enabledCount = items.filter((i) => i.enabled).length;
   const disabledCount = items.length - enabledCount;
-  const highImpactEnabled = items.filter((i) => i.enabled && i.impact === 'high').length;
+  const activeHighImpactCount = items.filter((i) => i.enabled && i.impact === 'high').length;
+  const userScopeCount = items.filter((i) => isUserScope(i.scope)).length;
+  const systemScopeCount = items.length - userScopeCount;
+
+  const impactMeta = (item: StartupAppEntry) => {
+    if (item.impact === 'unknown') {
+      return {
+        cls: 'neutral',
+        label: isEn ? 'Unknown' : 'Bilinmiyor',
+        title: isEn
+          ? 'Startup impact data is not available for this entry'
+          : 'Bu kayıt için başlangıç etki verisi mevcut değil',
+      };
+    }
+    const estSuffix = isEn ? ' (est.)' : ' (tahmini)';
+    if (item.impact === 'high') {
+      return {
+        cls: 'danger',
+        label: `${t('startupImpactHigh')}${estSuffix}`,
+        title: isEn ? 'Estimated startup impact based on application type' : 'Uygulama türüne göre tahmini açılış etkisi',
+      };
+    }
+    if (item.impact === 'medium') {
+      return {
+        cls: 'review',
+        label: `${t('startupImpactMedium')}${estSuffix}`,
+        title: isEn ? 'Estimated startup impact based on application type' : 'Uygulama türüne göre tahmini açılış etkisi',
+      };
+    }
+    return {
+      cls: 'safe',
+      label: `${t('startupImpactLow')}${estSuffix}`,
+      title: isEn ? 'Estimated startup impact based on application type' : 'Uygulama türüne göre tahmini açılış etkisi',
+    };
+  };
+
+  const openRowMenu = (e: React.MouseEvent, entry: StartupAppEntry) => {
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const menuW = 210;
+    const left = Math.max(12, Math.min(window.innerWidth - menuW - 12, rect.right - menuW));
+    const top = Math.min(window.innerHeight - 150, rect.bottom + 6);
+    setRowMenu({ entry, top, left });
+  };
 
   return (
     <div>
@@ -240,146 +372,239 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         </div>
       </div>
 
-      <div className="kpi-strip">
-        <div className="kpi-card">
-          <span className="kpi-label">{t('kpiStartupTotal')}</span>
-          <span className="kpi-value">{items.length}</span>
-          <span className="kpi-sub">
-            {lang === 'en' ? 'Registry & Startup' : 'Kayıt Defteri ve Başlangıç'}
+      {/* Single-line compact summary replacing 4 bulky KPI cards */}
+      <div className="compact-summary-strip">
+        <div className="compact-summary-metrics">
+          <span>
+            <strong className="mono">{items.length}</strong>{' '}
+            {isEn ? 'entries' : 'kayıt'}
+          </span>
+          <span className="summary-dot" aria-hidden="true">·</span>
+          <span>
+            <strong className="mono" style={{ color: 'var(--status-safe)' }}>
+              {enabledCount}
+            </strong>{' '}
+            {isEn ? 'active' : 'aktif'}
+          </span>
+          <span className="summary-dot" aria-hidden="true">·</span>
+          <span>
+            <strong className="mono">{disabledCount}</strong>{' '}
+            {isEn ? 'disabled' : 'devre dışı'}
+          </span>
+          <span className="summary-dot" aria-hidden="true">·</span>
+          <span
+            title={
+              isEn
+                ? 'Counts enabled startup entries with estimated high boot impact'
+                : 'Yalnızca tahmini yüksek açılış etkisine sahip aktif kayıtları sayar'
+            }
+          >
+            <strong
+              className="mono"
+              style={{ color: activeHighImpactCount > 0 ? 'var(--status-warn-ink)' : 'var(--ink-primary)' }}
+            >
+              {activeHighImpactCount}
+            </strong>{' '}
+            {isEn ? 'active high-impact (est.)' : 'aktif yüksek etki (tahmini)'}
           </span>
         </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{t('kpiStartupEnabled')}</span>
-          <span className="kpi-value" style={{ color: 'var(--status-safe)' }}>
-            {enabledCount}
-          </span>
-          <span className="kpi-sub">
-            {lang === 'en' ? 'Windows Task Manager sync' : 'Windows Görev Yöneticisi uyumlu'}
-          </span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{t('kpiStartupDisabled')}</span>
-          <span className="kpi-value" style={{ color: 'var(--ink-secondary)' }}>
-            {disabledCount}
-          </span>
-          <span className="kpi-sub">{t('startupFilterDisabled')}</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{t('kpiStartupHigh')}</span>
-          <span className="kpi-value" style={{ color: highImpactEnabled > 3 ? 'var(--accent-amber)' : 'var(--ink-primary)' }}>
-            {highImpactEnabled}
-          </span>
-          <span className="kpi-sub">{t('startupImpactHigh')}</span>
-        </div>
+        <span
+          className="compact-summary-info"
+          title={
+            isEn
+              ? 'Windows Task Manager compatible — changes sync directly with Windows StartupApproved registry keys.'
+              : 'Windows Görev Yöneticisi uyumlu — değişiklikler doğrudan Windows StartupApproved kayıtlarıyla senkronize olur.'
+          }
+        >
+          <Info size={13} />
+        </span>
       </div>
 
-      <div className="toolbar-row">
-        <div className="segmented">
-          <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>
-            {t('startupFilterAll')}
-            <span className="seg-count">{items.length}</span>
-          </button>
-          <button className={filter === 'enabled' ? 'active' : ''} onClick={() => setFilter('enabled')}>
-            {t('startupFilterEnabled')}
-            <span className="seg-count">{enabledCount}</span>
-          </button>
-          <button className={filter === 'disabled' ? 'active' : ''} onClick={() => setFilter('disabled')}>
-            {t('startupFilterDisabled')}
-            <span className="seg-count">{disabledCount}</span>
-          </button>
+      {/* Filter, Scope, Sort & Search Toolbar */}
+      <div className="toolbar-row" style={{ gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="segmented">
+            <button
+              className={statusFilter === 'all' ? 'active' : ''}
+              onClick={() => setStatusFilter('all')}
+            >
+              {t('startupFilterAll')}
+              <span className="seg-count">{items.length}</span>
+            </button>
+            <button
+              className={statusFilter === 'enabled' ? 'active' : ''}
+              onClick={() => setStatusFilter('enabled')}
+            >
+              {isEn ? 'Active' : 'Aktif'}
+              <span className="seg-count">{enabledCount}</span>
+            </button>
+            <button
+              className={statusFilter === 'disabled' ? 'active' : ''}
+              onClick={() => setStatusFilter('disabled')}
+            >
+              {t('startupFilterDisabled')}
+              <span className="seg-count">{disabledCount}</span>
+            </button>
+          </div>
+
+          <div className="segmented" aria-label={isEn ? 'Scope filter' : 'Kapsam filtresi'}>
+            <button
+              className={scopeFilter === 'all' ? 'active' : ''}
+              onClick={() => setScopeFilter('all')}
+            >
+              {isEn ? 'All scopes' : 'Tümü'}
+            </button>
+            <button
+              className={scopeFilter === 'user' ? 'active' : ''}
+              onClick={() => setScopeFilter('user')}
+            >
+              {isEn ? 'User' : 'Kullanıcı'}
+              <span className="seg-count">{userScopeCount}</span>
+            </button>
+            <button
+              className={scopeFilter === 'system' ? 'active' : ''}
+              onClick={() => setScopeFilter('system')}
+            >
+              {isEn ? 'System' : 'Sistem'}
+              <span className="seg-count">{systemScopeCount}</span>
+            </button>
+          </div>
         </div>
 
-        <input
-          className="text-input"
-          style={{ width: 260 }}
-          placeholder={t('searchPlaceholder')}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <select
+            className="text-input"
+            style={{ width: 175 }}
+            aria-label={isEn ? 'Sort entries' : 'Sıralama'}
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as SortMode)}
+          >
+            <option value="status">{isEn ? 'Status (active first)' : 'Durum (önce aktifler)'}</option>
+            <option value="impact">{isEn ? 'Impact' : 'Açılış etkisi'}</option>
+            <option value="name">{isEn ? 'Name (A–Z)' : 'Ad (A–Z)'}</option>
+          </select>
+
+          <input
+            className="text-input"
+            style={{ width: 220 }}
+            placeholder={isEn ? 'Search startup entries...' : 'Başlangıç kayıtlarında ara...'}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
       </div>
 
       {loading && items.length === 0 ? (
         <div className="empty-state">
           <RefreshCw size={22} className="spin" />
         </div>
-      ) : filtered.length === 0 ? (
+      ) : filteredAndSorted.length === 0 ? (
         <div className="empty-state">{t('startupEmptyMsg')}</div>
       ) : (
-        <div className="junk-list">
-          {filtered.map((item) => {
-            const impactClass =
-              item.impact === 'high' ? 'danger' : item.impact === 'medium' ? 'review' : 'safe';
-            const impactText =
-              item.impact === 'high'
-                ? t('startupImpactHigh')
-                : item.impact === 'medium'
-                  ? t('startupImpactMedium')
-                  : t('startupImpactLow');
+        <div className="startup-table-card">
+          <div className="startup-list-head">
+            <span>{isEn ? 'Application' : 'Uygulama'}</span>
+            <span>{isEn ? 'Impact' : 'Etki'}</span>
+            <span>{isEn ? 'Status' : 'Durum'}</span>
+            <span style={{ textAlign: 'right' }}>{isEn ? 'Run at startup' : 'Başlangıçta çalıştır'}</span>
+            <span />
+          </div>
+
+          {filteredAndSorted.map((item) => {
+            const imp = impactMeta(item);
             return (
               <div
                 key={item.id}
-                className={`junk-card ${item.enabled ? 'selected' : ''}`}
-                style={{ opacity: item.enabled ? 1 : 0.72 }}
+                className="startup-list-row"
+                role="button"
+                tabIndex={0}
+                onClick={() => setDetailEntry(item)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setDetailEntry(item);
+                  }
+                }}
               >
-                <div className="junk-card-main">
-                  <div className="app-icon-box" style={{ width: 36, height: 36 }}>
+                <div className="startup-app-cell">
+                  <div className="app-icon-box" style={{ width: 34, height: 34, flexShrink: 0 }}>
                     {icons[item.id] ? (
-                      <img src={icons[item.id]} alt={item.name} />
+                      <img src={icons[item.id]} alt="" />
                     ) : (
                       getInitials(item.name)
                     )}
                   </div>
-
-                  <div className="junk-info">
-                    <div className="junk-title-row">
-                      <span className="junk-title">{item.name}</span>
-                      <span className={`risk-pill ${impactClass}`}>{impactText}</span>
-                      <span className="app-badge">{scopeLabel(item.scope)}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="startup-app-name" title={item.name}>
+                      <span>{item.name}</span>
                       {!item.canToggle && (
                         <span className="app-badge" title={t('startupAdminNote')}>
                           <ShieldAlert size={10} style={{ marginRight: 3, verticalAlign: -1 }} />
-                          {lang === 'en' ? 'Admin' : 'Yönetici'}
+                          {isEn ? 'Admin' : 'Yönetici'}
                         </span>
                       )}
                     </div>
-                    <div className="junk-desc mono" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.command}>
-                      {item.publisher ? `${item.publisher} · ` : ''}
-                      {item.targetPath || item.command}
+                    <div className="startup-app-pub" title={item.publisher || item.targetPath}>
+                      {item.publisher || (isEn ? 'Unknown publisher' : 'Bilinmeyen yayıncı')}
                     </div>
                   </div>
+                </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {item.targetPath && (
-                      <button
-                        className="icon-btn"
-                        title={t('openFolderTitle')}
-                        onClick={() => window.kapsul.apps.openFolder(item.targetPath)}
-                      >
-                        <FolderOpen size={14} />
-                      </button>
-                    )}
+                <div>
+                  <span className={`risk-pill ${imp.cls}`} title={imp.title}>
+                    {imp.label}
+                  </span>
+                </div>
 
-                    {item.canDelete && (
-                      <button
-                        className="icon-btn"
-                        title={t('startupDeleteTitle')}
-                        disabled={busyId === item.id}
-                        onClick={() => setConfirmDeleteItem(item)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
+                <div>
+                  <span className={`startup-status-label ${item.enabled ? 'active' : 'disabled'}`}>
+                    <span className="startup-status-dot" aria-hidden="true" />
+                    {item.enabled
+                      ? isEn
+                        ? 'Enabled'
+                        : 'Etkin'
+                      : isEn
+                        ? 'Disabled'
+                        : 'Devre Dışı'}
+                  </span>
+                </div>
 
-                    <button
-                      className={`switch-pill ${item.enabled ? 'on' : 'off'}`}
-                      disabled={busyId === item.id}
-                      title={!item.canToggle ? t('startupAdminNote') : undefined}
-                      onClick={() => void handleToggle(item)}
-                    >
-                      <Power size={12} />
-                      <span>{item.enabled ? t('onLabel') : t('offLabel')}</span>
-                    </button>
-                  </div>
+                <div
+                  className="startup-toggle-cell"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={item.enabled}
+                    aria-label={`${isEn ? 'Run at startup' : 'Başlangıçta çalıştır'}: ${item.name}`}
+                    className={`toggle-switch ${item.enabled ? 'on' : 'off'}`}
+                    disabled={busyId === item.id || !item.canToggle}
+                    title={
+                      !item.canToggle
+                        ? t('startupAdminNote')
+                        : isEn
+                          ? 'Run at startup'
+                          : 'Başlangıçta çalıştır'
+                    }
+                    onClick={() => void handleToggle(item)}
+                  >
+                    <span className="toggle-switch-thumb" />
+                  </button>
+                </div>
+
+                <div
+                  style={{ display: 'flex', justifyContent: 'flex-end' }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={isEn ? 'More actions' : 'Diğer işlemler'}
+                    onClick={(e) => openRowMenu(e, item)}
+                  >
+                    <MoreHorizontal size={15} />
+                  </button>
                 </div>
               </div>
             );
@@ -387,143 +612,329 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         </div>
       )}
 
-      {/* Add Startup App Modal */}
-      {addOpen && createPortal(
-        <div className="modal-backdrop" onClick={() => setAddOpen(false)}>
+      {/* Portal Three-Dot Row Actions Menu */}
+      {rowMenu &&
+        createPortal(
           <div
-            className="modal-box"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('startupAddModalTitle')}
-            style={{ maxWidth: 540 }}
-            onClick={(e) => e.stopPropagation()}
+            className="app-row-popover"
+            style={{ top: rowMenu.top, left: rowMenu.left, width: 210 }}
+            onPointerDown={(e) => e.stopPropagation()}
           >
-            <h3>{t('startupAddModalTitle')}</h3>
-
-            <div className="segmented" style={{ marginBottom: 14 }}>
+            <button
+              type="button"
+              onClick={() => {
+                const target = rowMenu.entry;
+                setRowMenu(null);
+                setDetailEntry(target);
+              }}
+            >
+              <Info size={13} />
+              <span>{isEn ? 'View details' : 'Detayları görüntüle'}</span>
+            </button>
+            {rowMenu.entry.targetPath && (
               <button
-                className={addTab === 'installed' ? 'active' : ''}
-                onClick={() => setAddTab('installed')}
+                type="button"
+                onClick={() => {
+                  const p = rowMenu.entry.targetPath;
+                  setRowMenu(null);
+                  void window.kapsul.apps.openFolder(p);
+                }}
               >
-                {t('startupPickInstalledTab')}
+                <FolderOpen size={13} />
+                <span>{isEn ? 'Open file location' : 'Dosya konumunu aç'}</span>
               </button>
+            )}
+            {rowMenu.entry.canDelete && (
               <button
-                className={addTab === 'file' ? 'active' : ''}
-                onClick={() => setAddTab('file')}
+                type="button"
+                className="danger"
+                onClick={() => {
+                  const target = rowMenu.entry;
+                  setRowMenu(null);
+                  setConfirmDeleteItem(target);
+                }}
               >
-                {t('startupPickFileTab')}
+                <Trash2 size={13} />
+                <span>{isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}</span>
               </button>
-            </div>
+            )}
+          </div>,
+          document.body
+        )}
 
-            {addTab === 'installed' ? (
-              <div>
-                <div style={{ position: 'relative', marginBottom: 8 }}>
-                  <Search
-                    size={13}
-                    style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-muted)' }}
-                  />
-                  <input
-                    className="text-input"
-                    style={{ width: '100%', paddingLeft: 28 }}
-                    placeholder={t('searchPlaceholder')}
-                    value={appSearch}
-                    onChange={(e) => setAppSearch(e.target.value)}
-                  />
+      {/* Entry Details Modal */}
+      {detailEntry &&
+        createPortal(
+          <div className="modal-backdrop" onClick={() => setDetailEntry(null)}>
+            <div
+              className="modal-box"
+              role="dialog"
+              aria-modal="true"
+              aria-label={detailEntry.name}
+              style={{ maxWidth: 560 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <div className="app-icon-box" style={{ width: 38, height: 38, flexShrink: 0 }}>
+                    {icons[detailEntry.id] ? (
+                      <img src={icons[detailEntry.id]} alt="" />
+                    ) : (
+                      getInitials(detailEntry.name)
+                    )}
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <h3 style={{ margin: 0, fontSize: 15.5 }}>{detailEntry.name}</h3>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                      {detailEntry.publisher || (isEn ? 'Unknown publisher' : 'Bilinmeyen yayıncı')} ·{' '}
+                      {isUserScope(detailEntry.scope)
+                        ? isEn
+                          ? 'User scope'
+                          : 'Kullanıcı kapsamı'
+                        : isEn
+                          ? 'System scope'
+                          : 'Sistem kapsamı'}
+                    </div>
+                  </div>
                 </div>
-                <div className="plan-table-wrap" style={{ maxHeight: 240, marginBottom: 12 }}>
-                  <table className="plan-table">
-                    <tbody>
-                      {addableInstalledApps.map((a) => (
-                        <tr
-                          key={a.id}
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            setNewName(a.name);
-                            setNewPath(a.launchTarget);
-                            setAddTab('file');
-                          }}
-                        >
-                          <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{a.name}</td>
-                          <td style={{ fontSize: 11.5 }}>{a.publisher}</td>
-                          <td style={{ textAlign: 'right' }}>
-                            <span className="nav-badge">+</span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <button type="button" className="icon-btn" onClick={() => setDetailEntry(null)}>
+                  <X size={15} />
+                </button>
               </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
-                <label className="field-label">
-                  <span>{t('startupNameLabel')}</span>
-                  <input
-                    className="text-input"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="Discord / VS Code"
-                  />
-                </label>
 
-                <label className="field-label">
-                  <span>{t('startupPathLabel')}</span>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input
-                      className="text-input mono"
-                      style={{ flex: 1 }}
-                      value={newPath}
-                      onChange={(e) => setNewPath(e.target.value)}
-                      placeholder="C:\Path\To\App.exe"
-                    />
-                    <button className="btn btn-sm" onClick={handlePickFile}>
-                      {t('startupBrowseBtn')}
+              <div className="startup-detail-fields">
+                <div className="startup-detail-field">
+                  <div className="startup-detail-label">
+                    <span>{isEn ? 'Full file path' : 'Tam dosya yolu'}</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!detailEntry.targetPath}
+                      onClick={() => void copyValue('path', detailEntry.targetPath)}
+                    >
+                      {copiedField === 'path' ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedField === 'path' ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
                     </button>
                   </div>
-                </label>
+                  <div className="startup-detail-value mono">
+                    {detailEntry.targetPath || '—'}
+                  </div>
+                </div>
 
-                <label className="field-label">
-                  <span>{t('startupArgsLabel')}</span>
-                  <input
-                    className="text-input mono"
-                    value={newArgs}
-                    onChange={(e) => setNewArgs(e.target.value)}
-                    placeholder="--minimized"
-                  />
-                </label>
+                <div className="startup-detail-field">
+                  <div className="startup-detail-label">
+                    <span>{isEn ? 'Command arguments' : 'Komut argümanları'}</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!detailEntry.args && !detailEntry.command}
+                      onClick={() => void copyValue('args', detailEntry.args || detailEntry.command)}
+                    >
+                      {copiedField === 'args' ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedField === 'args' ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
+                    </button>
+                  </div>
+                  <div className="startup-detail-value mono">
+                    {detailEntry.args || (isEn ? 'None' : 'Yok')}
+                  </div>
+                </div>
+
+                <div className="startup-detail-field">
+                  <div className="startup-detail-label">
+                    <span>{isEn ? 'Entry source' : 'Kayıt kaynağı'}</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        void copyValue('source', detailEntry.sourceDetail || getSourceFallback(detailEntry.scope))
+                      }
+                    >
+                      {copiedField === 'source' ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedField === 'source' ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
+                    </button>
+                  </div>
+                  <div className="startup-detail-value mono">
+                    {detailEntry.sourceDetail || getSourceFallback(detailEntry.scope)}
+                  </div>
+                </div>
               </div>
-            )}
 
-            <div className="modal-actions">
-              <button className="btn" onClick={() => setAddOpen(false)}>
-                {t('cancelBtn')}
-              </button>
-              {addTab === 'file' && (
-                <button
-                  className="btn btn-primary"
-                  disabled={!newName.trim() || !newPath.trim() || adding}
-                  onClick={handleSubmitAdd}
-                >
-                  {t('addStartupBtn')}
+              <div className="modal-actions" style={{ justifyContent: 'space-between', marginTop: 16 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {detailEntry.targetPath && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void window.kapsul.apps.openFolder(detailEntry.targetPath)}
+                    >
+                      <FolderOpen size={13} />
+                      {isEn ? 'Open file location' : 'Dosya konumunu aç'}
+                    </button>
+                  )}
+                  {detailEntry.canDelete && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => setConfirmDeleteItem(detailEntry)}
+                    >
+                      <Trash2 size={13} />
+                      {isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}
+                    </button>
+                  )}
+                </div>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setDetailEntry(null)}>
+                  {isEn ? 'Close' : 'Kapat'}
                 </button>
-              )}
+              </div>
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
+
+      {/* Add Startup App Modal */}
+      {addOpen &&
+        createPortal(
+          <div className="modal-backdrop" onClick={() => setAddOpen(false)}>
+            <div
+              className="modal-box"
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('startupAddModalTitle')}
+              style={{ maxWidth: 540 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3>{t('startupAddModalTitle')}</h3>
+
+              <div className="segmented" style={{ marginBottom: 14 }}>
+                <button
+                  className={addTab === 'installed' ? 'active' : ''}
+                  onClick={() => setAddTab('installed')}
+                >
+                  {t('startupPickInstalledTab')}
+                </button>
+                <button
+                  className={addTab === 'file' ? 'active' : ''}
+                  onClick={() => setAddTab('file')}
+                >
+                  {t('startupPickFileTab')}
+                </button>
+              </div>
+
+              {addTab === 'installed' ? (
+                <div>
+                  <div style={{ position: 'relative', marginBottom: 8 }}>
+                    <Search
+                      size={13}
+                      style={{
+                        position: 'absolute',
+                        left: 9,
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        color: 'var(--ink-muted)',
+                      }}
+                    />
+                    <input
+                      className="text-input"
+                      style={{ width: '100%', paddingLeft: 28 }}
+                      placeholder={t('searchPlaceholder')}
+                      value={appSearch}
+                      onChange={(e) => setAppSearch(e.target.value)}
+                    />
+                  </div>
+                  <div className="plan-table-wrap" style={{ maxHeight: 240, marginBottom: 12 }}>
+                    <table className="plan-table">
+                      <tbody>
+                        {addableInstalledApps.map((a) => (
+                          <tr
+                            key={a.id}
+                            style={{ cursor: 'pointer' }}
+                            onClick={() => {
+                              setNewName(a.name);
+                              setNewPath(a.launchTarget);
+                              setAddTab('file');
+                            }}
+                          >
+                            <td style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>{a.name}</td>
+                            <td style={{ fontSize: 11.5 }}>{a.publisher}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <span className="nav-badge">+</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+                  <label className="field-label">
+                    <span>{t('startupNameLabel')}</span>
+                    <input
+                      className="text-input"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder="Discord / VS Code"
+                    />
+                  </label>
+
+                  <label className="field-label">
+                    <span>{t('startupPathLabel')}</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        className="text-input mono"
+                        style={{ flex: 1 }}
+                        value={newPath}
+                        onChange={(e) => setNewPath(e.target.value)}
+                        placeholder="C:\Path\To\App.exe"
+                      />
+                      <button className="btn btn-sm" onClick={handlePickFile}>
+                        {t('startupBrowseBtn')}
+                      </button>
+                    </div>
+                  </label>
+
+                  <label className="field-label">
+                    <span>{t('startupArgsLabel')}</span>
+                    <input
+                      className="text-input mono"
+                      value={newArgs}
+                      onChange={(e) => setNewArgs(e.target.value)}
+                      placeholder="--minimized"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div className="modal-actions">
+                <button className="btn" onClick={() => setAddOpen(false)}>
+                  {t('cancelBtn')}
+                </button>
+                {addTab === 'file' && (
+                  <button
+                    className="btn btn-primary"
+                    disabled={!newName.trim() || !newPath.trim() || adding}
+                    onClick={handleSubmitAdd}
+                  >
+                    {t('addStartupBtn')}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <ConfirmModal
         open={Boolean(confirmDeleteItem)}
-        title={t('startupDeleteTitle')}
+        title={isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}
         description={
           confirmDeleteItem
-            ? lang === 'en'
-              ? `Remove "${confirmDeleteItem.name}" from Windows startup? The application itself will remain installed.`
-              : `"${confirmDeleteItem.name}" Windows başlangıç listesinden kaldırılsın mı? Uygulama bilgisayarda kurulu kalmaya devam eder.`
+            ? isEn
+              ? `Delete the startup entry for "${confirmDeleteItem.name}"? The application itself will remain installed on your PC.`
+              : `"${confirmDeleteItem.name}" başlangıç kaydı silinsin mi? Uygulamanın kendisi bilgisayarda kurulu kalmaya devam eder.`
             : undefined
         }
-        confirmLabel={lang === 'en' ? 'Remove' : 'Kaldır'}
+        confirmLabel={isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}
         cancelLabel={t('cancelBtn')}
         variant="danger"
         busy={Boolean(confirmDeleteItem && busyId === confirmDeleteItem.id)}

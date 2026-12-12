@@ -33,7 +33,7 @@ export function PcHealthSummaryCard({
   onOpenCleaner,
 }: PcHealthSummaryCardProps) {
   const { lang } = useI18n();
-  const isEn = lang === 'en';
+  const isEn = lang !== 'tr';
   const [expanded, setExpanded] = useState(false);
 
   const unusedCount = summary?.unusedHeavyApps.length ?? 0;

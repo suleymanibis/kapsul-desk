@@ -1,10 +1,13 @@
-import type {
-  AppCategoryId,
-  AppTheme,
+import {
+  isSupportedLanguage,
+  type AppCategoryId,
+  type AppTheme,
   CustomFolderRule,
+  DesktopGroupProfileSlot,
   DesktopZoneDef,
   FolderAutoWatchMode,
   KapsulBackupPayload,
+  NamedDesktopGroupProfile,
   NamedZoneProfile,
   PortableAppSettings,
   SemanticDesktopGroup,
@@ -83,7 +86,7 @@ const VALID_APP_THEMES = new Set<AppTheme>(['dark', 'light', 'system']);
 export function buildPortableBackup(data: PersistedUserData, appVersion: string): KapsulBackupPayload {
   const s = data.settings;
   const portableSettings: PortableAppSettings = {
-    language: s.language === 'en' ? 'en' : 'tr',
+    language: isSupportedLanguage(s.language) ? s.language : 'tr',
     theme: VALID_APP_THEMES.has(s.theme) ? s.theme : 'dark',
     autoWatchDesktop: Boolean(s.autoWatchDesktop),
     autoWatchDelayMs: Math.max(800, Math.min(8000, Number(s.autoWatchDelayMs) || 2000)),
@@ -98,6 +101,10 @@ export function buildPortableBackup(data: PersistedUserData, appVersion: string)
     defaultCleanMode: s.defaultCleanMode === 'permanent' ? 'permanent' : 'trash',
     autoCheckUpdates: Boolean(s.autoCheckUpdates),
     globalPaletteShortcut: Boolean(s.globalPaletteShortcut),
+    uptimeAlertsEnabled: Boolean(s.uptimeAlertsEnabled),
+    uptimeThresholdHours: Math.max(1, Math.min(48, Math.round(Number(s.uptimeThresholdHours) || 4))),
+    uptimeMaxNotifications: Math.max(1, Math.min(20, Math.round(Number(s.uptimeMaxNotifications) || 3))),
+    uptimeIntervalMinutes: Math.max(5, Math.min(240, Math.round(Number(s.uptimeIntervalMinutes) || 30))),
   };
 
   return {
@@ -139,6 +146,13 @@ export function buildPortableBackup(data: PersistedUserData, appVersion: string)
           ([k, v]) => typeof k === 'string' && typeof v === 'string' && !/^[a-z]:\\/i.test(k)
         )
       ),
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    })),
+    savedGroupProfiles: (data.savedGroupProfiles ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      groups: p.groups.map((g) => ({ ...g, matchGroups: [...g.matchGroups] })),
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
     })),
@@ -221,7 +235,7 @@ export function parseAndValidateBackup(
 
   const rs = parsed.settings;
   const settings: PortableAppSettings = {
-    language: rs.language === 'en' ? 'en' : 'tr',
+    language: isSupportedLanguage(rs.language) ? rs.language : 'tr',
     theme:
       typeof rs.theme === 'string' && VALID_APP_THEMES.has(rs.theme as AppTheme)
         ? (rs.theme as AppTheme)
@@ -266,6 +280,22 @@ export function parseAndValidateBackup(
       typeof rs.globalPaletteShortcut === 'boolean'
         ? rs.globalPaletteShortcut
         : Boolean(DEFAULT_SETTINGS.globalPaletteShortcut),
+    uptimeAlertsEnabled:
+      typeof rs.uptimeAlertsEnabled === 'boolean'
+        ? rs.uptimeAlertsEnabled
+        : DEFAULT_SETTINGS.uptimeAlertsEnabled,
+    uptimeThresholdHours:
+      typeof rs.uptimeThresholdHours === 'number' && Number.isFinite(rs.uptimeThresholdHours)
+        ? Math.max(1, Math.min(48, Math.round(rs.uptimeThresholdHours)))
+        : DEFAULT_SETTINGS.uptimeThresholdHours,
+    uptimeMaxNotifications:
+      typeof rs.uptimeMaxNotifications === 'number' && Number.isFinite(rs.uptimeMaxNotifications)
+        ? Math.max(1, Math.min(20, Math.round(rs.uptimeMaxNotifications)))
+        : DEFAULT_SETTINGS.uptimeMaxNotifications,
+    uptimeIntervalMinutes:
+      typeof rs.uptimeIntervalMinutes === 'number' && Number.isFinite(rs.uptimeIntervalMinutes)
+        ? Math.max(5, Math.min(240, Math.round(rs.uptimeIntervalMinutes)))
+        : DEFAULT_SETTINGS.uptimeIntervalMinutes,
   };
 
   if (!Array.isArray(parsed.customFolderRules)) {
@@ -409,6 +439,59 @@ export function parseAndValidateBackup(
     });
   }
 
+  const savedGroupProfiles: NamedDesktopGroupProfile[] = [];
+  if (Array.isArray(parsed.savedGroupProfiles)) {
+    const now = new Date().toISOString();
+    for (const rawProf of parsed.savedGroupProfiles.slice(0, 20)) {
+      if (!isRecord(rawProf)) continue;
+      const name = typeof rawProf.name === 'string' ? rawProf.name.trim().slice(0, 48) : '';
+      if (!name || !Array.isArray(rawProf.groups)) continue;
+      const slots: DesktopGroupProfileSlot[] = [];
+      for (const rawSlot of rawProf.groups.slice(0, 7)) {
+        if (!isRecord(rawSlot)) continue;
+        const title = typeof rawSlot.title === 'string' ? rawSlot.title.trim().slice(0, 48) : '';
+        if (!title) continue;
+        const kind =
+          rawSlot.kind === 'todo' || rawSlot.kind === 'weather' ? rawSlot.kind : 'files';
+        const matchGroups = Array.isArray(rawSlot.matchGroups)
+          ? rawSlot.matchGroups.filter(
+              (g): g is SemanticDesktopGroup =>
+                typeof g === 'string' && VALID_SEMANTIC_GROUPS.has(g as SemanticDesktopGroup)
+            )
+          : [];
+        slots.push({
+          title,
+          kind,
+          color:
+            typeof rawSlot.color === 'string' && /^#[0-9a-f]{6}$/i.test(rawSlot.color)
+              ? rawSlot.color
+              : '#6b8cae',
+          bgOpacity:
+            typeof rawSlot.bgOpacity === 'number' && Number.isFinite(rawSlot.bgOpacity)
+              ? Math.max(0.15, Math.min(0.95, rawSlot.bgOpacity))
+              : 0.72,
+          xPct: Math.max(0, Math.min(92, Number(rawSlot.xPct) || 2)),
+          yPct: Math.max(0, Math.min(92, Number(rawSlot.yPct) || 3)),
+          wPct: Math.max(12, Math.min(96, Number(rawSlot.wPct) || 28)),
+          hPct: Math.max(14, Math.min(96, Number(rawSlot.hPct) || 40)),
+          matchGroups,
+          isFallback: rawSlot.isFallback ? true : undefined,
+        });
+      }
+      if (slots.length === 0) continue;
+      savedGroupProfiles.push({
+        id:
+          typeof rawProf.id === 'string' && rawProf.id.trim()
+            ? rawProf.id.trim().slice(0, 64)
+            : `gprof-imp-${savedGroupProfiles.length + 1}`,
+        name,
+        groups: slots,
+        createdAt: typeof rawProf.createdAt === 'string' ? rawProf.createdAt : now,
+        updatedAt: typeof rawProf.updatedAt === 'string' ? rawProf.updatedAt : now,
+      });
+    }
+  }
+
   return {
     ok: true,
     payload: {
@@ -421,6 +504,7 @@ export function parseAndValidateBackup(
       favorites,
       ...(palettePinnedApps !== undefined ? { palettePinnedApps } : {}),
       savedZoneProfiles,
+      ...(savedGroupProfiles.length > 0 ? { savedGroupProfiles } : {}),
     },
   };
 }

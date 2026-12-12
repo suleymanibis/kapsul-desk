@@ -261,6 +261,7 @@ export interface JunkScanResult {
 export interface JunkCleanResult {
   cleanedFiles: number;
   skippedFiles: number;
+  failedFiles: number;
   freedBytes: number;
   mode: 'trash' | 'permanent';
   cancelled?: boolean;
@@ -284,18 +285,23 @@ export interface JunkCleanProgress {
 // Startup Apps Manager Types
 export type StartupScope = 'hkcu-run' | 'hklm-run' | 'hklm-run32' | 'user-folder' | 'common-folder';
 
+export type StartupImpact = 'low' | 'medium' | 'high' | 'unknown';
+
 export interface StartupAppEntry {
   id: string;
   name: string;
   command: string;
   targetPath: string;
+  args?: string;
   scope: StartupScope;
+  sourceDetail?: string;
   enabled: boolean;
   canToggle: boolean;
   canDelete: boolean;
   publisher: string;
   iconPath?: string;
-  impact: 'low' | 'medium' | 'high';
+  impact: StartupImpact;
+  impactEstimated?: boolean;
 }
 
 export interface AddStartupAppInput {
@@ -355,6 +361,7 @@ export interface SystemTelemetry {
   hostname: string;
   username: string;
   osVersion: string;
+  uptimeSeconds: number;
   totalMemBytes: number;
   freeMemBytes: number;
   diskFreeBytes: number;
@@ -545,7 +552,32 @@ export interface BulkRenameResult {
 }
 
 // Settings, Language, Theme, Live Auto-Watch & About Types
-export type AppLanguage = 'tr' | 'en';
+export type AppLanguage = 'tr' | 'en' | 'de' | 'es' | 'fr' | 'pt';
+
+export const SUPPORTED_LANGUAGES: readonly AppLanguage[] = [
+  'tr',
+  'en',
+  'de',
+  'es',
+  'fr',
+  'pt',
+] as const;
+
+export const LANGUAGE_META: Record<
+  AppLanguage,
+  { code: string; nativeName: string; locale: string }
+> = {
+  tr: { code: 'TR', nativeName: 'Türkçe', locale: 'tr-TR' },
+  en: { code: 'EN', nativeName: 'English', locale: 'en-US' },
+  de: { code: 'DE', nativeName: 'Deutsch', locale: 'de-DE' },
+  es: { code: 'ES', nativeName: 'Español', locale: 'es-ES' },
+  fr: { code: 'FR', nativeName: 'Français', locale: 'fr-FR' },
+  pt: { code: 'PT', nativeName: 'Português', locale: 'pt-BR' },
+};
+
+export function isSupportedLanguage(value: unknown): value is AppLanguage {
+  return typeof value === 'string' && (SUPPORTED_LANGUAGES as readonly string[]).includes(value);
+}
 
 export type AppTheme = 'dark' | 'light' | 'system';
 
@@ -590,6 +622,21 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   skippedUpdateVersion: string | null;
   globalPaletteShortcut?: boolean;
+  uptimeAlertsEnabled: boolean;
+  uptimeThresholdHours: number;
+  uptimeMaxNotifications: number;
+  uptimeIntervalMinutes: number;
+  onboardingCompleted?: boolean;
+}
+
+export interface UptimeAlertStatus {
+  enabled: boolean;
+  thresholdHours: number;
+  maxNotifications: number;
+  intervalMinutes: number;
+  uptimeSeconds: number;
+  sentCount: number;
+  lastSentAt: string | null;
 }
 
 // Auto-Updater Types (Optional, User-Controlled)
@@ -719,6 +766,10 @@ export interface PortableAppSettings {
   defaultCleanMode: 'trash' | 'permanent';
   autoCheckUpdates: boolean;
   globalPaletteShortcut?: boolean;
+  uptimeAlertsEnabled?: boolean;
+  uptimeThresholdHours?: number;
+  uptimeMaxNotifications?: number;
+  uptimeIntervalMinutes?: number;
 }
 
 export interface KapsulBackupPayload {
@@ -731,6 +782,7 @@ export interface KapsulBackupPayload {
   favorites: string[];
   palettePinnedApps?: string[] | null;
   savedZoneProfiles: NamedZoneProfile[];
+  savedGroupProfiles?: NamedDesktopGroupProfile[];
 }
 
 export interface BackupExportResult {
@@ -790,9 +842,82 @@ export interface DesktopGroupItem {
   addedAt: string;
 }
 
+export type DesktopGroupKind = 'files' | 'todo' | 'weather';
+
+export interface DesktopTodoItem {
+  id: string;
+  text: string;
+  completed: boolean;
+  /** Local calendar date YYYY-MM-DD */
+  dueDate: string;
+  createdAt: string;
+}
+
+export interface DesktopWeatherConfig {
+  mode: 'auto' | 'manual';
+  city: string;
+  country?: string;
+  latitude?: number;
+  longitude?: number;
+  unit: 'c' | 'f';
+}
+
+export interface WeatherForecastDay {
+  date: string;
+  weatherCode: number;
+  tempMaxC: number;
+  tempMinC: number;
+}
+
+export interface WeatherData {
+  city: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+  temperatureC: number;
+  feelsLikeC: number;
+  humidity: number;
+  windKmh: number;
+  weatherCode: number;
+  isDay: boolean;
+  daily: WeatherForecastDay[];
+  fetchedAt: string;
+}
+
+export interface WeatherCityMatch {
+  name: string;
+  country: string;
+  admin1?: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface DesktopGroupProfileSlot {
+  title: string;
+  kind?: DesktopGroupKind;
+  color: string;
+  bgOpacity: number;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  matchGroups: SemanticDesktopGroup[];
+  isFallback?: boolean;
+}
+
+export interface NamedDesktopGroupProfile {
+  id: string;
+  name: string;
+  groups: DesktopGroupProfileSlot[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DesktopGroupWindow {
   id: string;
   title: string;
+  /** Group widget type (defaults to 'files') */
+  kind?: DesktopGroupKind;
   x: number;
   y: number;
   /** User's intended resting X position before elastic reflow shifts */
@@ -803,15 +928,35 @@ export interface DesktopGroupWindow {
   height: number;
   color: string; // hex accent color e.g. '#6b8cae'
   bgOpacity: number; // 0.15..0.95
+  blurEnabled?: boolean;
   locked: boolean;
   collapsed: boolean;
+  /** Semantic categories assigned to this group (used by auto-watch and templates/profiles) */
+  matchGroups?: SemanticDesktopGroup[];
+  isFallback?: boolean;
   items: DesktopGroupItem[];
+  /** Tasks for 'todo' widget groups */
+  todoItems?: DesktopTodoItem[];
+  /** Location & unit settings for 'weather' widget groups */
+  weatherConfig?: DesktopWeatherConfig;
   /** True when this group requires a password to reveal/open its hidden items */
   passwordProtected?: boolean;
   /** Stored only on disk in main process (never sent to renderer) */
   passwordHash?: string;
   /** Stored only on disk in main process (never sent to renderer) */
   passwordSalt?: string;
+  /** Stored only on disk in main process (never sent to renderer) */
+  recoveryKeyHash?: string;
+  /** Stored only on disk in main process (never sent to renderer) */
+  recoveryKeySalt?: string;
+  /** Safe user-facing security question shown on Forgot Password */
+  securityQuestion?: string;
+  /** Stored only on disk in main process (never sent to renderer) */
+  securityAnswerHash?: string;
+  /** Stored only on disk in main process (never sent to renderer) */
+  securityAnswerSalt?: string;
+  /** Runtime computed flag sent to renderer: true if recovery key or security question exists */
+  hasRecovery?: boolean;
   /** Runtime computed flag sent to renderer: true while locked and contents hidden */
   isPasswordLocked?: boolean;
   /** Runtime count of hidden items while locked (so filenames never leak) */

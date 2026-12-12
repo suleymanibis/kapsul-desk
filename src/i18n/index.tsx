@@ -1,14 +1,30 @@
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
-import type {
-  AppCategoryId,
-  AppLanguage,
-  DesktopPatternId,
-  JunkCategoryId,
-  SemanticDesktopGroup,
-  SubfolderCategoryGroup,
-  ZonePatternId,
+import {
+  LANGUAGE_META,
+  type AppCategoryId,
+  type AppLanguage,
+  type DesktopPatternId,
+  type JunkCategoryId,
+  type SemanticDesktopGroup,
+  type SubfolderCategoryGroup,
+  type ZonePatternId,
 } from '@shared/types';
 import { ZONE_PATTERNS } from '@shared/zonePatterns';
+import { DE_LOCALE } from './locales/de';
+import { ES_LOCALE } from './locales/es';
+import { FR_LOCALE } from './locales/fr';
+import { PT_LOCALE } from './locales/pt';
+
+export function getLocaleTag(lang: AppLanguage): string {
+  return LANGUAGE_META[lang]?.locale ?? 'en-US';
+}
+
+export function pickLang<T>(
+  lang: AppLanguage,
+  map: Partial<Record<AppLanguage, T>> & { tr: T; en: T }
+): T {
+  return map[lang] ?? map.en;
+}
 
 export const CATEGORY_I18N: Record<
   AppLanguage,
@@ -108,6 +124,10 @@ export const CATEGORY_I18N: Record<
       description: 'Uncategorized or custom applications',
     },
   },
+  de: DE_LOCALE.categories,
+  es: ES_LOCALE.categories,
+  fr: FR_LOCALE.categories,
+  pt: PT_LOCALE.categories,
 };
 
 export const DESKTOP_PATTERN_I18N: Record<
@@ -190,6 +210,10 @@ export const DESKTOP_PATTERN_I18N: Record<
         'Groups loose files by last modified date such as Arsiv_2026-11 — ideal for busy project milestones.',
     },
   },
+  de: DE_LOCALE.desktopPatterns,
+  es: ES_LOCALE.desktopPatterns,
+  fr: FR_LOCALE.desktopPatterns,
+  pt: PT_LOCALE.desktopPatterns,
 };
 
 export const ZONE_PATTERN_EN: Record<
@@ -257,19 +281,28 @@ export const ZONE_PATTERN_EN: Record<
   },
 };
 
+const ZONE_PATTERNS_BY_LANG = {
+  en: ZONE_PATTERN_EN,
+  de: DE_LOCALE.zonePatterns,
+  es: ES_LOCALE.zonePatterns,
+  fr: FR_LOCALE.zonePatterns,
+  pt: PT_LOCALE.zonePatterns,
+} as const;
+
 export function getLocalizedZonePatterns(lang: AppLanguage) {
   if (lang === 'tr') return ZONE_PATTERNS;
+  const localized = ZONE_PATTERNS_BY_LANG[lang] ?? ZONE_PATTERN_EN;
   return ZONE_PATTERNS.map((pat) => {
-    const en = ZONE_PATTERN_EN[pat.id];
+    const loc = localized[pat.id] ?? ZONE_PATTERN_EN[pat.id];
     return {
       ...pat,
-      name: en.name,
-      tagline: en.tagline,
-      description: en.description,
+      name: loc.name,
+      tagline: loc.tagline,
+      description: loc.description,
       zones: pat.zones.map((z) => ({
         ...z,
-        title: en.zones[z.id]?.title ?? z.title,
-        subtitle: en.zones[z.id]?.subtitle ?? z.subtitle,
+        title: loc.zones[z.id]?.title ?? z.title,
+        subtitle: loc.zones[z.id]?.subtitle ?? z.subtitle,
       })),
     };
   });
@@ -277,92 +310,136 @@ export function getLocalizedZonePatterns(lang: AppLanguage) {
 
 export const JUNK_CATEGORY_I18N: Record<
   AppLanguage,
-  Record<JunkCategoryId, { title: string; description: string }>
+  Record<JunkCategoryId, { title: string; description: string; badge: string; badgeTone: 'info' | 'review' | 'neutral' }>
 > = {
   tr: {
     'user-temp': {
       title: 'Kullanıcı Geçici Dosyaları',
-      description: '24 saatten eski geçici uygulama dosyaları temizlenir, aktif dosyalar atlanır.',
+      description: '24 saatten eski geçici uygulama dosyaları. Gerekirse uygulamalar bunları yeniden oluşturur.',
+      badge: 'Yeniden oluşturulabilir',
+      badgeTone: 'info',
     },
     'browser-cache': {
       title: 'Tarayıcı Önbellekleri',
-      description: 'Chrome, Edge, Brave, Opera ve Firefox disk önbelleği. Oturumlar ve çerezler korunur.',
+      description: 'Önbellek gerekirse yeniden oluşturulabilir. Yalnızca önbellek klasörleri taranır; oturum ve çerez klasörleri taranmaz.',
+      badge: 'Yeniden oluşturulabilir',
+      badgeTone: 'info',
     },
     'recycle-bin': {
       title: 'Geri Dönüşüm Kutusu',
-      description: 'Geri Dönüşüm Kutusunda bekleyen silinmiş öğeler.',
+      description: 'Kurtarmak isteyebileceğin silinmiş dosyalar içerebilir. Boşaltmadan önce içeriği incele.',
+      badge: 'İçeriği incele',
+      badgeTone: 'review',
     },
     'windows-temp': {
       title: 'Windows Geçici Dosyaları',
-      description: 'Windows Temp klasöründeki 24 saatten eski geçici sistem dosyaları.',
+      description: 'Windows Temp içindeki 24 saatten eski geçici dosyalar. Kullanımdaki dosyalar atlanır.',
+      badge: 'Yeniden oluşturulabilir',
+      badgeTone: 'info',
     },
     'crash-dumps': {
       title: 'Çökme Dökümleri ve Shader',
-      description: 'Uygulama çökme kayıtları ve eski Direct3D shader önbelleği.',
+      description: 'Eski hata günlükleri ve Direct3D shader dosyaları. Sorun gidermiyorsan güvenle silebilirsin.',
+      badge: 'Hata günlükleri',
+      badgeTone: 'neutral',
     },
     'thumbnail-cache': {
       title: 'Küçük Resim Önbelleği',
-      description: 'Dosya Gezgini önizleme önbelleği. Windows gerekince yeniden oluşturur.',
+      description: 'Önbellek gerekirse Windows tarafından otomatik yeniden oluşturulur.',
+      badge: 'Yeniden oluşturulabilir',
+      badgeTone: 'info',
     },
     'old-installers': {
       title: 'Eski Kurulum Paketleri',
-      description: 'İndirilenler klasöründe 30 günden eski kurulum dosyaları.',
+      description: 'İndirilenler klasöründe 30 günden eski kurulum dosyaları. Yeniden kurmak isteyeceklerin varsa koru.',
+      badge: 'İçeriği incele',
+      badgeTone: 'review',
     },
     'empty-folders': {
       title: 'Boş Klasörler',
-      description: 'Masaüstü ve İndirilenler içindeki tamamen boş alt klasörler.',
+      description: 'Masaüstü ve İndirilenler içindeki tamamen boş klasörler. Silmeden önce adlarını kontrol et.',
+      badge: 'İçeriği incele',
+      badgeTone: 'review',
     },
     'dev-caches': {
       title: 'Geliştirici Önbellekleri',
-      description: 'npm, pnpm, Yarn, pip, NuGet, Gradle ve Cargo paket önbellekleri. İsteğe bağlıdır ve yeniden indirilebilir.',
+      description: 'npm, pnpm, Yarn, pip, NuGet, Gradle ve Cargo paket önbellekleri. Sonraki kurulumda yeniden indirilir.',
+      badge: 'Yeniden oluşturulabilir',
+      badgeTone: 'info',
     },
     'gamer-caches': {
       title: 'Oyuncu Önbellekleri',
-      description: 'NVIDIA DXCache, AMD DxCache ve Steam kurulum kalıntıları. İsteğe bağlıdır.',
+      description: 'NVIDIA/AMD shader önbelleği ve Steam _CommonRedist dosyaları. Shader dosyaları oyun açılırken yeniden derlenir.',
+      badge: 'Yeniden oluşturulabilir',
+      badgeTone: 'info',
     },
   },
   en: {
     'user-temp': {
       title: 'User Temporary Files',
-      description: 'Temporary app files older than 24 hours. Active files are skipped safely.',
+      description: 'Temporary app files older than 24 hours. Apps regenerate them if needed; active files are skipped.',
+      badge: 'Can be regenerated',
+      badgeTone: 'info',
     },
     'browser-cache': {
       title: 'Browser Caches',
-      description: 'Chrome, Edge, Brave, Opera, and Firefox disk cache. Logins and cookies stay untouched.',
+      description: 'Cache can be regenerated if needed. Only cache folders are scanned; cookie and login databases are not scanned.',
+      badge: 'Can be regenerated',
+      badgeTone: 'info',
     },
     'recycle-bin': {
       title: 'Recycle Bin',
-      description: 'Deleted items currently waiting inside Windows Recycle Bin.',
+      description: 'May contain deleted files you still want to recover. Review contents before emptying.',
+      badge: 'Review contents',
+      badgeTone: 'review',
     },
     'windows-temp': {
       title: 'Windows Temporary Files',
-      description: 'Temporary system files older than 24 hours in Windows Temp.',
+      description: 'Temporary system files older than 24 hours in Windows Temp. Locked files are skipped.',
+      badge: 'Can be regenerated',
+      badgeTone: 'info',
     },
     'crash-dumps': {
       title: 'Crash Dumps & Shaders',
-      description: 'Application crash dumps and stale Direct3D shader cache files.',
+      description: 'Application crash logs and stale Direct3D shader caches. Only needed if debugging recent crashes.',
+      badge: 'Error logs',
+      badgeTone: 'neutral',
     },
     'thumbnail-cache': {
       title: 'Thumbnail Cache',
-      description: 'File Explorer thumbnail databases. Windows rebuilds them automatically.',
+      description: 'Explorer preview cache. Windows regenerates thumbnails automatically when you open folders.',
+      badge: 'Can be regenerated',
+      badgeTone: 'info',
     },
     'old-installers': {
       title: 'Old Installers',
-      description: 'Installer packages older than 30 days in Downloads.',
+      description: 'Installer packages older than 30 days in Downloads. Keep any you might want to reinstall offline.',
+      badge: 'Review contents',
+      badgeTone: 'review',
     },
     'empty-folders': {
       title: 'Empty Folders',
-      description: 'Completely empty subdirectories inside Desktop and Downloads.',
+      description: 'Completely empty folders inside Desktop and Downloads. Check folder names before removing.',
+      badge: 'Review contents',
+      badgeTone: 'review',
     },
     'dev-caches': {
       title: 'Developer Caches',
-      description: 'npm, pnpm, Yarn, pip, NuGet, Gradle, and Cargo package caches. Optional and safely re-downloadable.',
+      description: 'npm, pnpm, Yarn, pip, NuGet, Gradle, and Cargo caches. Packages will be re-downloaded when needed.',
+      badge: 'Can be regenerated',
+      badgeTone: 'info',
     },
     'gamer-caches': {
       title: 'Gamer Caches',
-      description: 'NVIDIA DXCache, AMD DxCache, and Steam redistributable leftovers. Optional.',
+      description: 'NVIDIA/AMD shader caches and Steam _CommonRedist leftovers. Shaders rebuild on next launch.',
+      badge: 'Can be regenerated',
+      badgeTone: 'info',
     },
   },
+  de: DE_LOCALE.junkCategories,
+  es: ES_LOCALE.junkCategories,
+  fr: FR_LOCALE.junkCategories,
+  pt: PT_LOCALE.junkCategories,
 };
 
 export const SUBFOLDER_GROUP_I18N: Record<AppLanguage, Record<SubfolderCategoryGroup, string>> = {
@@ -384,6 +461,10 @@ export const SUBFOLDER_GROUP_I18N: Record<AppLanguage, Record<SubfolderCategoryG
     Bos_Klasorler: 'Empty Folders',
     Diger: 'Other',
   },
+  de: DE_LOCALE.subfolderGroups,
+  es: ES_LOCALE.subfolderGroups,
+  fr: FR_LOCALE.subfolderGroups,
+  pt: PT_LOCALE.subfolderGroups,
 };
 
 export const SEMANTIC_GROUP_I18N: Record<AppLanguage, Record<SemanticDesktopGroup, string>> = {
@@ -419,6 +500,10 @@ export const SEMANTIC_GROUP_I18N: Record<AppLanguage, Record<SemanticDesktopGrou
     system: 'System',
     misc: 'General',
   },
+  de: DE_LOCALE.semanticGroups,
+  es: ES_LOCALE.semanticGroups,
+  fr: FR_LOCALE.semanticGroups,
+  pt: PT_LOCALE.semanticGroups,
 };
 
 const TR_STRINGS = {
@@ -671,22 +756,22 @@ const TR_STRINGS = {
   modeTrashSub: 'Kurtarılabilir',
   modePermSub: 'Doğrudan diskten silinir',
   kpiLastClean: 'Son Temizlik',
-  noCleanYet: 'Henüz yapılmadı',
-  safetyBanner: 'Sistem klasörleri, çerezler, oturumlar ve kayıtlı parolalar korunur.',
+  noCleanYet: 'Henüz temizlik yapılmadı',
+  safetyBanner: 'Windows sistem dizinleri, Program Files, Boot/Recovery ve .git klasörleri silme işleminden hariç tutulur.',
   modeTrashBtn: 'Geri Dönüşüm Kutusu',
   modePermBtn: 'Kalıcı Sil',
   cleanerReadyTitle: 'Temizlik taramasına hazır',
   startScanBtn: 'Taramayı Başlat',
   cleanerScanningMsg: 'Geçici dosyalar ve önbellekler taranıyor...',
-  riskSafe: 'Güvenli',
-  riskReview: 'İncele',
+  riskSafe: 'Yeniden oluşturulabilir',
+  riskReview: 'İçeriği incele',
   itemsWord: 'öğe',
-  largestSamplesHeading: 'En Büyük Örnekler',
+  largestSamplesHeading: 'Dosyalar',
   emptyFolderBadge: 'Boş Klasör',
   modalPermTitle: 'Kalıcı Silme Onayı',
   modalCleanTitle: 'Temizlik Onayı',
-  modalPermConfirm: 'Kalıcı Sil',
-  modalCleanConfirm: 'Temizle',
+  modalPermConfirm: 'Kalıcı olarak sil',
+  modalCleanConfirm: 'Geri Dönüşüm Kutusuna Taşı',
 
   // Settings View
   settingsHeading: 'Ayarlar',
@@ -774,7 +859,7 @@ const TR_STRINGS = {
   cleanSpeedUnit: 'dosya/sn',
   cleanFreedSoFar: 'açıldı',
   cleanProcessedLabel: 'işlendi',
-  cleanFastTip: 'Kalıcı Sil modu paralel temizlik motorunu kullanır.',
+  cleanFastTip: 'Geri Dönüşüm Kutusu silinen dosyaları kurtarmana izin verir. Kalıcı Silme dosyaları anında kaldırır ve geri alınamaz.',
 
   // Usage & Resource Monitor
   usageHeading: 'Kaynak ve Kullanım',
@@ -1218,23 +1303,23 @@ const EN_STRINGS: typeof TR_STRINGS = {
   modePermShort: 'Permanent',
   modeTrashSub: 'Recoverable',
   modePermSub: 'Removed from disk',
-  kpiLastClean: 'Last Cleaned',
-  noCleanYet: 'Not run yet',
-  safetyBanner: 'System directories, cookies, logins, and saved passwords are always protected.',
+  kpiLastClean: 'Last Cleanup',
+  noCleanYet: 'No cleanup performed yet',
+  safetyBanner: 'Windows system directories, Program Files, Boot/Recovery, and .git folders are excluded from deletion.',
   modeTrashBtn: 'Recycle Bin',
   modePermBtn: 'Permanent Delete',
   cleanerReadyTitle: 'Ready to scan',
   startScanBtn: 'Start Scan',
   cleanerScanningMsg: 'Scanning temporary files and caches...',
-  riskSafe: 'Safe',
-  riskReview: 'Review',
+  riskSafe: 'Can be regenerated',
+  riskReview: 'Review contents',
   itemsWord: 'items',
-  largestSamplesHeading: 'Largest Samples',
+  largestSamplesHeading: 'Files',
   emptyFolderBadge: 'Empty Folder',
-  modalPermTitle: 'Permanent Delete',
+  modalPermTitle: 'Confirm Permanent Deletion',
   modalCleanTitle: 'Confirm Cleanup',
-  modalPermConfirm: 'Delete Permanently',
-  modalCleanConfirm: 'Clean',
+  modalPermConfirm: 'Permanently delete',
+  modalCleanConfirm: 'Move to Recycle Bin',
 
   // Settings View
   settingsHeading: 'Settings',
@@ -1322,7 +1407,7 @@ const EN_STRINGS: typeof TR_STRINGS = {
   cleanSpeedUnit: 'files/s',
   cleanFreedSoFar: 'freed',
   cleanProcessedLabel: 'processed',
-  cleanFastTip: 'Permanent Delete uses the high-speed parallel engine.',
+  cleanFastTip: 'Recycle Bin lets you recover deleted files if needed. Permanent deletion removes files immediately and cannot be undone.',
 
   // Usage & Resource Monitor
   usageHeading: 'Usage & Metrics',
@@ -1522,6 +1607,10 @@ export type TranslationKeys = keyof typeof TR_STRINGS;
 const DICT: Record<AppLanguage, typeof TR_STRINGS> = {
   tr: TR_STRINGS,
   en: EN_STRINGS,
+  de: DE_LOCALE.strings,
+  es: ES_LOCALE.strings,
+  fr: FR_LOCALE.strings,
+  pt: PT_LOCALE.strings,
 };
 
 interface I18nContextValue {

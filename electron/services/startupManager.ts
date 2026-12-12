@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import type { AddStartupAppInput, StartupAppEntry, StartupScope } from '../../shared/types';
+import type { AddStartupAppInput, StartupAppEntry, StartupImpact, StartupScope } from '../../shared/types';
 
 const execFileAsync = promisify(execFile);
 
@@ -23,15 +23,48 @@ export function extractExecutableFromCommand(command: string): string {
   return trimmed.split(/\s+/)[0] || trimmed;
 }
 
-export function estimateStartupImpact(name: string, targetPath: string): 'low' | 'medium' | 'high' {
+export function extractCommandArguments(command: string, targetPath: string): string {
+  const trimmed = (command || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('"')) {
+    const end = trimmed.indexOf('"', 1);
+    if (end > 1) return trimmed.slice(end + 1).trim();
+  }
+  if (targetPath && trimmed.toLowerCase().startsWith(targetPath.toLowerCase())) {
+    return trimmed.slice(targetPath.length).trim();
+  }
+  const exeMatch = /^.+?\.(?:exe|lnk|bat|cmd|vbs|ps1)\s+(.+)$/i.exec(trimmed);
+  if (exeMatch) return exeMatch[1].trim();
+  return '';
+}
+
+export function getStartupSourceDetail(scope: StartupScope): string {
+  switch (scope) {
+    case 'hkcu-run':
+      return 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+    case 'hklm-run':
+      return 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+    case 'hklm-run32':
+      return 'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run';
+    case 'user-folder':
+      return '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup';
+    case 'common-folder':
+      return '%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup';
+  }
+}
+
+export function estimateStartupImpact(name: string, targetPath: string): StartupImpact {
   const combined = `${name} ${targetPath}`.toLowerCase();
-  if (/(docker|steam|epic|riot|discord|teams|adobe|creative cloud|vmware|virtualbox|spotify|onedrive|chrome|edge|opera|overwolf|curseforge|icue|razer|lghub)/i.test(combined)) {
+  if (/(docker|steam|epic|riot|discord|teams|adobe|creative cloud|vmware|virtualbox|spotify|onedrive|chrome|edge|opera|overwolf|curseforge|icue|razer|lghub|battle\.net|ubisoft|ea desktop|origin|obs)/i.test(combined)) {
     return 'high';
   }
-  if (/(nvidia|amd|intel|realtek|powertoys|sharex|everything|telegram|whatsapp|slack|dropbox|google)/i.test(combined)) {
+  if (/(nvidia|amd|intel|realtek|powertoys|sharex|everything|telegram|whatsapp|slack|dropbox|google|logi|msi|asus|armoury|steelseries|corsair|zoom|notion)/i.test(combined)) {
     return 'medium';
   }
-  return 'low';
+  if (/(kapsul|securityhealth|windowsdefender|ctfmon|autohotkey|ditto|translucenttb|flux|f\.lux|earTrumpet|eartrumpet|lightshot|greenshot|7-zip|notepad)/i.test(combined)) {
+    return 'low';
+  }
+  return 'unknown';
 }
 
 interface RawStartupRow {
@@ -167,18 +200,22 @@ foreach ($fsrc in $folderSources) {
       .map((r) => {
         const targetPath = r.TargetPath || extractExecutableFromCommand(r.Command);
         const isUserScope = r.Scope === 'hkcu-run' || r.Scope === 'user-folder';
+        const impact = estimateStartupImpact(r.Name, targetPath);
         return {
           id: makeStartupId(r.Scope, r.Name),
           name: r.Name,
           command: r.Command,
           targetPath,
+          args: extractCommandArguments(r.Command, targetPath),
           scope: r.Scope,
+          sourceDetail: getStartupSourceDetail(r.Scope),
           enabled: Boolean(r.Enabled),
           canToggle: isUserScope || isElevated,
           canDelete: isUserScope || isElevated,
           publisher: r.Publisher || '',
           iconPath: targetPath || undefined,
-          impact: estimateStartupImpact(r.Name, targetPath),
+          impact,
+          impactEstimated: impact !== 'unknown',
         };
       })
       .sort((a, b) => {

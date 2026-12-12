@@ -138,8 +138,12 @@ foreach ($item in $bin.Items()) {
   $count++
   $sz = [int64]$item.Size
   $totalSize += $sz
-  if ($items.Count -lt 15) {
-    $items += [PSCustomObject]@{ Name = [string]$item.Name; Path = [string]$item.Path; Size = $sz }
+  if ($items.Count -lt 50) {
+    $modIso = ''
+    try {
+      if ($item.ModifyDate) { $modIso = ([datetime]$item.ModifyDate).ToUniversalTime().ToString('o') }
+    } catch {}
+    $items += [PSCustomObject]@{ Name = [string]$item.Name; Path = [string]$item.Path; Size = $sz; ModifiedAt = $modIso }
   }
 }
 [PSCustomObject]@{ Count = $count; TotalSize = $totalSize; Samples = $items } | ConvertTo-Json -Depth 3 -Compress
@@ -152,13 +156,13 @@ foreach ($item in $bin.Items()) {
     const parsed = JSON.parse(stdout.trim() || '{}') as {
       Count?: number;
       TotalSize?: number;
-      Samples?: Array<{ Name: string; Path: string; Size: number }>;
+      Samples?: Array<{ Name: string; Path: string; Size: number; ModifiedAt?: string }>;
     };
     const samples: JunkFileEntry[] = (parsed.Samples ?? []).map((s) => ({
       name: s.Name || 'Öğe',
       path: s.Path || 'Geri Dönüşüm Kutusu',
       sizeBytes: Number(s.Size) || 0,
-      modifiedAt: new Date().toISOString(),
+      modifiedAt: s.ModifiedAt || '',
     }));
     return {
       count: Number(parsed.Count) || 0,
@@ -461,7 +465,7 @@ function summarizeCategory(
       ...meta,
       fileCount: entries.length,
       totalSizeBytes: entries.reduce((sum, e) => sum + e.sizeBytes, 0),
-      sampleFiles: sorted.slice(0, 15),
+      sampleFiles: sorted.slice(0, 150),
       allPaths: entries.map((e) => e.path),
       accessNote,
     },
@@ -551,8 +555,8 @@ export async function scanJunkFiles(): Promise<JunkScanResult> {
         id: 'recycle-bin',
         group: 'standard',
         title: 'Geri Dönüşüm Kutusu',
-        description: 'Silinmiş ve Geri Dönüşüm Kutusunda bekleyen tüm öğeler.',
-        risk: 'safe',
+        description: 'Silinmiş ve Geri Dönüşüm Kutusunda bekleyen öğeler. Kurtarmak isteyebileceğin dosyalar olabilir.',
+        risk: 'review',
         defaultSelected: false,
         fileCount: recycleRes.count,
         totalSizeBytes: recycleRes.totalSizeBytes,
@@ -739,6 +743,7 @@ Write-Output $rc
 export async function cleanSelectedJunk(params: {
   categoryIds: JunkCategoryId[];
   mode: 'trash' | 'permanent';
+  excludedPaths?: string[];
   trashItemFn: (targetPath: string) => Promise<void>;
   onProgress?: (progress: JunkCleanProgress) => void;
 }): Promise<JunkCleanResult> {
@@ -748,18 +753,26 @@ export async function cleanSelectedJunk(params: {
   isCleaningActive = true;
   cancelRequested = false;
   const startedAt = Date.now();
+  const excludedSet = new Set(
+    (params.excludedPaths ?? []).map((p) => path.resolve(p).toLowerCase())
+  );
 
   try {
   let totalFiles = 0;
   for (const catId of params.categoryIds) {
     const rec = lastScanMap.get(catId);
     if (!rec) continue;
-    totalFiles += catId === 'recycle-bin' ? rec.scan.fileCount : rec.entries.length;
+    if (catId === 'recycle-bin') {
+      totalFiles += rec.scan.fileCount;
+    } else {
+      totalFiles += rec.entries.filter((e) => !excludedSet.has(path.resolve(e.path).toLowerCase())).length;
+    }
   }
 
   let processedFiles = 0;
   let cleanedFiles = 0;
   let skippedFiles = 0;
+  let failedFiles = 0;
   let freedBytes = 0;
   const errors: Array<{ path: string; message: string }> = [];
   let lastEmitAt = 0;
@@ -812,6 +825,7 @@ export async function cleanSelectedJunk(params: {
             entries: [],
           });
         } catch (err) {
+          failedFiles += rec.scan.fileCount;
           errors.push({
             path: 'Geri Dönüşüm Kutusu',
             message: err instanceof Error ? err.message : String(err),
@@ -825,6 +839,10 @@ export async function cleanSelectedJunk(params: {
 
     const safeEntries: JunkFileEntry[] = [];
     for (const entry of rec.entries) {
+      if (excludedSet.has(path.resolve(entry.path).toLowerCase())) {
+        skippedFiles++;
+        continue;
+      }
       const allowedRedist = catId === 'gamer-caches' && isSafeSteamRedistPath(entry.path);
       if (isProtectedPath(entry.path) && !allowedRedist) {
         skippedFiles++;
@@ -856,8 +874,19 @@ export async function cleanSelectedJunk(params: {
             cleanedFiles++;
             freedBytes += item.sizeBytes;
             cleanedPaths.add(item.path);
-          } catch {
-            skippedFiles++;
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code;
+            if (code === 'ENOENT') {
+              skippedFiles++;
+            } else {
+              failedFiles++;
+              if (errors.length < 25) {
+                errors.push({
+                  path: item.path,
+                  message: err instanceof Error ? err.message : String(err),
+                });
+              }
+            }
           }
           processedFiles++;
           emitProgress(catId, item.name);
@@ -903,7 +932,7 @@ export async function cleanSelectedJunk(params: {
             chunk.map(async (item) => {
               try {
                 await fs.access(item.path);
-                skippedFiles++;
+                failedFiles++;
               } catch {
                 cleanedFiles++;
                 freedBytes += item.sizeBytes;
@@ -923,8 +952,19 @@ export async function cleanSelectedJunk(params: {
                 cleanedFiles++;
                 freedBytes += item.sizeBytes;
                 cleanedPaths.add(item.path);
-              } catch {
-                skippedFiles++;
+              } catch (err) {
+                const code = (err as NodeJS.ErrnoException)?.code;
+                if (code === 'ENOENT') {
+                  skippedFiles++;
+                } else {
+                  failedFiles++;
+                  if (errors.length < 25) {
+                    errors.push({
+                      path: item.path,
+                      message: err instanceof Error ? err.message : String(err),
+                    });
+                  }
+                }
               }
               processedFiles++;
               emitProgress(catId, item.name);
@@ -961,6 +1001,7 @@ export async function cleanSelectedJunk(params: {
   return {
     cleanedFiles,
     skippedFiles,
+    failedFiles,
     freedBytes,
     mode: params.mode,
     cancelled: cancelRequested,
