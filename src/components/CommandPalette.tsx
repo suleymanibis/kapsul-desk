@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import type { AppLanguage, InstalledApp, NamedDesktopGroupProfile, NamedZoneProfile } from '@shared/types';
 import type { ActiveTab } from './TitleBar';
-import { CATEGORY_I18N } from '../i18n';
+import { CATEGORY_I18N, getLocaleTag } from '../i18n';
 import { getInitials, normalizeTurkishSearch } from '../utils/format';
 
 export type CommandPaletteQuickAction =
@@ -73,6 +73,353 @@ interface PaletteEntry {
   appId?: string;
   onSelect: () => void;
 }
+
+interface CommandPaletteUi {
+  themeLight: string;
+  themeDark: string;
+  qaOrganizeDownloads: string;
+  qaCleanTemp: string;
+  qaNewDesktopGroup: string;
+  qaCheckWinget: string;
+  qaOpenStartup: string;
+  qaToggleTheme: string;
+  navHome: string;
+  navDesktop: string;
+  navFolder: string;
+  navApps: string;
+  navCleaner: string;
+  navStartup: string;
+  navUsage: string;
+  navSettings: string;
+  navAbout: string;
+  groupProfileMeta: (count: number) => string;
+  zoneProfileMeta: (count: number) => string;
+  frequentApps: string;
+  quickActions: string;
+  desktopProfiles: string;
+  gameBadge: string;
+  sectionApps: string;
+  sectionCommands: string;
+  sectionProfiles: string;
+  paletteAria: string;
+  resetAutoTitle: string;
+  autoBtn: string;
+  doneBtn: string;
+  searchPlaceholder: string;
+  clearSearch: string;
+  noPinnedYet: string;
+  moveUp: string;
+  moveUpAria: (name: string) => string;
+  moveDown: string;
+  moveDownAria: (name: string) => string;
+  remove: string;
+  removeAria: (name: string) => string;
+  addAppPlaceholder: string;
+  noResults: string;
+  editBtn: string;
+  pinHint: string;
+  unpin: string;
+  pinToFrequent: string;
+  footerMove: string;
+  footerOpen: string;
+}
+
+const UI: Record<AppLanguage, CommandPaletteUi> = {
+  tr: {
+    themeLight: 'Açık',
+    themeDark: 'Koyu',
+    qaOrganizeDownloads: "İndirilenler'i Düzenle",
+    qaCleanTemp: 'Geçici Dosyaları Temizle',
+    qaNewDesktopGroup: 'Yeni Masaüstü Grubu Ekle',
+    qaCheckWinget: 'Uygulama Güncellemelerini Tara',
+    qaOpenStartup: 'Başlangıç Uygulamalarını Aç',
+    qaToggleTheme: 'Tema Değiştir',
+    navHome: 'Ana Menü',
+    navDesktop: 'Masaüstü Düzenleyici',
+    navFolder: 'Klasör Düzenleyici',
+    navApps: 'Uygulamalar ve Oyunlar',
+    navCleaner: 'Temizlik ve Disk',
+    navStartup: 'Başlangıç',
+    navUsage: 'Sistem Sağlığı',
+    navSettings: 'Ayarlar',
+    navAbout: 'Hakkında',
+    groupProfileMeta: (count) => `Grup · ${count} kutu`,
+    zoneProfileMeta: (count) => `Bölge · ${count}`,
+    frequentApps: 'Sık Kullanılanlar',
+    quickActions: 'Hızlı Eylemler',
+    desktopProfiles: 'Masaüstü Profilleri',
+    gameBadge: 'Oyun',
+    sectionApps: 'Uygulamalar',
+    sectionCommands: 'Komutlar',
+    sectionProfiles: 'Profiller',
+    paletteAria: 'Komut Paleti',
+    resetAutoTitle: 'Otomatik sıraya dön',
+    autoBtn: 'Otomatik',
+    doneBtn: 'Bitti',
+    searchPlaceholder: 'Uygulama, komut veya profil ara...',
+    clearSearch: 'Temizle',
+    noPinnedYet: 'Henüz uygulama eklenmedi. Aşağıdan seç.',
+    moveUp: 'Yukarı',
+    moveUpAria: (name) => `${name} yukarı taşı`,
+    moveDown: 'Aşağı',
+    moveDownAria: (name) => `${name} aşağı taşı`,
+    remove: 'Çıkar',
+    removeAria: (name) => `${name} çıkar`,
+    addAppPlaceholder: 'Eklemek istediğin uygulamayı ara...',
+    noResults: 'Eşleşen sonuç bulunamadı.',
+    editBtn: 'Düzenle',
+    pinHint: 'Sık kullanılanları sabitlemek için Düzenle’ye tıkla.',
+    unpin: 'Sabitlemeyi kaldır',
+    pinToFrequent: 'Sık kullanılanlara sabitle',
+    footerMove: 'Gezin',
+    footerOpen: 'Aç',
+  },
+  en: {
+    themeLight: 'Light',
+    themeDark: 'Dark',
+    qaOrganizeDownloads: 'Organize Downloads',
+    qaCleanTemp: 'Clean Temp Files',
+    qaNewDesktopGroup: 'Add Desktop Group',
+    qaCheckWinget: 'Check App Updates',
+    qaOpenStartup: 'Open Startup Apps',
+    qaToggleTheme: 'Switch Theme',
+    navHome: 'Main Menu',
+    navDesktop: 'Desktop Organizer',
+    navFolder: 'Folder Organizer',
+    navApps: 'Apps & Games',
+    navCleaner: 'Cleaner & Disk',
+    navStartup: 'Startup Manager',
+    navUsage: 'System Health',
+    navSettings: 'Settings',
+    navAbout: 'About Kapsül',
+    groupProfileMeta: (count) => `Groups · ${count}`,
+    zoneProfileMeta: (count) => `Zones · ${count}`,
+    frequentApps: 'Frequent Apps',
+    quickActions: 'Quick Actions',
+    desktopProfiles: 'Desktop Profiles',
+    gameBadge: 'Game',
+    sectionApps: 'Apps & Games',
+    sectionCommands: 'Commands',
+    sectionProfiles: 'Profiles',
+    paletteAria: 'Command Palette',
+    resetAutoTitle: 'Reset to automatic order',
+    autoBtn: 'Auto',
+    doneBtn: 'Done',
+    searchPlaceholder: 'Type an app, command, or profile...',
+    clearSearch: 'Clear search',
+    noPinnedYet: 'No apps pinned yet. Select apps below.',
+    moveUp: 'Move up',
+    moveUpAria: (name) => `Move ${name} up`,
+    moveDown: 'Move down',
+    moveDownAria: (name) => `Move ${name} down`,
+    remove: 'Remove',
+    removeAria: (name) => `Remove ${name}`,
+    addAppPlaceholder: 'Add an installed app...',
+    noResults: 'No matching results.',
+    editBtn: 'Edit',
+    pinHint: 'Click Edit to pin your frequent apps.',
+    unpin: 'Unpin',
+    pinToFrequent: 'Pin to frequent',
+    footerMove: 'Move',
+    footerOpen: 'Open',
+  },
+  de: {
+    themeLight: 'Hell',
+    themeDark: 'Dunkel',
+    qaOrganizeDownloads: 'Downloads aufräumen',
+    qaCleanTemp: 'Temporäre Dateien bereinigen',
+    qaNewDesktopGroup: 'Neue Desktop-Gruppe erstellen',
+    qaCheckWinget: 'Nach App-Updates suchen',
+    qaOpenStartup: 'Autostart-Apps öffnen',
+    qaToggleTheme: 'Design wechseln',
+    navHome: 'Hauptmenü',
+    navDesktop: 'Desktop-Organizer',
+    navFolder: 'Ordner-Organizer',
+    navApps: 'Apps & Spiele',
+    navCleaner: 'Bereinigung & Speicher',
+    navStartup: 'Autostart-Manager',
+    navUsage: 'Systemzustand',
+    navSettings: 'Einstellungen',
+    navAbout: 'Über Kapsül',
+    groupProfileMeta: (count) => `Gruppen · ${count}`,
+    zoneProfileMeta: (count) => `Zonen · ${count}`,
+    frequentApps: 'Häufig genutzt',
+    quickActions: 'Schnellaktionen',
+    desktopProfiles: 'Desktop-Profile',
+    gameBadge: 'Spiel',
+    sectionApps: 'Apps & Spiele',
+    sectionCommands: 'Befehle',
+    sectionProfiles: 'Profile',
+    paletteAria: 'Befehlspalette',
+    resetAutoTitle: 'Automatische Reihenfolge wiederherstellen',
+    autoBtn: 'Auto',
+    doneBtn: 'Fertig',
+    searchPlaceholder: 'App, Befehl oder Profil eingeben...',
+    clearSearch: 'Suche löschen',
+    noPinnedYet: 'Noch keine Apps angeheftet. Wähle unten Apps aus.',
+    moveUp: 'Nach oben',
+    moveUpAria: (name) => `${name} nach oben verschieben`,
+    moveDown: 'Nach unten',
+    moveDownAria: (name) => `${name} nach unten verschieben`,
+    remove: 'Entfernen',
+    removeAria: (name) => `${name} entfernen`,
+    addAppPlaceholder: 'Installierte App hinzufügen...',
+    noResults: 'Keine passenden Ergebnisse.',
+    editBtn: 'Bearbeiten',
+    pinHint: 'Klicke auf Bearbeiten, um häufige Apps anzuheften.',
+    unpin: 'Lösen',
+    pinToFrequent: 'An häufige Apps anheften',
+    footerMove: 'Navigieren',
+    footerOpen: 'Öffnen',
+  },
+  es: {
+    themeLight: 'Claro',
+    themeDark: 'Oscuro',
+    qaOrganizeDownloads: 'Organizar Descargas',
+    qaCleanTemp: 'Limpiar archivos temporales',
+    qaNewDesktopGroup: 'Añadir grupo de escritorio',
+    qaCheckWinget: 'Buscar actualizaciones de apps',
+    qaOpenStartup: 'Abrir aplicaciones de inicio',
+    qaToggleTheme: 'Cambiar tema',
+    navHome: 'Menú principal',
+    navDesktop: 'Organizador del escritorio',
+    navFolder: 'Organizador de carpetas',
+    navApps: 'Aplicaciones y Juegos',
+    navCleaner: 'Limpieza y disco',
+    navStartup: 'Gestor de inicio',
+    navUsage: 'Salud del sistema',
+    navSettings: 'Ajustes',
+    navAbout: 'Acerca de Kapsül',
+    groupProfileMeta: (count) => `Grupos · ${count}`,
+    zoneProfileMeta: (count) => `Zonas · ${count}`,
+    frequentApps: 'Aplicaciones frecuentes',
+    quickActions: 'Acciones rápidas',
+    desktopProfiles: 'Perfiles de escritorio',
+    gameBadge: 'Juego',
+    sectionApps: 'Aplicaciones y Juegos',
+    sectionCommands: 'Comandos',
+    sectionProfiles: 'Perfiles',
+    paletteAria: 'Paleta de comandos',
+    resetAutoTitle: 'Restablecer orden automático',
+    autoBtn: 'Auto',
+    doneBtn: 'Listo',
+    searchPlaceholder: 'Escribe una aplicación, comando o perfil...',
+    clearSearch: 'Limpiar búsqueda',
+    noPinnedYet: 'Aún no hay apps fijadas. Selecciónalas abajo.',
+    moveUp: 'Subir',
+    moveUpAria: (name) => `Subir ${name}`,
+    moveDown: 'Bajar',
+    moveDownAria: (name) => `Bajar ${name}`,
+    remove: 'Quitar',
+    removeAria: (name) => `Quitar ${name}`,
+    addAppPlaceholder: 'Añadir una aplicación instalada...',
+    noResults: 'No se encontraron resultados.',
+    editBtn: 'Editar',
+    pinHint: 'Haz clic en Editar para fijar tus aplicaciones frecuentes.',
+    unpin: 'Desfijar',
+    pinToFrequent: 'Fijar en frecuentes',
+    footerMove: 'Mover',
+    footerOpen: 'Abrir',
+  },
+  fr: {
+    themeLight: 'Clair',
+    themeDark: 'Sombre',
+    qaOrganizeDownloads: 'Organiser les Téléchargements',
+    qaCleanTemp: 'Nettoyer les fichiers temporaires',
+    qaNewDesktopGroup: 'Ajouter un groupe de Bureau',
+    qaCheckWinget: 'Vérifier les mises à jour d’apps',
+    qaOpenStartup: 'Ouvrir les apps au démarrage',
+    qaToggleTheme: 'Changer de thème',
+    navHome: 'Menu principal',
+    navDesktop: 'Organiseur de Bureau',
+    navFolder: 'Organiseur de dossiers',
+    navApps: 'Applications et jeux',
+    navCleaner: 'Nettoyage et disque',
+    navStartup: 'Gestionnaire de démarrage',
+    navUsage: 'Santé système',
+    navSettings: 'Paramètres',
+    navAbout: 'À propos de Kapsül',
+    groupProfileMeta: (count) => `Groupes · ${count}`,
+    zoneProfileMeta: (count) => `Zones · ${count}`,
+    frequentApps: 'Applications fréquentes',
+    quickActions: 'Actions rapides',
+    desktopProfiles: 'Profils de Bureau',
+    gameBadge: 'Jeu',
+    sectionApps: 'Applications et jeux',
+    sectionCommands: 'Commandes',
+    sectionProfiles: 'Profils',
+    paletteAria: 'Palette de commandes',
+    resetAutoTitle: 'Rétablir l’ordre automatique',
+    autoBtn: 'Auto',
+    doneBtn: 'Terminé',
+    searchPlaceholder: 'Tapez une application, une commande ou un profil...',
+    clearSearch: 'Effacer la recherche',
+    noPinnedYet: 'Aucune application épinglée. Sélectionnez-en ci-dessous.',
+    moveUp: 'Monter',
+    moveUpAria: (name) => `Monter ${name}`,
+    moveDown: 'Descendre',
+    moveDownAria: (name) => `Descendre ${name}`,
+    remove: 'Retirer',
+    removeAria: (name) => `Retirer ${name}`,
+    addAppPlaceholder: 'Ajouter une application installée...',
+    noResults: 'Aucun résultat correspondant.',
+    editBtn: 'Modifier',
+    pinHint: 'Cliquez sur Modifier pour épingler vos applications fréquentes.',
+    unpin: 'Détacher',
+    pinToFrequent: 'Épingler aux fréquentes',
+    footerMove: 'Naviguer',
+    footerOpen: 'Ouvrir',
+  },
+  pt: {
+    themeLight: 'Claro',
+    themeDark: 'Escuro',
+    qaOrganizeDownloads: 'Organizar Downloads',
+    qaCleanTemp: 'Limpar arquivos temporários',
+    qaNewDesktopGroup: 'Adicionar grupo na Área de Trabalho',
+    qaCheckWinget: 'Verificar atualizações de apps',
+    qaOpenStartup: 'Abrir aplicativos de inicialização',
+    qaToggleTheme: 'Alternar tema',
+    navHome: 'Menu Principal',
+    navDesktop: 'Organizador da Área de Trabalho',
+    navFolder: 'Organizador de Pastas',
+    navApps: 'Aplicativos e Jogos',
+    navCleaner: 'Limpeza e Disco',
+    navStartup: 'Gerenciador de Inicialização',
+    navUsage: 'Saúde do Sistema',
+    navSettings: 'Configurações',
+    navAbout: 'Sobre o Kapsül',
+    groupProfileMeta: (count) => `Grupos · ${count}`,
+    zoneProfileMeta: (count) => `Zonas · ${count}`,
+    frequentApps: 'Aplicativos frequentes',
+    quickActions: 'Ações rápidas',
+    desktopProfiles: 'Perfis da Área de Trabalho',
+    gameBadge: 'Jogo',
+    sectionApps: 'Aplicativos e Jogos',
+    sectionCommands: 'Comandos',
+    sectionProfiles: 'Perfis',
+    paletteAria: 'Paleta de comandos',
+    resetAutoTitle: 'Restaurar ordem automática',
+    autoBtn: 'Auto',
+    doneBtn: 'Concluir',
+    searchPlaceholder: 'Digite um aplicativo, comando ou perfil...',
+    clearSearch: 'Limpar busca',
+    noPinnedYet: 'Nenhum aplicativo fixado ainda. Selecione abaixo.',
+    moveUp: 'Mover para cima',
+    moveUpAria: (name) => `Mover ${name} para cima`,
+    moveDown: 'Mover para baixo',
+    moveDownAria: (name) => `Mover ${name} para baixo`,
+    remove: 'Remover',
+    removeAria: (name) => `Remover ${name}`,
+    addAppPlaceholder: 'Adicionar um aplicativo instalado...',
+    noResults: 'Nenhum resultado encontrado.',
+    editBtn: 'Editar',
+    pinHint: 'Clique em Editar para fixar seus aplicativos frequentes.',
+    unpin: 'Desafixar',
+    pinToFrequent: 'Fixar nos frequentes',
+    footerMove: 'Mover',
+    footerOpen: 'Abrir',
+  },
+};
 
 function normalizeTurkish(value: string): string {
   return normalizeTurkishSearch(value)
@@ -129,7 +476,7 @@ export function CommandPalette({
   const [editFrequent, setEditFrequent] = useState(false);
   const [addAppQuery, setAddAppQuery] = useState('');
 
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
 
   const frequentIds = useMemo(() => frequentApps.map((a) => a.id), [frequentApps]);
   const frequentIdSet = useMemo(() => new Set(frequentIds), [frequentIds]);
@@ -181,26 +528,19 @@ export function CommandPalette({
       .sort((a, b) => {
         const favDiff = Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite));
         if (favDiff !== 0) return favDiff;
-        return a.name.localeCompare(b.name, lang !== 'tr' ? 'en-US' : 'tr-TR');
+        return a.name.localeCompare(b.name, getLocaleTag(lang));
       })
       .slice(0, 18);
   }, [addAppQuery, apps, editFrequent, frequentIdSet, lang]);
 
   const actionEntries = useMemo<PaletteEntry[]>(() => {
-    const nextThemeMeta =
-      resolvedTheme === 'dark'
-        ? isEn
-          ? 'Light'
-          : 'Açık'
-        : isEn
-          ? 'Dark'
-          : 'Koyu';
+    const nextThemeMeta = resolvedTheme === 'dark' ? ui.themeLight : ui.themeDark;
 
     const quickItems: PaletteEntry[] = [
       {
         id: 'qa:organize-downloads',
         group: 'actions',
-        label: isEn ? 'Organize Downloads' : "İndirilenler'i Düzenle",
+        label: ui.qaOrganizeDownloads,
         icon: <FolderTree size={14} />,
         keywords: 'organize downloads indirilenler duzenle klasor folder sort',
         onSelect: () => onQuickAction('organize-downloads'),
@@ -208,7 +548,7 @@ export function CommandPalette({
       {
         id: 'qa:clean-temp',
         group: 'actions',
-        label: isEn ? 'Clean Temp Files' : 'Geçici Dosyaları Temizle',
+        label: ui.qaCleanTemp,
         icon: <Trash2 size={14} />,
         keywords: 'clean temp files gecici dosyalar temizle junk cache cop',
         onSelect: () => onQuickAction('clean-temp'),
@@ -216,7 +556,7 @@ export function CommandPalette({
       {
         id: 'qa:new-desktop-group',
         group: 'actions',
-        label: isEn ? 'Add Desktop Group' : 'Yeni Masaüstü Grubu Ekle',
+        label: ui.qaNewDesktopGroup,
         icon: <FolderPlus size={14} />,
         keywords: 'add new desktop group yeni masaustu grubu ekle fence kutu',
         onSelect: () => onQuickAction('new-desktop-group'),
@@ -224,7 +564,7 @@ export function CommandPalette({
       {
         id: 'qa:check-winget',
         group: 'actions',
-        label: isEn ? 'Check App Updates' : 'Uygulama Güncellemelerini Tara',
+        label: ui.qaCheckWinget,
         icon: <ArrowUpCircle size={14} />,
         keywords: 'check app updates winget uygulama guncellemeleri tara yukselt',
         onSelect: () => onQuickAction('check-winget'),
@@ -232,7 +572,7 @@ export function CommandPalette({
       {
         id: 'qa:open-startup',
         group: 'actions',
-        label: isEn ? 'Open Startup Apps' : 'Başlangıç Uygulamalarını Aç',
+        label: ui.qaOpenStartup,
         icon: <Rocket size={14} />,
         keywords: 'open startup apps baslangic uygulamalari boot acilis',
         onSelect: () => onQuickAction('open-startup'),
@@ -240,7 +580,7 @@ export function CommandPalette({
       {
         id: 'qa:toggle-theme',
         group: 'actions',
-        label: isEn ? 'Switch Theme' : 'Tema Değiştir',
+        label: ui.qaToggleTheme,
         meta: nextThemeMeta,
         icon: resolvedTheme === 'dark' ? <Sun size={14} /> : <Moon size={14} />,
         keywords: 'toggle theme tema degistir dark light koyu acik gorunum',
@@ -252,7 +592,7 @@ export function CommandPalette({
       {
         id: 'nav:home',
         group: 'actions',
-        label: isEn ? 'Main Menu' : 'Ana Menü',
+        label: ui.navHome,
         icon: <Grid2x2 size={14} />,
         keywords: 'home main menu ana menu baslangic ekran hub',
         onSelect: () => onNavigate('home'),
@@ -260,7 +600,7 @@ export function CommandPalette({
       {
         id: 'nav:desktop',
         group: 'actions',
-        label: isEn ? 'Desktop Organizer' : 'Masaüstü Düzenleyici',
+        label: ui.navDesktop,
         icon: <MonitorCog size={14} />,
         keywords: 'desktop masaustu duzenleyici zones bolgeler groups',
         onSelect: () => onNavigate('desktop'),
@@ -268,7 +608,7 @@ export function CommandPalette({
       {
         id: 'nav:folder',
         group: 'actions',
-        label: isEn ? 'Folder Organizer' : 'Klasör Düzenleyici',
+        label: ui.navFolder,
         icon: <FolderTree size={14} />,
         keywords: 'folder organizer categorizer klasor duzenleyici kategorileyici kurallar rules',
         onSelect: () => onNavigate('folder'),
@@ -276,7 +616,7 @@ export function CommandPalette({
       {
         id: 'nav:apps',
         group: 'actions',
-        label: isEn ? 'Apps & Games' : 'Uygulamalar ve Oyunlar',
+        label: ui.navApps,
         icon: <LayoutGrid size={14} />,
         keywords: 'apps catalog uygulamalar oyunlar games kaldir uninstall',
         onSelect: () => onNavigate('apps'),
@@ -284,7 +624,7 @@ export function CommandPalette({
       {
         id: 'nav:cleaner',
         group: 'actions',
-        label: isEn ? 'Cleaner & Disk' : 'Temizlik ve Disk',
+        label: ui.navCleaner,
         icon: <Trash2 size={14} />,
         keywords: 'cleaner disk analyzer temizleyici kopya duplicate node_modules',
         onSelect: () => onNavigate('cleaner'),
@@ -292,7 +632,7 @@ export function CommandPalette({
       {
         id: 'nav:startup',
         group: 'actions',
-        label: isEn ? 'Startup Manager' : 'Başlangıç',
+        label: ui.navStartup,
         icon: <Rocket size={14} />,
         keywords: 'startup manager baslangic yoneticisi acilis boot',
         onSelect: () => onNavigate('startup'),
@@ -300,7 +640,7 @@ export function CommandPalette({
       {
         id: 'nav:usage',
         group: 'actions',
-        label: isEn ? 'System Health' : 'Sistem Sağlığı',
+        label: ui.navUsage,
         icon: <Activity size={14} />,
         keywords: 'system health sistem sagligi usage telemetry kullanim ram cpu gpu',
         onSelect: () => onNavigate('usage'),
@@ -308,7 +648,7 @@ export function CommandPalette({
       {
         id: 'nav:settings',
         group: 'actions',
-        label: isEn ? 'Settings' : 'Ayarlar',
+        label: ui.navSettings,
         icon: <Settings size={14} />,
         keywords: 'settings ayarlar dil language theme yedek backup',
         onSelect: () => onNavigate('settings'),
@@ -316,7 +656,7 @@ export function CommandPalette({
       {
         id: 'nav:about',
         group: 'actions',
-        label: isEn ? 'About Kapsül' : 'Hakkında',
+        label: ui.navAbout,
         icon: <Info size={14} />,
         keywords: 'about hakkinda surum version bilgi',
         onSelect: () => onNavigate('about'),
@@ -324,7 +664,7 @@ export function CommandPalette({
     ];
 
     return [...quickItems, ...navItems];
-  }, [isEn, onNavigate, onQuickAction, resolvedTheme]);
+  }, [ui, onNavigate, onQuickAction, resolvedTheme]);
 
   const profileEntries = useMemo<PaletteEntry[]>(() => {
     const groupItems: PaletteEntry[] = groupProfiles.map((profile) => {
@@ -333,7 +673,7 @@ export function CommandPalette({
         id: `group-profile:${profile.id}`,
         group: 'profiles',
         label: profile.name,
-        meta: isEn ? `Groups · ${count}` : `Grup · ${count} kutu`,
+        meta: ui.groupProfileMeta(count),
         icon: <LayoutGrid size={14} />,
         keywords: `${profile.name} grup group kapsul profile profil masaustu desktop fences`,
         onSelect: () => onApplyGroupProfile?.(profile.id),
@@ -344,14 +684,14 @@ export function CommandPalette({
       id: `profile:${profile.id}`,
       group: 'profiles',
       label: profile.name,
-      meta: isEn ? `Zones · ${profile.zones.length}` : `Bölge · ${profile.zones.length}`,
+      meta: ui.zoneProfileMeta(profile.zones.length),
       icon: <Layers size={14} />,
       keywords: `${profile.name} ${profile.patternId} profile profil bolge zone masaustu desktop`,
       onSelect: () => onApplyProfile(profile.id),
     }));
 
     return [...groupItems, ...zoneItems];
-  }, [groupProfiles, isEn, onApplyGroupProfile, onApplyProfile, profiles]);
+  }, [groupProfiles, ui, onApplyGroupProfile, onApplyProfile, profiles]);
 
   const groupedResults = useMemo(() => {
     const trimmed = query.trim();
@@ -373,18 +713,18 @@ export function CommandPalette({
       const sections: Array<{ id: PaletteGroupId; title: string; items: PaletteEntry[] }> = [];
       sections.push({
         id: 'frequent',
-        title: isEn ? 'Frequent Apps' : 'Sık Kullanılanlar',
+        title: ui.frequentApps,
         items: frequentEntries,
       });
       sections.push({
         id: 'actions',
-        title: isEn ? 'Quick Actions' : 'Hızlı Eylemler',
+        title: ui.quickActions,
         items: actionEntries.slice(0, 6),
       });
       if (profileEntries.length > 0) {
         sections.push({
           id: 'profiles',
-          title: isEn ? 'Desktop Profiles' : 'Masaüstü Profilleri',
+          title: ui.desktopProfiles,
           items: profileEntries.slice(0, 6),
         });
       }
@@ -403,11 +743,12 @@ export function CommandPalette({
       .sort((a, b) => b.score - a.score)
       .map((x) => x.entry);
 
+    const locale = getLocaleTag(lang);
     const matchedApps = apps
       .map((app) => {
         const catMeta = CATEGORY_I18N[lang][app.category];
         const kw = `${app.publisher} ${catMeta?.label ?? ''} ${catMeta?.shortLabel ?? ''} ${
-          app.isGame ? 'game oyun' : ''
+          app.isGame ? 'game oyun spiel juego jeu jogo' : ''
         }`;
         const score =
           matchScore(queryNorm, app.name, kw) +
@@ -416,13 +757,13 @@ export function CommandPalette({
         return { app, catMeta, score };
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score || a.app.name.localeCompare(b.app.name))
+      .sort((a, b) => b.score - a.score || a.app.name.localeCompare(b.app.name, locale))
       .slice(0, 20)
       .map<PaletteEntry>(({ app, catMeta }) => ({
         id: `app:${app.id}`,
         group: 'apps',
         label: app.name,
-        meta: app.isGame ? (isEn ? 'Game' : 'Oyun') : catMeta?.shortLabel,
+        meta: app.isGame ? ui.gameBadge : catMeta?.shortLabel,
         isFavorite: app.isFavorite,
         appId: app.id,
         icon: renderAppIcon(app),
@@ -434,26 +775,26 @@ export function CommandPalette({
     if (matchedApps.length > 0) {
       sections.push({
         id: 'apps',
-        title: isEn ? 'Apps & Games' : 'Uygulamalar',
+        title: ui.sectionApps,
         items: matchedApps,
       });
     }
     if (matchedActions.length > 0) {
       sections.push({
         id: 'actions',
-        title: isEn ? 'Commands' : 'Komutlar',
+        title: ui.sectionCommands,
         items: matchedActions,
       });
     }
     if (matchedProfiles.length > 0) {
       sections.push({
         id: 'profiles',
-        title: isEn ? 'Profiles' : 'Profiller',
+        title: ui.sectionProfiles,
         items: matchedProfiles,
       });
     }
     return sections;
-  }, [actionEntries, apps, frequentApps, frequentIdSet, icons, isEn, lang, onLaunchApp, profileEntries, query]);
+  }, [actionEntries, apps, frequentApps, frequentIdSet, icons, ui, lang, onLaunchApp, profileEntries, query]);
 
   const flatItems = useMemo(
     () => (editFrequent ? [] : groupedResults.flatMap((section) => section.items)),
@@ -553,7 +894,7 @@ export function CommandPalette({
         className="palette-box"
         role="dialog"
         aria-modal="true"
-        aria-label={isEn ? 'Command Palette' : 'Komut Paleti'}
+        aria-label={ui.paletteAria}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Minimal Input Header */}
@@ -562,7 +903,7 @@ export function CommandPalette({
             <>
               <Pin size={15} color="var(--ink-primary)" style={{ flexShrink: 0 }} />
               <span className="palette-edit-title">
-                {isEn ? 'Frequent Apps' : 'Sık Kullanılanlar'}
+                {ui.frequentApps}
                 <span className="mono" style={{ opacity: 0.55, marginLeft: 6, fontSize: 11.5 }}>
                   {frequentApps.length}/12
                 </span>
@@ -572,10 +913,10 @@ export function CommandPalette({
                   type="button"
                   className="btn btn-sm"
                   onClick={() => onSavePinnedApps(null)}
-                  title={isEn ? 'Reset to automatic order' : 'Otomatik sıraya dön'}
+                  title={ui.resetAutoTitle}
                 >
                   <RotateCcw size={11} />
-                  {isEn ? 'Auto' : 'Otomatik'}
+                  {ui.autoBtn}
                 </button>
               )}
               <button
@@ -587,7 +928,7 @@ export function CommandPalette({
                 }}
               >
                 <Check size={12} />
-                {isEn ? 'Done' : 'Bitti'}
+                {ui.doneBtn}
               </button>
             </>
           ) : (
@@ -607,11 +948,7 @@ export function CommandPalette({
                   setQuery(e.target.value);
                   setActiveIndex(0);
                 }}
-                placeholder={
-                  isEn
-                    ? 'Type an app, command, or profile...'
-                    : 'Uygulama, komut veya profil ara...'
-                }
+                placeholder={ui.searchPlaceholder}
               />
               {query && (
                 <button
@@ -622,7 +959,7 @@ export function CommandPalette({
                     setActiveIndex(0);
                     inputRef.current?.focus();
                   }}
-                  aria-label={isEn ? 'Clear search' : 'Temizle'}
+                  aria-label={ui.clearSearch}
                 >
                   <X size={12} />
                 </button>
@@ -636,11 +973,7 @@ export function CommandPalette({
         {editFrequent ? (
           <div className="palette-edit-body">
             {frequentApps.length === 0 ? (
-              <div className="palette-empty-box">
-                {isEn
-                  ? 'No apps pinned yet. Select apps below.'
-                  : 'Henüz uygulama eklenmedi. Aşağıdan seç.'}
-              </div>
+              <div className="palette-empty-box">{ui.noPinnedYet}</div>
             ) : (
               <div className="palette-edit-list">
                 {frequentApps.map((app, idx) => (
@@ -654,8 +987,8 @@ export function CommandPalette({
                         style={{ width: 24, height: 24 }}
                         disabled={idx === 0}
                         onClick={() => handleMoveFrequent(idx, -1)}
-                        title={isEn ? 'Move up' : 'Yukarı'}
-                        aria-label={isEn ? `Move ${app.name} up` : `${app.name} yukarı taşı`}
+                        title={ui.moveUp}
+                        aria-label={ui.moveUpAria(app.name)}
                       >
                         <ChevronUp size={13} />
                       </button>
@@ -665,8 +998,8 @@ export function CommandPalette({
                         style={{ width: 24, height: 24 }}
                         disabled={idx === frequentApps.length - 1}
                         onClick={() => handleMoveFrequent(idx, 1)}
-                        title={isEn ? 'Move down' : 'Aşağı'}
-                        aria-label={isEn ? `Move ${app.name} down` : `${app.name} aşağı taşı`}
+                        title={ui.moveDown}
+                        aria-label={ui.moveDownAria(app.name)}
                       >
                         <ChevronDown size={13} />
                       </button>
@@ -675,8 +1008,8 @@ export function CommandPalette({
                         className="icon-btn"
                         style={{ width: 24, height: 24 }}
                         onClick={() => handleRemoveFrequent(app.id)}
-                        title={isEn ? 'Remove' : 'Çıkar'}
-                        aria-label={isEn ? `Remove ${app.name}` : `${app.name} çıkar`}
+                        title={ui.remove}
+                        aria-label={ui.removeAria(app.name)}
                       >
                         <X size={13} />
                       </button>
@@ -696,7 +1029,7 @@ export function CommandPalette({
                   style={{ width: '100%' }}
                   value={addAppQuery}
                   onChange={(e) => setAddAppQuery(e.target.value)}
-                  placeholder={isEn ? 'Add an installed app...' : 'Eklemek istediğin uygulamayı ara...'}
+                  placeholder={ui.addAppPlaceholder}
                 />
               </div>
 
@@ -720,9 +1053,7 @@ export function CommandPalette({
         ) : (
           <div id={listId} role="listbox" className="palette-list">
             {groupedResults.length === 0 ? (
-              <div className="palette-empty-box">
-                {isEn ? 'No matching results.' : 'Eşleşen sonuç bulunamadı.'}
-              </div>
+              <div className="palette-empty-box">{ui.noResults}</div>
             ) : (
               groupedResults.map((section) => (
                 <div key={section.id} className="palette-section">
@@ -738,17 +1069,13 @@ export function CommandPalette({
                         }}
                       >
                         <Pencil size={10} />
-                        {isEn ? 'Edit' : 'Düzenle'}
+                        {ui.editBtn}
                       </button>
                     )}
                   </div>
 
                   {section.id === 'frequent' && section.items.length === 0 ? (
-                    <div className="palette-section-hint">
-                      {isEn
-                        ? 'Click Edit to pin your frequent apps.'
-                        : 'Sık kullanılanları sabitlemek için Düzenle’ye tıkla.'}
-                    </div>
+                    <div className="palette-section-hint">{ui.pinHint}</div>
                   ) : (
                     section.items.map((item) => {
                       const idx = runningIndex++;
@@ -789,15 +1116,7 @@ export function CommandPalette({
                             <button
                               type="button"
                               className={`palette-pin-btn ${isPinned ? 'pinned' : ''}`}
-                              title={
-                                isPinned
-                                  ? isEn
-                                    ? 'Unpin'
-                                    : 'Sabitlemeyi kaldır'
-                                  : isEn
-                                    ? 'Pin to frequent'
-                                    : 'Sık kullanılanlara sabitle'
-                              }
+                              title={isPinned ? ui.unpin : ui.pinToFrequent}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleTogglePinApp(item.appId!);
@@ -820,10 +1139,10 @@ export function CommandPalette({
         <div className="palette-footer">
           <div className="palette-footer-keys">
             <span>
-              <kbd className="palette-kbd">↑↓</kbd> {isEn ? 'Move' : 'Gezin'}
+              <kbd className="palette-kbd">↑↓</kbd> {ui.footerMove}
             </span>
             <span>
-              <kbd className="palette-kbd">↵</kbd> {isEn ? 'Open' : 'Aç'}
+              <kbd className="palette-kbd">↵</kbd> {ui.footerOpen}
             </span>
           </div>
           <span className="mono" style={{ fontSize: 10.5 }}>

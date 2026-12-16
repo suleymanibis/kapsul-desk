@@ -191,11 +191,15 @@ export async function fetchWeatherForConfig(
   }
 
   if (lat === undefined || lon === undefined || !Number.isFinite(lat) || !Number.isFinite(lon)) {
-    throw new Error(
-      options?.lang === 'en'
-        ? 'Could not determine location. Choose a city manually.'
-        : 'Konum algılanamadı. Şehir adını manuel olarak seçebilirsin.'
-    );
+    const locationErrors: Record<AppLanguage, string> = {
+      tr: 'Konum algılanamadı. Şehir adını manuel olarak seçebilirsin.',
+      en: 'Could not determine location. Choose a city manually.',
+      de: 'Standort konnte nicht ermittelt werden. Wähle eine Stadt manuell aus.',
+      es: 'No se pudo determinar la ubicación. Selecciona una ciudad manualmente.',
+      fr: 'Impossible de déterminer la position. Sélectionnez une ville manuellement.',
+      pt: 'Não foi possível determinar a localização. Selecione uma cidade manualmente.',
+    };
+    throw new Error(locationErrors[options?.lang ?? 'tr'] ?? locationErrors.en);
   }
 
   const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
@@ -231,9 +235,15 @@ export async function fetchWeatherForConfig(
   }>(url, 8000);
 
   if (!raw.current || typeof raw.current.temperature_2m !== 'number') {
-    throw new Error(
-      options?.lang === 'en' ? 'Weather data unavailable.' : 'Hava durumu verisi alınamadı.'
-    );
+    const weatherErrors: Record<AppLanguage, string> = {
+      tr: 'Hava durumu verisi alınamadı.',
+      en: 'Weather data unavailable.',
+      de: 'Wetterdaten nicht verfügbar.',
+      es: 'Datos meteorológicos no disponibles.',
+      fr: 'Données météo indisponibles.',
+      pt: 'Dados meteorológicos indisponíveis.',
+    };
+    throw new Error(weatherErrors[options?.lang ?? 'tr'] ?? weatherErrors.en);
   }
 
   const times = raw.daily?.time ?? [];

@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   DesktopAnalyzeResult,
   DesktopGroupItem,
   DesktopGroupTemplateId,
@@ -23,8 +24,128 @@ import type {
   ZoneLayoutPlan,
   ZoneVisualStyle,
 } from '@shared/types';
-import { DESKTOP_GROUP_TEMPLATES } from '@shared/groupTemplates';
+import {
+  DESKTOP_GROUP_TEMPLATES,
+  getGroupTemplateName,
+  getGroupTemplateSlotTitle,
+} from '@shared/groupTemplates';
 import { useI18n } from '../i18n';
+
+interface LivePreviewUi {
+  liveDesktopPreview: string;
+  groupsUnit: string;
+  hiddenBadge: string;
+  templateLayout: string;
+  emptyGroupsHint: string;
+  activeTasks: (count: number) => string;
+  autoLocation: string;
+  hiddenCount: (count: number) => string;
+  dropItemsHere: string;
+  iconsUnit: string;
+  liveFolderPreview: string;
+  foldersUnit: string;
+  itemsUnit: string;
+  desktopAlreadyClean: string;
+}
+
+const UI: Record<AppLanguage, LivePreviewUi> = {
+  tr: {
+    liveDesktopPreview: 'Canlı Masaüstü Önizleme',
+    groupsUnit: 'grup',
+    hiddenBadge: 'Gizli',
+    templateLayout: 'Şablon düzeni',
+    emptyGroupsHint: 'Canlı önizlemek için yukarıdan bir şablon seç veya yeni grup ekle',
+    activeTasks: (count) => `${count} aktif görev`,
+    autoLocation: 'Otomatik konum',
+    hiddenCount: (count) => `${count} gizli öğe`,
+    dropItemsHere: 'Öğe sürükle',
+    iconsUnit: 'ikon',
+    liveFolderPreview: 'Canlı Klasör Önizleme',
+    foldersUnit: 'klasör',
+    itemsUnit: 'öğe',
+    desktopAlreadyClean: 'Masaüstü zaten düzenli — taşınacak öğe yok',
+  },
+  en: {
+    liveDesktopPreview: 'Live Desktop Preview',
+    groupsUnit: 'groups',
+    hiddenBadge: 'Hidden',
+    templateLayout: 'Template layout',
+    emptyGroupsHint: 'Pick a template above or add a floating group to preview it live',
+    activeTasks: (count) => `${count} active tasks`,
+    autoLocation: 'Auto location',
+    hiddenCount: (count) => `${count} hidden`,
+    dropItemsHere: 'Drop items here',
+    iconsUnit: 'icons',
+    liveFolderPreview: 'Live Folder Layout Preview',
+    foldersUnit: 'folders',
+    itemsUnit: 'items',
+    desktopAlreadyClean: 'Desktop is already clean — no folders needed',
+  },
+  de: {
+    liveDesktopPreview: 'Live-Desktop-Vorschau',
+    groupsUnit: 'Gruppen',
+    hiddenBadge: 'Ausgeblendet',
+    templateLayout: 'Vorlagen-Layout',
+    emptyGroupsHint: 'Wähle oben eine Vorlage oder füge eine schwebende Gruppe für die Live-Vorschau hinzu',
+    activeTasks: (count) => `${count} aktive Aufgaben`,
+    autoLocation: 'Automatischer Standort',
+    hiddenCount: (count) => `${count} ausgeblendet`,
+    dropItemsHere: 'Elemente hier ablegen',
+    iconsUnit: 'Symbole',
+    liveFolderPreview: 'Live-Ordnervorschau',
+    foldersUnit: 'Ordner',
+    itemsUnit: 'Elemente',
+    desktopAlreadyClean: 'Der Desktop ist bereits aufgeräumt — keine Ordner nötig',
+  },
+  es: {
+    liveDesktopPreview: 'Vista previa en vivo del escritorio',
+    groupsUnit: 'grupos',
+    hiddenBadge: 'Oculto',
+    templateLayout: 'Diseño de plantilla',
+    emptyGroupsHint: 'Elige una plantilla arriba o agrega un grupo flotante para verlo en vivo',
+    activeTasks: (count) => `${count} tareas activas`,
+    autoLocation: 'Ubicación automática',
+    hiddenCount: (count) => `${count} ocultos`,
+    dropItemsHere: 'Suelta elementos aquí',
+    iconsUnit: 'íconos',
+    liveFolderPreview: 'Vista previa en vivo de carpetas',
+    foldersUnit: 'carpetas',
+    itemsUnit: 'elementos',
+    desktopAlreadyClean: 'El escritorio ya está limpio — no se necesitan carpetas',
+  },
+  fr: {
+    liveDesktopPreview: 'Aperçu en direct du bureau',
+    groupsUnit: 'groupes',
+    hiddenBadge: 'Masqué',
+    templateLayout: 'Disposition du modèle',
+    emptyGroupsHint: 'Choisissez un modèle ci-dessus ou ajoutez un groupe flottant pour le prévisualiser en direct',
+    activeTasks: (count) => `${count} tâches actives`,
+    autoLocation: 'Position automatique',
+    hiddenCount: (count) => `${count} masqués`,
+    dropItemsHere: 'Déposez des éléments ici',
+    iconsUnit: 'icônes',
+    liveFolderPreview: 'Aperçu en direct des dossiers',
+    foldersUnit: 'dossiers',
+    itemsUnit: 'éléments',
+    desktopAlreadyClean: 'Le bureau est déjà propre — aucun dossier nécessaire',
+  },
+  pt: {
+    liveDesktopPreview: 'Pré-visualização ao vivo da área de trabalho',
+    groupsUnit: 'grupos',
+    hiddenBadge: 'Oculto',
+    templateLayout: 'Layout do modelo',
+    emptyGroupsHint: 'Escolha um modelo acima ou adicione um grupo flutuante para visualizar ao vivo',
+    activeTasks: (count) => `${count} tarefas ativas`,
+    autoLocation: 'Localização automática',
+    hiddenCount: (count) => `${count} ocultos`,
+    dropItemsHere: 'Solte itens aqui',
+    iconsUnit: 'ícones',
+    liveFolderPreview: 'Pré-visualização ao vivo das pastas',
+    foldersUnit: 'pastas',
+    itemsUnit: 'itens',
+    desktopAlreadyClean: 'A área de trabalho já está organizada — nenhuma pasta necessária',
+  },
+};
 
 export function detectSystemIconId(
   name?: string,
@@ -278,7 +399,7 @@ export function GroupsLivePreview({
   enabled,
 }: GroupsLivePreviewProps) {
   const { lang } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
 
   const screenW = liveDesktop?.screenWidth || 1920;
   const screenH = liveDesktop?.screenHeight || 1080;
@@ -357,10 +478,10 @@ export function GroupsLivePreview({
       <div className="live-desk-head">
         <div className="live-desk-title">
           <Sparkles size={13} />
-          <span>{isEn ? 'Live Desktop Preview' : 'Canlı Masaüstü Önizleme'}</span>
+          <span>{ui.liveDesktopPreview}</span>
           {previewTemplate && (
             <span className="live-desk-pill">
-              {isEn ? previewTemplate.nameEn : previewTemplate.nameTr}
+              {getGroupTemplateName(previewTemplate, lang)}
             </span>
           )}
         </div>
@@ -370,11 +491,11 @@ export function GroupsLivePreview({
           </span>
           <span>·</span>
           <span>
-            {groups.length}/5 {isEn ? 'groups' : 'grup'}
+            {groups.length}/5 {ui.groupsUnit}
           </span>
           {!enabled && (
             <span className="risk-pill review" style={{ marginLeft: 4 }}>
-              {isEn ? 'Hidden' : 'Gizli'}
+              {ui.hiddenBadge}
             </span>
           )}
         </div>
@@ -426,21 +547,17 @@ export function GroupsLivePreview({
                 <div className="live-group-win-head">
                   <span className="live-group-dot" style={{ background: tplG.color }} />
                   <span className="live-group-win-title">
-                    {isEn ? tplG.titleEn : tplG.titleTr}
+                    {getGroupTemplateSlotTitle(tplG, lang)}
                   </span>
                 </div>
                 <div className="live-group-win-empty">
-                  {isEn ? 'Template layout' : 'Şablon düzeni'}
+                  {ui.templateLayout}
                 </div>
               </div>
             ))
           ) : groups.length === 0 ? (
             <div className="live-desk-empty-overlay">
-              <span>
-                {isEn
-                  ? 'Pick a template above or add a floating group to preview it live'
-                  : 'Canlı önizlemek için yukarıdan bir şablon seç veya yeni grup ekle'}
-              </span>
+              <span>{ui.emptyGroupsHint}</span>
             </div>
           ) : (
             groups.map((g) => {
@@ -499,26 +616,20 @@ export function GroupsLivePreview({
                     <div className="live-group-win-body">
                       {g.kind === 'todo' ? (
                         <div className="live-group-win-empty">
-                          {isEn
-                            ? `${(g.todoItems ?? []).filter((it) => !it.completed).length} active tasks`
-                            : `${(g.todoItems ?? []).filter((it) => !it.completed).length} aktif görev`}
+                          {ui.activeTasks((g.todoItems ?? []).filter((it) => !it.completed).length)}
                         </div>
                       ) : g.kind === 'weather' ? (
                         <div className="live-group-win-empty">
-                          {g.weatherConfig?.city || (isEn ? 'Auto location' : 'Otomatik konum')}
+                          {g.weatherConfig?.city || ui.autoLocation}
                         </div>
                       ) : isVaultLocked ? (
                         <div className="live-group-locked">
                           <Lock size={14} />
-                          <span>
-                            {isEn
-                              ? `${count} hidden`
-                              : `${count} gizli öğe`}
-                          </span>
+                          <span>{ui.hiddenCount(count ?? 0)}</span>
                         </div>
                       ) : g.items.length === 0 ? (
                         <div className="live-group-win-empty">
-                          {isEn ? 'Drop items here' : 'Öğe sürükle'}
+                          {ui.dropItemsHere}
                         </div>
                       ) : (
                         <>
@@ -577,7 +688,7 @@ export function ZonesLivePreview({
   onSelectZone,
 }: ZonesLivePreviewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
 
   const allPaths = useMemo(() => {
     const out: string[] = [];
@@ -615,7 +726,7 @@ export function ZonesLivePreview({
               </span>
               <span>·</span>
               <span>
-                {liveState.icons.length} {isEn ? 'icons' : 'ikon'}
+                {liveState.icons.length} {ui.iconsUnit}
               </span>
             </>
           ) : (
@@ -725,7 +836,7 @@ export function FoldersLivePreview({
   onSelectBucket,
 }: FoldersLivePreviewProps) {
   const { lang } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
 
   // Group planned moves into destination folders
   const buckets = useMemo(() => {
@@ -766,15 +877,15 @@ export function FoldersLivePreview({
       <div className="live-desk-head">
         <div className="live-desk-title">
           <Sparkles size={13} />
-          <span>{isEn ? 'Live Folder Layout Preview' : 'Canlı Klasör Önizleme'}</span>
+          <span>{ui.liveFolderPreview}</span>
         </div>
         <div className="live-desk-meta mono">
           <span>
-            {buckets.length} {isEn ? 'folders' : 'klasör'}
+            {buckets.length} {ui.foldersUnit}
           </span>
           <span>·</span>
           <span>
-            {activeMoves.length} {isEn ? 'items' : 'öğe'}
+            {activeMoves.length} {ui.itemsUnit}
           </span>
         </div>
       </div>
@@ -789,11 +900,7 @@ export function FoldersLivePreview({
         <div className="live-desk-workarea live-folders-stage">
           {buckets.length === 0 && looseItems.length === 0 ? (
             <div className="live-desk-empty-overlay">
-              <span>
-                {isEn
-                  ? 'Desktop is already clean — no folders needed'
-                  : 'Masaüstü zaten düzenli — taşınacak öğe yok'}
-              </span>
+              <span>{ui.desktopAlreadyClean}</span>
             </div>
           ) : (
             <>

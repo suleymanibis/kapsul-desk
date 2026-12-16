@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import type {
   AppCategoryId,
+  AppLanguage,
   AppScanResult,
   AppUsageSummary,
   InstalledApp,
@@ -44,7 +45,7 @@ import type {
 import { APP_CATEGORIES, CATEGORY_MAP } from '@shared/categories';
 import { isSystemComponentApp, matchAppToUsage } from '@shared/appHelpers';
 import { matchWingetUpgradeToApp } from '@shared/wingetMatch';
-import { CATEGORY_I18N, useI18n } from '../i18n';
+import { CATEGORY_I18N, getLocaleTag, useI18n } from '../i18n';
 import {
   formatBytes,
   formatDuration,
@@ -92,6 +93,594 @@ interface RowMenuState {
   placeAbove: boolean;
 }
 
+interface AppsViewUi {
+  wingetFoundUpdates: (count: number) => string;
+  wingetErrorFallback: string;
+  wingetUpdatedSingle: (name: string, version: string) => string;
+  wingetUpdateFailedSingle: (name: string) => string;
+  wingetBatchFinished: (succeeded: number, failed: number, cancelled: boolean) => string;
+  leftoverScanFailed: string;
+  leftoverMovedToast: (count: number, size: string) => string;
+  leftoverCleanFailed: string;
+  pathCopied: string;
+  pathCopyFailed: string;
+  launchTypeExe: string;
+  launchTypeLnk: string;
+  launchTypeUri: string;
+  sourceStartMenu: string;
+  sourceRegistry: string;
+  sourceDesktop: string;
+  unknownPublisher: string;
+  colApplication: string;
+  colCategory: string;
+  colSize: string;
+  colLastUsed: string;
+  colActions: string;
+  trackedUsage: (duration: string) => string;
+  rowHint: string;
+  activeNow: string;
+  unpin: string;
+  pinToTop: string;
+  moreActions: string;
+  statApps: string;
+  statGames: string;
+  statPinned: string;
+  hiddenSysNote: (count: number) => string;
+  statUpdatesReady: string;
+  wingetCheckingMsg: string;
+  retry: string;
+  dismiss: string;
+  wingetUpdatesAvailable: (count: number) => string;
+  filterBtn: string;
+  allUpToDate: string;
+  unusedHeavyTitle: string;
+  unusedHeavyLabel: string;
+  pinnedLabel: string;
+  searchPlaceholder: string;
+  clearSearch: string;
+  filterByCategory: string;
+  sortAppsAria: string;
+  sortMostUsed: string;
+  sortRecentlyOpened: string;
+  sortRecentlyInstalled: string;
+  sortSizeDesc: string;
+  sortSizeAsc: string;
+  sortNameAsc: string;
+  sortNameDesc: string;
+  sysCompTooltip: string;
+  sysCompLabel: string;
+  listView: string;
+  gridView: string;
+  unusedCriteriaNote: string;
+  resetFilters: string;
+  showSysComp: string;
+  pinnedAppsAria: string;
+  appsAria: string;
+  allGames: string;
+  allApps: string;
+  details: string;
+  fileLocation: string;
+  uninstall: string;
+  close: string;
+  scanLeftovers: string;
+  version: string;
+  diskSize: string;
+  installed: string;
+  launchType: string;
+  source: string;
+  installLocation: string;
+  copyPath: string;
+  launchTarget: string;
+  protectedSysComp: string;
+}
+
+const UI: Record<AppLanguage, AppsViewUi> = {
+  tr: {
+    wingetFoundUpdates: (count) => `${count} uygulama güncellemesi bulundu.`,
+    wingetErrorFallback: 'WinGet hatası',
+    wingetUpdatedSingle: (name, version) => `${name} ${version} sürümüne güncellendi.`,
+    wingetUpdateFailedSingle: (name) => `${name} güncellenemedi.`,
+    wingetBatchFinished: (succeeded, failed, cancelled) =>
+      `WinGet tamamlandı: ${succeeded} güncellendi${failed > 0 ? `, ${failed} başarısız` : ''}${cancelled ? ' (durduruldu)' : ''}.`,
+    leftoverScanFailed: 'Artık dosya taraması başarısız oldu.',
+    leftoverMovedToast: (count, size) =>
+      `${count} artık klasör (${size}) Geri Dönüşüm Kutusuna taşındı.`,
+    leftoverCleanFailed: 'Artık öğeler temizlenemedi.',
+    pathCopied: 'Yol panoya kopyalandı.',
+    pathCopyFailed: 'Yol kopyalanamadı.',
+    launchTypeExe: 'Uygulama (.exe)',
+    launchTypeLnk: 'Kısayol (.lnk)',
+    launchTypeUri: 'Protokol (URI)',
+    sourceStartMenu: 'Başlat Menüsü',
+    sourceRegistry: 'Kayıt Defteri',
+    sourceDesktop: 'Masaüstü',
+    unknownPublisher: 'Bilinmeyen Yayıncı',
+    colApplication: 'Uygulama',
+    colCategory: 'Kategori',
+    colSize: 'Boyut',
+    colLastUsed: 'Son Kullanım',
+    colActions: 'İşlemler',
+    trackedUsage: (duration) => `Takip edilen ön plan kullanımı: ${duration}`,
+    rowHint: 'Detaylar için tıkla · Açmak için çift tıkla',
+    activeNow: 'Şu an açık',
+    unpin: 'Sabitlemeyi kaldır',
+    pinToTop: 'Üste sabitle',
+    moreActions: 'Diğer işlemler',
+    statApps: 'uygulama',
+    statGames: 'oyun',
+    statPinned: 'sabitlenen',
+    hiddenSysNote: (count) => `${count} sistem bileşeni gizli`,
+    statUpdatesReady: 'güncelleme hazır',
+    wingetCheckingMsg: 'Kurulu paketler Microsoft WinGet ile kontrol ediliyor...',
+    retry: 'Tekrar Dene',
+    dismiss: 'Kapat',
+    wingetUpdatesAvailable: (count) => `WinGet ile ${count} uygulama güncellenebilir`,
+    filterBtn: 'Göster',
+    allUpToDate: 'Tüm uygulamalar güncel.',
+    unusedHeavyTitle: 'Son 60 gündür açılmamış ve 500 MB üstü uygulamalar',
+    unusedHeavyLabel: '60+ gündür açılmayan',
+    pinnedLabel: 'Sabitlenenler',
+    searchPlaceholder: 'Uygulama ara...',
+    clearSearch: 'Temizle',
+    filterByCategory: 'Kategoriye göre filtrele',
+    sortAppsAria: 'Uygulamaları sırala',
+    sortMostUsed: 'En Sık Kullanılan',
+    sortRecentlyOpened: 'Son Açılan',
+    sortRecentlyInstalled: 'Son Kurulan',
+    sortSizeDesc: 'Boyut: En Büyük',
+    sortSizeAsc: 'Boyut: En Küçük',
+    sortNameAsc: 'Ad: A–Z',
+    sortNameDesc: 'Ad: Z–A',
+    sysCompTooltip:
+      'Yönetimsel Araçlar, Karakter Eşlem ve Ayarlar gibi yerleşik Windows bileşenlerini göster veya gizle',
+    sysCompLabel: 'Sistem bileşenleri',
+    listView: 'Liste görünümü',
+    gridView: 'Izgara görünümü',
+    unusedCriteriaNote:
+      'Son 60 gündür açıldığı kaydedilmeyen ve 500 MB üstündeki uygulamalar listeleniyor. Seyrek kullanılan her uygulama gereksiz değildir; kaldırmadan önce kontrol et.',
+    resetFilters: 'Filtreleri Sıfırla',
+    showSysComp: 'Sistem bileşenlerini göster',
+    pinnedAppsAria: 'Sabitlenen uygulamalar',
+    appsAria: 'Uygulamalar',
+    allGames: 'Tüm Oyunlar',
+    allApps: 'Tüm Uygulamalar',
+    details: 'Detaylar',
+    fileLocation: 'Dosya Konumu',
+    uninstall: 'Kaldır',
+    close: 'Kapat',
+    scanLeftovers: 'Artıkları Tara',
+    version: 'Sürüm',
+    diskSize: 'Disk Boyutu',
+    installed: 'Kurulum Tarihi',
+    launchType: 'Başlatma Türü',
+    source: 'Kaynak',
+    installLocation: 'Kurulum Konumu',
+    copyPath: 'Yolu kopyala',
+    launchTarget: 'Başlatma Hedefi',
+    protectedSysComp: 'Korumalı sistem bileşeni',
+  },
+  en: {
+    wingetFoundUpdates: (count) => `Found ${count} WinGet app updates.`,
+    wingetErrorFallback: 'WinGet error',
+    wingetUpdatedSingle: (name, version) => `Updated ${name} to ${version}.`,
+    wingetUpdateFailedSingle: (name) => `Could not update ${name}.`,
+    wingetBatchFinished: (succeeded, failed, cancelled) =>
+      `WinGet finished: ${succeeded} updated${failed > 0 ? `, ${failed} failed` : ''}${cancelled ? ' (stopped)' : ''}.`,
+    leftoverScanFailed: 'Leftover scan failed.',
+    leftoverMovedToast: (count, size) =>
+      `Moved ${count} leftover folder(s) (${size}) to Recycle Bin.`,
+    leftoverCleanFailed: 'Could not clean leftover items.',
+    pathCopied: 'Path copied to clipboard.',
+    pathCopyFailed: 'Could not copy path.',
+    launchTypeExe: 'Executable (.exe)',
+    launchTypeLnk: 'Shortcut (.lnk)',
+    launchTypeUri: 'Protocol (URI)',
+    sourceStartMenu: 'Start Menu',
+    sourceRegistry: 'Windows Registry',
+    sourceDesktop: 'Desktop',
+    unknownPublisher: 'Unknown Publisher',
+    colApplication: 'Application',
+    colCategory: 'Category',
+    colSize: 'Size',
+    colLastUsed: 'Last Used',
+    colActions: 'Actions',
+    trackedUsage: (duration) => `Tracked foreground usage: ${duration}`,
+    rowHint: 'Click for details · Double-click to open',
+    activeNow: 'Active now',
+    unpin: 'Unpin',
+    pinToTop: 'Pin to top',
+    moreActions: 'More actions',
+    statApps: 'apps',
+    statGames: 'games',
+    statPinned: 'pinned',
+    hiddenSysNote: (count) => `${count} system components hidden`,
+    statUpdatesReady: 'updates ready',
+    wingetCheckingMsg: 'Checking installed packages with Microsoft WinGet...',
+    retry: 'Retry',
+    dismiss: 'Dismiss',
+    wingetUpdatesAvailable: (count) => `${count} app updates available via WinGet`,
+    filterBtn: 'Filter',
+    allUpToDate: 'All installed packages are up to date.',
+    unusedHeavyTitle: 'Not opened in the last 60 days and larger than 500 MB',
+    unusedHeavyLabel: 'Not opened in 60+ days',
+    pinnedLabel: 'Pinned',
+    searchPlaceholder: 'Search apps...',
+    clearSearch: 'Clear search',
+    filterByCategory: 'Filter by category',
+    sortAppsAria: 'Sort applications',
+    sortMostUsed: 'Most Frequently Used',
+    sortRecentlyOpened: 'Recently Opened',
+    sortRecentlyInstalled: 'Recently Installed',
+    sortSizeDesc: 'Size: Largest',
+    sortSizeAsc: 'Size: Smallest',
+    sortNameAsc: 'Name: A–Z',
+    sortNameDesc: 'Name: Z–A',
+    sysCompTooltip:
+      'Show or hide built-in Windows tools such as Administrative Tools, Character Map, and Settings',
+    sysCompLabel: 'System components',
+    listView: 'List view',
+    gridView: 'Grid view',
+    unusedCriteriaNote:
+      'Showing apps over 500 MB with no recorded launch in the last 60 days. Not all infrequent apps are unnecessary—review before uninstalling.',
+    resetFilters: 'Reset Filters',
+    showSysComp: 'Show system components',
+    pinnedAppsAria: 'Pinned applications',
+    appsAria: 'Applications',
+    allGames: 'All Games',
+    allApps: 'All Applications',
+    details: 'Details',
+    fileLocation: 'File Location',
+    uninstall: 'Uninstall',
+    close: 'Close',
+    scanLeftovers: 'Scan Leftovers',
+    version: 'Version',
+    diskSize: 'Disk Size',
+    installed: 'Installed',
+    launchType: 'Launch Type',
+    source: 'Source',
+    installLocation: 'Install Location',
+    copyPath: 'Copy path',
+    launchTarget: 'Launch Target',
+    protectedSysComp: 'Protected system component',
+  },
+  de: {
+    wingetFoundUpdates: (count) => `${count} WinGet-App-Updates gefunden.`,
+    wingetErrorFallback: 'WinGet-Fehler',
+    wingetUpdatedSingle: (name, version) => `${name} auf ${version} aktualisiert.`,
+    wingetUpdateFailedSingle: (name) => `${name} konnte nicht aktualisiert werden.`,
+    wingetBatchFinished: (succeeded, failed, cancelled) =>
+      `WinGet abgeschlossen: ${succeeded} aktualisiert${failed > 0 ? `, ${failed} fehlgeschlagen` : ''}${cancelled ? ' (gestoppt)' : ''}.`,
+    leftoverScanFailed: 'Suche nach Restdateien fehlgeschlagen.',
+    leftoverMovedToast: (count, size) =>
+      `${count} Restordner (${size}) in den Papierkorb verschoben.`,
+    leftoverCleanFailed: 'Restdateien konnten nicht bereinigt werden.',
+    pathCopied: 'Pfad in die Zwischenablage kopiert.',
+    pathCopyFailed: 'Pfad konnte nicht kopiert werden.',
+    launchTypeExe: 'Ausführbare Datei (.exe)',
+    launchTypeLnk: 'Verknüpfung (.lnk)',
+    launchTypeUri: 'Protokoll (URI)',
+    sourceStartMenu: 'Startmenü',
+    sourceRegistry: 'Windows-Registrierung',
+    sourceDesktop: 'Desktop',
+    unknownPublisher: 'Unbekannter Herausgeber',
+    colApplication: 'Anwendung',
+    colCategory: 'Kategorie',
+    colSize: 'Größe',
+    colLastUsed: 'Zuletzt genutzt',
+    colActions: 'Aktionen',
+    trackedUsage: (duration) => `Erfasste Vordergrundnutzung: ${duration}`,
+    rowHint: 'Klicken für Details · Doppelklick zum Öffnen',
+    activeNow: 'Gerade aktiv',
+    unpin: 'Lösen',
+    pinToTop: 'Oben anheften',
+    moreActions: 'Weitere Aktionen',
+    statApps: 'Apps',
+    statGames: 'Spiele',
+    statPinned: 'angeheftet',
+    hiddenSysNote: (count) => `${count} Systemkomponenten ausgeblendet`,
+    statUpdatesReady: 'Updates verfügbar',
+    wingetCheckingMsg: 'Installierte Pakete werden mit Microsoft WinGet geprüft...',
+    retry: 'Erneut versuchen',
+    dismiss: 'Schließen',
+    wingetUpdatesAvailable: (count) => `${count} App-Updates über WinGet verfügbar`,
+    filterBtn: 'Filtern',
+    allUpToDate: 'Alle installierten Pakete sind auf dem neuesten Stand.',
+    unusedHeavyTitle: 'Seit 60 Tagen nicht geöffnet und größer als 500 MB',
+    unusedHeavyLabel: '60+ Tage nicht geöffnet',
+    pinnedLabel: 'Angeheftet',
+    searchPlaceholder: 'Apps suchen...',
+    clearSearch: 'Suche löschen',
+    filterByCategory: 'Nach Kategorie filtern',
+    sortAppsAria: 'Anwendungen sortieren',
+    sortMostUsed: 'Am häufigsten genutzt',
+    sortRecentlyOpened: 'Zuletzt geöffnet',
+    sortRecentlyInstalled: 'Zuletzt installiert',
+    sortSizeDesc: 'Größe: Größte zuerst',
+    sortSizeAsc: 'Größe: Kleinste zuerst',
+    sortNameAsc: 'Name: A–Z',
+    sortNameDesc: 'Name: Z–A',
+    sysCompTooltip:
+      'Integrierte Windows-Tools wie Verwaltung, Zeichentabelle und Einstellungen ein- oder ausblenden',
+    sysCompLabel: 'Systemkomponenten',
+    listView: 'Listenansicht',
+    gridView: 'Rasteransicht',
+    unusedCriteriaNote:
+      'Es werden Apps über 500 MB ohne erfassten Start in den letzten 60 Tagen angezeigt. Nicht jede selten genutzte App ist überflüssig – vor der Deinstallation prüfen.',
+    resetFilters: 'Filter zurücksetzen',
+    showSysComp: 'Systemkomponenten anzeigen',
+    pinnedAppsAria: 'Angeheftete Anwendungen',
+    appsAria: 'Anwendungen',
+    allGames: 'Alle Spiele',
+    allApps: 'Alle Anwendungen',
+    details: 'Details',
+    fileLocation: 'Dateipfad öffnen',
+    uninstall: 'Deinstallieren',
+    close: 'Schließen',
+    scanLeftovers: 'Reste suchen',
+    version: 'Version',
+    diskSize: 'Speichergröße',
+    installed: 'Installiert am',
+    launchType: 'Starttyp',
+    source: 'Quelle',
+    installLocation: 'Installationspfad',
+    copyPath: 'Pfad kopieren',
+    launchTarget: 'Startziel',
+    protectedSysComp: 'Geschützte Systemkomponente',
+  },
+  es: {
+    wingetFoundUpdates: (count) => `Se encontraron ${count} actualizaciones en WinGet.`,
+    wingetErrorFallback: 'Error de WinGet',
+    wingetUpdatedSingle: (name, version) => `${name} actualizado a ${version}.`,
+    wingetUpdateFailedSingle: (name) => `No se pudo actualizar ${name}.`,
+    wingetBatchFinished: (succeeded, failed, cancelled) =>
+      `WinGet finalizado: ${succeeded} actualizadas${failed > 0 ? `, ${failed} con error` : ''}${cancelled ? ' (detenido)' : ''}.`,
+    leftoverScanFailed: 'Error al buscar archivos residuales.',
+    leftoverMovedToast: (count, size) =>
+      `${count} carpeta(s) residual(es) (${size}) movida(s) a la Papelera de reciclaje.`,
+    leftoverCleanFailed: 'No se pudieron limpiar los elementos residuales.',
+    pathCopied: 'Ruta copiada al portapapeles.',
+    pathCopyFailed: 'No se pudo copiar la ruta.',
+    launchTypeExe: 'Ejecutable (.exe)',
+    launchTypeLnk: 'Acceso directo (.lnk)',
+    launchTypeUri: 'Protocolo (URI)',
+    sourceStartMenu: 'Menú Inicio',
+    sourceRegistry: 'Registro de Windows',
+    sourceDesktop: 'Escritorio',
+    unknownPublisher: 'Editor desconocido',
+    colApplication: 'Aplicación',
+    colCategory: 'Categoría',
+    colSize: 'Tamaño',
+    colLastUsed: 'Último uso',
+    colActions: 'Acciones',
+    trackedUsage: (duration) => `Uso en primer plano registrado: ${duration}`,
+    rowHint: 'Clic para detalles · Doble clic para abrir',
+    activeNow: 'Activa ahora',
+    unpin: 'Desfijar',
+    pinToTop: 'Fijar arriba',
+    moreActions: 'Más acciones',
+    statApps: 'aplicaciones',
+    statGames: 'juegos',
+    statPinned: 'fijadas',
+    hiddenSysNote: (count) => `${count} componentes del sistema ocultos`,
+    statUpdatesReady: 'actualizaciones listas',
+    wingetCheckingMsg: 'Comprobando paquetes instalados con Microsoft WinGet...',
+    retry: 'Reintentar',
+    dismiss: 'Descartar',
+    wingetUpdatesAvailable: (count) => `${count} actualizaciones disponibles mediante WinGet`,
+    filterBtn: 'Filtrar',
+    allUpToDate: 'Todos los paquetes instalados están actualizados.',
+    unusedHeavyTitle: 'Sin abrir en los últimos 60 días y mayores de 500 MB',
+    unusedHeavyLabel: 'Sin abrir en 60+ días',
+    pinnedLabel: 'Fijadas',
+    searchPlaceholder: 'Buscar aplicaciones...',
+    clearSearch: 'Limpiar búsqueda',
+    filterByCategory: 'Filtrar por categoría',
+    sortAppsAria: 'Ordenar aplicaciones',
+    sortMostUsed: 'Más usadas',
+    sortRecentlyOpened: 'Abiertas recientemente',
+    sortRecentlyInstalled: 'Instaladas recientemente',
+    sortSizeDesc: 'Tamaño: Mayor',
+    sortSizeAsc: 'Tamaño: Menor',
+    sortNameAsc: 'Nombre: A–Z',
+    sortNameDesc: 'Nombre: Z–A',
+    sysCompTooltip:
+      'Mostrar u ocultar herramientas integradas de Windows como Herramientas administrativas, Mapa de caracteres y Configuración',
+    sysCompLabel: 'Componentes del sistema',
+    listView: 'Vista de lista',
+    gridView: 'Vista de cuadrícula',
+    unusedCriteriaNote:
+      'Se muestran aplicaciones de más de 500 MB sin inicios registrados en los últimos 60 días. No todas las apps poco usadas son innecesarias; revísalas antes de desinstalar.',
+    resetFilters: 'Restablecer filtros',
+    showSysComp: 'Mostrar componentes del sistema',
+    pinnedAppsAria: 'Aplicaciones fijadas',
+    appsAria: 'Aplicaciones',
+    allGames: 'Todos los juegos',
+    allApps: 'Todas las aplicaciones',
+    details: 'Detalles',
+    fileLocation: 'Ubicación del archivo',
+    uninstall: 'Desinstalar',
+    close: 'Cerrar',
+    scanLeftovers: 'Buscar residuos',
+    version: 'Versión',
+    diskSize: 'Tamaño en disco',
+    installed: 'Instalado',
+    launchType: 'Tipo de inicio',
+    source: 'Origen',
+    installLocation: 'Ubicación de instalación',
+    copyPath: 'Copiar ruta',
+    launchTarget: 'Destino de inicio',
+    protectedSysComp: 'Componente del sistema protegido',
+  },
+  fr: {
+    wingetFoundUpdates: (count) => `${count} mises à jour WinGet trouvées.`,
+    wingetErrorFallback: 'Erreur WinGet',
+    wingetUpdatedSingle: (name, version) => `${name} mis à jour vers ${version}.`,
+    wingetUpdateFailedSingle: (name) => `Impossible de mettre à jour ${name}.`,
+    wingetBatchFinished: (succeeded, failed, cancelled) =>
+      `WinGet terminé : ${succeeded} mises à jour${failed > 0 ? `, ${failed} échecs` : ''}${cancelled ? ' (arrêté)' : ''}.`,
+    leftoverScanFailed: 'Échec de l’analyse des fichiers résiduels.',
+    leftoverMovedToast: (count, size) =>
+      `${count} dossier(s) résiduel(s) (${size}) déplacé(s) dans la Corbeille.`,
+    leftoverCleanFailed: 'Impossible de nettoyer les éléments résiduels.',
+    pathCopied: 'Chemin copié dans le presse-papiers.',
+    pathCopyFailed: 'Impossible de copier le chemin.',
+    launchTypeExe: 'Exécutable (.exe)',
+    launchTypeLnk: 'Raccourci (.lnk)',
+    launchTypeUri: 'Protocole (URI)',
+    sourceStartMenu: 'Menu Démarrer',
+    sourceRegistry: 'Registre Windows',
+    sourceDesktop: 'Bureau',
+    unknownPublisher: 'Éditeur inconnu',
+    colApplication: 'Application',
+    colCategory: 'Catégorie',
+    colSize: 'Taille',
+    colLastUsed: 'Dernière utilisation',
+    colActions: 'Actions',
+    trackedUsage: (duration) => `Temps actif au premier plan : ${duration}`,
+    rowHint: 'Cliquer pour les détails · Double-cliquer pour ouvrir',
+    activeNow: 'Actif',
+    unpin: 'Détacher',
+    pinToTop: 'Épingler en haut',
+    moreActions: 'Plus d’actions',
+    statApps: 'applications',
+    statGames: 'jeux',
+    statPinned: 'épinglées',
+    hiddenSysNote: (count) => `${count} composants système masqués`,
+    statUpdatesReady: 'mises à jour prêtes',
+    wingetCheckingMsg: 'Vérification des paquets installés via Microsoft WinGet...',
+    retry: 'Réessayer',
+    dismiss: 'Fermer',
+    wingetUpdatesAvailable: (count) => `${count} mises à jour disponibles via WinGet`,
+    filterBtn: 'Filtrer',
+    allUpToDate: 'Tous les paquets installés sont à jour.',
+    unusedHeavyTitle: 'Non ouvertes depuis 60 jours et supérieures à 500 Mo',
+    unusedHeavyLabel: 'Non ouvertes (60+ j)',
+    pinnedLabel: 'Épinglées',
+    searchPlaceholder: 'Rechercher des applications...',
+    clearSearch: 'Effacer la recherche',
+    filterByCategory: 'Filtrer par catégorie',
+    sortAppsAria: 'Trier les applications',
+    sortMostUsed: 'Les plus utilisées',
+    sortRecentlyOpened: 'Ouvertes récemment',
+    sortRecentlyInstalled: 'Installées récemment',
+    sortSizeDesc: 'Taille : Plus grande',
+    sortSizeAsc: 'Taille : Plus petite',
+    sortNameAsc: 'Nom : A–Z',
+    sortNameDesc: 'Nom : Z–A',
+    sysCompTooltip:
+      'Afficher ou masquer les outils intégrés de Windows comme Outils d’administration, Table des caractères et Paramètres',
+    sysCompLabel: 'Composants système',
+    listView: 'Vue liste',
+    gridView: 'Vue grille',
+    unusedCriteriaNote:
+      'Affiche les applications de plus de 500 Mo sans lancement enregistré ces 60 derniers jours. Toutes les apps peu utilisées ne sont pas inutiles ; vérifiez avant de désinstaller.',
+    resetFilters: 'Réinitialiser les filtres',
+    showSysComp: 'Afficher les composants système',
+    pinnedAppsAria: 'Applications épinglées',
+    appsAria: 'Applications',
+    allGames: 'Tous les jeux',
+    allApps: 'Toutes les applications',
+    details: 'Détails',
+    fileLocation: 'Emplacement du fichier',
+    uninstall: 'Désinstaller',
+    close: 'Fermer',
+    scanLeftovers: 'Analyser les résidus',
+    version: 'Version',
+    diskSize: 'Taille disque',
+    installed: 'Installée le',
+    launchType: 'Type de lancement',
+    source: 'Source',
+    installLocation: 'Dossier d’installation',
+    copyPath: 'Copier le chemin',
+    launchTarget: 'Cible de lancement',
+    protectedSysComp: 'Composant système protégé',
+  },
+  pt: {
+    wingetFoundUpdates: (count) => `${count} atualizações do WinGet encontradas.`,
+    wingetErrorFallback: 'Erro do WinGet',
+    wingetUpdatedSingle: (name, version) => `${name} atualizado para ${version}.`,
+    wingetUpdateFailedSingle: (name) => `Não foi possível atualizar ${name}.`,
+    wingetBatchFinished: (succeeded, failed, cancelled) =>
+      `WinGet concluído: ${succeeded} atualizados${failed > 0 ? `, ${failed} com falha` : ''}${cancelled ? ' (interrompido)' : ''}.`,
+    leftoverScanFailed: 'Falha ao buscar arquivos residuais.',
+    leftoverMovedToast: (count, size) =>
+      `${count} pasta(s) residual(is) (${size}) movida(s) para a Lixeira.`,
+    leftoverCleanFailed: 'Não foi possível limpar os itens residuais.',
+    pathCopied: 'Caminho copiado para a área de transferência.',
+    pathCopyFailed: 'Não foi possível copiar o caminho.',
+    launchTypeExe: 'Executável (.exe)',
+    launchTypeLnk: 'Atalho (.lnk)',
+    launchTypeUri: 'Protocolo (URI)',
+    sourceStartMenu: 'Menu Iniciar',
+    sourceRegistry: 'Registro do Windows',
+    sourceDesktop: 'Área de Trabalho',
+    unknownPublisher: 'Editor desconhecido',
+    colApplication: 'Aplicativo',
+    colCategory: 'Categoria',
+    colSize: 'Tamanho',
+    colLastUsed: 'Último uso',
+    colActions: 'Ações',
+    trackedUsage: (duration) => `Uso em primeiro plano registrado: ${duration}`,
+    rowHint: 'Clique para detalhes · Clique duplo para abrir',
+    activeNow: 'Ativo agora',
+    unpin: 'Desafixar',
+    pinToTop: 'Fixar no topo',
+    moreActions: 'Mais ações',
+    statApps: 'aplicativos',
+    statGames: 'jogos',
+    statPinned: 'fixados',
+    hiddenSysNote: (count) => `${count} componentes do sistema ocultos`,
+    statUpdatesReady: 'atualizações prontas',
+    wingetCheckingMsg: 'Verificando pacotes instalados com o Microsoft WinGet...',
+    retry: 'Tentar novamente',
+    dismiss: 'Dispensar',
+    wingetUpdatesAvailable: (count) => `${count} atualizações disponíveis via WinGet`,
+    filterBtn: 'Filtrar',
+    allUpToDate: 'Todos os pacotes instalados estão atualizados.',
+    unusedHeavyTitle: 'Sem abrir nos últimos 60 dias e maiores que 500 MB',
+    unusedHeavyLabel: 'Sem abrir há 60+ dias',
+    pinnedLabel: 'Fixados',
+    searchPlaceholder: 'Buscar aplicativos...',
+    clearSearch: 'Limpar busca',
+    filterByCategory: 'Filtrar por categoria',
+    sortAppsAria: 'Ordenar aplicativos',
+    sortMostUsed: 'Mais usados',
+    sortRecentlyOpened: 'Abertos recentemente',
+    sortRecentlyInstalled: 'Instalados recentemente',
+    sortSizeDesc: 'Tamanho: Maior',
+    sortSizeAsc: 'Tamanho: Menor',
+    sortNameAsc: 'Nome: A–Z',
+    sortNameDesc: 'Nome: Z–A',
+    sysCompTooltip:
+      'Mostrar ou ocultar ferramentas nativas do Windows como Ferramentas Administrativas, Mapa de Caracteres e Configurações',
+    sysCompLabel: 'Componentes do sistema',
+    listView: 'Visualização em lista',
+    gridView: 'Visualização em grade',
+    unusedCriteriaNote:
+      'Exibindo aplicativos acima de 500 MB sem abertura registrada nos últimos 60 dias. Nem todo aplicativo pouco usado é desnecessário — revise antes de desinstalar.',
+    resetFilters: 'Redefinir filtros',
+    showSysComp: 'Mostrar componentes do sistema',
+    pinnedAppsAria: 'Aplicativos fixados',
+    appsAria: 'Aplicativos',
+    allGames: 'Todos os jogos',
+    allApps: 'Todos os aplicativos',
+    details: 'Detalhes',
+    fileLocation: 'Local do arquivo',
+    uninstall: 'Desinstalar',
+    close: 'Fechar',
+    scanLeftovers: 'Buscar resíduos',
+    version: 'Versão',
+    diskSize: 'Tamanho em disco',
+    installed: 'Instalado em',
+    launchType: 'Tipo de inicialização',
+    source: 'Origem',
+    installLocation: 'Local de instalação',
+    copyPath: 'Copiar caminho',
+    launchTarget: 'Destino de execução',
+    protectedSysComp: 'Componente protegido do sistema',
+  },
+};
+
 export function AppsView({
   scanResult,
   icons,
@@ -110,8 +699,10 @@ export function AppsView({
   onToast,
 }: AppsViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
   const catText = CATEGORY_I18N[lang];
+  const formatPublisher = (publisher: string) =>
+    publisher === 'Bilinmeyen Yayıncı' ? ui.unknownPublisher : publisher;
   const [selectedCategory, setSelectedCategory] = useState<AppCategoryId | 'all'>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
@@ -260,14 +851,10 @@ export function AppsView({
       if (res.upgrades.length === 0) {
         onToast(t('wingetUpToDateToast'));
       } else {
-        onToast(
-          isEn
-            ? `Found ${res.upgrades.length} WinGet app updates.`
-            : `${res.upgrades.length} uygulama güncellemesi bulundu.`
-        );
+        onToast(ui.wingetFoundUpdates(res.upgrades.length));
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'WinGet error';
+      const msg = err instanceof Error ? err.message : ui.wingetErrorFallback;
       setWingetError(msg);
       onToast(msg, true);
     } finally {
@@ -281,18 +868,10 @@ export function AppsView({
       const res = await window.kapsul.winget.upgrade(item.id, item.name);
       if (res.ok) {
         setWingetUpgrades((prev) => prev.filter((u) => u.id !== item.id));
-        onToast(
-          isEn
-            ? `Updated ${item.name} to ${item.availableVersion}.`
-            : `${item.name} ${item.availableVersion} sürümüne güncellendi.`
-        );
+        onToast(ui.wingetUpdatedSingle(item.name, item.availableVersion));
         onRescan();
       } else {
-        onToast(
-          res.message ||
-            (isEn ? `Could not update ${item.name}.` : `${item.name} güncellenemedi.`),
-          true
-        );
+        onToast(res.message || ui.wingetUpdateFailedSingle(item.name), true);
       }
     } finally {
       setUpgradingIds((prev) => {
@@ -323,9 +902,7 @@ export function AppsView({
         onRescan();
       }
       onToast(
-        isEn
-          ? `WinGet finished: ${res.succeeded} updated${res.failed > 0 ? `, ${res.failed} failed` : ''}${res.cancelled ? ' (stopped)' : ''}.`
-          : `WinGet tamamlandı: ${res.succeeded} güncellendi${res.failed > 0 ? `, ${res.failed} başarısız` : ''}${res.cancelled ? ' (durduruldu)' : ''}.`,
+        ui.wingetBatchFinished(res.succeeded, res.failed, Boolean(res.cancelled)),
         res.failed > 0 && res.succeeded === 0
       );
     } finally {
@@ -366,7 +943,7 @@ export function AppsView({
         new Set(res.candidates.filter((c) => c.confidence === 'high').map((c) => c.path))
       );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Leftover scan failed.', true);
+      onToast(err instanceof Error ? err.message : ui.leftoverScanFailed, true);
     } finally {
       setLeftoverScanning(false);
     }
@@ -381,13 +958,9 @@ export function AppsView({
         allowedInstallLocation: leftoverTarget.installLocation,
       });
       if (res.cleanedCount > 0) {
-        onToast(
-          isEn
-            ? `Moved ${res.cleanedCount} leftover folder(s) (${formatBytes(res.freedBytes)}) to Recycle Bin.`
-            : `${res.cleanedCount} artık klasör (${formatBytes(res.freedBytes)}) Geri Dönüşüm Kutusuna taşındı.`
-        );
+        onToast(ui.leftoverMovedToast(res.cleanedCount, formatBytes(res.freedBytes)));
       } else if (res.failedCount > 0) {
-        onToast(res.errors[0]?.message || 'Could not clean leftover items.', true);
+        onToast(res.errors[0]?.message || ui.leftoverCleanFailed, true);
       }
       setLeftoverTarget(null);
       setLeftoverResult(null);
@@ -412,22 +985,22 @@ export function AppsView({
   const copyPathToClipboard = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      onToast(isEn ? 'Path copied to clipboard.' : 'Yol panoya kopyalandı.');
+      onToast(ui.pathCopied);
     } catch {
-      onToast(isEn ? 'Could not copy path.' : 'Yol kopyalanamadı.', true);
+      onToast(ui.pathCopyFailed, true);
     }
   };
 
   const formatLaunchTypeLabel = (lt: InstalledApp['launchType']): string => {
     switch (lt) {
       case 'exe':
-        return isEn ? 'Executable (.exe)' : 'Uygulama (.exe)';
+        return ui.launchTypeExe;
       case 'lnk':
-        return isEn ? 'Shortcut (.lnk)' : 'Kısayol (.lnk)';
+        return ui.launchTypeLnk;
       case 'uwp':
         return 'Microsoft Store (UWP)';
       case 'uri':
-        return isEn ? 'Protocol (URI)' : 'Protokol (URI)';
+        return ui.launchTypeUri;
       default:
         return lt;
     }
@@ -442,13 +1015,13 @@ export function AppsView({
       case 'riot':
         return 'Riot';
       case 'startmenu':
-        return isEn ? 'Start Menu' : 'Başlat Menüsü';
+        return ui.sourceStartMenu;
       case 'registry':
-        return isEn ? 'Windows Registry' : 'Kayıt Defteri';
+        return ui.sourceRegistry;
       case 'uwp':
         return 'Microsoft Store';
       case 'desktop':
-        return isEn ? 'Desktop' : 'Masaüstü';
+        return ui.sourceDesktop;
       default:
         return src;
     }
@@ -458,7 +1031,7 @@ export function AppsView({
     if (!isoDate) return '—';
     const d = new Date(`${isoDate}T00:00:00`);
     if (Number.isNaN(d.getTime())) return '—';
-    return d.toLocaleDateString(isEn ? 'en-US' : 'tr-TR', {
+    return d.toLocaleDateString(getLocaleTag(lang), {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
@@ -544,7 +1117,7 @@ export function AppsView({
         normalizeTurkishSearch(app.platformBadge || '').includes(q)
       );
     });
-    const locale = lang === 'tr' ? 'tr' : 'en';
+    const locale = getLocaleTag(lang);
     const byName = (a: InstalledApp, b: InstalledApp) =>
       a.name.localeCompare(b.name, locale, { sensitivity: 'base' });
 
@@ -728,11 +1301,11 @@ export function AppsView({
   const renderListHeader = () => (
     <div className="apps-list-head" aria-hidden="true">
       <div />
-      <div>{isEn ? 'Application' : 'Uygulama'}</div>
-      <div>{isEn ? 'Category' : 'Kategori'}</div>
-      <div className="apps-col-right">{isEn ? 'Size' : 'Boyut'}</div>
-      <div className="apps-col-right">{isEn ? 'Last Used' : 'Son Kullanım'}</div>
-      <div className="apps-col-right">{isEn ? 'Actions' : 'İşlemler'}</div>
+      <div>{ui.colApplication}</div>
+      <div>{ui.colCategory}</div>
+      <div className="apps-col-right">{ui.colSize}</div>
+      <div className="apps-col-right">{ui.colLastUsed}</div>
+      <div className="apps-col-right">{ui.colActions}</div>
     </div>
   );
 
@@ -743,14 +1316,11 @@ export function AppsView({
     const isUpdatingThis = upgrade
       ? upgradingIds.has(upgrade.id) || batchProgress?.activeId === upgrade.id
       : false;
-    const publisherDisplay =
-      app.publisher === 'Bilinmeyen Yayıncı' && isEn ? 'Unknown Publisher' : app.publisher;
+    const publisherDisplay = formatPublisher(app.publisher);
     const lastUsedText = usage?.lastSeenAt ? formatRelativeTime(usage.lastSeenAt, lang) : '';
     const lastUsedTitle =
       usage && usage.activeSeconds > 0
-        ? isEn
-          ? `Tracked foreground usage: ${formatDuration(usage.activeSeconds, 'en')}`
-          : `Takip edilen ön plan kullanımı: ${formatDuration(usage.activeSeconds, 'tr')}`
+        ? ui.trackedUsage(formatDuration(usage.activeSeconds, lang))
         : undefined;
     const menuOpenForRow = openMenu?.appId === app.id;
 
@@ -760,7 +1330,7 @@ export function AppsView({
         key={app.id}
         role="button"
         tabIndex={0}
-        title={isEn ? 'Click for details · Double-click to open' : 'Detaylar için tıkla · Açmak için çift tıkla'}
+        title={ui.rowHint}
         onClick={() => handleRowClick(app)}
         onDoubleClick={() => handleRowDoubleClick(app)}
         onKeyDown={(e) => {
@@ -812,7 +1382,7 @@ export function AppsView({
           {usage?.isRunningNow ? (
             <span className="app-live-indicator">
               <span className="app-live-dot" />
-              {isEn ? 'Active now' : 'Şu an açık'}
+              {ui.activeNow}
             </span>
           ) : lastUsedText ? (
             <span>{lastUsedText}</span>
@@ -842,8 +1412,8 @@ export function AppsView({
           <button
             type="button"
             className={`icon-btn app-row-subtle-btn ${app.isFavorite ? 'fav-active visible' : ''}`}
-            title={app.isFavorite ? (isEn ? 'Unpin' : 'Sabitlemeyi kaldır') : isEn ? 'Pin to top' : 'Üste sabitle'}
-            aria-label={app.isFavorite ? (isEn ? 'Unpin' : 'Sabitlemeyi kaldır') : isEn ? 'Pin to top' : 'Üste sabitle'}
+            title={app.isFavorite ? ui.unpin : ui.pinToTop}
+            aria-label={app.isFavorite ? ui.unpin : ui.pinToTop}
             onClick={() => onToggleFavorite(app.id)}
           >
             <Star size={14} fill={app.isFavorite ? 'currentColor' : 'none'} />
@@ -863,8 +1433,8 @@ export function AppsView({
           <button
             type="button"
             className={`icon-btn app-row-more-btn ${menuOpenForRow ? 'active' : ''}`}
-            title={isEn ? 'More actions' : 'Diğer işlemler'}
-            aria-label={isEn ? 'More actions' : 'Diğer işlemler'}
+            title={ui.moreActions}
+            aria-label={ui.moreActions}
             aria-haspopup="menu"
             aria-expanded={menuOpenForRow}
             onClick={(e) => handleOpenEllipsisMenu(e, app.id)}
@@ -883,8 +1453,7 @@ export function AppsView({
     const isUpdatingThis = upgrade
       ? upgradingIds.has(upgrade.id) || batchProgress?.activeId === upgrade.id
       : false;
-    const publisherDisplay =
-      app.publisher === 'Bilinmeyen Yayıncı' && isEn ? 'Unknown Publisher' : app.publisher;
+    const publisherDisplay = formatPublisher(app.publisher);
     const menuOpenForCard = openMenu?.appId === app.id;
 
     return (
@@ -893,7 +1462,7 @@ export function AppsView({
         key={app.id}
         role="button"
         tabIndex={0}
-        title={isEn ? 'Click for details · Double-click to open' : 'Detaylar için tıkla · Açmak için çift tıkla'}
+        title={ui.rowHint}
         onClick={() => handleRowClick(app)}
         onDoubleClick={() => handleRowDoubleClick(app)}
         onKeyDown={(e) => {
@@ -982,8 +1551,8 @@ export function AppsView({
             <button
               type="button"
               className={`icon-btn app-row-more-btn ${menuOpenForCard ? 'active' : ''}`}
-              title={isEn ? 'More actions' : 'Diğer işlemler'}
-              aria-label={isEn ? 'More actions' : 'Diğer işlemler'}
+              title={ui.moreActions}
+              aria-label={ui.moreActions}
               onClick={(e) => handleOpenEllipsisMenu(e, app.id)}
             >
               <MoreHorizontal size={14} />
@@ -1001,17 +1570,17 @@ export function AppsView({
           <h1>{t('appsHeading')}</h1>
           <div className="inline-stats-line">
             <span>
-              <strong className="mono">{visiblePool.length}</strong> {isEn ? 'apps' : 'uygulama'}
+              <strong className="mono">{visiblePool.length}</strong> {ui.statApps}
             </span>
             <span className="inline-stats-sep">·</span>
             <span>
-              <strong className="mono">{gameCount}</strong> {isEn ? 'games' : 'oyun'}
+              <strong className="mono">{gameCount}</strong> {ui.statGames}
             </span>
             {favCount > 0 && (
               <>
                 <span className="inline-stats-sep">·</span>
                 <span>
-                  <strong className="mono">{favCount}</strong> {isEn ? 'pinned' : 'sabitlenen'}
+                  <strong className="mono">{favCount}</strong> {ui.statPinned}
                 </span>
               </>
             )}
@@ -1019,9 +1588,7 @@ export function AppsView({
               <>
                 <span className="inline-stats-sep">·</span>
                 <span className="apps-hidden-sys-note">
-                  {isEn
-                    ? `${systemComponentIds.size} system components hidden`
-                    : `${systemComponentIds.size} sistem bileşeni gizli`}
+                  {ui.hiddenSysNote(systemComponentIds.size)}
                 </span>
               </>
             )}
@@ -1030,7 +1597,7 @@ export function AppsView({
                 <span className="inline-stats-sep">·</span>
                 <span style={{ color: 'var(--ink-primary)' }}>
                   <strong className="mono">{wingetUpgrades.length}</strong>{' '}
-                  {isEn ? 'updates ready' : 'güncelleme hazır'}
+                  {ui.statUpdatesReady}
                 </span>
               </>
             )}
@@ -1059,11 +1626,7 @@ export function AppsView({
       {wingetAvailable && wingetChecking && (
         <div className="winget-strip" role="status">
           <RefreshCw size={14} className="spin" />
-          <span>
-            {isEn
-              ? 'Checking installed packages with Microsoft WinGet...'
-              : 'Kurulu paketler Microsoft WinGet ile kontrol ediliyor...'}
-          </span>
+          <span>{ui.wingetCheckingMsg}</span>
         </div>
       )}
 
@@ -1072,14 +1635,14 @@ export function AppsView({
           <ShieldAlert size={14} color="var(--status-danger)" />
           <span style={{ flex: 1 }}>{wingetError}</span>
           <button type="button" className="btn btn-sm" onClick={() => void handleCheckWinget()}>
-            {isEn ? 'Retry' : 'Tekrar Dene'}
+            {ui.retry}
           </button>
           <button
             type="button"
             className="icon-btn"
             style={{ width: 26, height: 26 }}
             onClick={() => setWingetBannerDismissed(true)}
-            aria-label={isEn ? 'Dismiss' : 'Kapat'}
+            aria-label={ui.dismiss}
           >
             <X size={13} />
           </button>
@@ -1092,9 +1655,7 @@ export function AppsView({
           <span style={{ flex: 1, fontWeight: 500, color: 'var(--ink-primary)' }}>
             {batchUpdating && batchProgress
               ? `${t('wingetUpdatingBtn')} · ${batchProgress.completed}/${batchProgress.total} · ${batchProgress.activeName}`
-              : isEn
-                ? `${wingetUpgrades.length} app updates available via WinGet`
-                : `WinGet ile ${wingetUpgrades.length} uygulama güncellenebilir`}
+              : ui.wingetUpdatesAvailable(wingetUpgrades.length)}
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             {!batchUpdating && filterMode !== 'updates' && appUpgradeMap.size > 0 && (
@@ -1106,7 +1667,7 @@ export function AppsView({
                   setSelectedCategory('all');
                 }}
               >
-                {isEn ? 'Filter' : 'Göster'}
+                {ui.filterBtn}
               </button>
             )}
             {batchUpdating ? (
@@ -1138,15 +1699,13 @@ export function AppsView({
         !wingetBannerDismissed && (
           <div className="winget-strip safe" role="status">
             <CheckCircle2 size={14} color="var(--status-safe)" />
-            <span style={{ flex: 1 }}>
-              {isEn ? 'All installed packages are up to date.' : 'Tüm uygulamalar güncel.'}
-            </span>
+            <span style={{ flex: 1 }}>{ui.allUpToDate}</span>
             <button
               type="button"
               className="icon-btn"
               style={{ width: 26, height: 26 }}
               onClick={() => setWingetBannerDismissed(true)}
-              aria-label={isEn ? 'Dismiss' : 'Kapat'}
+              aria-label={ui.dismiss}
             >
               <X size={13} />
             </button>
@@ -1182,17 +1741,13 @@ export function AppsView({
             <button
               type="button"
               className={filterMode === 'unused-heavy' ? 'active' : ''}
-              title={
-                isEn
-                  ? 'Not opened in the last 60 days and larger than 500 MB'
-                  : 'Son 60 gündür açılmamış ve 500 MB üstü uygulamalar'
-              }
+              title={ui.unusedHeavyTitle}
               onClick={() => {
                 setFilterMode('unused-heavy');
                 setSelectedCategory('all');
               }}
             >
-              <span>{isEn ? 'Not opened in 60+ days' : '60+ gündür açılmayan'}</span>
+              <span>{ui.unusedHeavyLabel}</span>
               <span className="seg-count">{visibleUnusedCount}</span>
             </button>
           )}
@@ -1214,7 +1769,7 @@ export function AppsView({
             onClick={() => setFilterMode('favorites')}
           >
             <Star size={12} />
-            <span>{isEn ? 'Pinned' : 'Sabitlenenler'}</span>
+            <span>{ui.pinnedLabel}</span>
             <span className="seg-count">{favCount}</span>
           </button>
         </div>
@@ -1226,14 +1781,14 @@ export function AppsView({
               className="text-input apps-search-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isEn ? 'Search apps...' : 'Uygulama ara...'}
+              placeholder={ui.searchPlaceholder}
             />
             {searchQuery && (
               <button
                 type="button"
                 className="apps-search-clear"
                 onClick={() => setSearchQuery('')}
-                aria-label={isEn ? 'Clear search' : 'Temizle'}
+                aria-label={ui.clearSearch}
               >
                 <X size={12} />
               </button>
@@ -1244,7 +1799,7 @@ export function AppsView({
             className="text-input apps-cat-filter"
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value as AppCategoryId | 'all')}
-            aria-label={isEn ? 'Filter by category' : 'Kategoriye göre filtrele'}
+            aria-label={ui.filterByCategory}
           >
             <option value="all">{t('allCategories')}</option>
             {availableCategories.map((cat) => (
@@ -1260,21 +1815,15 @@ export function AppsView({
               className="text-input apps-sort-select"
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortMode)}
-              aria-label={isEn ? 'Sort applications' : 'Uygulamaları sırala'}
+              aria-label={ui.sortAppsAria}
             >
-              <option value="most-used">
-                {isEn ? 'Most Frequently Used' : 'En Sık Kullanılan'}
-              </option>
-              <option value="recently-opened">
-                {isEn ? 'Recently Opened' : 'Son Açılan'}
-              </option>
-              <option value="recently-installed">
-                {isEn ? 'Recently Installed' : 'Son Kurulan'}
-              </option>
-              <option value="size-desc">{isEn ? 'Size: Largest' : 'Boyut: En Büyük'}</option>
-              <option value="size-asc">{isEn ? 'Size: Smallest' : 'Boyut: En Küçük'}</option>
-              <option value="name-asc">{isEn ? 'Name: A–Z' : 'Ad: A–Z'}</option>
-              <option value="name-desc">{isEn ? 'Name: Z–A' : 'Ad: Z–A'}</option>
+              <option value="most-used">{ui.sortMostUsed}</option>
+              <option value="recently-opened">{ui.sortRecentlyOpened}</option>
+              <option value="recently-installed">{ui.sortRecentlyInstalled}</option>
+              <option value="size-desc">{ui.sortSizeDesc}</option>
+              <option value="size-asc">{ui.sortSizeAsc}</option>
+              <option value="name-asc">{ui.sortNameAsc}</option>
+              <option value="name-desc">{ui.sortNameDesc}</option>
             </select>
           </div>
 
@@ -1282,15 +1831,11 @@ export function AppsView({
             <button
               type="button"
               className={`btn btn-sm apps-sys-toggle ${showSystemComponents ? 'active' : ''}`}
-              title={
-                isEn
-                  ? 'Show or hide built-in Windows tools such as Administrative Tools, Character Map, and Settings'
-                  : 'Yönetimsel Araçlar, Karakter Eşlem ve Ayarlar gibi yerleşik Windows bileşenlerini göster veya gizle'
-              }
+              title={ui.sysCompTooltip}
               onClick={() => setShowSystemComponents((v) => !v)}
             >
               <SlidersHorizontal size={12} />
-              <span>{isEn ? 'System components' : 'Sistem bileşenleri'}</span>
+              <span>{ui.sysCompLabel}</span>
               <span className="seg-count">{systemComponentIds.size}</span>
             </button>
           )}
@@ -1300,7 +1845,7 @@ export function AppsView({
               type="button"
               className={viewMode === 'list' ? 'active' : ''}
               onClick={() => setViewMode('list')}
-              title={isEn ? 'List view' : 'Liste görünümü'}
+              title={ui.listView}
             >
               <List size={13} />
             </button>
@@ -1308,7 +1853,7 @@ export function AppsView({
               type="button"
               className={viewMode === 'grid' ? 'active' : ''}
               onClick={() => setViewMode('grid')}
-              title={isEn ? 'Grid view' : 'Izgara görünümü'}
+              title={ui.gridView}
             >
               <Grid2x2 size={13} />
             </button>
@@ -1320,11 +1865,7 @@ export function AppsView({
       {filterMode === 'unused-heavy' && (
         <div className="apps-criteria-note">
           <Info size={13} />
-          <span>
-            {isEn
-              ? 'Showing apps over 500 MB with no recorded launch in the last 60 days. Not all infrequent apps are unnecessary—review before uninstalling.'
-              : 'Son 60 gündür açıldığı kaydedilmeyen ve 500 MB üstündeki uygulamalar listeleniyor. Seyrek kullanılan her uygulama gereksiz değildir; kaldırmadan önce kontrol et.'}
-          </span>
+          <span>{ui.unusedCriteriaNote}</span>
         </div>
       )}
 
@@ -1400,7 +1941,7 @@ export function AppsView({
                   setFilterMode('all');
                 }}
               >
-                {isEn ? 'Reset Filters' : 'Filtreleri Sıfırla'}
+                {ui.resetFilters}
               </button>
             )}
             {!showSystemComponents && systemComponentIds.size > 0 && searchQuery.trim().length > 0 && (
@@ -1409,7 +1950,7 @@ export function AppsView({
                 className="btn btn-sm btn-soft"
                 onClick={() => setShowSystemComponents(true)}
               >
-                {isEn ? 'Show system components' : 'Sistem bileşenlerini göster'}
+                {ui.showSysComp}
               </button>
             )}
           </div>
@@ -1418,10 +1959,10 @@ export function AppsView({
         <div className="apps-sections-stack">
           {/* Dedicated Pinned / Favorites Section */}
           {pinnedApps.length > 0 && (
-            <section className="apps-section" aria-label={isEn ? 'Pinned applications' : 'Sabitlenen uygulamalar'}>
+            <section className="apps-section" aria-label={ui.pinnedAppsAria}>
               <div className="apps-section-head">
                 <Pin size={12} />
-                <span>{isEn ? 'Pinned' : 'Sabitlenenler'}</span>
+                <span>{ui.pinnedLabel}</span>
                 <span className="apps-section-count mono">{pinnedApps.length}</span>
               </div>
               {viewMode === 'list' ? (
@@ -1437,18 +1978,10 @@ export function AppsView({
 
           {/* Main Applications Section */}
           {regularApps.length > 0 && (
-            <section className="apps-section" aria-label={isEn ? 'Applications' : 'Uygulamalar'}>
+            <section className="apps-section" aria-label={ui.appsAria}>
               {pinnedApps.length > 0 && (
                 <div className="apps-section-head">
-                  <span>
-                    {filterMode === 'games'
-                      ? isEn
-                        ? 'All Games'
-                        : 'Tüm Oyunlar'
-                      : isEn
-                        ? 'All Applications'
-                        : 'Tüm Uygulamalar'}
-                  </span>
+                  <span>{filterMode === 'games' ? ui.allGames : ui.allApps}</span>
                   <span className="apps-section-count mono">{regularApps.length}</span>
                 </div>
               )}
@@ -1496,7 +2029,7 @@ export function AppsView({
                   }}
                 >
                   <Info size={13} />
-                  <span>{isEn ? 'Details' : 'Detaylar'}</span>
+                  <span>{ui.details}</span>
                 </button>
 
                 {hasFolder && (
@@ -1510,7 +2043,7 @@ export function AppsView({
                     }}
                   >
                     <FolderOpen size={13} />
-                    <span>{isEn ? 'File Location' : 'Dosya Konumu'}</span>
+                    <span>{ui.fileLocation}</span>
                   </button>
                 )}
 
@@ -1528,7 +2061,7 @@ export function AppsView({
                       }}
                     >
                       <Trash2 size={13} />
-                      <span>{isEn ? 'Uninstall' : 'Kaldır'}</span>
+                      <span>{ui.uninstall}</span>
                     </button>
                   </>
                 )}
@@ -1548,10 +2081,7 @@ export function AppsView({
             const isUpdatingDetail = detailUpgrade
               ? upgradingIds.has(detailUpgrade.id) || batchProgress?.activeId === detailUpgrade.id
               : false;
-            const detailPublisher =
-              detailApp.publisher === 'Bilinmeyen Yayıncı' && isEn
-                ? 'Unknown Publisher'
-                : detailApp.publisher;
+            const detailPublisher = formatPublisher(detailApp.publisher);
             const detailFolderPath =
               detailApp.installLocation ||
               (detailApp.launchType !== 'uri' && detailApp.launchType !== 'uwp' && detailApp.launchTarget
@@ -1599,7 +2129,7 @@ export function AppsView({
                       <button
                         type="button"
                         className="icon-btn"
-                        aria-label={isEn ? 'Close' : 'Kapat'}
+                        aria-label={ui.close}
                         onClick={() => setDetailAppId(null)}
                       >
                         <X size={15} />
@@ -1644,7 +2174,7 @@ export function AppsView({
                         onClick={() => onOpenFolder(detailFolderPath)}
                       >
                         <FolderOpen size={12} />
-                        {isEn ? 'File Location' : 'Dosya Konumu'}
+                        {ui.fileLocation}
                       </button>
                     )}
 
@@ -1659,7 +2189,7 @@ export function AppsView({
                         }}
                       >
                         <Search size={12} />
-                        {isEn ? 'Scan Leftovers' : 'Artıkları Tara'}
+                        {ui.scanLeftovers}
                       </button>
                     )}
                   </div>
@@ -1683,7 +2213,7 @@ export function AppsView({
                     <div className="app-detail-cell">
                       <span className="app-detail-label">
                         <Tag size={11} />
-                        {isEn ? 'Version' : 'Sürüm'}
+                        {ui.version}
                       </span>
                       <strong className="mono">
                         {detailApp.version ? `v${detailApp.version}` : '—'}
@@ -1693,7 +2223,7 @@ export function AppsView({
                     <div className="app-detail-cell">
                       <span className="app-detail-label">
                         <HardDrive size={11} />
-                        {isEn ? 'Disk Size' : 'Disk Boyutu'}
+                        {ui.diskSize}
                       </span>
                       <strong className="mono">
                         {detailApp.sizeBytes ? formatBytes(detailApp.sizeBytes) : '—'}
@@ -1703,7 +2233,7 @@ export function AppsView({
                     <div className="app-detail-cell">
                       <span className="app-detail-label">
                         <Clock size={11} />
-                        {isEn ? 'Last Used' : 'Son Kullanım'}
+                        {ui.colLastUsed}
                       </span>
                       <strong>
                         {detailUsage?.lastSeenAt
@@ -1715,7 +2245,7 @@ export function AppsView({
                     <div className="app-detail-cell">
                       <span className="app-detail-label">
                         <Calendar size={11} />
-                        {isEn ? 'Installed' : 'Kurulum Tarihi'}
+                        {ui.installed}
                       </span>
                       <strong>{formatInstallDate(detailApp.installDate)}</strong>
                     </div>
@@ -1723,7 +2253,7 @@ export function AppsView({
                     <div className="app-detail-cell">
                       <span className="app-detail-label">
                         <Terminal size={11} />
-                        {isEn ? 'Launch Type' : 'Başlatma Türü'}
+                        {ui.launchType}
                       </span>
                       <strong>{formatLaunchTypeLabel(detailApp.launchType)}</strong>
                     </div>
@@ -1731,7 +2261,7 @@ export function AppsView({
                     <div className="app-detail-cell">
                       <span className="app-detail-label">
                         <Package size={11} />
-                        {isEn ? 'Source' : 'Kaynak'}
+                        {ui.source}
                       </span>
                       <strong>
                         {detailApp.sources && detailApp.sources.length > 0
@@ -1746,7 +2276,7 @@ export function AppsView({
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                       <span className="cat-dot" style={{ background: catMeta.accent, width: 7, height: 7 }} />
                       <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
-                        {isEn ? 'Category' : 'Kategori'}
+                        {ui.colCategory}
                       </span>
                     </div>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1782,9 +2312,7 @@ export function AppsView({
                     <div className="app-detail-paths">
                       {detailApp.installLocation && (
                         <div className="app-detail-path-row">
-                          <span className="app-detail-path-label">
-                            {isEn ? 'Install Location' : 'Kurulum Konumu'}
-                          </span>
+                          <span className="app-detail-path-label">{ui.installLocation}</span>
                           <div className="app-detail-path-val">
                             <span className="mono" title={detailApp.installLocation}>
                               {detailApp.installLocation}
@@ -1793,7 +2321,7 @@ export function AppsView({
                               type="button"
                               className="icon-btn"
                               style={{ width: 24, height: 24 }}
-                              title={isEn ? 'Copy path' : 'Yolu kopyala'}
+                              title={ui.copyPath}
                               onClick={() => void copyPathToClipboard(detailApp.installLocation!)}
                             >
                               <Copy size={12} />
@@ -1803,9 +2331,7 @@ export function AppsView({
                       )}
                       {detailApp.launchTarget && (
                         <div className="app-detail-path-row">
-                          <span className="app-detail-path-label">
-                            {isEn ? 'Launch Target' : 'Başlatma Hedefi'}
-                          </span>
+                          <span className="app-detail-path-label">{ui.launchTarget}</span>
                           <div className="app-detail-path-val">
                             <span className="mono" title={detailApp.launchTarget}>
                               {detailApp.launchTarget}
@@ -1814,7 +2340,7 @@ export function AppsView({
                               type="button"
                               className="icon-btn"
                               style={{ width: 24, height: 24 }}
-                              title={isEn ? 'Copy path' : 'Yolu kopyala'}
+                              title={ui.copyPath}
                               onClick={() => void copyPathToClipboard(detailApp.launchTarget)}
                             >
                               <Copy size={12} />
@@ -1830,7 +2356,7 @@ export function AppsView({
                     {isCritical ? (
                       <span className="app-detail-protected">
                         <ShieldCheck size={13} />
-                        {isEn ? 'Protected system component' : 'Korumalı sistem bileşeni'}
+                        {ui.protectedSysComp}
                       </span>
                     ) : (
                       <button
@@ -1843,7 +2369,7 @@ export function AppsView({
                         }}
                       >
                         <Trash2 size={13} />
-                        {isEn ? 'Uninstall' : 'Kaldır'}
+                        {ui.uninstall}
                       </button>
                     )}
                     <button
@@ -1851,7 +2377,7 @@ export function AppsView({
                       className="btn btn-sm"
                       onClick={() => setDetailAppId(null)}
                     >
-                      {isEn ? 'Close' : 'Kapat'}
+                      {ui.close}
                     </button>
                   </div>
                 </div>
@@ -1884,9 +2410,7 @@ export function AppsView({
               {uninstallTarget.name}
             </div>
             <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
-              {uninstallTarget.publisher === 'Bilinmeyen Yayıncı' && isEn
-                ? 'Unknown Publisher'
-                : uninstallTarget.publisher}
+              {formatPublisher(uninstallTarget.publisher)}
               {uninstallTarget.version ? ` · v${uninstallTarget.version}` : ''}
               {uninstallTarget.sizeBytes ? ` · ${formatBytes(uninstallTarget.sizeBytes)}` : ''}
             </div>

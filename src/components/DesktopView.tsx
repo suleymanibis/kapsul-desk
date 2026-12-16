@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   AppWindow,
   ChevronDown,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   AntiScrambleStatus,
+  AppLanguage,
   AppSettings,
   AutoWatchStatus,
   DesktopAnalyzeResult,
@@ -44,6 +45,146 @@ interface DesktopViewProps {
   onUndo: (txId: string) => Promise<unknown>;
 }
 
+interface DesktopViewUi {
+  desktopLabel: string;
+  movedPartial: (moved: number, failed: number) => string;
+  organizedDone: (moved: number, patternLabel: string) => string;
+  organizeFailed: string;
+  applyBtn: string;
+  targetFolders: string;
+  itemsToMove: string;
+  orgOptions: string;
+  previewHint: string;
+  showAll: string;
+  confirmDesc: (count: number, rootPath: string | undefined, patternLabel: string) => ReactNode;
+}
+
+const UI: Record<AppLanguage, DesktopViewUi> = {
+  tr: {
+    desktopLabel: 'Masaüstü',
+    movedPartial: (moved, failed) => `${moved} öğe taşındı, ${failed} öğe atlandı.`,
+    organizedDone: (moved, pat) =>
+      `${moved} öğe "${pat}" düzenine göre masaüstünde gruplandı.`,
+    organizeFailed: 'Düzenleme başarısız oldu.',
+    applyBtn: 'Uygula',
+    targetFolders: 'Hedef Klasör',
+    itemsToMove: 'Taşınacak Öğe',
+    orgOptions: 'Düzenleme Seçenekleri',
+    previewHint:
+      'İçeriğini incelemek için önizlemedeki klasörlere tıkla. Tüm taşımalar tek tıkla geri alınabilir.',
+    showAll: 'Tümünü göster',
+    confirmDesc: (count, rootPath, pat) => (
+      <>
+        <strong>{count}</strong> öğe{' '}
+        <span className="mono">{rootPath}</span> içinde{' '}
+        <strong>{pat}</strong> düzenine göre klasörlenecek.
+        Hiçbir dosya silinmez ve işlem tek tıkla geri alınabilir.
+      </>
+    ),
+  },
+  en: {
+    desktopLabel: 'Desktop',
+    movedPartial: (moved, failed) => `Moved ${moved} items, skipped ${failed}.`,
+    organizedDone: (moved, pat) => `Organized ${moved} desktop items using "${pat}".`,
+    organizeFailed: 'Organization failed.',
+    applyBtn: 'Apply',
+    targetFolders: 'Target Folders',
+    itemsToMove: 'Items to Move',
+    orgOptions: 'Organization Options',
+    previewHint:
+      'Click any folder in the live preview to inspect its files. Every move is 100% reversible.',
+    showAll: 'Show all',
+    confirmDesc: (count, rootPath, pat) => (
+      <>
+        <strong>{count}</strong> items in{' '}
+        <span className="mono">{rootPath}</span> will be organized into{' '}
+        <strong>{pat}</strong> folders. No files are deleted and you can Undo in one click.
+      </>
+    ),
+  },
+  de: {
+    desktopLabel: 'Desktop',
+    movedPartial: (moved, failed) => `${moved} Elemente verschoben, ${failed} übersprungen.`,
+    organizedDone: (moved, pat) => `${moved} Desktop-Elemente mit „${pat}“ organisiert.`,
+    organizeFailed: 'Organisation fehlgeschlagen.',
+    applyBtn: 'Anwenden',
+    targetFolders: 'Zielordner',
+    itemsToMove: 'Zu verschieben',
+    orgOptions: 'Organisationsoptionen',
+    previewHint:
+      'Klicke auf einen Ordner in der Live-Vorschau, um seine Dateien anzusehen. Jede Verschiebung lässt sich mit einem Klick rückgängig machen.',
+    showAll: 'Alle anzeigen',
+    confirmDesc: (count, rootPath, pat) => (
+      <>
+        <strong>{count}</strong> Elemente in{' '}
+        <span className="mono">{rootPath}</span> werden nach dem Muster{' '}
+        <strong>{pat}</strong> in Ordner sortiert. Es werden keine Dateien gelöscht und alles lässt sich mit einem Klick rückgängig machen.
+      </>
+    ),
+  },
+  es: {
+    desktopLabel: 'Escritorio',
+    movedPartial: (moved, failed) => `Se movieron ${moved} elementos y se omitieron ${failed}.`,
+    organizedDone: (moved, pat) => `Se organizaron ${moved} elementos del escritorio con "${pat}".`,
+    organizeFailed: 'Error al organizar.',
+    applyBtn: 'Aplicar',
+    targetFolders: 'Carpetas de destino',
+    itemsToMove: 'Elementos a mover',
+    orgOptions: 'Opciones de organización',
+    previewHint:
+      'Haz clic en cualquier carpeta de la vista previa para ver sus archivos. Cada movimiento se puede deshacer en un clic.',
+    showAll: 'Mostrar todo',
+    confirmDesc: (count, rootPath, pat) => (
+      <>
+        Se organizarán <strong>{count}</strong> elementos de{' '}
+        <span className="mono">{rootPath}</span> en carpetas según{' '}
+        <strong>{pat}</strong>. No se elimina ningún archivo y puedes deshacerlo en un clic.
+      </>
+    ),
+  },
+  fr: {
+    desktopLabel: 'Bureau',
+    movedPartial: (moved, failed) => `${moved} éléments déplacés, ${failed} ignorés.`,
+    organizedDone: (moved, pat) => `${moved} éléments du bureau organisés selon « ${pat} ».`,
+    organizeFailed: "Échec de l'organisation.",
+    applyBtn: 'Appliquer',
+    targetFolders: 'Dossiers cibles',
+    itemsToMove: 'Éléments à déplacer',
+    orgOptions: "Options d'organisation",
+    previewHint:
+      "Cliquez sur un dossier dans l'aperçu en direct pour inspecter ses fichiers. Chaque déplacement est annulable en un clic.",
+    showAll: 'Tout afficher',
+    confirmDesc: (count, rootPath, pat) => (
+      <>
+        <strong>{count}</strong> éléments de{' '}
+        <span className="mono">{rootPath}</span> seront classés dans des dossiers selon{' '}
+        <strong>{pat}</strong>. Aucun fichier n'est supprimé et tout peut être annulé en un clic.
+      </>
+    ),
+  },
+  pt: {
+    desktopLabel: 'Área de trabalho',
+    movedPartial: (moved, failed) => `${moved} itens movidos, ${failed} ignorados.`,
+    organizedDone: (moved, pat) =>
+      `${moved} itens da área de trabalho organizados com "${pat}".`,
+    organizeFailed: 'Falha ao organizar.',
+    applyBtn: 'Aplicar',
+    targetFolders: 'Pastas de destino',
+    itemsToMove: 'Itens a mover',
+    orgOptions: 'Opções de organização',
+    previewHint:
+      'Clique em qualquer pasta na pré-visualização ao vivo para inspecionar os arquivos. Cada movimentação pode ser desfeita em um clique.',
+    showAll: 'Mostrar tudo',
+    confirmDesc: (count, rootPath, pat) => (
+      <>
+        <strong>{count}</strong> itens em{' '}
+        <span className="mono">{rootPath}</span> serão organizados em pastas usando{' '}
+        <strong>{pat}</strong>. Nenhum arquivo é excluído e você pode desfazer em um clique.
+      </>
+    ),
+  },
+};
+
 export function DesktopView({
   desktopData,
   history,
@@ -58,7 +199,7 @@ export function DesktopView({
   onUndo,
 }: DesktopViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
   const patText = DESKTOP_PATTERN_I18N[lang];
   const [subMode, setSubMode] = useState<'groups' | 'zones' | 'folders'>('groups');
   const [liveDesktop, setLiveDesktop] = useState<LiveDesktopState | null>(null);
@@ -166,28 +307,19 @@ export function DesktopView({
     setApplying(true);
     try {
       const res = await window.kapsul.desktop.apply({
-        label: `${isEn ? 'Desktop' : 'Masaüstü'}: ${selectedPatLabel}`,
+        label: `${ui.desktopLabel}: ${selectedPatLabel}`,
         rootPath: plan.rootPath,
         moves: plan.moves,
       });
       await onRefresh();
       if (res.failedCount > 0) {
-        onApplyComplete(
-          isEn
-            ? `Moved ${res.movedCount} items, skipped ${res.failedCount}.`
-            : `${res.movedCount} öğe taşındı, ${res.failedCount} öğe atlandı.`,
-          true
-        );
+        onApplyComplete(ui.movedPartial(res.movedCount, res.failedCount), true);
       } else {
-        onApplyComplete(
-          isEn
-            ? `Organized ${res.movedCount} desktop items using "${selectedPatLabel}".`
-            : `${res.movedCount} öğe "${selectedPatLabel}" düzenine göre masaüstünde gruplandı.`
-        );
+        onApplyComplete(ui.organizedDone(res.movedCount, selectedPatLabel));
       }
     } catch (err) {
       onApplyComplete(
-        err instanceof Error ? err.message : isEn ? 'Organization failed.' : 'Düzenleme başarısız oldu.',
+        err instanceof Error ? err.message : ui.organizeFailed,
         true
       );
     } finally {
@@ -305,7 +437,7 @@ export function DesktopView({
                 onClick={() => setConfirmOpen(true)}
               >
                 <Play size={11} fill="currentColor" />
-                <span>{applying ? t('applying') : isEn ? 'Apply' : 'Uygula'}</span>
+                <span>{applying ? t('applying') : ui.applyBtn}</span>
                 {activeMoves.length > 0 && <span className="btn-count">{activeMoves.length}</span>}
               </button>
             </div>
@@ -328,11 +460,11 @@ export function DesktopView({
               <div className="desk-inspector-body">
                 <div className="desk-folder-summary">
                   <div className="desk-folder-metric">
-                    <span>{isEn ? 'Target Folders' : 'Hedef Klasör'}</span>
+                    <span>{ui.targetFolders}</span>
                     <strong className="mono">{activeBucketCount}</strong>
                   </div>
                   <div className="desk-folder-metric">
-                    <span>{isEn ? 'Items to Move' : 'Taşınacak Öğe'}</span>
+                    <span>{ui.itemsToMove}</span>
                     <strong className="mono">{activeMoves.length}</strong>
                   </div>
                   <div className="desk-folder-metric">
@@ -343,7 +475,7 @@ export function DesktopView({
 
                 <div className="desk-guard-block" style={{ gap: 9 }}>
                   <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
-                    {isEn ? 'Organization Options' : 'Düzenleme Seçenekleri'}
+                    {ui.orgOptions}
                   </span>
                   <label className="toggle-label">
                     <input
@@ -376,9 +508,7 @@ export function DesktopView({
                 </div>
 
                 <p style={{ margin: 0, fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
-                  {isEn
-                    ? 'Click any folder in the live preview to inspect its files. Every move is 100% reversible.'
-                    : 'İçeriğini incelemek için önizlemedeki klasörlere tıkla. Tüm taşımalar tek tıkla geri alınabilir.'}
+                  {ui.previewHint}
                 </p>
               </div>
             </div>
@@ -411,7 +541,7 @@ export function DesktopView({
                         setSelectedBucket(null);
                       }}
                     >
-                      {isEn ? 'Show all' : 'Tümünü göster'}
+                      {ui.showAll}
                     </span>
                   )}
                 </button>
@@ -500,22 +630,7 @@ export function DesktopView({
           <ConfirmModal
             open={confirmOpen}
             title={t('modalDesktopTitle')}
-            description={
-              isEn ? (
-                <>
-                  <strong>{activeMoves.length}</strong> items in{' '}
-                  <span className="mono">{plan?.rootPath}</span> will be organized into{' '}
-                  <strong>{selectedPatLabel}</strong> folders. No files are deleted and you can Undo in one click.
-                </>
-              ) : (
-                <>
-                  <strong>{activeMoves.length}</strong> öğe{' '}
-                  <span className="mono">{plan?.rootPath}</span> içinde{' '}
-                  <strong>{selectedPatLabel}</strong> düzenine göre klasörlenecek.
-                  Hiçbir dosya silinmez ve işlem tek tıkla geri alınabilir.
-                </>
-              )
-            }
+            description={ui.confirmDesc(activeMoves.length, plan?.rootPath, selectedPatLabel)}
             confirmLabel={t('confirmApplyBtn')}
             cancelLabel={t('cancelBtn')}
             variant="primary"

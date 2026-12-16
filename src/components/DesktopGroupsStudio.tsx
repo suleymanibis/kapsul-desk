@@ -36,7 +36,12 @@ import type {
   NamedDesktopGroupProfile,
   SemanticDesktopGroup,
 } from '@shared/types';
-import { DESKTOP_GROUP_COLORS, DESKTOP_GROUP_TEMPLATES } from '@shared/groupTemplates';
+import {
+  DESKTOP_GROUP_COLORS,
+  DESKTOP_GROUP_TEMPLATES,
+  getGroupTemplateName,
+  getGroupTemplateTagline,
+} from '@shared/groupTemplates';
 import { useI18n } from '../i18n';
 import {
   DesktopItemIcon,
@@ -101,22 +106,765 @@ const PRESET_SECURITY_QUESTIONS: Record<AppLanguage, string[]> = {
   ],
 };
 
-const PROFILE_CATEGORY_OPTIONS: Array<{ id: SemanticDesktopGroup; tr: string; en: string }> = [
-  { id: 'browsers', tr: 'Tarayıcı', en: 'Browsers' },
-  { id: 'dev', tr: 'Geliştirme', en: 'Dev' },
-  { id: 'games', tr: 'Oyunlar', en: 'Games' },
-  { id: 'communication', tr: 'İletişim', en: 'Comms' },
-  { id: 'productivity', tr: 'Ofis', en: 'Office' },
-  { id: 'creative', tr: 'Tasarım', en: 'Creative' },
-  { id: 'utilities', tr: 'Araçlar', en: 'Utilities' },
-  { id: 'security', tr: 'Güvenlik', en: 'Security' },
-  { id: 'folders', tr: 'Klasörler', en: 'Folders' },
-  { id: 'documents', tr: 'Belgeler', en: 'Documents' },
-  { id: 'media', tr: 'Medya', en: 'Media' },
-  { id: 'system', tr: 'Sistem', en: 'System' },
-  { id: 'other', tr: 'Diğer Uygulamalar', en: 'Other Apps' },
-  { id: 'misc', tr: 'Diğer Dosyalar', en: 'Other Files' },
+const PROFILE_CATEGORY_OPTIONS: Array<{
+  id: SemanticDesktopGroup;
+  labels: Record<AppLanguage, string>;
+}> = [
+  {
+    id: 'browsers',
+    labels: { tr: 'Tarayıcı', en: 'Browsers', de: 'Browser', es: 'Navegadores', fr: 'Navigateurs', pt: 'Navegadores' },
+  },
+  {
+    id: 'dev',
+    labels: { tr: 'Geliştirme', en: 'Dev', de: 'Entwicklung', es: 'Desarrollo', fr: 'Dév', pt: 'Dev' },
+  },
+  {
+    id: 'games',
+    labels: { tr: 'Oyunlar', en: 'Games', de: 'Spiele', es: 'Juegos', fr: 'Jeux', pt: 'Jogos' },
+  },
+  {
+    id: 'communication',
+    labels: { tr: 'İletişim', en: 'Comms', de: 'Kommunikation', es: 'Comunicación', fr: 'Communication', pt: 'Comunicação' },
+  },
+  {
+    id: 'productivity',
+    labels: { tr: 'Ofis', en: 'Office', de: 'Büro', es: 'Oficina', fr: 'Bureautique', pt: 'Escritório' },
+  },
+  {
+    id: 'creative',
+    labels: { tr: 'Tasarım', en: 'Creative', de: 'Kreativ', es: 'Diseño', fr: 'Création', pt: 'Design' },
+  },
+  {
+    id: 'utilities',
+    labels: { tr: 'Araçlar', en: 'Utilities', de: 'Werkzeuge', es: 'Utilidades', fr: 'Utilitaires', pt: 'Utilitários' },
+  },
+  {
+    id: 'security',
+    labels: { tr: 'Güvenlik', en: 'Security', de: 'Sicherheit', es: 'Seguridad', fr: 'Sécurité', pt: 'Segurança' },
+  },
+  {
+    id: 'folders',
+    labels: { tr: 'Klasörler', en: 'Folders', de: 'Ordner', es: 'Carpetas', fr: 'Dossiers', pt: 'Pastas' },
+  },
+  {
+    id: 'documents',
+    labels: { tr: 'Belgeler', en: 'Documents', de: 'Dokumente', es: 'Documentos', fr: 'Documents', pt: 'Documentos' },
+  },
+  {
+    id: 'media',
+    labels: { tr: 'Medya', en: 'Media', de: 'Medien', es: 'Multimedia', fr: 'Médias', pt: 'Mídia' },
+  },
+  {
+    id: 'system',
+    labels: { tr: 'Sistem', en: 'System', de: 'System', es: 'Sistema', fr: 'Système', pt: 'Sistema' },
+  },
+  {
+    id: 'other',
+    labels: { tr: 'Diğer Uygulamalar', en: 'Other Apps', de: 'Andere Apps', es: 'Otras apps', fr: 'Autres apps', pt: 'Outros apps' },
+  },
+  {
+    id: 'misc',
+    labels: { tr: 'Diğer Dosyalar', en: 'Other Files', de: 'Andere Dateien', es: 'Otros archivos', fr: 'Autres fichiers', pt: 'Outros arquivos' },
+  },
 ];
+
+const UI: Record<
+  AppLanguage,
+  {
+    defaultPrivateTitle: string;
+    pwdMinCharsError: string;
+    toastCreatedPrivate: (title: string) => string;
+    incorrectPassword: string;
+    toastUnlocked: (title: string) => string;
+    groupNameMismatch: string;
+    toastLegacyReset: (count: number) => string;
+    recoveryFailed: string;
+    toastPwdReset: (title: string) => string;
+    toastPwdRemoved: (title: string) => string;
+    couldNotUpdatePwd: string;
+    toastPwdSaved: (title: string) => string;
+    toastMaxGroups: (max: number) => string;
+    toastMaxTodo: string;
+    toastMaxWeather: string;
+    toastGroupAdded: (title: string) => string;
+    defaultLayoutName: string;
+    defaultSlotApps: string;
+    defaultSlotProjectsDocs: string;
+    toastSavedProfile: (name: string) => string;
+    toastAppliedProfile: (name: string, groups: number, items: number) => string;
+    toastDeletedProfile: (name: string) => string;
+    toastAppliedTemplate: (windows: number, items: number) => string;
+    toastRestoredAll: (count: number) => string;
+    toastUnlockBeforeDelete: string;
+    toastDeletedGroup: (title: string, restored: number) => string;
+    desktopRightClick: string;
+    snapToGridTooltip: string;
+    snapToGrid: string;
+    limitTodoTitle: string;
+    todoBtn: string;
+    limitWeatherTitle: string;
+    weatherBtn: string;
+    privateBtn: string;
+    myProfiles: string;
+    noSavedProfiles: string;
+    deleteProfileTitle: string;
+    saveCurrent: string;
+    newProfile: string;
+    groupNameLabel: string;
+    chooseCustomColor: string;
+    smoothGlassBlur: string;
+    pinned: string;
+    pin: string;
+    expand: string;
+    rollUp: string;
+    unlock: string;
+    lock: string;
+    removePasswordTitle: string;
+    addPasswordTitle: string;
+    passwordBtn: string;
+    todoWidgetLabel: string;
+    todoWidgetDesc: string;
+    weatherWidgetLabel: string;
+    autoIp: string;
+    weatherWidgetDesc: string;
+    itemsInGroup: string;
+    contentsLocked: string;
+    forgotPassword: string;
+    emptyGroupDragHint: string;
+    returnToDesktop: string;
+    groupPasswordAria: string;
+    modalSaveRecoveryKey: string;
+    modalCreatePrivate: string;
+    modalUnlockTitle: (title: string) => string;
+    modalRecoverTitle: (title: string) => string;
+    modalRemovePwdTitle: (title: string) => string;
+    modalProtectTitle: (title: string) => string;
+    recoveryKeyNotice: (title: string) => string;
+    copied: string;
+    copy: string;
+    iSavedIt: string;
+    groupNamePlaceholder: string;
+    currentPasswordPlaceholder: string;
+    passwordMin3Placeholder: string;
+    securityQuestionHeading: string;
+    securityAnswerOptPlaceholder: string;
+    recoveryKeyTab: string;
+    securityQuestionTab: string;
+    securityAnswerPlaceholder: string;
+    newPasswordMin3Placeholder: string;
+    legacyRecoverDesc: (title: string) => string;
+    cancel: string;
+    resetPasswordBtn: string;
+    removeLockRestoreBtn: string;
+    remove: string;
+    save: string;
+    customProfileAria: string;
+    createCustomProfileTitle: string;
+    defaultGroupN: (n: number) => string;
+    addGroupBtn: string;
+    profileNameLabel: string;
+    profileNamePlaceholder: string;
+    kindFilesApps: string;
+    kindTodo: string;
+    kindWeather: string;
+    saveProfileBtn: string;
+  }
+> = {
+  tr: {
+    defaultPrivateTitle: 'Gizli Kasa',
+    pwdMinCharsError: 'Şifre en az 3 karakter olmalı.',
+    toastCreatedPrivate: (title) => `Şifreli "${title}" grubu oluşturuldu.`,
+    incorrectPassword: 'Şifre hatalı.',
+    toastUnlocked: (title) => `"${title}" kilidi açıldı.`,
+    groupNameMismatch: 'Grup adı eşleşmiyor.',
+    toastLegacyReset: (n) => `Kilit kaldırıldı ve ${n} öğe masaüstüne geri döndü.`,
+    recoveryFailed: 'Doğrulama başarısız.',
+    toastPwdReset: (title) => `"${title}" şifresi sıfırlandı ve kilidi açıldı.`,
+    toastPwdRemoved: (title) => `"${title}" şifresi kaldırıldı.`,
+    couldNotUpdatePwd: 'Şifre güncellenemedi.',
+    toastPwdSaved: (title) => `"${title}" için şifre kaydedildi.`,
+    toastMaxGroups: (max) => `Masaüstünde en fazla ${max} grup penceresi oluşturulabilir.`,
+    toastMaxTodo: 'En fazla 1 Yapılacaklar grubu eklenebilir.',
+    toastMaxWeather: 'En fazla 1 Hava Durumu grubu eklenebilir.',
+    toastGroupAdded: (title) => `"${title}" masaüstüne eklendi.`,
+    defaultLayoutName: 'Özel Düzenim',
+    defaultSlotApps: 'Uygulamalar',
+    defaultSlotProjectsDocs: 'Projeler & Belgeler',
+    toastSavedProfile: (name) => `"${name}" özel profili kaydedildi.`,
+    toastAppliedProfile: (name, g, i) => `"${name}" uygulandı (${g} grup${i > 0 ? `, ${i} öğe` : ''}).`,
+    toastDeletedProfile: (name) => `"${name}" profili silindi.`,
+    toastAppliedTemplate: (w, i) => `Şablon uygulandı (${w} pencere${i > 0 ? `, ${i} öğe yerleştirildi` : ''}).`,
+    toastRestoredAll: (n) => `${n} öğe masaüstüne geri yüklendi.`,
+    toastUnlockBeforeDelete: 'Şifreli grubu silmeden önce kilidini aç.',
+    toastDeletedGroup: (title, r) => `"${title}" silindi${r > 0 ? ` (${r} öğe masaüstüne döndü)` : ''}.`,
+    desktopRightClick: 'Sağ Tık Menüsü',
+    snapToGridTooltip: 'Masaüstü gruplarını 24px ızgaraya hizala (serbest taşıma için Alt tuşunu basılı tut)',
+    snapToGrid: 'Izgaraya Hizala',
+    limitTodoTitle: 'Sınır: En fazla 1 Yapılacaklar widgetı',
+    todoBtn: 'Yapılacaklar',
+    limitWeatherTitle: 'Sınır: En fazla 1 Hava Durumu widgetı',
+    weatherBtn: 'Hava Durumu',
+    privateBtn: 'Gizli',
+    myProfiles: 'Özel Profiller',
+    noSavedProfiles: 'Henüz kayıtlı özel profil yok',
+    deleteProfileTitle: 'Profili sil',
+    saveCurrent: 'Mevcutu Kaydet',
+    newProfile: 'Yeni Profil',
+    groupNameLabel: 'Grup Adı',
+    chooseCustomColor: 'İstediğin rengi seç',
+    smoothGlassBlur: 'Yumuşak Cam Bulanıklığı',
+    pinned: 'Sabit',
+    pin: 'Sabitle',
+    expand: 'Aç',
+    rollUp: 'Katla',
+    unlock: 'Kilidi Aç',
+    lock: 'Kilitle',
+    removePasswordTitle: 'Şifreyi kaldır',
+    addPasswordTitle: 'Şifre koruması ekle',
+    passwordBtn: 'Şifre',
+    todoWidgetLabel: 'Yapılacaklar Widgetı',
+    todoWidgetDesc: 'Bugün, yarın veya ileri tarihli görevleri doğrudan masaüstünden yönet.',
+    weatherWidgetLabel: 'Hava Durumu Widgetı',
+    autoIp: 'Otomatik',
+    weatherWidgetDesc: 'Open-Meteo ile canlı hava durumunu gösterir. Şehir veya birimi masaüstü widgetından değiştirebilirsin.',
+    itemsInGroup: 'Grup İçeriği',
+    contentsLocked: 'İçerik şifreyle gizlendi.',
+    forgotPassword: 'Şifremi unuttum?',
+    emptyGroupDragHint: 'Masaüstündeki ikonları doğrudan bu pencereye sürükle.',
+    returnToDesktop: 'Masaüstüne geri koy',
+    groupPasswordAria: 'Grup Şifresi',
+    modalSaveRecoveryKey: 'Kurtarma Anahtarını Kaydet',
+    modalCreatePrivate: 'Şifreli Gizli Grup Oluştur',
+    modalUnlockTitle: (title) => `"${title}" Kilidini Aç`,
+    modalRecoverTitle: (title) => `"${title}" Şifre Kurtarma`,
+    modalRemovePwdTitle: (title) => `"${title}" Şifresini Kaldır`,
+    modalProtectTitle: (title) => `"${title}" İçin Şifre Belirle`,
+    recoveryKeyNotice: (title) => `"${title}" için tek seferlik kurtarma anahtarını güvenli bir yere kaydet. Bu anahtar tekrar gösterilmez.`,
+    copied: 'Kopyalandı',
+    copy: 'Kopyala',
+    iSavedIt: 'Kaydettim',
+    groupNamePlaceholder: 'Grup adı',
+    currentPasswordPlaceholder: 'Şifre',
+    passwordMin3Placeholder: 'Şifre (en az 3 karakter)',
+    securityQuestionHeading: 'Güvenlik Sorusu (şifre kurtarma için)',
+    securityAnswerOptPlaceholder: 'Cevabın (isteğe bağlı, kurtarma anahtarı otomatik üretilir)',
+    recoveryKeyTab: 'Kurtarma Anahtarı',
+    securityQuestionTab: 'Güvenlik Sorusu',
+    securityAnswerPlaceholder: 'Güvenlik sorusu cevabı',
+    newPasswordMin3Placeholder: 'Yeni şifre (en az 3 karakter)',
+    legacyRecoverDesc: (title) => `Bu grup kurtarma anahtarı özelliği eklenmeden önce şifrelenmiş. Kilidi kaldırıp tüm öğeleri masaüstüne geri çıkarmak için aşağıya "${title}" yaz.`,
+    cancel: 'Vazgeç',
+    resetPasswordBtn: 'Şifreyi Sıfırla',
+    removeLockRestoreBtn: 'Kilidi Kaldır ve Geri Al',
+    remove: 'Kaldır',
+    save: 'Kaydet',
+    customProfileAria: 'Özel Masaüstü Profili',
+    createCustomProfileTitle: 'Özel Grup Profili Oluştur',
+    defaultGroupN: (n) => `Grup ${n}`,
+    addGroupBtn: 'Grup Ekle',
+    profileNameLabel: 'Profil Adı',
+    profileNamePlaceholder: 'İş / Oyun / Odak',
+    kindFilesApps: 'Dosya & Uygulama',
+    kindTodo: 'Yapılacaklar',
+    kindWeather: 'Hava Durumu',
+    saveProfileBtn: 'Profili Kaydet',
+  },
+  en: {
+    defaultPrivateTitle: 'Private Vault',
+    pwdMinCharsError: 'Password must be at least 3 characters.',
+    toastCreatedPrivate: (title) => `Created password-protected group "${title}".`,
+    incorrectPassword: 'Incorrect password.',
+    toastUnlocked: (title) => `Unlocked "${title}".`,
+    groupNameMismatch: 'Group name does not match.',
+    toastLegacyReset: (n) => `Lock removed and ${n} item(s) returned to desktop.`,
+    recoveryFailed: 'Recovery verification failed.',
+    toastPwdReset: (title) => `Password reset and unlocked "${title}".`,
+    toastPwdRemoved: (title) => `Password removed from "${title}".`,
+    couldNotUpdatePwd: 'Could not update password.',
+    toastPwdSaved: (title) => `Password saved for "${title}".`,
+    toastMaxGroups: (max) => `Maximum ${max} desktop group windows allowed.`,
+    toastMaxTodo: 'Only one To-Do List group can be added.',
+    toastMaxWeather: 'Only one Weather group can be added.',
+    toastGroupAdded: (title) => `Added "${title}" to your desktop.`,
+    defaultLayoutName: 'My Layout',
+    defaultSlotApps: 'Apps',
+    defaultSlotProjectsDocs: 'Projects & Docs',
+    toastSavedProfile: (name) => `Saved custom profile "${name}".`,
+    toastAppliedProfile: (name, g, i) => `Applied "${name}" (${g} groups${i > 0 ? `, ${i} items` : ''}).`,
+    toastDeletedProfile: (name) => `Deleted profile "${name}".`,
+    toastAppliedTemplate: (w, i) => `Applied template (${w} windows${i > 0 ? `, ${i} items organized` : ''}).`,
+    toastRestoredAll: (n) => `Restored ${n} items back to your desktop.`,
+    toastUnlockBeforeDelete: 'Unlock this private group before removing it.',
+    toastDeletedGroup: (title, r) => `Deleted "${title}"${r > 0 ? ` (${r} items returned)` : ''}.`,
+    desktopRightClick: 'Desktop Right-Click',
+    snapToGridTooltip: 'Snap desktop groups to a 24px alignment grid (hold Alt while dragging to position freely)',
+    snapToGrid: 'Snap to Grid',
+    limitTodoTitle: 'Limit: 1 To-Do List widget',
+    todoBtn: 'To-Do',
+    limitWeatherTitle: 'Limit: 1 Weather widget',
+    weatherBtn: 'Weather',
+    privateBtn: 'Private',
+    myProfiles: 'My Profiles',
+    noSavedProfiles: 'No saved custom layouts yet',
+    deleteProfileTitle: 'Delete profile',
+    saveCurrent: 'Save Current',
+    newProfile: 'New Profile',
+    groupNameLabel: 'Group Name',
+    chooseCustomColor: 'Choose any custom color',
+    smoothGlassBlur: 'Smooth Glass Blur',
+    pinned: 'Pinned',
+    pin: 'Pin',
+    expand: 'Expand',
+    rollUp: 'Roll Up',
+    unlock: 'Unlock',
+    lock: 'Lock',
+    removePasswordTitle: 'Remove password',
+    addPasswordTitle: 'Add password protection',
+    passwordBtn: 'Password',
+    todoWidgetLabel: 'To-Do Widget',
+    todoWidgetDesc: 'Manage today, tomorrow, and scheduled tasks directly on your desktop.',
+    weatherWidgetLabel: 'Weather Widget',
+    autoIp: 'Auto (IP)',
+    weatherWidgetDesc: 'Displays live weather via Open-Meteo. Change city or unit right on the desktop widget.',
+    itemsInGroup: 'Items in Group',
+    contentsLocked: 'Contents are password locked.',
+    forgotPassword: 'Forgot password?',
+    emptyGroupDragHint: 'Drag desktop icons directly into this window on your desktop.',
+    returnToDesktop: 'Return to Desktop',
+    groupPasswordAria: 'Group Password',
+    modalSaveRecoveryKey: 'Save Your Recovery Key',
+    modalCreatePrivate: 'Create Private Group',
+    modalUnlockTitle: (title) => `Unlock "${title}"`,
+    modalRecoverTitle: (title) => `Recover "${title}"`,
+    modalRemovePwdTitle: (title) => `Remove Password from "${title}"`,
+    modalProtectTitle: (title) => `Protect "${title}"`,
+    recoveryKeyNotice: (title) => `Store this one-time recovery key for "${title}" in a safe place. It will not be shown again.`,
+    copied: 'Copied',
+    copy: 'Copy',
+    iSavedIt: 'I Saved It',
+    groupNamePlaceholder: 'Group name',
+    currentPasswordPlaceholder: 'Current password',
+    passwordMin3Placeholder: 'Password (min 3 characters)',
+    securityQuestionHeading: 'Security Question (for password recovery)',
+    securityAnswerOptPlaceholder: 'Your answer (optional, recovery key is always generated)',
+    recoveryKeyTab: 'Recovery Key',
+    securityQuestionTab: 'Security Question',
+    securityAnswerPlaceholder: 'Security answer',
+    newPasswordMin3Placeholder: 'New password (min 3 characters)',
+    legacyRecoverDesc: (title) => `This group was protected before recovery keys were added. Type "${title}" below to remove the lock and return all items back to your desktop.`,
+    cancel: 'Cancel',
+    resetPasswordBtn: 'Reset Password',
+    removeLockRestoreBtn: 'Remove Lock & Restore',
+    remove: 'Remove',
+    save: 'Save',
+    customProfileAria: 'Custom Layout Profile',
+    createCustomProfileTitle: 'Create Custom Group Profile',
+    defaultGroupN: (n) => `Group ${n}`,
+    addGroupBtn: 'Add Group',
+    profileNameLabel: 'Profile Name',
+    profileNamePlaceholder: 'Work / Gaming / Focus',
+    kindFilesApps: 'Files & Apps',
+    kindTodo: 'To-Do Widget',
+    kindWeather: 'Weather Widget',
+    saveProfileBtn: 'Save Profile',
+  },
+  de: {
+    defaultPrivateTitle: 'Privater Tresor',
+    pwdMinCharsError: 'Das Passwort muss mindestens 3 Zeichen lang sein.',
+    toastCreatedPrivate: (title) => `Passwortgeschützte Gruppe "${title}" erstellt.`,
+    incorrectPassword: 'Falsches Passwort.',
+    toastUnlocked: (title) => `"${title}" entsperrt.`,
+    groupNameMismatch: 'Gruppenname stimmt nicht überein.',
+    toastLegacyReset: (n) => `Sperre entfernt und ${n} Element(e) auf den Desktop zurückgelegt.`,
+    recoveryFailed: 'Wiederherstellungsprüfung fehlgeschlagen.',
+    toastPwdReset: (title) => `Passwort zurückgesetzt und "${title}" entsperrt.`,
+    toastPwdRemoved: (title) => `Passwort von "${title}" entfernt.`,
+    couldNotUpdatePwd: 'Passwort konnte nicht aktualisiert werden.',
+    toastPwdSaved: (title) => `Passwort für "${title}" gespeichert.`,
+    toastMaxGroups: (max) => `Maximal ${max} Desktop-Gruppenfenster erlaubt.`,
+    toastMaxTodo: 'Es kann nur eine Aufgabenlisten-Gruppe hinzugefügt werden.',
+    toastMaxWeather: 'Es kann nur eine Wetter-Gruppe hinzugefügt werden.',
+    toastGroupAdded: (title) => `"${title}" zum Desktop hinzugefügt.`,
+    defaultLayoutName: 'Mein Layout',
+    defaultSlotApps: 'Apps',
+    defaultSlotProjectsDocs: 'Projekte & Dokumente',
+    toastSavedProfile: (name) => `Benutzerdefiniertes Profil "${name}" gespeichert.`,
+    toastAppliedProfile: (name, g, i) => `"${name}" angewendet (${g} Gruppen${i > 0 ? `, ${i} Elemente` : ''}).`,
+    toastDeletedProfile: (name) => `Profil "${name}" gelöscht.`,
+    toastAppliedTemplate: (w, i) => `Vorlage angewendet (${w} Fenster${i > 0 ? `, ${i} Elemente einsortiert` : ''}).`,
+    toastRestoredAll: (n) => `${n} Elemente zurück auf den Desktop wiederhergestellt.`,
+    toastUnlockBeforeDelete: 'Entsperre diese private Gruppe vor dem Entfernen.',
+    toastDeletedGroup: (title, r) => `"${title}" gelöscht${r > 0 ? ` (${r} Elemente zurückgelegt)` : ''}.`,
+    desktopRightClick: 'Desktop-Kontextmenü',
+    snapToGridTooltip: 'Desktop-Gruppen am 24px-Raster ausrichten (Alt beim Ziehen gedrückt halten für freie Positionierung)',
+    snapToGrid: 'Am Raster ausrichten',
+    limitTodoTitle: 'Limit: 1 Aufgaben-Widget',
+    todoBtn: 'Aufgaben',
+    limitWeatherTitle: 'Limit: 1 Wetter-Widget',
+    weatherBtn: 'Wetter',
+    privateBtn: 'Privat',
+    myProfiles: 'Meine Profile',
+    noSavedProfiles: 'Noch keine eigenen Layouts gespeichert',
+    deleteProfileTitle: 'Profil löschen',
+    saveCurrent: 'Aktuelles speichern',
+    newProfile: 'Neues Profil',
+    groupNameLabel: 'Gruppenname',
+    chooseCustomColor: 'Beliebige Farbe wählen',
+    smoothGlassBlur: 'Sanfte Glas-Unschärfe',
+    pinned: 'Fixiert',
+    pin: 'Fixieren',
+    expand: 'Erweitern',
+    rollUp: 'Einklappen',
+    unlock: 'Entsperren',
+    lock: 'Sperren',
+    removePasswordTitle: 'Passwort entfernen',
+    addPasswordTitle: 'Passwortschutz hinzufügen',
+    passwordBtn: 'Passwort',
+    todoWidgetLabel: 'Aufgaben-Widget',
+    todoWidgetDesc: 'Verwalte heutige, morgige und geplante Aufgaben direkt auf dem Desktop.',
+    weatherWidgetLabel: 'Wetter-Widget',
+    autoIp: 'Auto (IP)',
+    weatherWidgetDesc: 'Zeigt Live-Wetter über Open-Meteo. Stadt oder Einheit direkt im Desktop-Widget ändern.',
+    itemsInGroup: 'Elemente in der Gruppe',
+    contentsLocked: 'Inhalt ist durch ein Passwort gesperrt.',
+    forgotPassword: 'Passwort vergessen?',
+    emptyGroupDragHint: 'Ziehe Desktop-Symbole direkt in dieses Fenster auf deinem Desktop.',
+    returnToDesktop: 'Zurück auf den Desktop',
+    groupPasswordAria: 'Gruppenpasswort',
+    modalSaveRecoveryKey: 'Wiederherstellungsschlüssel speichern',
+    modalCreatePrivate: 'Private Gruppe erstellen',
+    modalUnlockTitle: (title) => `"${title}" entsperren`,
+    modalRecoverTitle: (title) => `"${title}" wiederherstellen`,
+    modalRemovePwdTitle: (title) => `Passwort von "${title}" entfernen`,
+    modalProtectTitle: (title) => `"${title}" schützen`,
+    recoveryKeyNotice: (title) => `Bewahre diesen einmaligen Wiederherstellungsschlüssel für "${title}" sicher auf. Er wird nicht erneut angezeigt.`,
+    copied: 'Kopiert',
+    copy: 'Kopieren',
+    iSavedIt: 'Gespeichert',
+    groupNamePlaceholder: 'Gruppenname',
+    currentPasswordPlaceholder: 'Aktuelles Passwort',
+    passwordMin3Placeholder: 'Passwort (mind. 3 Zeichen)',
+    securityQuestionHeading: 'Sicherheitsfrage (zur Passwortwiederherstellung)',
+    securityAnswerOptPlaceholder: 'Deine Antwort (optional, ein Wiederherstellungsschlüssel wird immer erstellt)',
+    recoveryKeyTab: 'Wiederherstellungsschlüssel',
+    securityQuestionTab: 'Sicherheitsfrage',
+    securityAnswerPlaceholder: 'Sicherheitsantwort',
+    newPasswordMin3Placeholder: 'Neues Passwort (mind. 3 Zeichen)',
+    legacyRecoverDesc: (title) => `Diese Gruppe wurde vor der Einführung von Wiederherstellungsschlüsseln geschützt. Gib unten "${title}" ein, um die Sperre zu entfernen und alle Elemente auf den Desktop zurückzulegen.`,
+    cancel: 'Abbrechen',
+    resetPasswordBtn: 'Passwort zurücksetzen',
+    removeLockRestoreBtn: 'Sperre entfernen & wiederherstellen',
+    remove: 'Entfernen',
+    save: 'Speichern',
+    customProfileAria: 'Benutzerdefiniertes Layout-Profil',
+    createCustomProfileTitle: 'Benutzerdefiniertes Gruppenprofil erstellen',
+    defaultGroupN: (n) => `Gruppe ${n}`,
+    addGroupBtn: 'Gruppe hinzufügen',
+    profileNameLabel: 'Profilname',
+    profileNamePlaceholder: 'Arbeit / Gaming / Fokus',
+    kindFilesApps: 'Dateien & Apps',
+    kindTodo: 'Aufgaben-Widget',
+    kindWeather: 'Wetter-Widget',
+    saveProfileBtn: 'Profil speichern',
+  },
+  es: {
+    defaultPrivateTitle: 'Bóveda privada',
+    pwdMinCharsError: 'La contraseña debe tener al menos 3 caracteres.',
+    toastCreatedPrivate: (title) => `Se creó el grupo protegido con contraseña "${title}".`,
+    incorrectPassword: 'Contraseña incorrecta.',
+    toastUnlocked: (title) => `"${title}" desbloqueado.`,
+    groupNameMismatch: 'El nombre del grupo no coincide.',
+    toastLegacyReset: (n) => `Bloqueo eliminado y ${n} elemento(s) devuelto(s) al escritorio.`,
+    recoveryFailed: 'Error al verificar la recuperación.',
+    toastPwdReset: (title) => `Contraseña restablecida y "${title}" desbloqueado.`,
+    toastPwdRemoved: (title) => `Contraseña eliminada de "${title}".`,
+    couldNotUpdatePwd: 'No se pudo actualizar la contraseña.',
+    toastPwdSaved: (title) => `Contraseña guardada para "${title}".`,
+    toastMaxGroups: (max) => `Se permiten como máximo ${max} ventanas de grupo en el escritorio.`,
+    toastMaxTodo: 'Solo se puede añadir un grupo de lista de tareas.',
+    toastMaxWeather: 'Solo se puede añadir un grupo de clima.',
+    toastGroupAdded: (title) => `Se añadió "${title}" a tu escritorio.`,
+    defaultLayoutName: 'Mi diseño',
+    defaultSlotApps: 'Aplicaciones',
+    defaultSlotProjectsDocs: 'Proyectos y documentos',
+    toastSavedProfile: (name) => `Perfil personalizado "${name}" guardado.`,
+    toastAppliedProfile: (name, g, i) => `Se aplicó "${name}" (${g} grupos${i > 0 ? `, ${i} elementos` : ''}).`,
+    toastDeletedProfile: (name) => `Perfil "${name}" eliminado.`,
+    toastAppliedTemplate: (w, i) => `Plantilla aplicada (${w} ventanas${i > 0 ? `, ${i} elementos organizados` : ''}).`,
+    toastRestoredAll: (n) => `Se restauraron ${n} elementos en tu escritorio.`,
+    toastUnlockBeforeDelete: 'Desbloquea este grupo privado antes de eliminarlo.',
+    toastDeletedGroup: (title, r) => `Se eliminó "${title}"${r > 0 ? ` (${r} elementos devueltos)` : ''}.`,
+    desktopRightClick: 'Menú contextual del escritorio',
+    snapToGridTooltip: 'Alinear grupos del escritorio a una cuadrícula de 24px (mantén Alt al arrastrar para mover libremente)',
+    snapToGrid: 'Ajustar a la cuadrícula',
+    limitTodoTitle: 'Límite: 1 widget de tareas',
+    todoBtn: 'Tareas',
+    limitWeatherTitle: 'Límite: 1 widget de clima',
+    weatherBtn: 'Clima',
+    privateBtn: 'Privado',
+    myProfiles: 'Mis perfiles',
+    noSavedProfiles: 'Aún no hay diseños personalizados guardados',
+    deleteProfileTitle: 'Eliminar perfil',
+    saveCurrent: 'Guardar actual',
+    newProfile: 'Nuevo perfil',
+    groupNameLabel: 'Nombre del grupo',
+    chooseCustomColor: 'Elegir cualquier color personalizado',
+    smoothGlassBlur: 'Desenfoque de vidrio suave',
+    pinned: 'Fijado',
+    pin: 'Fijar',
+    expand: 'Expandir',
+    rollUp: 'Contraer',
+    unlock: 'Desbloquear',
+    lock: 'Bloquear',
+    removePasswordTitle: 'Quitar contraseña',
+    addPasswordTitle: 'Añadir protección con contraseña',
+    passwordBtn: 'Contraseña',
+    todoWidgetLabel: 'Widget de tareas',
+    todoWidgetDesc: 'Gestiona las tareas de hoy, mañana y futuras directamente en tu escritorio.',
+    weatherWidgetLabel: 'Widget de clima',
+    autoIp: 'Auto (IP)',
+    weatherWidgetDesc: 'Muestra el clima en vivo mediante Open-Meteo. Cambia la ciudad o unidad desde el widget del escritorio.',
+    itemsInGroup: 'Elementos en el grupo',
+    contentsLocked: 'El contenido está protegido con contraseña.',
+    forgotPassword: '¿Olvidaste la contraseña?',
+    emptyGroupDragHint: 'Arrastra los iconos del escritorio directamente a esta ventana.',
+    returnToDesktop: 'Devolver al escritorio',
+    groupPasswordAria: 'Contraseña del grupo',
+    modalSaveRecoveryKey: 'Guarda tu clave de recuperación',
+    modalCreatePrivate: 'Crear grupo privado',
+    modalUnlockTitle: (title) => `Desbloquear "${title}"`,
+    modalRecoverTitle: (title) => `Recuperar "${title}"`,
+    modalRemovePwdTitle: (title) => `Quitar contraseña de "${title}"`,
+    modalProtectTitle: (title) => `Proteger "${title}"`,
+    recoveryKeyNotice: (title) => `Guarda esta clave de recuperación única para "${title}" en un lugar seguro. No se volverá a mostrar.`,
+    copied: 'Copiado',
+    copy: 'Copiar',
+    iSavedIt: 'La guardé',
+    groupNamePlaceholder: 'Nombre del grupo',
+    currentPasswordPlaceholder: 'Contraseña actual',
+    passwordMin3Placeholder: 'Contraseña (mín. 3 caracteres)',
+    securityQuestionHeading: 'Pregunta de seguridad (para recuperar la contraseña)',
+    securityAnswerOptPlaceholder: 'Tu respuesta (opcional, siempre se genera una clave de recuperación)',
+    recoveryKeyTab: 'Clave de recuperación',
+    securityQuestionTab: 'Pregunta de seguridad',
+    securityAnswerPlaceholder: 'Respuesta de seguridad',
+    newPasswordMin3Placeholder: 'Nueva contraseña (mín. 3 caracteres)',
+    legacyRecoverDesc: (title) => `Este grupo se protegió antes de añadir las claves de recuperación. Escribe "${title}" abajo para quitar el bloqueo y devolver todos los elementos al escritorio.`,
+    cancel: 'Cancelar',
+    resetPasswordBtn: 'Restablecer contraseña',
+    removeLockRestoreBtn: 'Quitar bloqueo y restaurar',
+    remove: 'Quitar',
+    save: 'Guardar',
+    customProfileAria: 'Perfil de diseño personalizado',
+    createCustomProfileTitle: 'Crear perfil de grupo personalizado',
+    defaultGroupN: (n) => `Grupo ${n}`,
+    addGroupBtn: 'Añadir grupo',
+    profileNameLabel: 'Nombre del perfil',
+    profileNamePlaceholder: 'Trabajo / Juegos / Enfoque',
+    kindFilesApps: 'Archivos y apps',
+    kindTodo: 'Widget de tareas',
+    kindWeather: 'Widget de clima',
+    saveProfileBtn: 'Guardar perfil',
+  },
+  fr: {
+    defaultPrivateTitle: 'Coffre privé',
+    pwdMinCharsError: 'Le mot de passe doit contenir au moins 3 caractères.',
+    toastCreatedPrivate: (title) => `Groupe protégé par mot de passe « ${title} » créé.`,
+    incorrectPassword: 'Mot de passe incorrect.',
+    toastUnlocked: (title) => `« ${title} » déverrouillé.`,
+    groupNameMismatch: 'Le nom du groupe ne correspond pas.',
+    toastLegacyReset: (n) => `Verrou retiré et ${n} élément(s) remis sur le bureau.`,
+    recoveryFailed: 'Échec de la vérification de récupération.',
+    toastPwdReset: (title) => `Mot de passe réinitialisé et « ${title} » déverrouillé.`,
+    toastPwdRemoved: (title) => `Mot de passe retiré de « ${title} ».`,
+    couldNotUpdatePwd: 'Impossible de mettre à jour le mot de passe.',
+    toastPwdSaved: (title) => `Mot de passe enregistré pour « ${title} ».`,
+    toastMaxGroups: (max) => `Maximum ${max} fenêtres de groupe autorisées sur le bureau.`,
+    toastMaxTodo: 'Un seul groupe Liste de tâches peut être ajouté.',
+    toastMaxWeather: 'Un seul groupe Météo peut être ajouté.',
+    toastGroupAdded: (title) => `« ${title} » ajouté à votre bureau.`,
+    defaultLayoutName: 'Ma disposition',
+    defaultSlotApps: 'Applications',
+    defaultSlotProjectsDocs: 'Projets et documents',
+    toastSavedProfile: (name) => `Profil personnalisé « ${name} » enregistré.`,
+    toastAppliedProfile: (name, g, i) => `« ${name} » appliqué (${g} groupes${i > 0 ? `, ${i} éléments` : ''}).`,
+    toastDeletedProfile: (name) => `Profil « ${name} » supprimé.`,
+    toastAppliedTemplate: (w, i) => `Modèle appliqué (${w} fenêtres${i > 0 ? `, ${i} éléments organisés` : ''}).`,
+    toastRestoredAll: (n) => `${n} éléments restaurés sur votre bureau.`,
+    toastUnlockBeforeDelete: 'Déverrouillez ce groupe privé avant de le supprimer.',
+    toastDeletedGroup: (title, r) => `« ${title} » supprimé${r > 0 ? ` (${r} éléments remis)` : ''}.`,
+    desktopRightClick: 'Menu clic droit du bureau',
+    snapToGridTooltip: 'Aligner les groupes sur une grille de 24px (maintenez Alt en glissant pour placer librement)',
+    snapToGrid: 'Aligner sur la grille',
+    limitTodoTitle: 'Limite : 1 widget Tâches',
+    todoBtn: 'Tâches',
+    limitWeatherTitle: 'Limite : 1 widget Météo',
+    weatherBtn: 'Météo',
+    privateBtn: 'Privé',
+    myProfiles: 'Mes profils',
+    noSavedProfiles: 'Aucune disposition personnalisée enregistrée',
+    deleteProfileTitle: 'Supprimer le profil',
+    saveCurrent: "Enregistrer l'actuel",
+    newProfile: 'Nouveau profil',
+    groupNameLabel: 'Nom du groupe',
+    chooseCustomColor: 'Choisir une couleur personnalisée',
+    smoothGlassBlur: 'Flou de verre doux',
+    pinned: 'Épinglé',
+    pin: 'Épingler',
+    expand: 'Développer',
+    rollUp: 'Enrouler',
+    unlock: 'Déverrouiller',
+    lock: 'Verrouiller',
+    removePasswordTitle: 'Retirer le mot de passe',
+    addPasswordTitle: 'Ajouter une protection par mot de passe',
+    passwordBtn: 'Mot de passe',
+    todoWidgetLabel: 'Widget Tâches',
+    todoWidgetDesc: 'Gérez vos tâches du jour, de demain et à venir directement sur votre bureau.',
+    weatherWidgetLabel: 'Widget Météo',
+    autoIp: 'Auto (IP)',
+    weatherWidgetDesc: "Affiche la météo en direct via Open-Meteo. Changez de ville ou d'unité directement sur le widget.",
+    itemsInGroup: 'Éléments du groupe',
+    contentsLocked: 'Le contenu est verrouillé par mot de passe.',
+    forgotPassword: 'Mot de passe oublié ?',
+    emptyGroupDragHint: 'Glissez les icônes du bureau directement dans cette fenêtre.',
+    returnToDesktop: 'Remettre sur le bureau',
+    groupPasswordAria: 'Mot de passe du groupe',
+    modalSaveRecoveryKey: 'Enregistrez votre clé de récupération',
+    modalCreatePrivate: 'Créer un groupe privé',
+    modalUnlockTitle: (title) => `Déverrouiller « ${title} »`,
+    modalRecoverTitle: (title) => `Récupérer « ${title} »`,
+    modalRemovePwdTitle: (title) => `Retirer le mot de passe de « ${title} »`,
+    modalProtectTitle: (title) => `Protéger « ${title} »`,
+    recoveryKeyNotice: (title) => `Conservez cette clé de récupération unique pour « ${title} » en lieu sûr. Elle ne sera plus affichée.`,
+    copied: 'Copié',
+    copy: 'Copier',
+    iSavedIt: "Je l'ai enregistrée",
+    groupNamePlaceholder: 'Nom du groupe',
+    currentPasswordPlaceholder: 'Mot de passe actuel',
+    passwordMin3Placeholder: 'Mot de passe (min. 3 caractères)',
+    securityQuestionHeading: 'Question de sécurité (pour la récupération)',
+    securityAnswerOptPlaceholder: 'Votre réponse (facultatif, une clé de récupération est toujours générée)',
+    recoveryKeyTab: 'Clé de récupération',
+    securityQuestionTab: 'Question de sécurité',
+    securityAnswerPlaceholder: 'Réponse de sécurité',
+    newPasswordMin3Placeholder: 'Nouveau mot de passe (min. 3 caractères)',
+    legacyRecoverDesc: (title) => `Ce groupe a été protégé avant l'ajout des clés de récupération. Saisissez « ${title} » ci-dessous pour retirer le verrou et remettre tous les éléments sur le bureau.`,
+    cancel: 'Annuler',
+    resetPasswordBtn: 'Réinitialiser le mot de passe',
+    removeLockRestoreBtn: 'Retirer le verrou et restaurer',
+    remove: 'Retirer',
+    save: 'Enregistrer',
+    customProfileAria: 'Profil de disposition personnalisé',
+    createCustomProfileTitle: 'Créer un profil de groupe personnalisé',
+    defaultGroupN: (n) => `Groupe ${n}`,
+    addGroupBtn: 'Ajouter un groupe',
+    profileNameLabel: 'Nom du profil',
+    profileNamePlaceholder: 'Travail / Jeux / Concentration',
+    kindFilesApps: 'Fichiers et apps',
+    kindTodo: 'Widget Tâches',
+    kindWeather: 'Widget Météo',
+    saveProfileBtn: 'Enregistrer le profil',
+  },
+  pt: {
+    defaultPrivateTitle: 'Cofre privado',
+    pwdMinCharsError: 'A senha deve ter pelo menos 3 caracteres.',
+    toastCreatedPrivate: (title) => `Grupo protegido por senha "${title}" criado.`,
+    incorrectPassword: 'Senha incorreta.',
+    toastUnlocked: (title) => `"${title}" desbloqueado.`,
+    groupNameMismatch: 'O nome do grupo não corresponde.',
+    toastLegacyReset: (n) => `Bloqueio removido e ${n} item(ns) devolvido(s) à Área de Trabalho.`,
+    recoveryFailed: 'Falha na verificação de recuperação.',
+    toastPwdReset: (title) => `Senha redefinida e "${title}" desbloqueado.`,
+    toastPwdRemoved: (title) => `Senha removida de "${title}".`,
+    couldNotUpdatePwd: 'Não foi possível atualizar a senha.',
+    toastPwdSaved: (title) => `Senha salva para "${title}".`,
+    toastMaxGroups: (max) => `Máximo de ${max} janelas de grupo permitidas na Área de Trabalho.`,
+    toastMaxTodo: 'Apenas um grupo de Lista de tarefas pode ser adicionado.',
+    toastMaxWeather: 'Apenas um grupo de Clima pode ser adicionado.',
+    toastGroupAdded: (title) => `"${title}" adicionado à sua Área de Trabalho.`,
+    defaultLayoutName: 'Meu layout',
+    defaultSlotApps: 'Aplicativos',
+    defaultSlotProjectsDocs: 'Projetos e Documentos',
+    toastSavedProfile: (name) => `Perfil personalizado "${name}" salvo.`,
+    toastAppliedProfile: (name, g, i) => `"${name}" aplicado (${g} grupos${i > 0 ? `, ${i} itens` : ''}).`,
+    toastDeletedProfile: (name) => `Perfil "${name}" excluído.`,
+    toastAppliedTemplate: (w, i) => `Modelo aplicado (${w} janelas${i > 0 ? `, ${i} itens organizados` : ''}).`,
+    toastRestoredAll: (n) => `${n} itens restaurados para a sua Área de Trabalho.`,
+    toastUnlockBeforeDelete: 'Desbloqueie este grupo privado antes de removê-lo.',
+    toastDeletedGroup: (title, r) => `"${title}" excluído${r > 0 ? ` (${r} itens devolvidos)` : ''}.`,
+    desktopRightClick: 'Menu de contexto da Área de Trabalho',
+    snapToGridTooltip: 'Alinhar grupos à grade de 24px (segure Alt ao arrastar para posicionar livremente)',
+    snapToGrid: 'Alinhar à grade',
+    limitTodoTitle: 'Limite: 1 widget de tarefas',
+    todoBtn: 'Tarefas',
+    limitWeatherTitle: 'Limite: 1 widget de clima',
+    weatherBtn: 'Clima',
+    privateBtn: 'Privado',
+    myProfiles: 'Meus perfis',
+    noSavedProfiles: 'Nenhum layout personalizado salvo ainda',
+    deleteProfileTitle: 'Excluir perfil',
+    saveCurrent: 'Salvar atual',
+    newProfile: 'Novo perfil',
+    groupNameLabel: 'Nome do grupo',
+    chooseCustomColor: 'Escolher qualquer cor personalizada',
+    smoothGlassBlur: 'Desfoque de vidro suave',
+    pinned: 'Fixado',
+    pin: 'Fixar',
+    expand: 'Expandir',
+    rollUp: 'Recolher',
+    unlock: 'Desbloquear',
+    lock: 'Bloquear',
+    removePasswordTitle: 'Remover senha',
+    addPasswordTitle: 'Adicionar proteção por senha',
+    passwordBtn: 'Senha',
+    todoWidgetLabel: 'Widget de tarefas',
+    todoWidgetDesc: 'Gerencie tarefas de hoje, amanhã e futuras diretamente na sua Área de Trabalho.',
+    weatherWidgetLabel: 'Widget de clima',
+    autoIp: 'Auto (IP)',
+    weatherWidgetDesc: 'Exibe o clima ao vivo via Open-Meteo. Altere a cidade ou unidade diretamente no widget da Área de Trabalho.',
+    itemsInGroup: 'Itens no grupo',
+    contentsLocked: 'O conteúdo está bloqueado por senha.',
+    forgotPassword: 'Esqueceu a senha?',
+    emptyGroupDragHint: 'Arraste os ícones da Área de Trabalho diretamente para esta janela.',
+    returnToDesktop: 'Devolver à Área de Trabalho',
+    groupPasswordAria: 'Senha do grupo',
+    modalSaveRecoveryKey: 'Salve sua chave de recuperação',
+    modalCreatePrivate: 'Criar grupo privado',
+    modalUnlockTitle: (title) => `Desbloquear "${title}"`,
+    modalRecoverTitle: (title) => `Recuperar "${title}"`,
+    modalRemovePwdTitle: (title) => `Remover senha de "${title}"`,
+    modalProtectTitle: (title) => `Proteger "${title}"`,
+    recoveryKeyNotice: (title) => `Guarde esta chave de recuperação única de "${title}" em um local seguro. Ela não será exibida novamente.`,
+    copied: 'Copiado',
+    copy: 'Copiar',
+    iSavedIt: 'Já salvei',
+    groupNamePlaceholder: 'Nome do grupo',
+    currentPasswordPlaceholder: 'Senha atual',
+    passwordMin3Placeholder: 'Senha (mín. 3 caracteres)',
+    securityQuestionHeading: 'Pergunta de segurança (para recuperação de senha)',
+    securityAnswerOptPlaceholder: 'Sua resposta (opcional, uma chave de recuperação é sempre gerada)',
+    recoveryKeyTab: 'Chave de recuperação',
+    securityQuestionTab: 'Pergunta de segurança',
+    securityAnswerPlaceholder: 'Resposta de segurança',
+    newPasswordMin3Placeholder: 'Nova senha (mín. 3 caracteres)',
+    legacyRecoverDesc: (title) => `Este grupo foi protegido antes da adição das chaves de recuperação. Digite "${title}" abaixo para remover o bloqueio e devolver todos os itens à Área de Trabalho.`,
+    cancel: 'Cancelar',
+    resetPasswordBtn: 'Redefinir senha',
+    removeLockRestoreBtn: 'Remover bloqueio e restaurar',
+    remove: 'Remover',
+    save: 'Salvar',
+    customProfileAria: 'Perfil de layout personalizado',
+    createCustomProfileTitle: 'Criar perfil de grupo personalizado',
+    defaultGroupN: (n) => `Grupo ${n}`,
+    addGroupBtn: 'Adicionar grupo',
+    profileNameLabel: 'Nome do perfil',
+    profileNamePlaceholder: 'Trabalho / Jogos / Foco',
+    kindFilesApps: 'Arquivos e Apps',
+    kindTodo: 'Widget de tarefas',
+    kindWeather: 'Widget de clima',
+    saveProfileBtn: 'Salvar perfil',
+  },
+};
 
 export function DesktopGroupsStudio({
   settings,
@@ -126,7 +874,7 @@ export function DesktopGroupsStudio({
   onToast,
 }: DesktopGroupsStudioProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
   const [state, setState] = useState<DesktopGroupsState>({
     enabled: settings.desktopGroupsEnabled,
     contextMenuEnabled: settings.desktopContextMenuEnabled,
@@ -237,7 +985,7 @@ export function DesktopGroupsStudio({
   const isAtGroupLimit = fileGroupCount >= MAX_DESKTOP_GROUPS;
 
   const openPwdModal = (next: PasswordModalState) => {
-    setModalTitle(next.mode === 'create-private' ? (isEn ? 'Private Vault' : 'Gizli Kasa') : '');
+    setModalTitle(next.mode === 'create-private' ? ui.defaultPrivateTitle : '');
     setModalCurrentPwd('');
     setModalNewPwd('');
     setModalSecQuestion(PRESET_SECURITY_QUESTIONS[lang][0]);
@@ -257,11 +1005,11 @@ export function DesktopGroupsStudio({
       if (pwdModal.mode === 'create-private') {
         const pwd = modalNewPwd.trim();
         if (pwd.length < 3) {
-          setModalError(isEn ? 'Password must be at least 3 characters.' : 'Şifre en az 3 karakter olmalı.');
+          setModalError(ui.pwdMinCharsError);
           return;
         }
         const res = await window.kapsul.groups.create({
-          title: modalTitle.trim() || (isEn ? 'Private Vault' : 'Gizli Kasa'),
+          title: modalTitle.trim() || ui.defaultPrivateTitle,
           password: pwd,
           securityQuestion: modalSecAnswer.trim() ? modalSecQuestion.trim() : undefined,
           securityAnswer: modalSecAnswer.trim() || undefined,
@@ -277,26 +1025,18 @@ export function DesktopGroupsStudio({
         } else {
           setPwdModal(null);
         }
-        onToast(
-          isEn
-            ? `Created password-protected group "${res.group.title}".`
-            : `Şifreli "${res.group.title}" grubu oluşturuldu.`
-        );
+        onToast(ui.toastCreatedPrivate(res.group.title));
         return;
       }
 
       if (pwdModal.mode === 'unlock') {
         const res = await window.kapsul.groups.unlock(pwdModal.group.id, modalCurrentPwd);
         if (!res.ok) {
-          setModalError(res.error || (isEn ? 'Incorrect password.' : 'Şifre hatalı.'));
+          setModalError(res.error || ui.incorrectPassword);
           return;
         }
         setPwdModal(null);
-        onToast(
-          isEn
-            ? `Unlocked "${pwdModal.group.title}".`
-            : `"${pwdModal.group.title}" kilidi açıldı.`
-        );
+        onToast(ui.toastUnlocked(pwdModal.group.title));
         return;
       }
 
@@ -307,15 +1047,11 @@ export function DesktopGroupsStudio({
             legacyConfirmName
           );
           if (!res.ok) {
-            setModalError(res.error || (isEn ? 'Group name does not match.' : 'Grup adı eşleşmiyor.'));
+            setModalError(res.error || ui.groupNameMismatch);
             return;
           }
           setPwdModal(null);
-          onToast(
-            isEn
-              ? `Lock removed and ${res.restoredCount} item(s) returned to desktop.`
-              : `Kilit kaldırıldı ve ${res.restoredCount} öğe masaüstüne geri döndü.`
-          );
+          onToast(ui.toastLegacyReset(res.restoredCount));
           return;
         }
         const res = await window.kapsul.groups.recoverPassword({
@@ -325,7 +1061,7 @@ export function DesktopGroupsStudio({
           newPassword: modalNewPwd,
         });
         if (!res.ok) {
-          setModalError(res.error || (isEn ? 'Recovery verification failed.' : 'Doğrulama başarısız.'));
+          setModalError(res.error || ui.recoveryFailed);
           return;
         }
         if (res.newRecoveryKey) {
@@ -337,26 +1073,18 @@ export function DesktopGroupsStudio({
         } else {
           setPwdModal(null);
         }
-        onToast(
-          isEn
-            ? `Password reset and unlocked "${pwdModal.group.title}".`
-            : `"${pwdModal.group.title}" şifresi sıfırlandı ve kilidi açıldı.`
-        );
+        onToast(ui.toastPwdReset(pwdModal.group.title));
         return;
       }
 
       if (pwdModal.mode === 'remove') {
         const res = await window.kapsul.groups.removePassword(pwdModal.group.id, modalCurrentPwd);
         if (!res.ok) {
-          setModalError(res.error || (isEn ? 'Incorrect password.' : 'Şifre hatalı.'));
+          setModalError(res.error || ui.incorrectPassword);
           return;
         }
         setPwdModal(null);
-        onToast(
-          isEn
-            ? `Password removed from "${pwdModal.group.title}".`
-            : `"${pwdModal.group.title}" şifresi kaldırıldı.`
-        );
+        onToast(ui.toastPwdRemoved(pwdModal.group.title));
         return;
       }
 
@@ -368,7 +1096,7 @@ export function DesktopGroupsStudio({
         modalSecAnswer.trim() || undefined
       );
       if (!res.ok) {
-        setModalError(res.error || (isEn ? 'Could not update password.' : 'Şifre güncellenemedi.'));
+        setModalError(res.error || ui.couldNotUpdatePwd);
         return;
       }
       if (res.recoveryKey) {
@@ -380,11 +1108,7 @@ export function DesktopGroupsStudio({
       } else {
         setPwdModal(null);
       }
-      onToast(
-        isEn
-          ? `Password saved for "${pwdModal.group.title}".`
-          : `"${pwdModal.group.title}" için şifre kaydedildi.`
-      );
+      onToast(ui.toastPwdSaved(pwdModal.group.title));
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Error');
     }
@@ -392,37 +1116,22 @@ export function DesktopGroupsStudio({
 
   const handleCreateGroup = async (kind: DesktopGroupKind = 'files') => {
     if (kind === 'files' && isAtGroupLimit) {
-      onToast(
-        isEn
-          ? `Maximum ${MAX_DESKTOP_GROUPS} desktop group windows allowed.`
-          : `Masaüstünde en fazla ${MAX_DESKTOP_GROUPS} grup penceresi oluşturulabilir.`,
-        true
-      );
+      onToast(ui.toastMaxGroups(MAX_DESKTOP_GROUPS), true);
       return;
     }
     if (kind === 'todo' && hasTodoGroup) {
-      onToast(
-        isEn ? 'Only one To-Do List group can be added.' : 'En fazla 1 Yapılacaklar grubu eklenebilir.',
-        true
-      );
+      onToast(ui.toastMaxTodo, true);
       return;
     }
     if (kind === 'weather' && hasWeatherGroup) {
-      onToast(
-        isEn ? 'Only one Weather group can be added.' : 'En fazla 1 Hava Durumu grubu eklenebilir.',
-        true
-      );
+      onToast(ui.toastMaxWeather, true);
       return;
     }
     setBusy(true);
     try {
       const res = await window.kapsul.groups.create({ kind });
       setSelectedGroupId(res.group.id);
-      onToast(
-        isEn
-          ? `Added "${res.group.title}" to your desktop.`
-          : `"${res.group.title}" masaüstüne eklendi.`
-      );
+      onToast(ui.toastGroupAdded(res.group.title));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
     } finally {
@@ -431,7 +1140,7 @@ export function DesktopGroupsStudio({
   };
 
   const openCustomProfileModal = (captureCurrent: boolean) => {
-    setProfileNameDraft(isEn ? 'My Layout' : 'Özel Düzenim');
+    setProfileNameDraft(ui.defaultLayoutName);
     if (captureCurrent && state.groups.some((g) => !g.passwordProtected)) {
       const sw = liveDesktop?.workArea.width || 1920;
       const sh = liveDesktop?.workArea.height || 1032;
@@ -454,7 +1163,7 @@ export function DesktopGroupsStudio({
     } else {
       setProfileBuilderSlots([
         {
-          title: isEn ? 'Apps' : 'Uygulamalar',
+          title: ui.defaultSlotApps,
           kind: 'files',
           color: '#6b8cae',
           bgOpacity: 0.72,
@@ -465,7 +1174,7 @@ export function DesktopGroupsStudio({
           matchGroups: ['browsers', 'communication', 'productivity', 'utilities', 'other'],
         },
         {
-          title: isEn ? 'Projects & Docs' : 'Projeler & Belgeler',
+          title: ui.defaultSlotProjectsDocs,
           kind: 'files',
           color: '#5f9a82',
           bgOpacity: 0.72,
@@ -492,11 +1201,7 @@ export function DesktopGroupsStudio({
       });
       setCustomProfiles(res.profiles);
       setProfileModalOpen(false);
-      onToast(
-        isEn
-          ? `Saved custom profile "${res.profile.name}".`
-          : `"${res.profile.name}" özel profili kaydedildi.`
-      );
+      onToast(ui.toastSavedProfile(res.profile.name));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
     } finally {
@@ -509,11 +1214,7 @@ export function DesktopGroupsStudio({
     try {
       const res = await window.kapsul.groups.applyProfile(profileId, autoPopulate);
       if (res.groups[0]) setSelectedGroupId(res.groups[0].id);
-      onToast(
-        isEn
-          ? `Applied "${res.profileName}" (${res.groups.length} groups${res.populatedCount > 0 ? `, ${res.populatedCount} items` : ''}).`
-          : `"${res.profileName}" uygulandı (${res.groups.length} grup${res.populatedCount > 0 ? `, ${res.populatedCount} öğe` : ''}).`
-      );
+      onToast(ui.toastAppliedProfile(res.profileName, res.groups.length, res.populatedCount));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
     } finally {
@@ -525,9 +1226,7 @@ export function DesktopGroupsStudio({
     try {
       const list = await window.kapsul.groups.deleteProfile(profileId);
       setCustomProfiles(list);
-      onToast(
-        isEn ? `Deleted profile "${name}".` : `"${name}" profili silindi.`
-      );
+      onToast(ui.toastDeletedProfile(name));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
     }
@@ -539,11 +1238,7 @@ export function DesktopGroupsStudio({
       const res = await window.kapsul.groups.applyTemplate(templateId, autoPopulate);
       setHoverTemplateId(null);
       if (res.groups[0]) setSelectedGroupId(res.groups[0].id);
-      onToast(
-        isEn
-          ? `Applied template (${res.groups.length} windows${res.populatedCount > 0 ? `, ${res.populatedCount} items organized` : ''}).`
-          : `Şablon uygulandı (${res.groups.length} pencere${res.populatedCount > 0 ? `, ${res.populatedCount} öğe yerleştirildi` : ''}).`
-      );
+      onToast(ui.toastAppliedTemplate(res.groups.length, res.populatedCount));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Template failed.', true);
     } finally {
@@ -555,11 +1250,7 @@ export function DesktopGroupsStudio({
     setBusy(true);
     try {
       const res = await window.kapsul.groups.restoreAll(false);
-      onToast(
-        isEn
-          ? `Restored ${res.restoredCount} items back to your desktop.`
-          : `${res.restoredCount} öğe masaüstüne geri yüklendi.`
-      );
+      onToast(ui.toastRestoredAll(res.restoredCount));
     } finally {
       setBusy(false);
     }
@@ -567,21 +1258,12 @@ export function DesktopGroupsStudio({
 
   const handleDeleteGroup = async (group: DesktopGroupWindow) => {
     if (group.isPasswordLocked) {
-      onToast(
-        isEn
-          ? 'Unlock this private group before removing it.'
-          : 'Şifreli grubu silmeden önce kilidini aç.',
-        true
-      );
+      onToast(ui.toastUnlockBeforeDelete, true);
       return;
     }
     try {
       const res = await window.kapsul.groups.delete(group.id);
-      onToast(
-        isEn
-          ? `Deleted "${group.title}"${res.restoredCount > 0 ? ` (${res.restoredCount} items returned)` : ''}.`
-          : `"${group.title}" silindi${res.restoredCount > 0 ? ` (${res.restoredCount} öğe masaüstüne döndü)` : ''}.`
-      );
+      onToast(ui.toastDeletedGroup(group.title, res.restoredCount));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
     }
@@ -614,16 +1296,12 @@ export function DesktopGroupsStudio({
               }
             />
             <MousePointerClick size={13} />
-            {isEn ? 'Desktop Right-Click' : 'Sağ Tık Menüsü'}
+            {ui.desktopRightClick}
           </label>
           <span className="desk-bar-sep" />
           <label
             className="toggle-label"
-            title={
-              isEn
-                ? 'Snap desktop groups to a 24px alignment grid (hold Alt while dragging to position freely)'
-                : 'Masaüstü gruplarını 24px ızgaraya hizala (serbest taşıma için Alt tuşunu basılı tut)'
-            }
+            title={ui.snapToGridTooltip}
           >
             <input
               type="checkbox"
@@ -633,7 +1311,7 @@ export function DesktopGroupsStudio({
               }
             />
             <Grid2x2 size={13} />
-            {isEn ? 'Snap to Grid' : 'Izgaraya Hizala'}
+            {ui.snapToGrid}
           </label>
         </div>
 
@@ -655,16 +1333,10 @@ export function DesktopGroupsStudio({
             className="btn btn-sm"
             disabled={busy || hasTodoGroup}
             onClick={() => void handleCreateGroup('todo')}
-            title={
-              hasTodoGroup
-                ? isEn
-                  ? 'Limit: 1 To-Do List widget'
-                  : 'Sınır: En fazla 1 Yapılacaklar widgetı'
-                : undefined
-            }
+            title={hasTodoGroup ? ui.limitTodoTitle : undefined}
           >
             <CheckSquare size={12} />
-            <span>{isEn ? 'To-Do' : 'Yapılacaklar'}</span>
+            <span>{ui.todoBtn}</span>
             <span className="btn-count">{hasTodoGroup ? '1/1' : '0/1'}</span>
           </button>
           <button
@@ -672,16 +1344,10 @@ export function DesktopGroupsStudio({
             className="btn btn-sm"
             disabled={busy || hasWeatherGroup}
             onClick={() => void handleCreateGroup('weather')}
-            title={
-              hasWeatherGroup
-                ? isEn
-                  ? 'Limit: 1 Weather widget'
-                  : 'Sınır: En fazla 1 Hava Durumu widgetı'
-                : undefined
-            }
+            title={hasWeatherGroup ? ui.limitWeatherTitle : undefined}
           >
             <CloudSun size={12} />
-            <span>{isEn ? 'Weather' : 'Hava Durumu'}</span>
+            <span>{ui.weatherBtn}</span>
             <span className="btn-count">{hasWeatherGroup ? '1/1' : '0/1'}</span>
           </button>
           <button
@@ -691,7 +1357,7 @@ export function DesktopGroupsStudio({
             onClick={() => openPwdModal({ mode: 'create-private' })}
           >
             <Lock size={12} />
-            <span>{isEn ? 'Private' : 'Gizli'}</span>
+            <span>{ui.privateBtn}</span>
           </button>
           <button
             type="button"
@@ -720,7 +1386,7 @@ export function DesktopGroupsStudio({
               onMouseEnter={() => setHoverTemplateId(tpl.id)}
               onMouseLeave={() => setHoverTemplateId(null)}
               onClick={() => void handleApplyTemplate(tpl.id)}
-              title={isEn ? tpl.taglineEn : tpl.taglineTr}
+              title={getGroupTemplateTagline(tpl, lang)}
             >
               <span className="desk-tpl-mini" aria-hidden="true">
                 {tpl.groups.map((g, idx) => (
@@ -736,7 +1402,7 @@ export function DesktopGroupsStudio({
                   />
                 ))}
               </span>
-              <span>{isEn ? tpl.nameEn : tpl.nameTr}</span>
+              <span>{getGroupTemplateName(tpl, lang)}</span>
             </button>
           ))}
         </div>
@@ -755,11 +1421,11 @@ export function DesktopGroupsStudio({
       <div className="desk-template-bar" style={{ gap: 8 }}>
         <div className="desk-template-pills" style={{ alignItems: 'center' }}>
           <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)', marginRight: 2 }}>
-            {isEn ? 'My Profiles' : 'Özel Profiller'}:
+            {ui.myProfiles}:
           </span>
           {customProfiles.length === 0 ? (
             <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              {isEn ? 'No saved custom layouts yet' : 'Henüz kayıtlı özel profil yok'}
+              {ui.noSavedProfiles}
             </span>
           ) : (
             customProfiles.map((prof) => (
@@ -779,7 +1445,7 @@ export function DesktopGroupsStudio({
                 <button
                   type="button"
                   className="desk-profile-chip-del"
-                  title={isEn ? 'Delete profile' : 'Profili sil'}
+                  title={ui.deleteProfileTitle}
                   onClick={() => void handleDeleteCustomProfile(prof.id, prof.name)}
                 >
                   ×
@@ -797,7 +1463,7 @@ export function DesktopGroupsStudio({
               onClick={() => openCustomProfileModal(true)}
             >
               <Save size={12} />
-              <span>{isEn ? 'Save Current' : 'Mevcutu Kaydet'}</span>
+              <span>{ui.saveCurrent}</span>
             </button>
           )}
           <button
@@ -807,7 +1473,7 @@ export function DesktopGroupsStudio({
             onClick={() => openCustomProfileModal(false)}
           >
             <BookmarkPlus size={12} />
-            <span>{isEn ? 'New Profile' : 'Yeni Profil'}</span>
+            <span>{ui.newProfile}</span>
           </button>
         </div>
       </div>
@@ -860,7 +1526,7 @@ export function DesktopGroupsStudio({
                   {/* Title + Dimensions */}
                   <div className="desk-field-row">
                     <label className="field-label" style={{ flex: 1 }}>
-                      <span>{isEn ? 'Group Name' : 'Grup Adı'}</span>
+                      <span>{ui.groupNameLabel}</span>
                       <input
                         className="text-input"
                         value={titleDrafts[selectedGroup.id] ?? selectedGroup.title}
@@ -905,7 +1571,7 @@ export function DesktopGroupsStudio({
                       <label
                         className="dg-color-picker-btn"
                         style={{ width: 20, height: 20 }}
-                        title={isEn ? 'Choose any custom color' : 'İstediğin rengi seç'}
+                        title={ui.chooseCustomColor}
                       >
                         <input
                           type="color"
@@ -983,7 +1649,7 @@ export function DesktopGroupsStudio({
                       }
                     />
                     <Sparkles size={12} />
-                    <span>{isEn ? 'Smooth Glass Blur' : 'Yumuşak Cam Bulanıklığı'}</span>
+                    <span>{ui.smoothGlassBlur}</span>
                   </label>
 
                   {/* Quick Actions Row */}
@@ -998,7 +1664,7 @@ export function DesktopGroupsStudio({
                       }
                     >
                       {selectedGroup.locked ? <Pin size={12} /> : <PinOff size={12} />}
-                      <span>{selectedGroup.locked ? (isEn ? 'Pinned' : 'Sabit') : isEn ? 'Pin' : 'Sabitle'}</span>
+                      <span>{selectedGroup.locked ? ui.pinned : ui.pin}</span>
                     </button>
 
                     <button
@@ -1012,13 +1678,7 @@ export function DesktopGroupsStudio({
                     >
                       {selectedGroup.collapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
                       <span>
-                        {selectedGroup.collapsed
-                          ? isEn
-                            ? 'Expand'
-                            : 'Aç'
-                          : isEn
-                            ? 'Roll Up'
-                            : 'Katla'}
+                        {selectedGroup.collapsed ? ui.expand : ui.rollUp}
                       </span>
                     </button>
 
@@ -1029,7 +1689,7 @@ export function DesktopGroupsStudio({
                         onClick={() => openPwdModal({ mode: 'unlock', group: selectedGroup })}
                       >
                         <Unlock size={12} />
-                        <span>{isEn ? 'Unlock' : 'Kilidi Aç'}</span>
+                        <span>{ui.unlock}</span>
                       </button>
                     ) : selectedGroup.passwordProtected ? (
                       <>
@@ -1039,14 +1699,14 @@ export function DesktopGroupsStudio({
                           onClick={() => void window.kapsul.groups.lock(selectedGroup.id)}
                         >
                           <Lock size={12} />
-                          <span>{isEn ? 'Lock' : 'Kilitle'}</span>
+                          <span>{ui.lock}</span>
                         </button>
                         <button
                           type="button"
                           className="icon-btn"
                           style={{ width: 28, height: 28 }}
                           onClick={() => openPwdModal({ mode: 'remove', group: selectedGroup })}
-                          title={isEn ? 'Remove password' : 'Şifreyi kaldır'}
+                          title={ui.removePasswordTitle}
                         >
                           <ShieldOff size={13} />
                         </button>
@@ -1056,10 +1716,10 @@ export function DesktopGroupsStudio({
                         type="button"
                         className="btn btn-sm"
                         onClick={() => openPwdModal({ mode: 'set', group: selectedGroup })}
-                        title={isEn ? 'Add password protection' : 'Şifre koruması ekle'}
+                        title={ui.addPasswordTitle}
                       >
                         <KeyRound size={12} />
-                        <span>{isEn ? 'Password' : 'Şifre'}</span>
+                        <span>{ui.passwordBtn}</span>
                       </button>
                     )}
 
@@ -1080,43 +1740,33 @@ export function DesktopGroupsStudio({
                     {selectedGroup.kind === 'todo' ? (
                       <>
                         <div className="desk-inspector-items-head">
-                          <span>{isEn ? 'To-Do Widget' : 'Yapılacaklar Widgetı'}</span>
+                          <span>{ui.todoWidgetLabel}</span>
                           <span className="mono">{selectedGroup.todoItems?.length ?? 0}</span>
                         </div>
                         <div className="desk-locked-note">
                           <CheckSquare size={14} />
-                          <span>
-                            {isEn
-                              ? 'Manage today, tomorrow, and scheduled tasks directly on your desktop.'
-                              : 'Bugün, yarın veya ileri tarihli görevleri doğrudan masaüstünden yönet.'}
-                          </span>
+                          <span>{ui.todoWidgetDesc}</span>
                         </div>
                       </>
                     ) : selectedGroup.kind === 'weather' ? (
                       <>
                         <div className="desk-inspector-items-head">
-                          <span>{isEn ? 'Weather Widget' : 'Hava Durumu Widgetı'}</span>
+                          <span>{ui.weatherWidgetLabel}</span>
                           <span className="mono">
                             {selectedGroup.weatherConfig?.mode === 'manual' && selectedGroup.weatherConfig?.city
                               ? selectedGroup.weatherConfig.city
-                              : isEn
-                                ? 'Auto (IP)'
-                                : 'Otomatik'}
+                              : ui.autoIp}
                           </span>
                         </div>
                         <div className="desk-locked-note">
                           <CloudSun size={14} />
-                          <span>
-                            {isEn
-                              ? 'Displays live weather via Open-Meteo. Change city or unit right on the desktop widget.'
-                              : 'Open-Meteo ile canlı hava durumunu gösterir. Şehir veya birimi masaüstü widgetından değiştirebilirsin.'}
-                          </span>
+                          <span>{ui.weatherWidgetDesc}</span>
                         </div>
                       </>
                     ) : (
                       <>
                         <div className="desk-inspector-items-head">
-                          <span>{isEn ? 'Items in Group' : 'Grup İçeriği'}</span>
+                          <span>{ui.itemsInGroup}</span>
                           <span className="mono">
                             {isSelectedLocked
                               ? selectedGroup.hiddenItemCount ?? 0
@@ -1128,23 +1778,19 @@ export function DesktopGroupsStudio({
                           <div className="desk-locked-note" style={{ justifyContent: 'space-between' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                               <Shield size={14} />
-                              {isEn ? 'Contents are password locked.' : 'İçerik şifreyle gizlendi.'}
+                              {ui.contentsLocked}
                             </span>
                             <button
                               type="button"
                               className="btn btn-sm"
                               onClick={() => openPwdModal({ mode: 'recover', group: selectedGroup })}
                             >
-                              {isEn ? 'Forgot password?' : 'Şifremi unuttum?'}
+                              {ui.forgotPassword}
                             </button>
                           </div>
                         ) : selectedGroup.items.length === 0 ? (
                           <div className="desk-locked-note">
-                            <span>
-                              {isEn
-                                ? 'Drag desktop icons directly into this window on your desktop.'
-                                : 'Masaüstündeki ikonları doğrudan bu pencereye sürükle.'}
-                            </span>
+                            <span>{ui.emptyGroupDragHint}</span>
                           </div>
                         ) : (
                           <div className="desk-item-chip-list">
@@ -1167,7 +1813,7 @@ export function DesktopGroupsStudio({
                                 <button
                                   type="button"
                                   className="desk-item-chip-rm"
-                                  title={isEn ? 'Return to Desktop' : 'Masaüstüne geri koy'}
+                                  title={ui.returnToDesktop}
                                   onClick={() =>
                                     void window.kapsul.groups.removeItem(selectedGroup.id, item.id)
                                   }
@@ -1196,7 +1842,7 @@ export function DesktopGroupsStudio({
               className="modal-box"
               role="dialog"
               aria-modal="true"
-              aria-label={isEn ? 'Group Password' : 'Grup Şifresi'}
+              aria-label={ui.groupPasswordAria}
               style={{ maxWidth: 440 }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -1204,37 +1850,23 @@ export function DesktopGroupsStudio({
                 <Lock size={16} color="var(--ink-primary)" />
                 <h3 style={{ margin: 0, fontSize: 15 }}>
                   {pwdModal.mode === 'show-recovery-key'
-                    ? isEn
-                      ? 'Save Your Recovery Key'
-                      : 'Kurtarma Anahtarını Kaydet'
+                    ? ui.modalSaveRecoveryKey
                     : pwdModal.mode === 'create-private'
-                      ? isEn
-                        ? 'Create Private Group'
-                        : 'Şifreli Gizli Grup Oluştur'
+                      ? ui.modalCreatePrivate
                       : pwdModal.mode === 'unlock'
-                        ? isEn
-                          ? `Unlock "${pwdModal.group.title}"`
-                          : `"${pwdModal.group.title}" Kilidini Aç`
+                        ? ui.modalUnlockTitle(pwdModal.group.title)
                         : pwdModal.mode === 'recover'
-                          ? isEn
-                            ? `Recover "${pwdModal.group.title}"`
-                            : `"${pwdModal.group.title}" Şifre Kurtarma`
+                          ? ui.modalRecoverTitle(pwdModal.group.title)
                           : pwdModal.mode === 'remove'
-                            ? isEn
-                              ? `Remove Password from "${pwdModal.group.title}"`
-                              : `"${pwdModal.group.title}" Şifresini Kaldır`
-                            : isEn
-                              ? `Protect "${pwdModal.group.title}"`
-                              : `"${pwdModal.group.title}" İçin Şifre Belirle`}
+                            ? ui.modalRemovePwdTitle(pwdModal.group.title)
+                            : ui.modalProtectTitle(pwdModal.group.title)}
                 </h3>
               </div>
 
               {pwdModal.mode === 'show-recovery-key' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                    {isEn
-                      ? `Store this one-time recovery key for "${pwdModal.title}" in a safe place. It will not be shown again.`
-                      : `"${pwdModal.title}" için tek seferlik kurtarma anahtarını güvenli bir yere kaydet. Bu anahtar tekrar gösterilmez.`}
+                    {ui.recoveryKeyNotice(pwdModal.title)}
                   </p>
                   <div className="recovery-key-box">
                     <code className="mono">{pwdModal.recoveryKey}</code>
@@ -1247,12 +1879,12 @@ export function DesktopGroupsStudio({
                       }}
                     >
                       {copiedRecoveryKey ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedRecoveryKey ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
+                      <span>{copiedRecoveryKey ? ui.copied : ui.copy}</span>
                     </button>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <button type="button" className="btn btn-sm btn-primary" onClick={() => setPwdModal(null)}>
-                      {isEn ? 'I Saved It' : 'Kaydettim'}
+                      {ui.iSavedIt}
                     </button>
                   </div>
                 </div>
@@ -1261,7 +1893,7 @@ export function DesktopGroupsStudio({
                   {pwdModal.mode === 'create-private' && (
                     <input
                       className="text-input"
-                      placeholder={isEn ? 'Group name' : 'Grup adı'}
+                      placeholder={ui.groupNamePlaceholder}
                       value={modalTitle}
                       maxLength={48}
                       onChange={(e) => setModalTitle(e.target.value)}
@@ -1275,7 +1907,7 @@ export function DesktopGroupsStudio({
                       type="password"
                       className="text-input"
                       autoFocus
-                      placeholder={isEn ? 'Current password' : 'Şifre'}
+                      placeholder={ui.currentPasswordPlaceholder}
                       value={modalCurrentPwd}
                       onChange={(e) => setModalCurrentPwd(e.target.value)}
                       onKeyDown={(e) => {
@@ -1291,7 +1923,7 @@ export function DesktopGroupsStudio({
                       style={{ alignSelf: 'flex-start', padding: 0 }}
                       onClick={() => openPwdModal({ mode: 'recover', group: pwdModal.group })}
                     >
-                      {isEn ? 'Forgot password?' : 'Şifremi unuttum?'}
+                      {ui.forgotPassword}
                     </button>
                   )}
 
@@ -1301,13 +1933,13 @@ export function DesktopGroupsStudio({
                         type="password"
                         className="text-input"
                         autoFocus={pwdModal.mode === 'create-private' || !pwdModal.group.passwordProtected}
-                        placeholder={isEn ? 'Password (min 3 characters)' : 'Şifre (en az 3 karakter)'}
+                        placeholder={ui.passwordMin3Placeholder}
                         value={modalNewPwd}
                         onChange={(e) => setModalNewPwd(e.target.value)}
                       />
                       <div className="recovery-setup-block">
                         <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
-                          {isEn ? 'Security Question (for password recovery)' : 'Güvenlik Sorusu (şifre kurtarma için)'}
+                          {ui.securityQuestionHeading}
                         </span>
                         <select
                           className="text-input"
@@ -1322,7 +1954,7 @@ export function DesktopGroupsStudio({
                         </select>
                         <input
                           className="text-input"
-                          placeholder={isEn ? 'Your answer (optional, recovery key is always generated)' : 'Cevabın (isteğe bağlı, kurtarma anahtarı otomatik üretilir)'}
+                          placeholder={ui.securityAnswerOptPlaceholder}
                           value={modalSecAnswer}
                           onChange={(e) => setModalSecAnswer(e.target.value)}
                           onKeyDown={(e) => {
@@ -1346,7 +1978,7 @@ export function DesktopGroupsStudio({
                               setModalError(null);
                             }}
                           >
-                            {isEn ? 'Recovery Key' : 'Kurtarma Anahtarı'}
+                            {ui.recoveryKeyTab}
                           </button>
                           {pwdModal.group.securityQuestion && (
                             <button
@@ -1358,7 +1990,7 @@ export function DesktopGroupsStudio({
                                 setModalError(null);
                               }}
                             >
-                              {isEn ? 'Security Question' : 'Güvenlik Sorusu'}
+                              {ui.securityQuestionTab}
                             </button>
                           )}
                         </div>
@@ -1373,9 +2005,7 @@ export function DesktopGroupsStudio({
                           placeholder={
                             recoverMethod === 'recovery-key'
                               ? 'KPS-XXXX-XXXX-XXXX'
-                              : isEn
-                                ? 'Security answer'
-                                : 'Güvenlik sorusu cevabı'
+                              : ui.securityAnswerPlaceholder
                           }
                           value={recoverSecret}
                           onChange={(e) => setRecoverSecret(e.target.value)}
@@ -1383,7 +2013,7 @@ export function DesktopGroupsStudio({
                         <input
                           type="password"
                           className="text-input"
-                          placeholder={isEn ? 'New password (min 3 characters)' : 'Yeni şifre (en az 3 karakter)'}
+                          placeholder={ui.newPasswordMin3Placeholder}
                           value={modalNewPwd}
                           onChange={(e) => setModalNewPwd(e.target.value)}
                           onKeyDown={(e) => {
@@ -1394,9 +2024,7 @@ export function DesktopGroupsStudio({
                     ) : (
                       <>
                         <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-                          {isEn
-                            ? `This group was protected before recovery keys were added. Type "${pwdModal.group.title}" below to remove the lock and return all items back to your desktop.`
-                            : `Bu grup kurtarma anahtarı özelliği eklenmeden önce şifrelenmiş. Kilidi kaldırıp tüm öğeleri masaüstüne geri çıkarmak için aşağıya "${pwdModal.group.title}" yaz.`}
+                          {ui.legacyRecoverDesc(pwdModal.group.title)}
                         </p>
                         <input
                           className="text-input"
@@ -1418,7 +2046,7 @@ export function DesktopGroupsStudio({
 
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
                     <button type="button" className="btn btn-sm" onClick={() => setPwdModal(null)}>
-                      {isEn ? 'Cancel' : 'Vazgeç'}
+                      {ui.cancel}
                     </button>
                     <button
                       type="button"
@@ -1426,24 +2054,14 @@ export function DesktopGroupsStudio({
                       onClick={() => void handleSubmitPwdModal()}
                     >
                       {pwdModal.mode === 'unlock'
-                        ? isEn
-                          ? 'Unlock'
-                          : 'Kilidi Aç'
+                        ? ui.unlock
                         : pwdModal.mode === 'recover'
                           ? pwdModal.group.hasRecovery
-                            ? isEn
-                              ? 'Reset Password'
-                              : 'Şifreyi Sıfırla'
-                            : isEn
-                              ? 'Remove Lock & Restore'
-                              : 'Kilidi Kaldır ve Geri Al'
+                            ? ui.resetPasswordBtn
+                            : ui.removeLockRestoreBtn
                           : pwdModal.mode === 'remove'
-                            ? isEn
-                              ? 'Remove'
-                              : 'Kaldır'
-                            : isEn
-                              ? 'Save'
-                              : 'Kaydet'}
+                            ? ui.remove
+                            : ui.save}
                     </button>
                   </div>
                 </div>
@@ -1461,13 +2079,13 @@ export function DesktopGroupsStudio({
               className="modal-box"
               role="dialog"
               aria-modal="true"
-              aria-label={isEn ? 'Custom Layout Profile' : 'Özel Masaüstü Profili'}
+              aria-label={ui.customProfileAria}
               style={{ maxWidth: 620 }}
               onClick={(e) => e.stopPropagation()}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                 <h3 style={{ margin: 0, fontSize: 15 }}>
-                  {isEn ? 'Create Custom Group Profile' : 'Özel Grup Profili Oluştur'}
+                  {ui.createCustomProfileTitle}
                 </h3>
                 <button
                   type="button"
@@ -1478,7 +2096,7 @@ export function DesktopGroupsStudio({
                     setProfileBuilderSlots((prev) => [
                       ...prev,
                       {
-                        title: isEn ? `Group ${idx + 1}` : `Grup ${idx + 1}`,
+                        title: ui.defaultGroupN(idx + 1),
                         kind: 'files',
                         color: DESKTOP_GROUP_COLORS[idx % DESKTOP_GROUP_COLORS.length],
                         bgOpacity: 0.72,
@@ -1492,18 +2110,18 @@ export function DesktopGroupsStudio({
                   }}
                 >
                   <Plus size={12} />
-                  {isEn ? 'Add Group' : 'Grup Ekle'}
+                  {ui.addGroupBtn}
                 </button>
               </div>
 
               <label className="field-label" style={{ marginBottom: 12 }}>
-                <span>{isEn ? 'Profile Name' : 'Profil Adı'}</span>
+                <span>{ui.profileNameLabel}</span>
                 <input
                   className="text-input"
                   value={profileNameDraft}
                   maxLength={48}
                   onChange={(e) => setProfileNameDraft(e.target.value)}
-                  placeholder={isEn ? 'Work / Gaming / Focus' : 'İş / Oyun / Odak'}
+                  placeholder={ui.profileNamePlaceholder}
                 />
               </label>
 
@@ -1533,18 +2151,18 @@ export function DesktopGroupsStudio({
                           );
                         }}
                       >
-                        <option value="files">{isEn ? 'Files & Apps' : 'Dosya & Uygulama'}</option>
+                        <option value="files">{ui.kindFilesApps}</option>
                         <option
                           value="todo"
                           disabled={profileBuilderSlots.some((s, i) => i !== idx && s.kind === 'todo')}
                         >
-                          {isEn ? 'To-Do Widget' : 'Yapılacaklar'}
+                          {ui.kindTodo}
                         </option>
                         <option
                           value="weather"
                           disabled={profileBuilderSlots.some((s, i) => i !== idx && s.kind === 'weather')}
                         >
-                          {isEn ? 'Weather Widget' : 'Hava Durumu'}
+                          {ui.kindWeather}
                         </option>
                       </select>
                       <input
@@ -1564,7 +2182,7 @@ export function DesktopGroupsStudio({
                         onClick={() =>
                           setProfileBuilderSlots((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        title={isEn ? 'Remove' : 'Kaldır'}
+                        title={ui.remove}
                       >
                         <Trash2 size={13} />
                       </button>
@@ -1591,7 +2209,7 @@ export function DesktopGroupsStudio({
                                 )
                               }
                             >
-                              {isEn ? cat.en : cat.tr}
+                              {cat.labels[lang]}
                             </button>
                           );
                         })}
@@ -1603,7 +2221,7 @@ export function DesktopGroupsStudio({
 
               <div className="modal-actions" style={{ marginTop: 14 }}>
                 <button type="button" className="btn btn-sm" onClick={() => setProfileModalOpen(false)}>
-                  {isEn ? 'Cancel' : 'Vazgeç'}
+                  {ui.cancel}
                 </button>
                 <button
                   type="button"
@@ -1612,7 +2230,7 @@ export function DesktopGroupsStudio({
                   onClick={() => void handleSaveCustomProfile()}
                 >
                   <Save size={12} />
-                  {isEn ? 'Save Profile' : 'Profili Kaydet'}
+                  {ui.saveProfileBtn}
                 </button>
               </div>
             </div>

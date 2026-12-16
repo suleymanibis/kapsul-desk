@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowUp,
@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   AppSettings,
   CustomFolderRule,
   FolderAutoWatchMode,
@@ -29,10 +30,234 @@ import type {
   SystemTelemetry,
   UndoResult,
 } from '@shared/types';
-import { useI18n } from '../i18n';
+import { getLocaleTag, useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
 import { SubfolderManagerPanel } from './SubfolderManagerPanel';
 import { ConfirmModal } from './ConfirmModal';
+
+const UI: Record<
+  AppLanguage,
+  {
+    analyzeFailed: string;
+    folderPrefix: string;
+    categorizedWithSkipped: (moved: number, failed: number) => string;
+    organizedSubfolders: (moved: number, buckets: number) => string;
+    categorizeFailed: string;
+    newCategoryDefault: string;
+    rulesSaved: string;
+    applySummary: (ok: number, fail: number) => string;
+    undoSummary: (ok: number, fail: number, removedDirs?: number) => string;
+    dismiss: string;
+    removeFolder: string;
+    watchCurrentFolder: string;
+    maxFoldersWatched: (max: number) => string;
+    addFolderCount: (cur: number, max: number) => string;
+    extensionsPlaceholder: string;
+    namePatternPlaceholder: string;
+    minAgeDaysPlaceholder: string;
+    minSizeMbPlaceholder: string;
+    collisionRenameTitle: string;
+    confirmMoveDesc: (count: number, path: string, buckets: number) => ReactNode;
+  }
+> = {
+  tr: {
+    analyzeFailed: 'Klasör analiz edilemedi.',
+    folderPrefix: 'Klasör',
+    categorizedWithSkipped: (moved, failed) =>
+      `${moved} dosya kategorilendi, ${failed} dosya atlandı.`,
+    organizedSubfolders: (moved, buckets) =>
+      `${moved} dosya ${buckets} alt klasöre kategorilendi.`,
+    categorizeFailed: 'Klasör kategorileme başarısız.',
+    newCategoryDefault: 'Yeni_Kategori',
+    rulesSaved: 'Özel klasör kuralları kaydedildi.',
+    applySummary: (ok, fail) =>
+      `Düzenleme Özeti: ${ok} taşındı, ${fail} atlandı/başarısız`,
+    undoSummary: (ok, fail, removedDirs) =>
+      `Geri Alma Özeti: ${ok} geri alındı, ${fail} geri alınamadı${removedDirs ? ` (${removedDirs} boş klasör kaldırıldı)` : ''}`,
+    dismiss: 'Kapat',
+    removeFolder: 'Klasörü kaldır',
+    watchCurrentFolder: 'Bu Klasörü Ekle',
+    maxFoldersWatched: (max) => `Aynı anda en fazla ${max} klasör izlenebilir.`,
+    addFolderCount: (cur, max) => `Klasör Ekle (${cur}/${max})`,
+    extensionsPlaceholder: 'Uzantılar: pdf, docx, zip',
+    namePatternPlaceholder: 'Ad kalıbı: Fatura*, *Screenshot*',
+    minAgeDaysPlaceholder: 'Min. yaş gün',
+    minSizeMbPlaceholder: 'Min. boyut MB',
+    collisionRenameTitle:
+      'Hedef klasörde aynı adlı dosya var; üstüne yazılmadan yeniden adlandırılacak.',
+    confirmMoveDesc: (count, path, buckets) => (
+      <>
+        <strong>{count}</strong> dosya <span className="mono">{path}</span> içinde{' '}
+        <strong>{buckets}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
+      </>
+    ),
+  },
+  en: {
+    analyzeFailed: 'Failed to analyze folder.',
+    folderPrefix: 'Folder',
+    categorizedWithSkipped: (moved, failed) =>
+      `Categorized ${moved} files, skipped ${failed}.`,
+    organizedSubfolders: (moved, buckets) =>
+      `Organized ${moved} files into ${buckets} subfolders.`,
+    categorizeFailed: 'Categorization failed.',
+    newCategoryDefault: 'New_Category',
+    rulesSaved: 'Custom folder rules saved.',
+    applySummary: (ok, fail) =>
+      `Organize Summary: ${ok} moved, ${fail} skipped/failed`,
+    undoSummary: (ok, fail, removedDirs) =>
+      `Undo Summary: ${ok} restored, ${fail} could not be restored${removedDirs ? ` (${removedDirs} empty folders removed)` : ''}`,
+    dismiss: 'Dismiss',
+    removeFolder: 'Remove folder',
+    watchCurrentFolder: 'Watch Current Folder',
+    maxFoldersWatched: (max) =>
+      `Maximum ${max} folders can be watched simultaneously.`,
+    addFolderCount: (cur, max) => `Add Folder (${cur}/${max})`,
+    extensionsPlaceholder: 'Extensions: pdf, docx, zip',
+    namePatternPlaceholder: 'Name pattern: Invoice*, *Screenshot*',
+    minAgeDaysPlaceholder: 'Min age days',
+    minSizeMbPlaceholder: 'Min size MB',
+    collisionRenameTitle:
+      'Same-name file exists in target folder; will be safely renamed without overwriting.',
+    confirmMoveDesc: (count, path, buckets) => (
+      <>
+        <strong>{count}</strong> files in <span className="mono">{path}</span> will be moved into{' '}
+        <strong>{buckets}</strong> subfolders. Fully reversible with Undo.
+      </>
+    ),
+  },
+  de: {
+    analyzeFailed: 'Ordner konnte nicht analysiert werden.',
+    folderPrefix: 'Ordner',
+    categorizedWithSkipped: (moved, failed) =>
+      `${moved} Dateien kategorisiert, ${failed} übersprungen.`,
+    organizedSubfolders: (moved, buckets) =>
+      `${moved} Dateien in ${buckets} Unterordner sortiert.`,
+    categorizeFailed: 'Kategorisierung fehlgeschlagen.',
+    newCategoryDefault: 'Neue_Kategorie',
+    rulesSaved: 'Benutzerdefinierte Ordnerregeln gespeichert.',
+    applySummary: (ok, fail) =>
+      `Sortierübersicht: ${ok} verschoben, ${fail} übersprungen/fehlgeschlagen`,
+    undoSummary: (ok, fail, removedDirs) =>
+      `Rückgängig-Übersicht: ${ok} wiederhergestellt, ${fail} nicht wiederhergestellt${removedDirs ? ` (${removedDirs} leere Ordner entfernt)` : ''}`,
+    dismiss: 'Schließen',
+    removeFolder: 'Ordner entfernen',
+    watchCurrentFolder: 'Aktuellen Ordner überwachen',
+    maxFoldersWatched: (max) =>
+      `Es können höchstens ${max} Ordner gleichzeitig überwacht werden.`,
+    addFolderCount: (cur, max) => `Ordner hinzufügen (${cur}/${max})`,
+    extensionsPlaceholder: 'Endungen: pdf, docx, zip',
+    namePatternPlaceholder: 'Namensmuster: Rechnung*, *Screenshot*',
+    minAgeDaysPlaceholder: 'Mindestalter (Tage)',
+    minSizeMbPlaceholder: 'Mindestgröße (MB)',
+    collisionRenameTitle:
+      'Im Zielordner existiert bereits eine gleichnamige Datei; sie wird sicher ohne Überschreiben umbenannt.',
+    confirmMoveDesc: (count, path, buckets) => (
+      <>
+        <strong>{count}</strong> Dateien in <span className="mono">{path}</span> werden in{' '}
+        <strong>{buckets}</strong> Unterordner verschoben. Vollständig rückgängig machbar.
+      </>
+    ),
+  },
+  es: {
+    analyzeFailed: 'No se pudo analizar la carpeta.',
+    folderPrefix: 'Carpeta',
+    categorizedWithSkipped: (moved, failed) =>
+      `Se categorizaron ${moved} archivos y se omitieron ${failed}.`,
+    organizedSubfolders: (moved, buckets) =>
+      `Se organizaron ${moved} archivos en ${buckets} subcarpetas.`,
+    categorizeFailed: 'Error al categorizar la carpeta.',
+    newCategoryDefault: 'Nueva_Categoria',
+    rulesSaved: 'Reglas de carpeta personalizadas guardadas.',
+    applySummary: (ok, fail) =>
+      `Resumen de organización: ${ok} movidos, ${fail} omitidos/con error`,
+    undoSummary: (ok, fail, removedDirs) =>
+      `Resumen al deshacer: ${ok} restaurados, ${fail} no se pudieron restaurar${removedDirs ? ` (${removedDirs} carpetas vacías eliminadas)` : ''}`,
+    dismiss: 'Cerrar',
+    removeFolder: 'Quitar carpeta',
+    watchCurrentFolder: 'Supervisar carpeta actual',
+    maxFoldersWatched: (max) =>
+      `Se pueden supervisar como máximo ${max} carpetas a la vez.`,
+    addFolderCount: (cur, max) => `Añadir carpeta (${cur}/${max})`,
+    extensionsPlaceholder: 'Extensiones: pdf, docx, zip',
+    namePatternPlaceholder: 'Patrón de nombre: Factura*, *Captura*',
+    minAgeDaysPlaceholder: 'Antigüedad mín. (días)',
+    minSizeMbPlaceholder: 'Tamaño mín. (MB)',
+    collisionRenameTitle:
+      'Ya existe un archivo con el mismo nombre en la carpeta de destino; se renombrará de forma segura sin sobrescribirlo.',
+    confirmMoveDesc: (count, path, buckets) => (
+      <>
+        Se moverán <strong>{count}</strong> archivos en <span className="mono">{path}</span> a{' '}
+        <strong>{buckets}</strong> subcarpetas. Totalmente reversible con Deshacer.
+      </>
+    ),
+  },
+  fr: {
+    analyzeFailed: 'Impossible d’analyser le dossier.',
+    folderPrefix: 'Dossier',
+    categorizedWithSkipped: (moved, failed) =>
+      `${moved} fichiers classés, ${failed} ignorés.`,
+    organizedSubfolders: (moved, buckets) =>
+      `${moved} fichiers rangés dans ${buckets} sous-dossiers.`,
+    categorizeFailed: 'Échec du classement du dossier.',
+    newCategoryDefault: 'Nouvelle_Categorie',
+    rulesSaved: 'Règles de dossier personnalisées enregistrées.',
+    applySummary: (ok, fail) =>
+      `Résumé du rangement : ${ok} déplacés, ${fail} ignorés/en échec`,
+    undoSummary: (ok, fail, removedDirs) =>
+      `Résumé de l’annulation : ${ok} restaurés, ${fail} non restaurés${removedDirs ? ` (${removedDirs} dossiers vides supprimés)` : ''}`,
+    dismiss: 'Fermer',
+    removeFolder: 'Retirer le dossier',
+    watchCurrentFolder: 'Surveiller ce dossier',
+    maxFoldersWatched: (max) =>
+      `Vous pouvez surveiller jusqu’à ${max} dossiers simultanément.`,
+    addFolderCount: (cur, max) => `Ajouter un dossier (${cur}/${max})`,
+    extensionsPlaceholder: 'Extensions : pdf, docx, zip',
+    namePatternPlaceholder: 'Modèle de nom : Facture*, *Capture*',
+    minAgeDaysPlaceholder: 'Âge min. (jours)',
+    minSizeMbPlaceholder: 'Taille min. (Mo)',
+    collisionRenameTitle:
+      'Un fichier portant le même nom existe déjà dans le dossier cible ; il sera renommé sans écrasement.',
+    confirmMoveDesc: (count, path, buckets) => (
+      <>
+        <strong>{count}</strong> fichiers dans <span className="mono">{path}</span> seront déplacés
+        vers <strong>{buckets}</strong> sous-dossiers. Entièrement réversible via Annuler.
+      </>
+    ),
+  },
+  pt: {
+    analyzeFailed: 'Não foi possível analisar a pasta.',
+    folderPrefix: 'Pasta',
+    categorizedWithSkipped: (moved, failed) =>
+      `${moved} arquivos categorizados, ${failed} ignorados.`,
+    organizedSubfolders: (moved, buckets) =>
+      `${moved} arquivos organizados em ${buckets} subpastas.`,
+    categorizeFailed: 'Falha ao categorizar a pasta.',
+    newCategoryDefault: 'Nova_Categoria',
+    rulesSaved: 'Regras personalizadas de pasta salvas.',
+    applySummary: (ok, fail) =>
+      `Resumo da organização: ${ok} movidos, ${fail} ignorados/com erro`,
+    undoSummary: (ok, fail, removedDirs) =>
+      `Resumo ao desfazer: ${ok} restaurados, ${fail} não restaurados${removedDirs ? ` (${removedDirs} pastas vazias removidas)` : ''}`,
+    dismiss: 'Fechar',
+    removeFolder: 'Remover pasta',
+    watchCurrentFolder: 'Monitorar pasta atual',
+    maxFoldersWatched: (max) =>
+      `No máximo ${max} pastas podem ser monitoradas ao mesmo tempo.`,
+    addFolderCount: (cur, max) => `Adicionar pasta (${cur}/${max})`,
+    extensionsPlaceholder: 'Extensões: pdf, docx, zip',
+    namePatternPlaceholder: 'Padrão de nome: Fatura*, *Captura*',
+    minAgeDaysPlaceholder: 'Idade mín. (dias)',
+    minSizeMbPlaceholder: 'Tamanho mín. (MB)',
+    collisionRenameTitle:
+      'Já existe um arquivo com o mesmo nome na pasta de destino; ele será renomeado com segurança sem sobrescrever.',
+    confirmMoveDesc: (count, path, buckets) => (
+      <>
+        <strong>{count}</strong> arquivos em <span className="mono">{path}</span> serão movidos
+        para <strong>{buckets}</strong> subpastas. Totalmente reversível com Desfazer.
+      </>
+    ),
+  },
+};
 
 interface FolderOrganizerViewProps {
   telemetry: SystemTelemetry | null;
@@ -68,6 +293,7 @@ export function FolderOrganizerView({
   onUndo,
 }: FolderOrganizerViewProps) {
   const { lang, t } = useI18n();
+  const ui = UI[lang];
   const [section, setSection] = useState<'files' | 'subfolders'>('files');
   const [refreshKey, setRefreshKey] = useState(0);
   const [folderPath, setFolderPath] = useState<string>('');
@@ -141,7 +367,7 @@ export function FolderOrganizerView({
       } catch (err) {
         if (reqId !== statsReqRef.current) return;
         onApplyComplete(
-          err instanceof Error ? err.message : lang !== 'tr' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
+          err instanceof Error ? err.message : UI[lang].analyzeFailed,
           true
         );
       }
@@ -169,7 +395,7 @@ export function FolderOrganizerView({
       } catch (err) {
         if (reqId !== planReqRef.current) return;
         onApplyComplete(
-          err instanceof Error ? err.message : lang !== 'tr' ? 'Failed to analyze folder.' : 'Klasör analiz edilemedi.',
+          err instanceof Error ? err.message : UI[lang].analyzeFailed,
           true
         );
       } finally {
@@ -240,7 +466,7 @@ export function FolderOrganizerView({
     try {
       const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
       const res = await window.kapsul.folder.apply({
-        label: `${lang !== 'tr' ? 'Folder' : 'Klasör'} (${folderName}): ${plan.patternName}`,
+        label: `${ui.folderPrefix} (${folderName}): ${plan.patternName}`,
         rootPath: plan.rootPath,
         moves: plan.moves,
       });
@@ -254,16 +480,12 @@ export function FolderOrganizerView({
       await analyzeTarget(folderPath);
       onApplyComplete(
         res.failedCount > 0
-          ? lang === 'en'
-            ? `Categorized ${res.movedCount} files, skipped ${res.failedCount}.`
-            : `${res.movedCount} dosya kategorilendi, ${res.failedCount} dosya atlandı.`
-          : lang === 'en'
-            ? `Organized ${res.movedCount} files into ${appliedBucketCount} subfolders.`
-            : `${res.movedCount} dosya ${appliedBucketCount} alt klasöre kategorilendi.`
+          ? ui.categorizedWithSkipped(res.movedCount, res.failedCount)
+          : ui.organizedSubfolders(res.movedCount, appliedBucketCount)
       );
     } catch (err) {
       onApplyComplete(
-        err instanceof Error ? err.message : lang !== 'tr' ? 'Categorization failed.' : 'Klasör kategorileme başarısız.',
+        err instanceof Error ? err.message : ui.categorizeFailed,
         true
       );
     } finally {
@@ -275,7 +497,7 @@ export function FolderOrganizerView({
     const id = `rule-${Date.now()}`;
     const next: CustomFolderRule = {
       id,
-      folderName: lang !== 'tr' ? 'New_Category' : 'Yeni_Kategori',
+      folderName: ui.newCategoryDefault,
       extensions: ['pdf', 'txt'],
       enabled: true,
     };
@@ -287,7 +509,7 @@ export function FolderOrganizerView({
     const saved = await window.kapsul.folder.saveRules(customRules);
     setCustomRules(saved);
     setRawExtInputs(Object.fromEntries(saved.map((r) => [r.id, r.extensions.join(', ')])));
-    onApplyComplete(lang !== 'tr' ? 'Custom folder rules saved.' : 'Özel klasör kuralları kaydedildi.');
+    onApplyComplete(ui.rulesSaved);
   };
 
   const handleGoParent = () => {
@@ -359,16 +581,16 @@ export function FolderOrganizerView({
               )}
               <h3 style={{ fontSize: 13 }}>
                 {lastOpSummary.kind === 'apply'
-                  ? lang === 'en'
-                    ? `Organize Summary: ${lastOpSummary.successCount} moved, ${lastOpSummary.failedCount} skipped/failed`
-                    : `Düzenleme Özeti: ${lastOpSummary.successCount} taşındı, ${lastOpSummary.failedCount} atlandı/başarısız`
-                  : lang === 'en'
-                    ? `Undo Summary: ${lastOpSummary.successCount} restored, ${lastOpSummary.failedCount} could not be restored${lastOpSummary.removedDirs ? ` (${lastOpSummary.removedDirs} empty folders removed)` : ''}`
-                    : `Geri Alma Özeti: ${lastOpSummary.successCount} geri alındı, ${lastOpSummary.failedCount} geri alınamadı${lastOpSummary.removedDirs ? ` (${lastOpSummary.removedDirs} boş klasör kaldırıldı)` : ''}`}
+                  ? ui.applySummary(lastOpSummary.successCount, lastOpSummary.failedCount)
+                  : ui.undoSummary(
+                      lastOpSummary.successCount,
+                      lastOpSummary.failedCount,
+                      lastOpSummary.removedDirs
+                    )}
               </h3>
             </div>
             <button className="btn btn-sm" onClick={() => setLastOpSummary(null)}>
-              {lang !== 'tr' ? 'Dismiss' : 'Kapat'}
+              {ui.dismiss}
             </button>
           </div>
           {lastOpSummary.errors.length > 0 && (
@@ -562,7 +784,7 @@ export function FolderOrganizerView({
                           fontSize: 12,
                           lineHeight: 1,
                         }}
-                        title={lang !== 'tr' ? 'Remove folder' : 'Klasörü kaldır'}
+                        title={ui.removeFolder}
                         onClick={() => {
                           const next = watchedDirs.filter((d) => d.toLowerCase() !== dir.toLowerCase());
                           void onUpdateSettings({ autoWatchFolderPaths: next });
@@ -581,19 +803,13 @@ export function FolderOrganizerView({
                     }
                   >
                     <Plus size={12} />
-                    {lang !== 'tr' ? 'Watch Current Folder' : 'Bu Klasörü Ekle'}
+                    {ui.watchCurrentFolder}
                   </button>
                 )}
                 <button
                   className="btn btn-sm"
                   disabled={isAtMax}
-                  title={
-                    isAtMax
-                      ? lang === 'en'
-                        ? `Maximum ${maxFolders} folders can be watched simultaneously.`
-                        : `Aynı anda en fazla ${maxFolders} klasör izlenebilir.`
-                      : undefined
-                  }
+                  title={isAtMax ? ui.maxFoldersWatched(maxFolders) : undefined}
                   onClick={async () => {
                     const picked = await window.kapsul.folder.pick();
                     if (!picked) return;
@@ -604,9 +820,7 @@ export function FolderOrganizerView({
                   }}
                 >
                   <Plus size={12} />
-                  {lang === 'en'
-                    ? `Add Folder (${watchedDirs.length}/${maxFolders})`
-                    : `Klasör Ekle (${watchedDirs.length}/${maxFolders})`}
+                  {ui.addFolderCount(watchedDirs.length, maxFolders)}
                 </button>
               </div>
 
@@ -651,7 +865,7 @@ export function FolderOrganizerView({
         {folderWatchStatus && folderWatchStatus.recentEvents.length > 0 && (
           <div style={{ marginTop: 10 }}>
             <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 5 }}>
-              {t('folderWatchRecentTitle').toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US')}
+              {t('folderWatchRecentTitle').toLocaleUpperCase(getLocaleTag(lang))}
             </div>
             <div className="history-list">
               {folderWatchStatus.recentEvents.slice(0, 4).map((ev) => (
@@ -800,7 +1014,7 @@ export function FolderOrganizerView({
                       <input
                         className="text-input mono"
                         value={rawExtInputs[rule.id] ?? rule.extensions.join(', ')}
-                        placeholder={lang !== 'tr' ? 'Extensions: pdf, docx, zip' : 'Uzantılar: pdf, docx, zip'}
+                        placeholder={ui.extensionsPlaceholder}
                         onChange={(e) => {
                           const raw = e.target.value;
                           setRawExtInputs((prev) => ({ ...prev, [rule.id]: raw }));
@@ -831,11 +1045,7 @@ export function FolderOrganizerView({
                       <input
                         className="text-input mono"
                         value={rule.namePattern ?? ''}
-                        placeholder={
-                          lang === 'en'
-                            ? 'Name pattern: Invoice*, *Screenshot*'
-                            : 'Ad kalıbı: Fatura*, *Screenshot*'
-                        }
+                        placeholder={ui.namePatternPlaceholder}
                         onChange={(e) =>
                           setCustomRules(
                             customRules.map((r) =>
@@ -851,7 +1061,7 @@ export function FolderOrganizerView({
                         type="number"
                         min={0}
                         value={rule.minAgeDays ?? ''}
-                        placeholder={lang !== 'tr' ? 'Min age days' : 'Min. yaş gün'}
+                        placeholder={ui.minAgeDaysPlaceholder}
                         onChange={(e) => {
                           const n = Number(e.target.value);
                           setCustomRules(
@@ -868,7 +1078,7 @@ export function FolderOrganizerView({
                         type="number"
                         min={0}
                         value={rule.minSizeMb ?? ''}
-                        placeholder={lang !== 'tr' ? 'Min size MB' : 'Min. boyut MB'}
+                        placeholder={ui.minSizeMbPlaceholder}
                         onChange={(e) => {
                           const n = Number(e.target.value);
                           setCustomRules(
@@ -966,11 +1176,7 @@ export function FolderOrganizerView({
                               <span
                                 className="risk-pill review mono"
                                 style={{ marginLeft: 8, fontSize: 10.5 }}
-                                title={
-                                  lang === 'en'
-                                    ? 'Same-name file exists in target folder; will be safely renamed without overwriting.'
-                                    : 'Hedef klasörde aynı adlı dosya var; üstüne yazılmadan yeniden adlandırılacak.'
-                                }
+                                title={ui.collisionRenameTitle}
                               >
                                 → {m.collisionRename}
                               </span>
@@ -1049,21 +1255,7 @@ export function FolderOrganizerView({
       <ConfirmModal
         open={confirmOpen}
         title={t('modalFolderTitle')}
-        description={
-          lang !== 'tr' ? (
-            <>
-              <strong>{activeMoves.length}</strong> files in{' '}
-              <span className="mono">{folderPath}</span> will be moved into{' '}
-              <strong>{activeBuckets.length}</strong> subfolders. Fully reversible with Undo.
-            </>
-          ) : (
-            <>
-              <strong>{activeMoves.length}</strong> dosya{' '}
-              <span className="mono">{folderPath}</span> içinde{' '}
-              <strong>{activeBuckets.length}</strong> alt klasöre taşınacak. İşlem tamamen geri alınabilir.
-            </>
-          )
-        }
+        description={ui.confirmMoveDesc(activeMoves.length, folderPath, activeBuckets.length)}
         variant="primary"
         confirmLabel={t('modalFolderConfirm')}
         cancelLabel={t('cancelBtn')}

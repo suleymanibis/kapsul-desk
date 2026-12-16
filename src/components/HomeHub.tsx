@@ -14,11 +14,100 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { InstalledApp, PcHealthSummary, SystemTelemetry } from '@shared/types';
+import type { AppLanguage, InstalledApp, PcHealthSummary, SystemTelemetry } from '@shared/types';
 import { hasHealthSuggestions } from '@shared/appHelpers';
 import type { ActiveTab } from './TitleBar';
-import { pickLang, useI18n } from '../i18n';
+import { useI18n } from '../i18n';
 import { formatBytes, getInitials } from '../utils/format';
+
+const UI: Record<
+  AppLanguage,
+  {
+    heading: string;
+    sub: string;
+    checking: string;
+    suggestions: string;
+    healthy: string;
+    mainMenu: string;
+    frequentApps: string;
+    frequentAppsEmpty: string;
+    editList: string;
+    aboutVersionTitle: string;
+  }
+> = {
+  tr: {
+    heading: 'Komuta Merkezi',
+    sub: 'Bir araç seç veya Ctrl+K ile doğrudan komut paletini aç.',
+    checking: 'Taranıyor...',
+    suggestions: 'Alan Önerileri',
+    healthy: 'Sağlıklı',
+    mainMenu: 'Ana Menü',
+    frequentApps: 'Sık Kullanılanlar',
+    frequentAppsEmpty: 'Komut paletinden sık kullandığın uygulamaları sabitle.',
+    editList: 'Düzenle',
+    aboutVersionTitle: 'Kapsül hakkında ve sürüm bilgisi',
+  },
+  en: {
+    heading: 'Command Center',
+    sub: 'Choose a workspace tile below or press Ctrl+K to jump anywhere.',
+    checking: 'Checking...',
+    suggestions: 'Space Suggestions',
+    healthy: 'Healthy',
+    mainMenu: 'Main Menu',
+    frequentApps: 'Frequent Apps',
+    frequentAppsEmpty: 'Pin your go-to apps inside Command Palette.',
+    editList: 'Edit List',
+    aboutVersionTitle: 'About Kapsül & version info',
+  },
+  de: {
+    heading: 'Kontrollzentrum',
+    sub: 'Wähle ein Werkzeug oder drücke Strg+K für die Befehlspalette.',
+    checking: 'Prüfe...',
+    suggestions: 'Speicher-Tipps',
+    healthy: 'Gut',
+    mainMenu: 'Hauptmenü',
+    frequentApps: 'Häufig genutzte Apps',
+    frequentAppsEmpty: 'Hefte deine wichtigsten Apps in der Befehlspalette an.',
+    editList: 'Liste bearbeiten',
+    aboutVersionTitle: 'Über Kapsül & Versionsinfo',
+  },
+  es: {
+    heading: 'Centro de control',
+    sub: 'Elige una herramienta o pulsa Ctrl+K para ir a cualquier acción.',
+    checking: 'Comprobando...',
+    suggestions: 'Sugerencias de espacio',
+    healthy: 'Saludable',
+    mainMenu: 'Menú principal',
+    frequentApps: 'Apps frecuentes',
+    frequentAppsEmpty: 'Fija tus aplicaciones favoritas en la paleta de comandos.',
+    editList: 'Editar lista',
+    aboutVersionTitle: 'Acerca de Kapsül e información de versión',
+  },
+  fr: {
+    heading: 'Centre de commande',
+    sub: 'Choisissez un outil ci-dessous ou appuyez sur Ctrl+K.',
+    checking: 'Analyse...',
+    suggestions: "Suggestions d'espace",
+    healthy: 'Sain',
+    mainMenu: 'Menu principal',
+    frequentApps: 'Applications fréquentes',
+    frequentAppsEmpty: 'Épinglez vos applications favorites dans la palette de commandes.',
+    editList: 'Modifier la liste',
+    aboutVersionTitle: 'À propos de Kapsül et version',
+  },
+  pt: {
+    heading: 'Central de comando',
+    sub: 'Escolha uma ferramenta abaixo ou pressione Ctrl+K.',
+    checking: 'Verificando...',
+    suggestions: 'Sugestões de espaço',
+    healthy: 'Saudável',
+    mainMenu: 'Menu principal',
+    frequentApps: 'Apps frequentes',
+    frequentAppsEmpty: 'Fixe seus aplicativos mais usados na paleta de comandos.',
+    editList: 'Editar lista',
+    aboutVersionTitle: 'Sobre o Kapsül e informações da versão',
+  },
+};
 
 interface HomeHubProps {
   onSelectTab: (tab: ActiveTab) => void;
@@ -59,57 +148,7 @@ export function HomeHub({
   icons,
 }: HomeHubProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
-  const homeCopy = pickLang(lang, {
-    tr: {
-      heading: 'Komuta Merkezi',
-      sub: 'Bir araç seç veya Ctrl+K ile doğrudan komut paletini aç.',
-      checking: 'Taranıyor...',
-      suggestions: 'Alan Önerileri',
-      healthy: 'Sağlıklı',
-      mainMenu: 'Ana Menü',
-    },
-    en: {
-      heading: 'Command Center',
-      sub: 'Choose a workspace tile below or press Ctrl+K to jump anywhere.',
-      checking: 'Checking...',
-      suggestions: 'Space Suggestions',
-      healthy: 'Healthy',
-      mainMenu: 'Main Menu',
-    },
-    de: {
-      heading: 'Kontrollzentrum',
-      sub: 'Wähle ein Werkzeug oder drücke Strg+K für die Befehlspalette.',
-      checking: 'Prüfe...',
-      suggestions: 'Speicher-Tipps',
-      healthy: 'Gut',
-      mainMenu: 'Hauptmenü',
-    },
-    es: {
-      heading: 'Centro de control',
-      sub: 'Elige una herramienta o pulsa Ctrl+K para ir a cualquier acción.',
-      checking: 'Comprobando...',
-      suggestions: 'Sugerencias de espacio',
-      healthy: 'Saludable',
-      mainMenu: 'Menú principal',
-    },
-    fr: {
-      heading: 'Centre de commande',
-      sub: 'Choisissez un outil ci-dessous ou appuyez sur Ctrl+K.',
-      checking: 'Analyse...',
-      suggestions: "Suggestions d'espace",
-      healthy: 'Sain',
-      mainMenu: 'Menu principal',
-    },
-    pt: {
-      heading: 'Central de comando',
-      sub: 'Escolha uma ferramenta abaixo ou pressione Ctrl+K.',
-      checking: 'Verificando...',
-      suggestions: 'Sugestões de espaço',
-      healthy: 'Saudável',
-      mainMenu: 'Menu principal',
-    },
-  });
+  const ui = UI[lang];
 
   const diskUsed = telemetry ? Math.max(0, telemetry.diskTotalBytes - telemetry.diskFreeBytes) : 0;
   const diskPct =
@@ -126,10 +165,10 @@ export function HomeHub({
   const healthHasSuggestions = hasHealthSuggestions(healthSummary);
 
   const healthLabel = !healthSummary
-    ? homeCopy.checking
+    ? ui.checking
     : healthHasSuggestions
-      ? homeCopy.suggestions
-      : homeCopy.healthy;
+      ? ui.suggestions
+      : ui.healthy;
 
   const healthDotColor = !healthSummary
     ? 'var(--ink-muted)'
@@ -229,8 +268,8 @@ export function HomeHub({
     <div className="home-hub">
       <div className="home-deck-header">
         <div>
-          <h1 className="home-deck-title">{homeCopy.heading}</h1>
-          <p className="home-deck-sub">{homeCopy.sub}</p>
+          <h1 className="home-deck-title">{ui.heading}</h1>
+          <p className="home-deck-sub">{ui.sub}</p>
         </div>
 
         <div className="home-telemetry-strip">
@@ -288,7 +327,7 @@ export function HomeHub({
       </div>
 
       {/* Square Symbol Launchpad Grid */}
-      <div className="hub-tile-grid" data-tour="home-grid" role="navigation" aria-label={homeCopy.mainMenu}>
+      <div className="hub-tile-grid" data-tour="home-grid" role="navigation" aria-label={ui.mainMenu}>
         {tiles.map((tile) => (
           <button
             key={tile.id}
@@ -329,14 +368,12 @@ export function HomeHub({
             }}
           >
             <Sparkles size={14} color="var(--accent-primary)" />
-            {isEn ? 'Frequent Apps' : 'Sık Kullanılanlar'}
+            {ui.frequentApps}
           </span>
 
           {frequentApps.length === 0 ? (
             <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-              {isEn
-                ? 'Pin your go-to apps inside Command Palette.'
-                : 'Komut paletinden sık kullandığın uygulamaları sabitle.'}
+              {ui.frequentAppsEmpty}
             </span>
           ) : (
             frequentApps.slice(0, 6).map((app) => {
@@ -381,7 +418,7 @@ export function HomeHub({
           onClick={() => onOpenPalette(true)}
         >
           <Pencil size={12} />
-          {isEn ? 'Edit List' : 'Düzenle'}
+          {ui.editList}
         </button>
       </div>
 
@@ -389,7 +426,7 @@ export function HomeHub({
         type="button"
         className="home-version-corner"
         onClick={() => onSelectTab('about')}
-        title={isEn ? 'About Kapsül & version info' : 'Kapsül hakkında ve sürüm bilgisi'}
+        title={ui.aboutVersionTitle}
       >
         <span className="home-version-dot" aria-hidden="true" />
         <span>v{__APP_VERSION__}</span>

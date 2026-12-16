@@ -11,10 +11,49 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { UpdateState } from '@shared/types';
-import { useI18n } from '../i18n';
+import type { AppLanguage, UpdateState } from '@shared/types';
+import { getLocaleTag, useI18n } from '../i18n';
 import { formatBytes } from '../utils/format';
 import { MarkdownNotes } from './MarkdownNotes';
+
+const UI: Record<
+  AppLanguage,
+  {
+    updateInStore: string;
+    storeVersionNote: string;
+  }
+> = {
+  tr: {
+    updateInStore: "Microsoft Store'da Güncelle",
+    storeVersionNote:
+      'Microsoft Store sürümünü kullanıyorsun. Güncellemeler Microsoft Store üzerinden güvenle kurulur.',
+  },
+  en: {
+    updateInStore: 'Update in Microsoft Store',
+    storeVersionNote:
+      'You are using the Microsoft Store version. Updates install safely through Microsoft Store.',
+  },
+  de: {
+    updateInStore: 'Im Microsoft Store aktualisieren',
+    storeVersionNote:
+      'Sie verwenden die Microsoft Store-Version. Updates werden sicher über den Microsoft Store installiert.',
+  },
+  es: {
+    updateInStore: 'Actualizar en Microsoft Store',
+    storeVersionNote:
+      'Estás usando la versión de Microsoft Store. Las actualizaciones se instalan de forma segura desde Microsoft Store.',
+  },
+  fr: {
+    updateInStore: 'Mettre à jour dans le Microsoft Store',
+    storeVersionNote:
+      'Vous utilisez la version Microsoft Store. Les mises à jour s’installent en toute sécurité via le Microsoft Store.',
+  },
+  pt: {
+    updateInStore: 'Atualizar na Microsoft Store',
+    storeVersionNote:
+      'Você está usando a versão da Microsoft Store. As atualizações são instaladas com segurança pela Microsoft Store.',
+  },
+};
 
 interface UpdateBannerProps {
   state: UpdateState;
@@ -38,6 +77,7 @@ export function UpdateBanner({
   onOpenModal,
 }: UpdateBannerProps) {
   const { lang, t } = useI18n();
+  const ui = UI[lang];
   const release = state.release;
   if (!release) return null;
 
@@ -112,7 +152,7 @@ export function UpdateBanner({
                 onClick={() => void window.kapsul.system.openExternal(STORE_PDP_URI)}
               >
                 <ExternalLink size={13} />
-                {lang !== 'tr' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+                {ui.updateInStore}
               </button>
             ) : release.downloadUrl ? (
               <button className="btn btn-sm btn-primary" onClick={onDownload}>
@@ -187,6 +227,7 @@ export function UpdateModal({
   onSkipVersion,
 }: UpdateModalProps) {
   const { lang, t } = useI18n();
+  const ui = UI[lang];
   const isStoreMode = state.installMode === 'store';
 
   useEffect(() => {
@@ -274,7 +315,7 @@ export function UpdateModal({
               className="mono"
               style={{ fontSize: 10.5, color: 'var(--ink-muted)', marginBottom: 6, letterSpacing: '0.06em' }}
             >
-              {t('updateNotesLabel').toLocaleUpperCase(lang === 'tr' ? 'tr-TR' : 'en-US')}
+              {t('updateNotesLabel').toLocaleUpperCase(getLocaleTag(lang))}
               {release.assetSize > 0 ? ` · ${formatBytes(release.assetSize)}` : ''}
             </div>
             <div className="update-notes-box">
@@ -307,9 +348,7 @@ export function UpdateModal({
 
         <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
           {state.installMode === 'store'
-            ? lang === 'en'
-              ? 'You are using the Microsoft Store version. Updates install safely through Microsoft Store.'
-              : 'Microsoft Store sürümünü kullanıyorsun. Güncellemeler Microsoft Store üzerinden güvenle kurulur.'
+            ? ui.storeVersionNote
             : state.installMode === 'portable'
               ? t('updatePortableNote')
               : t('updateInstallerNote')}{' '}
@@ -351,7 +390,7 @@ export function UpdateModal({
                 onClick={() => void window.kapsul.system.openExternal(STORE_PDP_URI)}
               >
                 <ExternalLink size={13} />
-                {lang !== 'tr' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+                {ui.updateInStore}
               </button>
             )}
 

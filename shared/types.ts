@@ -991,12 +991,15 @@ export interface DesktopGroupTemplateDef {
   id: DesktopGroupTemplateId;
   nameTr: string;
   nameEn: string;
+  names?: Record<AppLanguage, string>;
   taglineTr: string;
   taglineEn: string;
+  taglines?: Record<AppLanguage, string>;
   recommended?: boolean;
   groups: Array<{
     titleTr: string;
     titleEn: string;
+    titles?: Record<AppLanguage, string>;
     color: string;
     bgOpacity: number;
     xPct: number;

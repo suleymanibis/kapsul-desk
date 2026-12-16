@@ -47,6 +47,502 @@ interface ToastState {
   kind: 'success' | 'error';
 }
 
+const UI: Record<
+  AppLanguage,
+  {
+    scanFailed: string;
+    appUninstalledOne: (name: string) => string;
+    appUninstalledMany: (count: number) => string;
+    desktopScanFailed: string;
+    junkScanFailed: string;
+    autoWatchDesktopToggled: (enabled: boolean) => string;
+    autoWatchFolderToggled: (enabled: boolean) => string;
+    watchedFoldersUpdated: (count: number) => string;
+    antiScrambleToggled: (enabled: boolean) => string;
+    desktopGroupsToggled: (enabled: boolean) => string;
+    desktopContextMenuToggled: (enabled: boolean) => string;
+    restoredIconsOk: (count: number) => string;
+    restoredIconsNeedLayout: string;
+    backupExported: (filePath: string) => string;
+    exportFailed: string;
+    backupImported: (profiles: number, rules: number, overrides: number, favorites: number) => string;
+    importFailed: string;
+    profileSwitched: (name: string) => string;
+    groupProfileApplied: (name: string) => string;
+    groupProfileFailed: string;
+    desktopGroupCreated: (title: string) => string;
+    genericError: string;
+    focusedExistingApp: (name: string) => string;
+    launchedApp: (name: string) => string;
+    launchAppFailed: (name: string) => string;
+    uninstalledApp: (name: string) => string;
+    uninstallerRunning: (name: string) => string;
+    openedWindowsAppsSettings: string;
+    uninstallerLaunched: (name: string) => string;
+    uninstallAppFailed: (name: string) => string;
+    categoryUpdateFailed: string;
+    categoryResetAuto: string;
+    categoryUpdated: string;
+    pinnedStateFailed: string;
+    undoPartial: (restored: number, failed: number, removedDirs: number) => string;
+    undoSuccess: (restored: number, removedDirs: number) => string;
+    undoFailed: string;
+    cleanupStopped: (files: number, freed: string) => string;
+    cleanupDone: (files: number, freed: string) => string;
+    overridesReset: string;
+    historyCleared: string;
+    updateAvailable: (version: string) => string;
+    updateAlreadyDownloaded: (version: string) => string;
+    updatePendingStore: (version: string) => string;
+    updateLatest: (version: string) => string;
+    updateCheckFailed: string;
+    updateDownloaded: (version: string) => string;
+    downloadFailed: string;
+    downloadCancelled: string;
+    installerStartFailed: string;
+    updateSkipped: (version: string) => string;
+    globalUndone: (label?: string | null) => string;
+    globalRedone: (label?: string | null) => string;
+    dismissNotification: string;
+  }
+> = {
+  tr: {
+    scanFailed: 'Tarama başarısız.',
+    appUninstalledOne: (name) => `${name} kaldırıldı, uygulama listesi güncellendi.`,
+    appUninstalledMany: (count) => `${count} uygulama kaldırıldı, liste güncellendi.`,
+    desktopScanFailed: 'Masaüstü taraması başarısız.',
+    junkScanFailed: 'Temizlik taraması başarısız.',
+    autoWatchDesktopToggled: (enabled) =>
+      `Otomatik Masaüstü İzleyici ${enabled ? 'açıldı' : 'kapatıldı'}.`,
+    autoWatchFolderToggled: (enabled) =>
+      `Klasör Otomatik Gözcüsü ${enabled ? 'açıldı' : 'kapatıldı'}.`,
+    watchedFoldersUpdated: (count) => `İzlenen klasörler güncellendi (${count}/2).`,
+    antiScrambleToggled: (enabled) =>
+      `İkon Koruma Kilidi ${enabled ? 'açıldı' : 'kapatıldı'}.`,
+    desktopGroupsToggled: (enabled) =>
+      `Masaüstü Grup Pencereleri ${enabled ? 'açıldı' : 'kapatıldı'}.`,
+    desktopContextMenuToggled: (enabled) =>
+      `Masaüstü sağ tık menüsü ${enabled ? 'eklendi' : 'kaldırıldı'}.`,
+    restoredIconsOk: (count) => `${count} masaüstü ikonu kayıtlı konumuna oturtuldu.`,
+    restoredIconsNeedLayout:
+      'Kapsül ikon konumlarını kilitlemek için önce bir görsel bölge düzeni uygula.',
+    backupExported: (filePath) => `Profil yedeği dışa aktarıldı: ${filePath}`,
+    exportFailed: 'Dışa aktarma başarısız.',
+    backupImported: (profiles, rules, overrides, favorites) =>
+      `${profiles} profil, ${rules} kural, ${overrides} kategori düzeltmesi ve ${favorites} favori içe aktarıldı.`,
+    importFailed: 'İçe aktarma başarısız.',
+    profileSwitched: (name) => `"${name}" profiline geçildi.`,
+    groupProfileApplied: (name) => `"${name}" grup profili uygulandı.`,
+    groupProfileFailed: 'Grup profili uygulanamadı.',
+    desktopGroupCreated: (title) => `"${title}" grup penceresi eklendi.`,
+    genericError: 'Hata',
+    focusedExistingApp: (name) => `${name} açık penceresi öne getirildi.`,
+    launchedApp: (name) => `${name} başlatıldı.`,
+    launchAppFailed: (name) => `${name} başlatılamadı.`,
+    uninstalledApp: (name) => `${name} kaldırıldı.`,
+    uninstallerRunning: (name) =>
+      `${name} kaldırıcısı çalışıyor. Tamamlanınca liste otomatik güncellenecek.`,
+    openedWindowsAppsSettings:
+      'Windows Yüklü Uygulamalar açıldı. Kaldırma bitince liste otomatik güncellenecek.',
+    uninstallerLaunched: (name) =>
+      `${name} kaldırıcısı başlatıldı. Tamamlanınca liste otomatik güncellenecek.`,
+    uninstallAppFailed: (name) => `${name} kaldırılamadı.`,
+    categoryUpdateFailed: 'Kategori güncellenemedi.',
+    categoryResetAuto: 'Otomatik kategoriye sıfırlandı.',
+    categoryUpdated: 'Uygulama kategorisi güncellendi.',
+    pinnedStateFailed: 'Sabitleme güncellenemedi.',
+    undoPartial: (restored, failed, removedDirs) =>
+      `${restored} öğe geri alındı, ${failed} öğe geri alınamadı (${removedDirs} boş klasör kaldırıldı).`,
+    undoSuccess: (restored, removedDirs) =>
+      `${restored} öğe eski konumuna geri alındı (${removedDirs} boş klasör kaldırıldı).`,
+    undoFailed: 'Geri alma başarısız.',
+    cleanupStopped: (files, freed) =>
+      `Temizlik durduruldu: ${files} öğe temizlendi (${freed} alan açıldı).`,
+    cleanupDone: (files, freed) => `${files} öğe temizlendi (${freed} alan açıldı).`,
+    overridesReset: 'Uygulama kategori değişiklikleri sıfırlandı.',
+    historyCleared: 'İşlem geçmişi temizlendi.',
+    updateAvailable: (version) => `Yeni sürüm mevcut: v${version} (isteğe bağlı).`,
+    updateAlreadyDownloaded: (version) => `v${version} indirildi ve kuruluma hazır.`,
+    updatePendingStore: (version) =>
+      `v${version} GitHub'da yayınlandı, Microsoft Store onayı bekleniyor.`,
+    updateLatest: (version) => `En güncel sürümü kullanıyorsun (v${version}).`,
+    updateCheckFailed: 'Güncelleme kontrolü başarısız.',
+    updateDownloaded: (version) =>
+      `v${version} indirildi. Hazır olunca Yeniden Başlat ve Kur'a tıkla.`,
+    downloadFailed: 'İndirme başarısız.',
+    downloadCancelled: 'Güncelleme indirmesi iptal edildi.',
+    installerStartFailed: 'Güncelleme başlatılamadı.',
+    updateSkipped: (version) => `v${version} atlandı. Mevcut sürümü kullanmaya devam edebilirsin.`,
+    globalUndone: (label) => `Geri alındı: ${label || 'Son işlem'}`,
+    globalRedone: (label) => `Yinelendi: ${label || 'Geri alınan işlem'}`,
+    dismissNotification: 'Bildirimi kapat',
+  },
+  en: {
+    scanFailed: 'Scan failed.',
+    appUninstalledOne: (name) => `${name} uninstalled. App list updated.`,
+    appUninstalledMany: (count) => `${count} apps uninstalled. App list updated.`,
+    desktopScanFailed: 'Desktop scan failed.',
+    junkScanFailed: 'Junk scan failed.',
+    autoWatchDesktopToggled: (enabled) =>
+      `Desktop Auto-Watch ${enabled ? 'enabled' : 'disabled'}.`,
+    autoWatchFolderToggled: (enabled) =>
+      `Folder Auto-Watch ${enabled ? 'enabled' : 'disabled'}.`,
+    watchedFoldersUpdated: (count) => `Watched folders updated (${count}/2).`,
+    antiScrambleToggled: (enabled) =>
+      `Icon Anti-Scramble Lock ${enabled ? 'enabled' : 'disabled'}.`,
+    desktopGroupsToggled: (enabled) =>
+      `Desktop Group Windows ${enabled ? 'enabled' : 'disabled'}.`,
+    desktopContextMenuToggled: (enabled) =>
+      `Desktop right-click menu ${enabled ? 'registered' : 'removed'}.`,
+    restoredIconsOk: (count) => `Snapped ${count} desktop icons back into place.`,
+    restoredIconsNeedLayout:
+      'Apply a visual zone layout first so Kapsül knows your saved icon positions.',
+    backupExported: (filePath) => `Profile backup exported to ${filePath}`,
+    exportFailed: 'Export failed.',
+    backupImported: (profiles, rules, overrides, favorites) =>
+      `Imported ${profiles} profiles, ${rules} rules, ${overrides} overrides, ${favorites} favorites.`,
+    importFailed: 'Import failed.',
+    profileSwitched: (name) => `Switched to "${name}" profile.`,
+    groupProfileApplied: (name) => `Applied "${name}" group profile.`,
+    groupProfileFailed: 'Could not apply group profile.',
+    desktopGroupCreated: (title) => `Created desktop group "${title}".`,
+    genericError: 'Error',
+    focusedExistingApp: (name) => `Switched to open ${name} window.`,
+    launchedApp: (name) => `Launched ${name}.`,
+    launchAppFailed: (name) => `Could not launch ${name}.`,
+    uninstalledApp: (name) => `Uninstalled ${name}.`,
+    uninstallerRunning: (name) =>
+      `Uninstaller running for ${name}. App list will update automatically.`,
+    openedWindowsAppsSettings:
+      'Opened Windows Installed Apps settings. List will refresh automatically after removal.',
+    uninstallerLaunched: (name) =>
+      `Uninstaller launched for ${name}. List will refresh automatically after completion.`,
+    uninstallAppFailed: (name) => `Could not uninstall ${name}.`,
+    categoryUpdateFailed: 'Could not update category.',
+    categoryResetAuto: 'Reset to automatic category.',
+    categoryUpdated: 'Application category updated.',
+    pinnedStateFailed: 'Could not update pinned state.',
+    undoPartial: (restored, failed, removedDirs) =>
+      `Restored ${restored} items, ${failed} could not be restored (${removedDirs} empty folders removed).`,
+    undoSuccess: (restored, removedDirs) =>
+      `Restored ${restored} items (${removedDirs} empty folders removed).`,
+    undoFailed: 'Undo failed.',
+    cleanupStopped: (files, freed) =>
+      `Cleanup stopped: ${files} items cleaned (${freed} freed).`,
+    cleanupDone: (files, freed) => `Cleaned ${files} items (${freed} freed).`,
+    overridesReset: 'Custom app categories reset.',
+    historyCleared: 'History log cleared.',
+    updateAvailable: (version) => `New version available: v${version} (optional).`,
+    updateAlreadyDownloaded: (version) =>
+      `v${version} is already downloaded and ready to install.`,
+    updatePendingStore: (version) =>
+      `v${version} is published on GitHub and awaiting Microsoft Store certification.`,
+    updateLatest: (version) => `You are on the latest version (v${version}).`,
+    updateCheckFailed: 'Update check failed.',
+    updateDownloaded: (version) =>
+      `v${version} downloaded. Click Restart & Install whenever ready.`,
+    downloadFailed: 'Download failed.',
+    downloadCancelled: 'Update download cancelled.',
+    installerStartFailed: 'Could not start update installer.',
+    updateSkipped: (version) => `Skipped v${version}. You can keep using your current version.`,
+    globalUndone: (label) => `Undone: ${label || 'Last action'}`,
+    globalRedone: (label) => `Redone: ${label || 'Last undone action'}`,
+    dismissNotification: 'Dismiss notification',
+  },
+  de: {
+    scanFailed: 'Scan fehlgeschlagen.',
+    appUninstalledOne: (name) => `${name} deinstalliert. App-Liste aktualisiert.`,
+    appUninstalledMany: (count) => `${count} Apps deinstalliert. App-Liste aktualisiert.`,
+    desktopScanFailed: 'Desktop-Scan fehlgeschlagen.',
+    junkScanFailed: 'Bereinigungsscan fehlgeschlagen.',
+    autoWatchDesktopToggled: (enabled) =>
+      `Automatische Desktop-Überwachung ${enabled ? 'aktiviert' : 'deaktiviert'}.`,
+    autoWatchFolderToggled: (enabled) =>
+      `Automatische Ordnerüberwachung ${enabled ? 'aktiviert' : 'deaktiviert'}.`,
+    watchedFoldersUpdated: (count) => `Überwachte Ordner aktualisiert (${count}/2).`,
+    antiScrambleToggled: (enabled) =>
+      `Symbol-Schutzsperre ${enabled ? 'aktiviert' : 'deaktiviert'}.`,
+    desktopGroupsToggled: (enabled) =>
+      `Desktop-Gruppenfenster ${enabled ? 'aktiviert' : 'deaktiviert'}.`,
+    desktopContextMenuToggled: (enabled) =>
+      `Desktop-Kontextmenü ${enabled ? 'registriert' : 'entfernt'}.`,
+    restoredIconsOk: (count) => `${count} Desktopsymbole wieder an ihren Platz gesetzt.`,
+    restoredIconsNeedLayout:
+      'Wenden Sie zuerst ein Zonenlayout an, damit Kapsül Ihre gespeicherten Symbolpositionen kennt.',
+    backupExported: (filePath) => `Profilsicherung exportiert nach ${filePath}`,
+    exportFailed: 'Export fehlgeschlagen.',
+    backupImported: (profiles, rules, overrides, favorites) =>
+      `${profiles} Profile, ${rules} Regeln, ${overrides} Anpassungen und ${favorites} Favoriten importiert.`,
+    importFailed: 'Import fehlgeschlagen.',
+    profileSwitched: (name) => `Zu Profil „${name}“ gewechselt.`,
+    groupProfileApplied: (name) => `Gruppenprofil „${name}“ angewendet.`,
+    groupProfileFailed: 'Gruppenprofil konnte nicht angewendet werden.',
+    desktopGroupCreated: (title) => `Desktop-Gruppe „${title}“ erstellt.`,
+    genericError: 'Fehler',
+    focusedExistingApp: (name) => `Zum offenen Fenster von ${name} gewechselt.`,
+    launchedApp: (name) => `${name} gestartet.`,
+    launchAppFailed: (name) => `${name} konnte nicht gestartet werden.`,
+    uninstalledApp: (name) => `${name} deinstalliert.`,
+    uninstallerRunning: (name) =>
+      `Deinstallationsprogramm für ${name} läuft. Die App-Liste wird automatisch aktualisiert.`,
+    openedWindowsAppsSettings:
+      'Windows-Einstellungen für installierte Apps geöffnet. Die Liste wird nach dem Entfernen automatisch aktualisiert.',
+    uninstallerLaunched: (name) =>
+      `Deinstallationsprogramm für ${name} gestartet. Die Liste wird nach Abschluss automatisch aktualisiert.`,
+    uninstallAppFailed: (name) => `${name} konnte nicht deinstalliert werden.`,
+    categoryUpdateFailed: 'Kategorie konnte nicht aktualisiert werden.',
+    categoryResetAuto: 'Auf automatische Kategorie zurückgesetzt.',
+    categoryUpdated: 'App-Kategorie aktualisiert.',
+    pinnedStateFailed: 'Anheften-Status konnte nicht aktualisiert werden.',
+    undoPartial: (restored, failed, removedDirs) =>
+      `${restored} Elemente wiederhergestellt, ${failed} konnten nicht wiederhergestellt werden (${removedDirs} leere Ordner entfernt).`,
+    undoSuccess: (restored, removedDirs) =>
+      `${restored} Elemente wiederhergestellt (${removedDirs} leere Ordner entfernt).`,
+    undoFailed: 'Rückgängig fehlgeschlagen.',
+    cleanupStopped: (files, freed) =>
+      `Bereinigung gestoppt: ${files} Elemente bereinigt (${freed} freigegeben).`,
+    cleanupDone: (files, freed) => `${files} Elemente bereinigt (${freed} freigegeben).`,
+    overridesReset: 'Benutzerdefinierte App-Kategorien zurückgesetzt.',
+    historyCleared: 'Verlaufsprotokoll gelöscht.',
+    updateAvailable: (version) => `Neue Version verfügbar: v${version} (optional).`,
+    updateAlreadyDownloaded: (version) =>
+      `v${version} ist bereits heruntergeladen und zur Installation bereit.`,
+    updatePendingStore: (version) =>
+      `v${version} wurde auf GitHub veröffentlicht und wartet auf die Microsoft Store-Zertifizierung.`,
+    updateLatest: (version) => `Sie verwenden die neueste Version (v${version}).`,
+    updateCheckFailed: 'Update-Prüfung fehlgeschlagen.',
+    updateDownloaded: (version) =>
+      `v${version} heruntergeladen. Klicken Sie auf „Neu starten & installieren“, sobald Sie bereit sind.`,
+    downloadFailed: 'Download fehlgeschlagen.',
+    downloadCancelled: 'Update-Download abgebrochen.',
+    installerStartFailed: 'Update-Installer konnte nicht gestartet werden.',
+    updateSkipped: (version) =>
+      `v${version} übersprungen. Sie können Ihre aktuelle Version weiter nutzen.`,
+    globalUndone: (label) => `Rückgängig gemacht: ${label || 'Letzte Aktion'}`,
+    globalRedone: (label) => `Wiederhergestellt: ${label || 'Rückgängig gemachte Aktion'}`,
+    dismissNotification: 'Benachrichtigung schließen',
+  },
+  es: {
+    scanFailed: 'Error en el análisis.',
+    appUninstalledOne: (name) => `${name} desinstalada. Lista de apps actualizada.`,
+    appUninstalledMany: (count) => `${count} apps desinstaladas. Lista actualizada.`,
+    desktopScanFailed: 'Error al analizar el escritorio.',
+    junkScanFailed: 'Error en el análisis de limpieza.',
+    autoWatchDesktopToggled: (enabled) =>
+      `Vigilancia automática del escritorio ${enabled ? 'activada' : 'desactivada'}.`,
+    autoWatchFolderToggled: (enabled) =>
+      `Vigilancia automática de carpetas ${enabled ? 'activada' : 'desactivada'}.`,
+    watchedFoldersUpdated: (count) => `Carpetas supervisadas actualizadas (${count}/2).`,
+    antiScrambleToggled: (enabled) =>
+      `Bloqueo antidesorden de iconos ${enabled ? 'activado' : 'desactivado'}.`,
+    desktopGroupsToggled: (enabled) =>
+      `Ventanas de grupos de escritorio ${enabled ? 'activadas' : 'desactivadas'}.`,
+    desktopContextMenuToggled: (enabled) =>
+      `Menú contextual del escritorio ${enabled ? 'registrado' : 'eliminado'}.`,
+    restoredIconsOk: (count) => `${count} iconos del escritorio devueltos a su posición.`,
+    restoredIconsNeedLayout:
+      'Aplica primero un diseño de zonas para que Kapsül guarde la posición de tus iconos.',
+    backupExported: (filePath) => `Copia de perfil exportada a ${filePath}`,
+    exportFailed: 'Error al exportar.',
+    backupImported: (profiles, rules, overrides, favorites) =>
+      `Se importaron ${profiles} perfiles, ${rules} reglas, ${overrides} ajustes y ${favorites} favoritos.`,
+    importFailed: 'Error al importar.',
+    profileSwitched: (name) => `Cambiado al perfil «${name}».`,
+    groupProfileApplied: (name) => `Perfil de grupo «${name}» aplicado.`,
+    groupProfileFailed: 'No se pudo aplicar el perfil de grupo.',
+    desktopGroupCreated: (title) => `Grupo de escritorio «${title}» creado.`,
+    genericError: 'Error',
+    focusedExistingApp: (name) => `Ventana abierta de ${name} traída al frente.`,
+    launchedApp: (name) => `${name} iniciada.`,
+    launchAppFailed: (name) => `No se pudo iniciar ${name}.`,
+    uninstalledApp: (name) => `${name} desinstalada.`,
+    uninstallerRunning: (name) =>
+      `Desinstalador de ${name} en ejecución. La lista se actualizará automáticamente.`,
+    openedWindowsAppsSettings:
+      'Se abrió Aplicaciones instaladas de Windows. La lista se actualizará automáticamente tras desinstalar.',
+    uninstallerLaunched: (name) =>
+      `Desinstalador de ${name} iniciado. La lista se actualizará automáticamente al finalizar.`,
+    uninstallAppFailed: (name) => `No se pudo desinstalar ${name}.`,
+    categoryUpdateFailed: 'No se pudo actualizar la categoría.',
+    categoryResetAuto: 'Restablecido a categoría automática.',
+    categoryUpdated: 'Categoría de la aplicación actualizada.',
+    pinnedStateFailed: 'No se pudo actualizar el estado de fijación.',
+    undoPartial: (restored, failed, removedDirs) =>
+      `${restored} elementos restaurados, ${failed} no se pudieron restaurar (${removedDirs} carpetas vacías eliminadas).`,
+    undoSuccess: (restored, removedDirs) =>
+      `${restored} elementos restaurados (${removedDirs} carpetas vacías eliminadas).`,
+    undoFailed: 'Error al deshacer.',
+    cleanupStopped: (files, freed) =>
+      `Limpieza detenida: ${files} elementos limpiados (${freed} liberados).`,
+    cleanupDone: (files, freed) => `${files} elementos limpiados (${freed} liberados).`,
+    overridesReset: 'Categorías personalizadas restablecidas.',
+    historyCleared: 'Historial borrado.',
+    updateAvailable: (version) => `Nueva versión disponible: v${version} (opcional).`,
+    updateAlreadyDownloaded: (version) =>
+      `v${version} ya está descargada y lista para instalar.`,
+    updatePendingStore: (version) =>
+      `v${version} está publicada en GitHub y espera la certificación de Microsoft Store.`,
+    updateLatest: (version) => `Tienes la última versión (v${version}).`,
+    updateCheckFailed: 'Error al buscar actualizaciones.',
+    updateDownloaded: (version) =>
+      `v${version} descargada. Pulsa Reiniciar e instalar cuando estés listo.`,
+    downloadFailed: 'Error en la descarga.',
+    downloadCancelled: 'Descarga de actualización cancelada.',
+    installerStartFailed: 'No se pudo iniciar el instalador de la actualización.',
+    updateSkipped: (version) =>
+      `v${version} omitida. Puedes seguir usando tu versión actual.`,
+    globalUndone: (label) => `Deshecho: ${label || 'Última acción'}`,
+    globalRedone: (label) => `Rehecho: ${label || 'Última acción deshecha'}`,
+    dismissNotification: 'Cerrar notificación',
+  },
+  fr: {
+    scanFailed: 'Échec de l’analyse.',
+    appUninstalledOne: (name) => `${name} désinstallée. Liste des applications mise à jour.`,
+    appUninstalledMany: (count) => `${count} applications désinstallées. Liste mise à jour.`,
+    desktopScanFailed: 'Échec de l’analyse du bureau.',
+    junkScanFailed: 'Échec de l’analyse de nettoyage.',
+    autoWatchDesktopToggled: (enabled) =>
+      `Surveillance automatique du bureau ${enabled ? 'activée' : 'désactivée'}.`,
+    autoWatchFolderToggled: (enabled) =>
+      `Surveillance automatique des dossiers ${enabled ? 'activée' : 'désactivée'}.`,
+    watchedFoldersUpdated: (count) => `Dossiers surveillés mis à jour (${count}/2).`,
+    antiScrambleToggled: (enabled) =>
+      `Verrouillage anti-désordre des icônes ${enabled ? 'activé' : 'désactivé'}.`,
+    desktopGroupsToggled: (enabled) =>
+      `Fenêtres de groupes du bureau ${enabled ? 'activées' : 'désactivées'}.`,
+    desktopContextMenuToggled: (enabled) =>
+      `Menu contextuel du bureau ${enabled ? 'ajouté' : 'retiré'}.`,
+    restoredIconsOk: (count) => `${count} icônes du bureau replacées à leur position.`,
+    restoredIconsNeedLayout:
+      'Appliquez d’abord une disposition en zones pour que Kapsül enregistre la position de vos icônes.',
+    backupExported: (filePath) => `Sauvegarde du profil exportée vers ${filePath}`,
+    exportFailed: 'Échec de l’exportation.',
+    backupImported: (profiles, rules, overrides, favorites) =>
+      `${profiles} profils, ${rules} règles, ${overrides} ajustements et ${favorites} favoris importés.`,
+    importFailed: 'Échec de l’importation.',
+    profileSwitched: (name) => `Profil « ${name} » activé.`,
+    groupProfileApplied: (name) => `Profil de groupe « ${name} » appliqué.`,
+    groupProfileFailed: 'Impossible d’appliquer le profil de groupe.',
+    desktopGroupCreated: (title) => `Groupe de bureau « ${title} » créé.`,
+    genericError: 'Erreur',
+    focusedExistingApp: (name) => `Fenêtre ouverte de ${name} mise au premier plan.`,
+    launchedApp: (name) => `${name} lancée.`,
+    launchAppFailed: (name) => `Impossible de lancer ${name}.`,
+    uninstalledApp: (name) => `${name} désinstallée.`,
+    uninstallerRunning: (name) =>
+      `Désinstallation de ${name} en cours. La liste se mettra à jour automatiquement.`,
+    openedWindowsAppsSettings:
+      'Applications installées de Windows ouvertes. La liste s’actualisera automatiquement après la suppression.',
+    uninstallerLaunched: (name) =>
+      `Programme de désinstallation de ${name} lancé. La liste s’actualisera automatiquement à la fin.`,
+    uninstallAppFailed: (name) => `Impossible de désinstaller ${name}.`,
+    categoryUpdateFailed: 'Impossible de mettre à jour la catégorie.',
+    categoryResetAuto: 'Réinitialisé à la catégorie automatique.',
+    categoryUpdated: 'Catégorie de l’application mise à jour.',
+    pinnedStateFailed: 'Impossible de mettre à jour l’épinglage.',
+    undoPartial: (restored, failed, removedDirs) =>
+      `${restored} éléments restaurés, ${failed} non restaurés (${removedDirs} dossiers vides supprimés).`,
+    undoSuccess: (restored, removedDirs) =>
+      `${restored} éléments restaurés (${removedDirs} dossiers vides supprimés).`,
+    undoFailed: 'Échec de l’annulation.',
+    cleanupStopped: (files, freed) =>
+      `Nettoyage interrompu : ${files} éléments nettoyés (${freed} libérés).`,
+    cleanupDone: (files, freed) => `${files} éléments nettoyés (${freed} libérés).`,
+    overridesReset: 'Catégories personnalisées réinitialisées.',
+    historyCleared: 'Historique effacé.',
+    updateAvailable: (version) => `Nouvelle version disponible : v${version} (facultative).`,
+    updateAlreadyDownloaded: (version) =>
+      `v${version} est déjà téléchargée et prête à être installée.`,
+    updatePendingStore: (version) =>
+      `v${version} est publiée sur GitHub et en attente de certification Microsoft Store.`,
+    updateLatest: (version) => `Vous utilisez déjà la dernière version (v${version}).`,
+    updateCheckFailed: 'Échec de la vérification des mises à jour.',
+    updateDownloaded: (version) =>
+      `v${version} téléchargée. Cliquez sur Redémarrer et installer quand vous êtes prêt.`,
+    downloadFailed: 'Échec du téléchargement.',
+    downloadCancelled: 'Téléchargement de la mise à jour annulé.',
+    installerStartFailed: 'Impossible de lancer l’installateur de mise à jour.',
+    updateSkipped: (version) =>
+      `v${version} ignorée. Vous pouvez continuer à utiliser votre version actuelle.`,
+    globalUndone: (label) => `Annulé : ${label || 'Dernière action'}`,
+    globalRedone: (label) => `Rétabli : ${label || 'Dernière action annulée'}`,
+    dismissNotification: 'Fermer la notification',
+  },
+  pt: {
+    scanFailed: 'Falha na verificação.',
+    appUninstalledOne: (name) => `${name} desinstalado. Lista de aplicativos atualizada.`,
+    appUninstalledMany: (count) => `${count} aplicativos desinstalados. Lista atualizada.`,
+    desktopScanFailed: 'Falha ao analisar a Área de Trabalho.',
+    junkScanFailed: 'Falha na verificação de limpeza.',
+    autoWatchDesktopToggled: (enabled) =>
+      `Monitoramento automático da Área de Trabalho ${enabled ? 'ativado' : 'desativado'}.`,
+    autoWatchFolderToggled: (enabled) =>
+      `Monitoramento automático de pastas ${enabled ? 'ativado' : 'desativado'}.`,
+    watchedFoldersUpdated: (count) => `Pastas monitoradas atualizadas (${count}/2).`,
+    antiScrambleToggled: (enabled) =>
+      `Trava antidesordem de ícones ${enabled ? 'ativada' : 'desativada'}.`,
+    desktopGroupsToggled: (enabled) =>
+      `Janelas de grupos na Área de Trabalho ${enabled ? 'ativadas' : 'desativadas'}.`,
+    desktopContextMenuToggled: (enabled) =>
+      `Menu de contexto da Área de Trabalho ${enabled ? 'registrado' : 'removido'}.`,
+    restoredIconsOk: (count) => `${count} ícones da Área de Trabalho restaurados à posição.`,
+    restoredIconsNeedLayout:
+      'Aplique primeiro um layout de zonas para que o Kapsül salve as posições dos ícones.',
+    backupExported: (filePath) => `Backup do perfil exportado para ${filePath}`,
+    exportFailed: 'Falha ao exportar.',
+    backupImported: (profiles, rules, overrides, favorites) =>
+      `${profiles} perfis, ${rules} regras, ${overrides} ajustes e ${favorites} favoritos importados.`,
+    importFailed: 'Falha ao importar.',
+    profileSwitched: (name) => `Perfil "${name}" ativado.`,
+    groupProfileApplied: (name) => `Perfil de grupo "${name}" aplicado.`,
+    groupProfileFailed: 'Não foi possível aplicar o perfil de grupo.',
+    desktopGroupCreated: (title) => `Grupo da Área de Trabalho "${title}" criado.`,
+    genericError: 'Erro',
+    focusedExistingApp: (name) => `Janela aberta de ${name} trazida para frente.`,
+    launchedApp: (name) => `${name} iniciado.`,
+    launchAppFailed: (name) => `Não foi possível iniciar ${name}.`,
+    uninstalledApp: (name) => `${name} desinstalado.`,
+    uninstallerRunning: (name) =>
+      `Desinstalador de ${name} em execução. A lista será atualizada automaticamente.`,
+    openedWindowsAppsSettings:
+      'Configurações de Aplicativos Instalados do Windows abertas. A lista será atualizada após a remoção.',
+    uninstallerLaunched: (name) =>
+      `Desinstalador de ${name} iniciado. A lista será atualizada automaticamente ao concluir.`,
+    uninstallAppFailed: (name) => `Não foi possível desinstalar ${name}.`,
+    categoryUpdateFailed: 'Não foi possível atualizar a categoria.',
+    categoryResetAuto: 'Redefinido para a categoria automática.',
+    categoryUpdated: 'Categoria do aplicativo atualizada.',
+    pinnedStateFailed: 'Não foi possível atualizar o estado de fixação.',
+    undoPartial: (restored, failed, removedDirs) =>
+      `${restored} itens restaurados, ${failed} não puderam ser restaurados (${removedDirs} pastas vazias removidas).`,
+    undoSuccess: (restored, removedDirs) =>
+      `${restored} itens restaurados (${removedDirs} pastas vazias removidas).`,
+    undoFailed: 'Falha ao desfazer.',
+    cleanupStopped: (files, freed) =>
+      `Limpeza interrompida: ${files} itens limpos (${freed} liberados).`,
+    cleanupDone: (files, freed) => `${files} itens limpos (${freed} liberados).`,
+    overridesReset: 'Categorias personalizadas redefinidas.',
+    historyCleared: 'Histórico limpo.',
+    updateAvailable: (version) => `Nova versão disponível: v${version} (opcional).`,
+    updateAlreadyDownloaded: (version) =>
+      `v${version} já foi baixada e está pronta para instalar.`,
+    updatePendingStore: (version) =>
+      `v${version} foi publicada no GitHub e aguarda aprovação da Microsoft Store.`,
+    updateLatest: (version) => `Você está na versão mais recente (v${version}).`,
+    updateCheckFailed: 'Falha ao verificar atualizações.',
+    updateDownloaded: (version) =>
+      `v${version} baixada. Clique em Reiniciar e instalar quando estiver pronto.`,
+    downloadFailed: 'Falha no download.',
+    downloadCancelled: 'Download da atualização cancelado.',
+    installerStartFailed: 'Não foi possível iniciar o instalador da atualização.',
+    updateSkipped: (version) =>
+      `v${version} ignorada. Você pode continuar usando sua versão atual.`,
+    globalUndone: (label) => `Desfeito: ${label || 'Última ação'}`,
+    globalRedone: (label) => `Refeito: ${label || 'Última ação desfeita'}`,
+    dismissNotification: 'Fechar notificação',
+  },
+};
+
 const INITIAL_SETTINGS: AppSettings = {
   language: 'tr',
   theme: 'dark',
@@ -136,6 +632,7 @@ export function App() {
   );
 
   const lang = settings.language;
+  const ui = UI[lang];
   const resolvedTheme: 'dark' | 'light' =
     settings.theme === 'system'
       ? systemPrefersDark
@@ -260,7 +757,7 @@ export function App() {
         if (reqId !== scanAppsReqRef.current) return null;
         if (!silent) {
           showToast(
-            err instanceof Error ? err.message : lang !== 'tr' ? 'Scan failed.' : 'Tarama başarısız.',
+            err instanceof Error ? err.message : UI[lang].scanFailed,
             'error'
           );
         }
@@ -314,15 +811,11 @@ export function App() {
         }
         if (removedNames.length > 0) {
           void loadHealthSummary(false);
-          const label = removedNames.length === 1 ? removedNames[0] : `${removedNames.length}`;
+          const u = UI[lang];
           showToast(
             removedNames.length === 1
-              ? lang !== 'tr'
-                ? `${label} uninstalled. App list updated.`
-                : `${label} kaldırıldı, uygulama listesi güncellendi.`
-              : lang !== 'tr'
-                ? `${label} apps uninstalled. App list updated.`
-                : `${label} uygulama kaldırıldı, liste güncellendi.`
+              ? u.appUninstalledOne(removedNames[0])
+              : u.appUninstalledMany(removedNames.length)
           );
         }
       }
@@ -376,7 +869,7 @@ export function App() {
       setDesktopData(res);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang !== 'tr' ? 'Desktop scan failed.' : 'Masaüstü taraması başarısız.',
+        err instanceof Error ? err.message : UI[lang].desktopScanFailed,
         'error'
       );
     } finally {
@@ -391,7 +884,7 @@ export function App() {
       setJunkScan(res);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang !== 'tr' ? 'Junk scan failed.' : 'Temizlik taraması başarısız.',
+        err instanceof Error ? err.message : UI[lang].junkScanFailed,
         'error'
       );
     } finally {
@@ -529,43 +1022,20 @@ export function App() {
     setWatchStatus(ws);
     setFolderWatchStatus(fws);
     setAntiScrambleStatus(anti);
+    const nextUi = UI[updated.language];
     if (patch.autoWatchDesktop !== undefined) {
-      showToast(
-        updated.language === 'en'
-          ? `Desktop Auto-Watch ${updated.autoWatchDesktop ? 'enabled' : 'disabled'}.`
-          : `Otomatik Masaüstü İzleyici ${updated.autoWatchDesktop ? 'açıldı' : 'kapatıldı'}.`
-      );
+      showToast(nextUi.autoWatchDesktopToggled(updated.autoWatchDesktop));
     } else if (patch.autoWatchFolder !== undefined) {
-      showToast(
-        updated.language === 'en'
-          ? `Folder Auto-Watch ${updated.autoWatchFolder ? 'enabled' : 'disabled'}.`
-          : `Klasör Otomatik Gözcüsü ${updated.autoWatchFolder ? 'açıldı' : 'kapatıldı'}.`
-      );
+      showToast(nextUi.autoWatchFolderToggled(updated.autoWatchFolder));
     } else if (patch.autoWatchFolderPaths !== undefined) {
       const count = updated.autoWatchFolderPaths?.length ?? 1;
-      showToast(
-        updated.language === 'en'
-          ? `Watched folders updated (${count}/2).`
-          : `İzlenen klasörler güncellendi (${count}/2).`
-      );
+      showToast(nextUi.watchedFoldersUpdated(count));
     } else if (patch.antiScrambleDesktop !== undefined) {
-      showToast(
-        updated.language === 'en'
-          ? `Icon Anti-Scramble Lock ${updated.antiScrambleDesktop ? 'enabled' : 'disabled'}.`
-          : `İkon Koruma Kilidi ${updated.antiScrambleDesktop ? 'açıldı' : 'kapatıldı'}.`
-      );
+      showToast(nextUi.antiScrambleToggled(updated.antiScrambleDesktop));
     } else if (patch.desktopGroupsEnabled !== undefined) {
-      showToast(
-        updated.language === 'en'
-          ? `Desktop Group Windows ${updated.desktopGroupsEnabled ? 'enabled' : 'disabled'}.`
-          : `Masaüstü Grup Pencereleri ${updated.desktopGroupsEnabled ? 'açıldı' : 'kapatıldı'}.`
-      );
+      showToast(nextUi.desktopGroupsToggled(updated.desktopGroupsEnabled));
     } else if (patch.desktopContextMenuEnabled !== undefined) {
-      showToast(
-        updated.language === 'en'
-          ? `Desktop right-click menu ${updated.desktopContextMenuEnabled ? 'registered' : 'removed'}.`
-          : `Masaüstü sağ tık menüsü ${updated.desktopContextMenuEnabled ? 'eklendi' : 'kaldırıldı'}.`
-      );
+      showToast(nextUi.desktopContextMenuToggled(updated.desktopContextMenuEnabled));
     }
   };
 
@@ -574,18 +1044,9 @@ export function App() {
     const anti = await window.kapsul.antiscramble.status();
     setAntiScrambleStatus(anti);
     if (res.restoredIcons > 0) {
-      showToast(
-        lang === 'en'
-          ? `Snapped ${res.restoredIcons} desktop icons back into place.`
-          : `${res.restoredIcons} masaüstü ikonu kayıtlı konumuna oturtuldu.`
-      );
+      showToast(ui.restoredIconsOk(res.restoredIcons));
     } else {
-      showToast(
-        lang === 'en'
-          ? 'Apply a visual zone layout first so Kapsül knows your saved icon positions.'
-          : 'Kapsül ikon konumlarını kilitlemek için önce bir görsel bölge düzeni uygula.',
-        'error'
-      );
+      showToast(ui.restoredIconsNeedLayout, 'error');
     }
   };
 
@@ -593,16 +1054,9 @@ export function App() {
     const res = await window.kapsul.backup.exportJson();
     if (res.canceled) return;
     if (res.ok) {
-      showToast(
-        lang === 'en'
-          ? `Profile backup exported to ${res.filePath}`
-          : `Profil yedeği dışa aktarıldı: ${res.filePath}`
-      );
+      showToast(ui.backupExported(res.filePath || ''));
     } else {
-      showToast(
-        res.error || (lang !== 'tr' ? 'Export failed.' : 'Dışa aktarma başarısız.'),
-        'error'
-      );
+      showToast(res.error || ui.exportFailed, 'error');
     }
   };
 
@@ -619,15 +1073,15 @@ export function App() {
       ]);
       void loadHealthSummary(false);
       showToast(
-        lang === 'en'
-          ? `Imported ${res.summary.profilesCount} profiles, ${res.summary.rulesCount} rules, ${res.summary.overridesCount} overrides, ${res.summary.favoritesCount} favorites.`
-          : `${res.summary.profilesCount} profil, ${res.summary.rulesCount} kural, ${res.summary.overridesCount} kategori düzeltmesi ve ${res.summary.favoritesCount} favori içe aktarıldı.`
+        ui.backupImported(
+          res.summary.profilesCount,
+          res.summary.rulesCount,
+          res.summary.overridesCount,
+          res.summary.favoritesCount
+        )
       );
     } else {
-      showToast(
-        res.error || (lang !== 'tr' ? 'Import failed.' : 'İçe aktarma başarısız.'),
-        'error'
-      );
+      showToast(res.error || ui.importFailed, 'error');
     }
   };
 
@@ -642,11 +1096,7 @@ export function App() {
   const handleApplyPaletteProfile = async (profileId: string) => {
     const res = await window.kapsul.zones.applyProfile(profileId);
     if (res.ok && res.profileName) {
-      showToast(
-        lang !== 'tr'
-          ? `Switched to "${res.profileName}" profile.`
-          : `"${res.profileName}" profiline geçildi.`
-      );
+      showToast(ui.profileSwitched(res.profileName));
     } else if (res.error) {
       showToast(res.error, 'error');
     }
@@ -655,18 +1105,10 @@ export function App() {
   const handleApplyPaletteGroupProfile = async (profileId: string) => {
     try {
       const res = await window.kapsul.groups.applyProfile(profileId, true);
-      showToast(
-        lang !== 'tr'
-          ? `Applied "${res.profileName}" group profile.`
-          : `"${res.profileName}" grup profili uygulandı.`
-      );
+      showToast(ui.groupProfileApplied(res.profileName));
     } catch (err) {
       showToast(
-        err instanceof Error
-          ? err.message
-          : lang !== 'tr'
-            ? 'Could not apply group profile.'
-            : 'Grup profili uygulanamadı.',
+        err instanceof Error ? err.message : ui.groupProfileFailed,
         'error'
       );
     }
@@ -697,14 +1139,10 @@ export function App() {
       case 'new-desktop-group':
         try {
           const res = await window.kapsul.groups.create();
-          showToast(
-            lang === 'en'
-              ? `Created desktop group "${res.group.title}".`
-              : `"${res.group.title}" grup penceresi eklendi.`
-          );
+          showToast(ui.desktopGroupCreated(res.group.title));
           setActiveTab('desktop');
         } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Error', 'error');
+          showToast(err instanceof Error ? err.message : ui.genericError, 'error');
         }
         break;
     }
@@ -719,19 +1157,10 @@ export function App() {
     });
     if (res.ok) {
       showToast(
-        res.focusedExisting
-          ? lang === 'en'
-            ? `Switched to open ${app.name} window.`
-            : `${app.name} açık penceresi öne getirildi.`
-          : lang === 'en'
-            ? `Launched ${app.name}.`
-            : `${app.name} başlatıldı.`
+        res.focusedExisting ? ui.focusedExistingApp(app.name) : ui.launchedApp(app.name)
       );
     } else {
-      showToast(
-        res.error || (lang !== 'tr' ? `Could not launch ${app.name}.` : `${app.name} başlatılamadı.`),
-        'error'
-      );
+      showToast(res.error || ui.launchAppFailed(app.name), 'error');
     }
   };
 
@@ -751,35 +1180,20 @@ export function App() {
         const stillPresent = Boolean(fresh && fresh.apps.some((a) => a.id === app.id));
         if (!stillPresent) {
           void loadHealthSummary(false);
-          showToast(lang !== 'tr' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
+          showToast(ui.uninstalledApp(app.name));
         } else {
           trackPendingUninstall(app);
-          showToast(
-            lang !== 'tr'
-              ? `Uninstaller running for ${app.name}. App list will update automatically.`
-              : `${app.name} kaldırıcısı çalışıyor. Tamamlanınca liste otomatik güncellenecek.`
-          );
+          showToast(ui.uninstallerRunning(app.name));
         }
       } else if (res.method === 'settings') {
         trackPendingUninstall(app);
-        showToast(
-          lang !== 'tr'
-            ? 'Opened Windows Installed Apps settings. List will refresh automatically after removal.'
-            : 'Windows Yüklü Uygulamalar açıldı. Kaldırma bitince liste otomatik güncellenecek.'
-        );
+        showToast(ui.openedWindowsAppsSettings);
       } else {
         trackPendingUninstall(app);
-        showToast(
-          lang !== 'tr'
-            ? `Uninstaller launched for ${app.name}. List will refresh automatically after completion.`
-            : `${app.name} kaldırıcısı başlatıldı. Tamamlanınca liste otomatik güncellenecek.`
-        );
+        showToast(ui.uninstallerLaunched(app.name));
       }
     } else {
-      showToast(
-        res.message || (lang !== 'tr' ? `Could not uninstall ${app.name}.` : `${app.name} kaldırılamadı.`),
-        'error'
-      );
+      showToast(res.message || ui.uninstallAppFailed(app.name), 'error');
     }
     return { ok: res.ok, method: res.method, waited: res.waited };
   };
@@ -789,7 +1203,7 @@ export function App() {
       await window.kapsul.apps.setCategory(appId, category);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang !== 'tr' ? 'Could not update category.' : 'Kategori güncellenemedi.',
+        err instanceof Error ? err.message : ui.categoryUpdateFailed,
         'error'
       );
       return;
@@ -819,15 +1233,7 @@ export function App() {
         stats: { total: updatedApps.length, games, byCategory },
       };
     });
-    showToast(
-      category === null
-        ? lang === 'en'
-          ? 'Reset to automatic category.'
-          : 'Otomatik kategoriye sıfırlandı.'
-        : lang === 'en'
-          ? 'Application category updated.'
-          : 'Uygulama kategorisi güncellendi.'
-    );
+    showToast(category === null ? ui.categoryResetAuto : ui.categoryUpdated);
   };
 
   const handleToggleFavorite = async (appId: string) => {
@@ -842,7 +1248,7 @@ export function App() {
       });
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang !== 'tr' ? 'Could not update pinned state.' : 'Sabitleme güncellenemedi.',
+        err instanceof Error ? err.message : ui.pinnedStateFailed,
         'error'
       );
     }
@@ -853,19 +1259,15 @@ export function App() {
       const res = await window.kapsul.history.undo(txId);
       await Promise.all([loadHistory(), analyzeDesktop()]);
       showToast(
-        lang === 'en'
-          ? res.failedCount > 0
-            ? `Restored ${res.restoredCount} items, ${res.failedCount} could not be restored (${res.removedDirs} empty folders removed).`
-            : `Restored ${res.restoredCount} items (${res.removedDirs} empty folders removed).`
-          : res.failedCount > 0
-            ? `${res.restoredCount} öğe geri alındı, ${res.failedCount} öğe geri alınamadı (${res.removedDirs} boş klasör kaldırıldı).`
-            : `${res.restoredCount} öğe eski konumuna geri alındı (${res.removedDirs} boş klasör kaldırıldı).`,
+        res.failedCount > 0
+          ? ui.undoPartial(res.restoredCount, res.failedCount, res.removedDirs)
+          : ui.undoSuccess(res.restoredCount, res.removedDirs),
         res.failedCount > 0 ? 'error' : 'success'
       );
       return res;
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : lang !== 'tr' ? 'Undo failed.' : 'Geri alma başarısız.',
+        err instanceof Error ? err.message : ui.undoFailed,
         'error'
       );
       return null;
@@ -876,19 +1278,13 @@ export function App() {
     (res: JunkCleanResult) => {
       void loadTelemetry();
       void loadHealthSummary(true);
-      if (res.cancelled) {
-        showToast(
-          lang === 'en'
-            ? `Cleanup stopped: ${res.cleanedFiles} items cleaned (${formatBytes(res.freedBytes)} freed).`
-            : `Temizlik durduruldu: ${res.cleanedFiles} öğe temizlendi (${formatBytes(res.freedBytes)} alan açıldı).`
-        );
-      } else {
-        showToast(
-          lang === 'en'
-            ? `Cleaned ${res.cleanedFiles} items (${formatBytes(res.freedBytes)} freed).`
-            : `${res.cleanedFiles} öğe temizlendi (${formatBytes(res.freedBytes)} alan açıldı).`
-        );
-      }
+      const u = UI[lang];
+      const freed = formatBytes(res.freedBytes);
+      showToast(
+        res.cancelled
+          ? u.cleanupStopped(res.cleanedFiles, freed)
+          : u.cleanupDone(res.cleanedFiles, freed)
+      );
     },
     [lang, loadHealthSummary, loadTelemetry, showToast]
   );
@@ -921,15 +1317,13 @@ export function App() {
   const handleResetOverrides = async () => {
     await window.kapsul.settings.resetOverrides();
     await scanApps();
-    showToast(
-      lang !== 'tr' ? 'Custom app categories reset.' : 'Uygulama kategori değişiklikleri sıfırlandı.'
-    );
+    showToast(ui.overridesReset);
   };
 
   const handleClearHistory = async () => {
     await window.kapsul.settings.clearHistory();
     await loadHistory();
-    showToast(lang !== 'tr' ? 'History log cleared.' : 'İşlem geçmişi temizlendi.');
+    showToast(ui.historyCleared);
   };
 
   const handleCheckUpdates = async () => {
@@ -937,35 +1331,16 @@ export function App() {
     setUpdateState(next);
     if (next.status === 'available' && next.release) {
       setDismissedUpdateVersion(null);
-      showToast(
-        lang === 'en'
-          ? `New version available: v${next.release.version} (optional).`
-          : `Yeni sürüm mevcut: v${next.release.version} (isteğe bağlı).`
-      );
+      showToast(ui.updateAvailable(next.release.version));
     } else if (next.status === 'downloaded' && next.release) {
       setDismissedUpdateVersion(null);
-      showToast(
-        lang === 'en'
-          ? `v${next.release.version} is already downloaded and ready to install.`
-          : `v${next.release.version} indirildi ve kuruluma hazır.`
-      );
+      showToast(ui.updateAlreadyDownloaded(next.release.version));
     } else if (next.status === 'up-to-date' && next.pendingStoreVersion) {
-      showToast(
-        lang === 'en'
-          ? `v${next.pendingStoreVersion} is published on GitHub and awaiting Microsoft Store certification.`
-          : `v${next.pendingStoreVersion} GitHub'da yayınlandı, Microsoft Store onayı bekleniyor.`
-      );
+      showToast(ui.updatePendingStore(next.pendingStoreVersion));
     } else if (next.status === 'up-to-date') {
-      showToast(
-        lang === 'en'
-          ? `You are on the latest version (v${next.currentVersion}).`
-          : `En güncel sürümü kullanıyorsun (v${next.currentVersion}).`
-      );
+      showToast(ui.updateLatest(next.currentVersion));
     } else if (next.status === 'error') {
-      showToast(
-        next.errorMessage || (lang !== 'tr' ? 'Update check failed.' : 'Güncelleme kontrolü başarısız.'),
-        'error'
-      );
+      showToast(next.errorMessage || ui.updateCheckFailed, 'error');
     }
   };
 
@@ -974,32 +1349,22 @@ export function App() {
     const next = await window.kapsul.updater.download();
     setUpdateState(next);
     if (next.status === 'downloaded' && next.release) {
-      showToast(
-        lang === 'en'
-          ? `v${next.release.version} downloaded. Click Restart & Install whenever ready.`
-          : `v${next.release.version} indirildi. Hazır olunca Yeniden Başlat ve Kur'a tıkla.`
-      );
+      showToast(ui.updateDownloaded(next.release.version));
     } else if (next.status === 'error') {
-      showToast(
-        next.errorMessage || (lang !== 'tr' ? 'Download failed.' : 'İndirme başarısız.'),
-        'error'
-      );
+      showToast(next.errorMessage || ui.downloadFailed, 'error');
     }
   };
 
   const handleCancelDownload = async () => {
     const next = await window.kapsul.updater.cancel();
     setUpdateState(next);
-    showToast(lang !== 'tr' ? 'Update download cancelled.' : 'Güncelleme indirmesi iptal edildi.');
+    showToast(ui.downloadCancelled);
   };
 
   const handleInstallUpdate = async () => {
     const res = await window.kapsul.updater.install();
     if (!res.ok) {
-      showToast(
-        res.error || (lang !== 'tr' ? 'Could not start update installer.' : 'Güncelleme başlatılamadı.'),
-        'error'
-      );
+      showToast(res.error || ui.installerStartFailed, 'error');
     }
   };
 
@@ -1007,11 +1372,7 @@ export function App() {
     const next = await window.kapsul.updater.skip(version);
     setUpdateState(next);
     setSettings((prev) => ({ ...prev, skippedUpdateVersion: version }));
-    showToast(
-      lang === 'en'
-        ? `Skipped v${version}. You can keep using your current version.`
-        : `v${version} atlandı. Mevcut sürümü kullanmaya devam edebilirsin.`
-    );
+    showToast(ui.updateSkipped(version));
   };
 
   const handleSavePinnedApps = useCallback(
@@ -1070,11 +1431,7 @@ export function App() {
     if (res.ok) {
       setFolderRefreshNonce((n) => n + 1);
       await Promise.all([loadHistory(), analyzeDesktop()]);
-      showToast(
-        lang === 'en'
-          ? `Undone: ${res.label || 'Last action'}`
-          : `Geri alındı: ${res.label || 'Son işlem'}`
-      );
+      showToast(UI[lang].globalUndone(res.label));
     } else if (res.error) {
       showToast(res.error, 'error');
     }
@@ -1087,11 +1444,7 @@ export function App() {
     if (res.ok) {
       setFolderRefreshNonce((n) => n + 1);
       await Promise.all([loadHistory(), analyzeDesktop()]);
-      showToast(
-        lang === 'en'
-          ? `Redone: ${res.label || 'Last undone action'}`
-          : `Yinelendi: ${res.label || 'Geri alınan işlem'}`
-      );
+      showToast(UI[lang].globalRedone(res.label));
     } else if (res.error) {
       showToast(res.error, 'error');
     }
@@ -1387,7 +1740,7 @@ export function App() {
               type="button"
               className="toast-close"
               onClick={() => setToast(null)}
-              aria-label={lang !== 'tr' ? 'Dismiss notification' : 'Bildirimi kapat'}
+              aria-label={ui.dismissNotification}
             >
               <X size={13} />
             </button>

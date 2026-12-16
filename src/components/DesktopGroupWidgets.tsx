@@ -20,14 +20,14 @@ import {
   Trash2,
   Wind,
 } from 'lucide-react';
-import {
-  LANGUAGE_META,
-  type AppLanguage,
-  type DesktopGroupWindow,
-  type DesktopWeatherConfig,
-  type WeatherCityMatch,
-  type WeatherData,
+import type {
+  AppLanguage,
+  DesktopGroupWindow,
+  DesktopWeatherConfig,
+  WeatherCityMatch,
+  WeatherData,
 } from '@shared/types';
+import { getLocaleTag } from '../i18n';
 
 function formatLocalIsoDate(offsetDays = 0): string {
   const d = new Date();
@@ -38,19 +38,176 @@ function formatLocalIsoDate(offsetDays = 0): string {
   return `${y}-${m}-${day}`;
 }
 
-const TODO_LABELS: Record<AppLanguage, { all: string; today: string; tomorrow: string; later: string }> = {
-  tr: { all: 'Tümü', today: 'Bugün', tomorrow: 'Yarın', later: 'İleri' },
-  en: { all: 'All', today: 'Today', tomorrow: 'Tomorrow', later: 'Later' },
-  de: { all: 'Alle', today: 'Heute', tomorrow: 'Morgen', later: 'Später' },
-  es: { all: 'Todo', today: 'Hoy', tomorrow: 'Mañana', later: 'Después' },
-  fr: { all: 'Tout', today: "Aujourd'hui", tomorrow: 'Demain', later: 'Plus tard' },
-  pt: { all: 'Tudo', today: 'Hoje', tomorrow: 'Amanhã', later: 'Depois' },
+const UI: Record<
+  AppLanguage,
+  {
+    all: string;
+    today: string;
+    tomorrow: string;
+    later: string;
+    addTaskPlaceholder: string;
+    addTaskTitle: string;
+    pickFutureDateTitle: string;
+    noTasksEmpty: string;
+    toggleTaskAria: string;
+    deleteTaskTitle: string;
+    weatherLoadError: string;
+    locationAndUnits: string;
+    done: string;
+    useAutoLocation: string;
+    searchCityPlaceholder: string;
+    detecting: string;
+    refreshWeatherTitle: string;
+    changeCityOrUnitTitle: string;
+    retry: string;
+    setCity: string;
+    feelsLike: string;
+  }
+> = {
+  tr: {
+    all: 'Tümü',
+    today: 'Bugün',
+    tomorrow: 'Yarın',
+    later: 'İleri',
+    addTaskPlaceholder: 'Görev ekle...',
+    addTaskTitle: 'Görev ekle',
+    pickFutureDateTitle: 'İleri tarih seç',
+    noTasksEmpty: 'Bu görünüm için planlı görev yok.',
+    toggleTaskAria: 'Görevi işaretle',
+    deleteTaskTitle: 'Görevi sil',
+    weatherLoadError: 'Hava durumu alınamadı.',
+    locationAndUnits: 'Konum ve Birim',
+    done: 'Tamam',
+    useAutoLocation: 'Otomatik konum kullan (IP)',
+    searchCityPlaceholder: 'Şehir ara (ör. İstanbul)...',
+    detecting: 'Algılanıyor...',
+    refreshWeatherTitle: 'Hava durumunu yenile',
+    changeCityOrUnitTitle: 'Şehir veya birimi değiştir',
+    retry: 'Tekrar Dene',
+    setCity: 'Şehir Seç',
+    feelsLike: 'Hissedilen',
+  },
+  en: {
+    all: 'All',
+    today: 'Today',
+    tomorrow: 'Tomorrow',
+    later: 'Later',
+    addTaskPlaceholder: 'Add a task...',
+    addTaskTitle: 'Add task',
+    pickFutureDateTitle: 'Pick future date',
+    noTasksEmpty: 'No tasks scheduled for this view.',
+    toggleTaskAria: 'Toggle task',
+    deleteTaskTitle: 'Delete task',
+    weatherLoadError: 'Could not load weather.',
+    locationAndUnits: 'Location & Units',
+    done: 'Done',
+    useAutoLocation: 'Use automatic location (IP)',
+    searchCityPlaceholder: 'Search city (e.g. Istanbul)...',
+    detecting: 'Detecting...',
+    refreshWeatherTitle: 'Refresh weather',
+    changeCityOrUnitTitle: 'Change city or unit',
+    retry: 'Retry',
+    setCity: 'Set City',
+    feelsLike: 'Feels',
+  },
+  de: {
+    all: 'Alle',
+    today: 'Heute',
+    tomorrow: 'Morgen',
+    later: 'Später',
+    addTaskPlaceholder: 'Aufgabe hinzufügen...',
+    addTaskTitle: 'Aufgabe hinzufügen',
+    pickFutureDateTitle: 'Späteres Datum wählen',
+    noTasksEmpty: 'Keine Aufgaben für diese Ansicht geplant.',
+    toggleTaskAria: 'Aufgabe umschalten',
+    deleteTaskTitle: 'Aufgabe löschen',
+    weatherLoadError: 'Wetterdaten konnten nicht geladen werden.',
+    locationAndUnits: 'Standort & Einheiten',
+    done: 'Fertig',
+    useAutoLocation: 'Automatischen Standort nutzen (IP)',
+    searchCityPlaceholder: 'Stadt suchen (z. B. Istanbul)...',
+    detecting: 'Wird erkannt...',
+    refreshWeatherTitle: 'Wetter aktualisieren',
+    changeCityOrUnitTitle: 'Stadt oder Einheit ändern',
+    retry: 'Erneut versuchen',
+    setCity: 'Stadt wählen',
+    feelsLike: 'Gefühlt',
+  },
+  es: {
+    all: 'Todo',
+    today: 'Hoy',
+    tomorrow: 'Mañana',
+    later: 'Después',
+    addTaskPlaceholder: 'Añadir una tarea...',
+    addTaskTitle: 'Añadir tarea',
+    pickFutureDateTitle: 'Elegir fecha futura',
+    noTasksEmpty: 'No hay tareas programadas para esta vista.',
+    toggleTaskAria: 'Marcar o desmarcar tarea',
+    deleteTaskTitle: 'Eliminar tarea',
+    weatherLoadError: 'No se pudo cargar el clima.',
+    locationAndUnits: 'Ubicación y unidades',
+    done: 'Listo',
+    useAutoLocation: 'Usar ubicación automática (IP)',
+    searchCityPlaceholder: 'Buscar ciudad (p. ej., Estambul)...',
+    detecting: 'Detectando...',
+    refreshWeatherTitle: 'Actualizar clima',
+    changeCityOrUnitTitle: 'Cambiar ciudad o unidad',
+    retry: 'Reintentar',
+    setCity: 'Elegir ciudad',
+    feelsLike: 'Sensación',
+  },
+  fr: {
+    all: 'Tout',
+    today: "Aujourd'hui",
+    tomorrow: 'Demain',
+    later: 'Plus tard',
+    addTaskPlaceholder: 'Ajouter une tâche...',
+    addTaskTitle: 'Ajouter une tâche',
+    pickFutureDateTitle: 'Choisir une date ultérieure',
+    noTasksEmpty: 'Aucune tâche prévue pour cette vue.',
+    toggleTaskAria: 'Basculer la tâche',
+    deleteTaskTitle: 'Supprimer la tâche',
+    weatherLoadError: 'Impossible de charger la météo.',
+    locationAndUnits: 'Lieu et unités',
+    done: 'Terminé',
+    useAutoLocation: 'Utiliser la localisation automatique (IP)',
+    searchCityPlaceholder: 'Rechercher une ville (ex. Istanbul)...',
+    detecting: 'Détection...',
+    refreshWeatherTitle: 'Actualiser la météo',
+    changeCityOrUnitTitle: "Changer de ville ou d'unité",
+    retry: 'Réessayer',
+    setCity: 'Choisir la ville',
+    feelsLike: 'Ressenti',
+  },
+  pt: {
+    all: 'Tudo',
+    today: 'Hoje',
+    tomorrow: 'Amanhã',
+    later: 'Depois',
+    addTaskPlaceholder: 'Adicionar uma tarefa...',
+    addTaskTitle: 'Adicionar tarefa',
+    pickFutureDateTitle: 'Escolher data futura',
+    noTasksEmpty: 'Nenhuma tarefa agendada para esta visualização.',
+    toggleTaskAria: 'Marcar ou desmarcar tarefa',
+    deleteTaskTitle: 'Excluir tarefa',
+    weatherLoadError: 'Não foi possível carregar o clima.',
+    locationAndUnits: 'Local e unidades',
+    done: 'Concluído',
+    useAutoLocation: 'Usar localização automática (IP)',
+    searchCityPlaceholder: 'Buscar cidade (ex.: Istambul)...',
+    detecting: 'Detectando...',
+    refreshWeatherTitle: 'Atualizar clima',
+    changeCityOrUnitTitle: 'Alterar cidade ou unidade',
+    retry: 'Tentar novamente',
+    setCity: 'Definir cidade',
+    feelsLike: 'Sensação',
+  },
 };
 
 function formatDueBadge(dueDate: string, todayIso: string, tomorrowIso: string, lang: AppLanguage): string {
-  const lbl = TODO_LABELS[lang] ?? TODO_LABELS.en;
-  if (dueDate === todayIso) return lbl.today;
-  if (dueDate === tomorrowIso) return lbl.tomorrow;
+  const ui = UI[lang] ?? UI.en;
+  if (dueDate === todayIso) return ui.today;
+  if (dueDate === tomorrowIso) return ui.tomorrow;
   const parts = dueDate.split('-');
   if (parts.length === 3) {
     return `${parts[2]}.${parts[1]}`;
@@ -65,8 +222,7 @@ export function TodoWidgetBody({
   group: DesktopGroupWindow;
   lang: AppLanguage;
 }) {
-  const isEn = lang !== 'tr';
-  const todoLbl = TODO_LABELS[lang] ?? TODO_LABELS.en;
+  const ui = UI[lang];
   const todayIso = formatLocalIsoDate(0);
   const tomorrowIso = formatLocalIsoDate(1);
   const [filter, setFilter] = useState<'today' | 'tomorrow' | 'future' | 'all'>('all');
@@ -100,10 +256,10 @@ export function TodoWidgetBody({
       <div className="dg-todo-tabs">
         {(
           [
-            { id: 'all', label: todoLbl.all },
-            { id: 'today', label: todoLbl.today },
-            { id: 'tomorrow', label: todoLbl.tomorrow },
-            { id: 'future', label: todoLbl.later },
+            { id: 'all', label: ui.all },
+            { id: 'today', label: ui.today },
+            { id: 'tomorrow', label: ui.tomorrow },
+            { id: 'future', label: ui.later },
           ] as const
         ).map((tab) => (
           <button
@@ -121,7 +277,7 @@ export function TodoWidgetBody({
         <div className="dg-todo-input-row">
           <input
             className="dg-pwd-input"
-            placeholder={isEn ? 'Add a task...' : 'Görev ekle...'}
+            placeholder={ui.addTaskPlaceholder}
             value={text}
             maxLength={140}
             onFocus={() => window.kapsul.groups.setFocusable(true)}
@@ -137,7 +293,7 @@ export function TodoWidgetBody({
             style={{ padding: '4px 8px' }}
             disabled={!text.trim()}
             onClick={() => void handleAdd()}
-            title={isEn ? 'Add task' : 'Görev ekle'}
+            title={ui.addTaskTitle}
           >
             <Plus size={12} />
           </button>
@@ -149,16 +305,16 @@ export function TodoWidgetBody({
             className={`dg-todo-date-pill ${dueDate === todayIso ? 'active' : ''}`}
             onClick={() => setDueDate(todayIso)}
           >
-            {isEn ? 'Today' : 'Bugün'}
+            {ui.today}
           </button>
           <button
             type="button"
             className={`dg-todo-date-pill ${dueDate === tomorrowIso ? 'active' : ''}`}
             onClick={() => setDueDate(tomorrowIso)}
           >
-            {isEn ? 'Tomorrow' : 'Yarın'}
+            {ui.tomorrow}
           </button>
-          <label className="dg-todo-date-picker" title={isEn ? 'Pick future date' : 'İleri tarih seç'}>
+          <label className="dg-todo-date-picker" title={ui.pickFutureDateTitle}>
             <Calendar size={10.5} />
             <input
               type="date"
@@ -176,7 +332,7 @@ export function TodoWidgetBody({
 
       {filtered.length === 0 ? (
         <div className="dg-widget-empty">
-          {isEn ? 'No tasks scheduled for this view.' : 'Bu görünüm için planlı görev yok.'}
+          {ui.noTasksEmpty}
         </div>
       ) : (
         <div className="dg-todo-list">
@@ -191,7 +347,7 @@ export function TodoWidgetBody({
                   type="button"
                   className={`dg-todo-check ${item.completed ? 'checked' : ''}`}
                   onClick={() => void window.kapsul.groups.todoToggle(group.id, item.id)}
-                  aria-label={isEn ? 'Toggle task' : 'Görevi işaretle'}
+                  aria-label={ui.toggleTaskAria}
                 >
                   {item.completed && <Check size={10} />}
                 </button>
@@ -205,7 +361,7 @@ export function TodoWidgetBody({
                   type="button"
                   className="dg-todo-del"
                   onClick={() => void window.kapsul.groups.todoDelete(group.id, item.id)}
-                  title={isEn ? 'Delete task' : 'Görevi sil'}
+                  title={ui.deleteTaskTitle}
                 >
                   <Trash2 size={11} />
                 </button>
@@ -279,7 +435,7 @@ function formatTemp(c: number, unit: 'c' | 'f'): string {
 function formatShortDay(isoDate: string, lang: AppLanguage): string {
   try {
     const dt = new Date(`${isoDate}T12:00:00`);
-    return dt.toLocaleDateString(LANGUAGE_META[lang]?.locale ?? 'en-US', { weekday: 'short' });
+    return dt.toLocaleDateString(getLocaleTag(lang), { weekday: 'short' });
   } catch {
     return isoDate.slice(5);
   }
@@ -292,7 +448,7 @@ export function WeatherWidgetBody({
   group: DesktopGroupWindow;
   lang: AppLanguage;
 }) {
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
   const cfg: DesktopWeatherConfig = group.weatherConfig ?? {
     mode: 'auto',
     city: '',
@@ -314,18 +470,12 @@ export function WeatherWidgetBody({
         const res = await window.kapsul.groups.weatherFetch(cfg, force);
         setData(res);
       } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : isEn
-              ? 'Could not load weather.'
-              : 'Hava durumu alınamadı.'
-        );
+        setError(err instanceof Error ? err.message : ui.weatherLoadError);
       } finally {
         setLoading(false);
       }
     },
-    [cfg.mode, cfg.city, cfg.latitude, cfg.longitude, isEn]
+    [cfg.mode, cfg.city, cfg.latitude, cfg.longitude, ui.weatherLoadError]
   );
 
   useEffect(() => {
@@ -352,7 +502,7 @@ export function WeatherWidgetBody({
     return (
       <div className="dg-widget-body dg-weather-config">
         <div className="dg-weather-cfg-head">
-          <span>{isEn ? 'Location & Units' : 'Konum ve Birim'}</span>
+          <span>{ui.locationAndUnits}</span>
           <div style={{ display: 'flex', gap: 4 }}>
             <button
               type="button"
@@ -376,7 +526,7 @@ export function WeatherWidgetBody({
                 window.kapsul.groups.setFocusable(false);
               }}
             >
-              {isEn ? 'Done' : 'Tamam'}
+              {ui.done}
             </button>
           </div>
         </div>
@@ -394,13 +544,13 @@ export function WeatherWidgetBody({
           }}
         >
           <MapPin size={12} />
-          <span>{isEn ? 'Use automatic location (IP)' : 'Otomatik konum kullan (IP)'}</span>
+          <span>{ui.useAutoLocation}</span>
         </button>
 
         <div className="dg-todo-input-row">
           <input
             className="dg-pwd-input"
-            placeholder={isEn ? 'Search city (e.g. Istanbul)...' : 'Şehir ara (ör. İstanbul)...'}
+            placeholder={ui.searchCityPlaceholder}
             value={cityQuery}
             onFocus={() => window.kapsul.groups.setFocusable(true)}
             onBlur={() => window.kapsul.groups.setFocusable(false)}
@@ -459,7 +609,7 @@ export function WeatherWidgetBody({
         <div className="dg-weather-loc">
           <MapPin size={11} />
           <span title={data ? `${data.city}${data.country ? `, ${data.country}` : ''}` : ''}>
-            {data ? data.city : cfg.city || (isEn ? 'Detecting...' : 'Algılanıyor...')}
+            {data ? data.city : cfg.city || ui.detecting}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 3 }}>
@@ -467,7 +617,7 @@ export function WeatherWidgetBody({
             type="button"
             className="dg-icon-btn"
             onClick={() => void loadWeather(true)}
-            title={isEn ? 'Refresh weather' : 'Hava durumunu yenile'}
+            title={ui.refreshWeatherTitle}
           >
             <RefreshCw size={11} className={loading ? 'spin' : ''} />
           </button>
@@ -475,7 +625,7 @@ export function WeatherWidgetBody({
             type="button"
             className="dg-icon-btn"
             onClick={() => setConfigOpen(true)}
-            title={isEn ? 'Change city or unit' : 'Şehir veya birimi değiştir'}
+            title={ui.changeCityOrUnitTitle}
           >
             <Settings2 size={11} />
           </button>
@@ -487,10 +637,10 @@ export function WeatherWidgetBody({
           <span>{error}</span>
           <div style={{ display: 'flex', gap: 6 }}>
             <button type="button" className="dg-pwd-btn" onClick={() => void loadWeather(true)}>
-              {isEn ? 'Retry' : 'Tekrar Dene'}
+              {ui.retry}
             </button>
             <button type="button" className="dg-pwd-btn ghost" onClick={() => setConfigOpen(true)}>
-              {isEn ? 'Set City' : 'Şehir Seç'}
+              {ui.setCity}
             </button>
           </div>
         </div>
@@ -502,7 +652,7 @@ export function WeatherWidgetBody({
             <div className="dg-weather-meta">
               <span className="dg-weather-cond">{weatherDescription(data.weatherCode, lang)}</span>
               <span className="dg-weather-sub">
-                {isEn ? 'Feels' : 'Hissedilen'} {formatTemp(data.feelsLikeC, cfg.unit)}
+                {ui.feelsLike} {formatTemp(data.feelsLikeC, cfg.unit)}
               </span>
             </div>
           </div>

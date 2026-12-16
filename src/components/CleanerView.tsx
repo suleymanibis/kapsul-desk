@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -28,6 +28,363 @@ import type {
 import { getLocaleTag, JUNK_CATEGORY_I18N, useI18n } from '../i18n';
 import { formatBytes } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
+
+interface CleanerUI {
+  cleanupFailed: string;
+  selectFolderToast: string;
+  diskAnalysisFailed: string;
+  movedToTrashToast: (count: number, size: string) => string;
+  pickProjectFolderToast: string;
+  nmScanFailed: string;
+  nmCleanedToast: (count: number, size: string) => string;
+  hideFiles: string;
+  showFiles: string;
+  accessNote: (raw: string) => string;
+  showingSamples: (shown: number, total: string) => string;
+  recycleBinWholeNote: string;
+  selectAll: string;
+  clearSelection: string;
+  colName: string;
+  colLocation: string;
+  colModified: string;
+  colSize: string;
+  cleanupStopped: string;
+  cleanupCompleted: string;
+  reclaimedWord: string;
+  deletedWord: string;
+  skippedWord: string;
+  unableToDeleteWord: string;
+  dismissResultAria: string;
+  foundAndSelected: string;
+  foundWord: string;
+  selectedItemsSummary: (selected: string, total: string) => string;
+  lastCleanStats: (deleted: number, skipped: number, failed: number) => string;
+  selectedCategoriesLabel: string;
+  confirmCleanDesc: (count: string, size: string, permanent: boolean) => ReactNode;
+  confirmNmDesc: (count: number, size: string, permanent: boolean) => ReactNode;
+}
+
+const UI: Record<AppLanguage, CleanerUI> = {
+  tr: {
+    cleanupFailed: 'Temizlik sırasında hata oluştu.',
+    selectFolderToast: 'Taramak için en az bir klasör seç.',
+    diskAnalysisFailed: 'Disk analizi başarısız.',
+    movedToTrashToast: (count, size) =>
+      `${count} dosya (${size}) Geri Dönüşüm Kutusuna taşındı.`,
+    pickProjectFolderToast: 'Önce bir proje klasörü seç.',
+    nmScanFailed: 'node_modules taraması başarısız.',
+    nmCleanedToast: (count, size) =>
+      `${count} eski node_modules klasörü temizlendi (${size} alan açıldı).`,
+    hideFiles: 'Dosyaları gizle',
+    showFiles: 'Dosyaları göster',
+    accessNote: (raw) => raw,
+    showingSamples: (shown, total) => `${total} öğeden ${shown} tanesi gösteriliyor`,
+    recycleBinWholeNote: ' · Geri Dönüşüm Kutusu toplu olarak boşaltılır',
+    selectAll: 'Tümünü seç',
+    clearSelection: 'Seçimi temizle',
+    colName: 'Dosya adı',
+    colLocation: 'Konum',
+    colModified: 'Değiştirilme',
+    colSize: 'Boyut',
+    cleanupStopped: 'Temizlik durduruldu',
+    cleanupCompleted: 'Temizlik tamamlandı',
+    reclaimedWord: 'alan açıldı',
+    deletedWord: 'silindi',
+    skippedWord: 'atlandı',
+    unableToDeleteWord: 'silinemedi',
+    dismissResultAria: 'Sonucu kapat',
+    foundAndSelected: 'Bulunan ve Seçili',
+    foundWord: 'bulundu',
+    selectedItemsSummary: (selected, total) => `seçili (${selected} / ${total} öğe)`,
+    lastCleanStats: (deleted, skipped, failed) =>
+      `${deleted} silindi · ${skipped} atlandı · ${failed} silinemedi`,
+    selectedCategoriesLabel: 'Seçili kategoriler:',
+    confirmCleanDesc: (count, size, permanent) => (
+      <>
+        Toplam <strong>{count}</strong> dosya (<strong>{size}</strong>){' '}
+        {permanent
+          ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
+          : 'Windows Geri Dönüşüm Kutusuna taşınacak.'}
+      </>
+    ),
+    confirmNmDesc: (count, size, permanent) => (
+      <>
+        Seçili <strong>{count}</strong> eski <code>node_modules</code> klasörü (
+        <strong>{size}</strong>){' '}
+        {permanent
+          ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
+          : 'Geri Dönüşüm Kutusuna taşınacak.'}
+      </>
+    ),
+  },
+  en: {
+    cleanupFailed: 'Cleanup failed.',
+    selectFolderToast: 'Select at least one folder to scan.',
+    diskAnalysisFailed: 'Disk analysis failed.',
+    movedToTrashToast: (count, size) => `Moved ${count} file(s) (${size}) to Recycle Bin.`,
+    pickProjectFolderToast: 'Pick a projects folder first.',
+    nmScanFailed: 'node_modules scan failed.',
+    nmCleanedToast: (count, size) => `Cleaned ${count} node_modules folder(s) (${size} freed).`,
+    hideFiles: 'Hide files',
+    showFiles: 'Show files',
+    accessNote: () => 'Some system files may require administrator privileges.',
+    showingSamples: (shown, total) => `Showing ${shown} of ${total} item(s)`,
+    recycleBinWholeNote: ' · Recycle Bin is emptied as a whole',
+    selectAll: 'Select all',
+    clearSelection: 'Clear selection',
+    colName: 'Name',
+    colLocation: 'Location',
+    colModified: 'Modified',
+    colSize: 'Size',
+    cleanupStopped: 'Cleanup stopped',
+    cleanupCompleted: 'Cleanup completed',
+    reclaimedWord: 'reclaimed',
+    deletedWord: 'deleted',
+    skippedWord: 'skipped',
+    unableToDeleteWord: 'unable to delete',
+    dismissResultAria: 'Dismiss result',
+    foundAndSelected: 'Found & Selected',
+    foundWord: 'found',
+    selectedItemsSummary: (selected, total) => `selected (${selected} of ${total} items)`,
+    lastCleanStats: (deleted, skipped, failed) =>
+      `${deleted} deleted · ${skipped} skipped · ${failed} unable to delete`,
+    selectedCategoriesLabel: 'Selected categories:',
+    confirmCleanDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> files totaling <strong>{size}</strong> will be{' '}
+        {permanent
+          ? 'permanently deleted. This cannot be undone.'
+          : 'moved to the Windows Recycle Bin.'}
+      </>
+    ),
+    confirmNmDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> stale <code>node_modules</code> folder(s) (<strong>{size}</strong>
+        ) will be{' '}
+        {permanent
+          ? 'permanently deleted. This cannot be undone.'
+          : 'moved to the Windows Recycle Bin.'}
+      </>
+    ),
+  },
+  de: {
+    cleanupFailed: 'Bereinigung fehlgeschlagen.',
+    selectFolderToast: 'Wählen Sie mindestens einen Ordner zum Scannen aus.',
+    diskAnalysisFailed: 'Festplattenanalyse fehlgeschlagen.',
+    movedToTrashToast: (count, size) =>
+      `${count} Datei(en) (${size}) in den Papierkorb verschoben.`,
+    pickProjectFolderToast: 'Wählen Sie zuerst einen Projektordner aus.',
+    nmScanFailed: 'node_modules-Scan fehlgeschlagen.',
+    nmCleanedToast: (count, size) =>
+      `${count} node_modules-Ordner bereinigt (${size} freigegeben).`,
+    hideFiles: 'Dateien ausblenden',
+    showFiles: 'Dateien anzeigen',
+    accessNote: () =>
+      'Für einige Systemdateien sind möglicherweise Administratorrechte erforderlich.',
+    showingSamples: (shown, total) => `${shown} von ${total} Einträgen angezeigt`,
+    recycleBinWholeNote: ' · Der Papierkorb wird vollständig geleert',
+    selectAll: 'Alle auswählen',
+    clearSelection: 'Auswahl aufheben',
+    colName: 'Dateiname',
+    colLocation: 'Speicherort',
+    colModified: 'Geändert',
+    colSize: 'Größe',
+    cleanupStopped: 'Bereinigung gestoppt',
+    cleanupCompleted: 'Bereinigung abgeschlossen',
+    reclaimedWord: 'freigegeben',
+    deletedWord: 'gelöscht',
+    skippedWord: 'übersprungen',
+    unableToDeleteWord: 'nicht löschbar',
+    dismissResultAria: 'Ergebnis ausblenden',
+    foundAndSelected: 'Gefunden & Ausgewählt',
+    foundWord: 'gefunden',
+    selectedItemsSummary: (selected, total) => `ausgewählt (${selected} von ${total} Einträgen)`,
+    lastCleanStats: (deleted, skipped, failed) =>
+      `${deleted} gelöscht · ${skipped} übersprungen · ${failed} nicht löschbar`,
+    selectedCategoriesLabel: 'Ausgewählte Kategorien:',
+    confirmCleanDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> Dateien mit insgesamt <strong>{size}</strong> werden{' '}
+        {permanent
+          ? 'dauerhaft gelöscht. Dies kann nicht rückgängig gemacht werden.'
+          : 'in den Windows-Papierkorb verschoben.'}
+      </>
+    ),
+    confirmNmDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> veraltete <code>node_modules</code>-Ordner (
+        <strong>{size}</strong>) werden{' '}
+        {permanent
+          ? 'dauerhaft gelöscht. Dies kann nicht rückgängig gemacht werden.'
+          : 'in den Windows-Papierkorb verschoben.'}
+      </>
+    ),
+  },
+  es: {
+    cleanupFailed: 'Error durante la limpieza.',
+    selectFolderToast: 'Selecciona al menos una carpeta para escanear.',
+    diskAnalysisFailed: 'Error en el análisis de disco.',
+    movedToTrashToast: (count, size) =>
+      `Se movieron ${count} archivo(s) (${size}) a la Papelera de reciclaje.`,
+    pickProjectFolderToast: 'Primero selecciona una carpeta de proyectos.',
+    nmScanFailed: 'Error al escanear node_modules.',
+    nmCleanedToast: (count, size) =>
+      `Se limpiaron ${count} carpeta(s) node_modules (${size} liberados).`,
+    hideFiles: 'Ocultar archivos',
+    showFiles: 'Mostrar archivos',
+    accessNote: () => 'Algunos archivos del sistema pueden requerir permisos de administrador.',
+    showingSamples: (shown, total) => `Mostrando ${shown} de ${total} elemento(s)`,
+    recycleBinWholeNote: ' · La Papelera de reciclaje se vacía por completo',
+    selectAll: 'Seleccionar todo',
+    clearSelection: 'Limpiar selección',
+    colName: 'Nombre',
+    colLocation: 'Ubicación',
+    colModified: 'Modificado',
+    colSize: 'Tamaño',
+    cleanupStopped: 'Limpieza detenida',
+    cleanupCompleted: 'Limpieza completada',
+    reclaimedWord: 'liberados',
+    deletedWord: 'eliminados',
+    skippedWord: 'omitidos',
+    unableToDeleteWord: 'no se pudieron eliminar',
+    dismissResultAria: 'Cerrar resultado',
+    foundAndSelected: 'Encontrado y seleccionado',
+    foundWord: 'encontrados',
+    selectedItemsSummary: (selected, total) =>
+      `seleccionados (${selected} de ${total} elementos)`,
+    lastCleanStats: (deleted, skipped, failed) =>
+      `${deleted} eliminados · ${skipped} omitidos · ${failed} no eliminados`,
+    selectedCategoriesLabel: 'Categorías seleccionadas:',
+    confirmCleanDesc: (count, size, permanent) => (
+      <>
+        Se{' '}
+        {permanent
+          ? 'eliminarán permanentemente'
+          : 'moverán a la Papelera de reciclaje de Windows'}{' '}
+        <strong>{count}</strong> archivos (<strong>{size}</strong>).
+        {permanent ? ' Esta acción no se puede deshacer.' : ''}
+      </>
+    ),
+    confirmNmDesc: (count, size, permanent) => (
+      <>
+        Se{' '}
+        {permanent
+          ? 'eliminarán permanentemente'
+          : 'moverán a la Papelera de reciclaje de Windows'}{' '}
+        <strong>{count}</strong> carpeta(s) <code>node_modules</code> inactiva(s) (
+        <strong>{size}</strong>).
+        {permanent ? ' Esta acción no se puede deshacer.' : ''}
+      </>
+    ),
+  },
+  fr: {
+    cleanupFailed: 'Échec du nettoyage.',
+    selectFolderToast: 'Sélectionnez au moins un dossier à analyser.',
+    diskAnalysisFailed: 'Échec de l’analyse du disque.',
+    movedToTrashToast: (count, size) =>
+      `${count} fichier(s) (${size}) déplacé(s) vers la Corbeille.`,
+    pickProjectFolderToast: 'Sélectionnez d’abord un dossier de projets.',
+    nmScanFailed: 'Échec de l’analyse de node_modules.',
+    nmCleanedToast: (count, size) =>
+      `${count} dossier(s) node_modules nettoyé(s) (${size} libérés).`,
+    hideFiles: 'Masquer les fichiers',
+    showFiles: 'Afficher les fichiers',
+    accessNote: () =>
+      'Certains fichiers système peuvent nécessiter des droits d’administrateur.',
+    showingSamples: (shown, total) => `Affichage de ${shown} sur ${total} élément(s)`,
+    recycleBinWholeNote: ' · La Corbeille est vidée intégralement',
+    selectAll: 'Tout sélectionner',
+    clearSelection: 'Effacer la sélection',
+    colName: 'Nom',
+    colLocation: 'Emplacement',
+    colModified: 'Modifié',
+    colSize: 'Taille',
+    cleanupStopped: 'Nettoyage arrêté',
+    cleanupCompleted: 'Nettoyage terminé',
+    reclaimedWord: 'libérés',
+    deletedWord: 'supprimés',
+    skippedWord: 'ignorés',
+    unableToDeleteWord: 'impossible à supprimer',
+    dismissResultAria: 'Fermer le résultat',
+    foundAndSelected: 'Trouvé et sélectionné',
+    foundWord: 'trouvés',
+    selectedItemsSummary: (selected, total) =>
+      `sélectionnés (${selected} sur ${total} éléments)`,
+    lastCleanStats: (deleted, skipped, failed) =>
+      `${deleted} supprimés · ${skipped} ignorés · ${failed} non supprimés`,
+    selectedCategoriesLabel: 'Catégories sélectionnées :',
+    confirmCleanDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> fichiers totalisant <strong>{size}</strong> seront{' '}
+        {permanent
+          ? 'supprimés définitivement. Cette action est irréversible.'
+          : 'déplacés vers la Corbeille Windows.'}
+      </>
+    ),
+    confirmNmDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> dossier(s) <code>node_modules</code> inactif(s) (
+        <strong>{size}</strong>) seront{' '}
+        {permanent
+          ? 'supprimés définitivement. Cette action est irréversible.'
+          : 'déplacés vers la Corbeille Windows.'}
+      </>
+    ),
+  },
+  pt: {
+    cleanupFailed: 'Falha durante a limpeza.',
+    selectFolderToast: 'Selecione pelo menos uma pasta para analisar.',
+    diskAnalysisFailed: 'Falha na análise de disco.',
+    movedToTrashToast: (count, size) =>
+      `${count} arquivo(s) (${size}) movido(s) para a Lixeira.`,
+    pickProjectFolderToast: 'Escolha uma pasta de projetos primeiro.',
+    nmScanFailed: 'Falha na análise de node_modules.',
+    nmCleanedToast: (count, size) =>
+      `${count} pasta(s) node_modules limpa(s) (${size} liberados).`,
+    hideFiles: 'Ocultar arquivos',
+    showFiles: 'Mostrar arquivos',
+    accessNote: () =>
+      'Alguns arquivos do sistema podem exigir privilégios de administrador.',
+    showingSamples: (shown, total) => `Mostrando ${shown} de ${total} item(ns)`,
+    recycleBinWholeNote: ' · A Lixeira é esvaziada por completo',
+    selectAll: 'Selecionar tudo',
+    clearSelection: 'Limpar seleção',
+    colName: 'Nome',
+    colLocation: 'Local',
+    colModified: 'Modificado',
+    colSize: 'Tamanho',
+    cleanupStopped: 'Limpeza interrompida',
+    cleanupCompleted: 'Limpeza concluída',
+    reclaimedWord: 'liberados',
+    deletedWord: 'excluídos',
+    skippedWord: 'ignorados',
+    unableToDeleteWord: 'não excluídos',
+    dismissResultAria: 'Fechar resultado',
+    foundAndSelected: 'Encontrado e selecionado',
+    foundWord: 'encontrados',
+    selectedItemsSummary: (selected, total) => `selecionados (${selected} de ${total} itens)`,
+    lastCleanStats: (deleted, skipped, failed) =>
+      `${deleted} excluídos · ${skipped} ignorados · ${failed} não excluídos`,
+    selectedCategoriesLabel: 'Categorias selecionadas:',
+    confirmCleanDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> arquivos totalizando <strong>{size}</strong> serão{' '}
+        {permanent
+          ? 'excluídos permanentemente. Esta ação não pode ser desfeita.'
+          : 'movidos para a Lixeira do Windows.'}
+      </>
+    ),
+    confirmNmDesc: (count, size, permanent) => (
+      <>
+        <strong>{count}</strong> pasta(s) <code>node_modules</code> inativa(s) (
+        <strong>{size}</strong>) serão{' '}
+        {permanent
+          ? 'excluídas permanentemente. Esta ação não pode ser desfeita.'
+          : 'movidas para a Lixeira do Windows.'}
+      </>
+    ),
+  },
+};
 
 interface CleanerViewProps {
   scanResult: JunkScanResult | null;
@@ -70,7 +427,8 @@ export function CleanerView({
   onToast,
 }: CleanerViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
+  const locale = getLocaleTag(lang);
   const catText = JUNK_CATEGORY_I18N[lang];
 
   const [activeSubTab, setActiveSubTab] = useState<CleanerTab>('system');
@@ -263,9 +621,7 @@ export function CleanerView({
       onCleaned(res);
       await onScan();
     } catch (err) {
-      onError(
-        err instanceof Error ? err.message : isEn ? 'Cleanup failed.' : 'Temizlik sırasında hata oluştu.'
-      );
+      onError(err instanceof Error ? err.message : ui.cleanupFailed);
     } finally {
       setCleaning(false);
       setCancelling(false);
@@ -293,10 +649,7 @@ export function CleanerView({
 
   const handleAnalyzeDisk = async () => {
     if (diskRoots.length === 0) {
-      onToast(
-        isEn ? 'Select at least one folder to scan.' : 'Taramak için en az bir klasör seç.',
-        true
-      );
+      onToast(ui.selectFolderToast, true);
       return;
     }
     setDiskLoading(true);
@@ -316,7 +669,7 @@ export function CleanerView({
       }
       setSelectedDiskFiles(autoCopies);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Disk analysis failed.');
+      onError(err instanceof Error ? err.message : ui.diskAnalysisFailed);
     } finally {
       setDiskLoading(false);
     }
@@ -328,9 +681,7 @@ export function CleanerView({
     try {
       const res = await window.kapsul.disk.trashFiles(Array.from(selectedDiskFiles));
       onToast(
-        isEn
-          ? `Moved ${res.cleanedCount} file(s) (${formatBytes(res.freedBytes)}) to Recycle Bin.`
-          : `${res.cleanedCount} dosya (${formatBytes(res.freedBytes)}) Geri Dönüşüm Kutusuna taşındı.`,
+        ui.movedToTrashToast(res.cleanedCount, formatBytes(res.freedBytes)),
         res.cleanedCount === 0 && res.failedCount > 0
       );
       await handleAnalyzeDisk();
@@ -363,10 +714,7 @@ export function CleanerView({
 
   const handleScanNodeModules = async () => {
     if (!nmRootPath) {
-      onToast(
-        isEn ? 'Pick a projects folder first.' : 'Önce bir proje klasörü seç.',
-        true
-      );
+      onToast(ui.pickProjectFolderToast, true);
       return;
     }
     setNmLoading(true);
@@ -378,13 +726,7 @@ export function CleanerView({
       setNmResult(res);
       setSelectedNmPaths(new Set(res.entries.map((e) => e.path)));
     } catch (err) {
-      onError(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'node_modules scan failed.'
-            : 'node_modules taraması başarısız.'
-      );
+      onError(err instanceof Error ? err.message : ui.nmScanFailed);
     } finally {
       setNmLoading(false);
     }
@@ -400,9 +742,7 @@ export function CleanerView({
         mode,
       });
       onToast(
-        isEn
-          ? `Cleaned ${res.cleanedCount} node_modules folder(s) (${formatBytes(res.freedBytes)} freed).`
-          : `${res.cleanedCount} eski node_modules klasörü temizlendi (${formatBytes(res.freedBytes)} alan açıldı).`,
+        ui.nmCleanedToast(res.cleanedCount, formatBytes(res.freedBytes)),
         res.cleanedCount === 0 && res.failedCount > 0
       );
       await handleScanNodeModules();
@@ -449,15 +789,7 @@ export function CleanerView({
             aria-expanded={isExpanded}
           >
             {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            <span>
-              {isExpanded
-                ? isEn
-                  ? 'Hide files'
-                  : 'Dosyaları gizle'
-                : isEn
-                  ? 'Show files'
-                  : 'Dosyaları göster'}
-            </span>
+            <span>{isExpanded ? ui.hideFiles : ui.showFiles}</span>
           </button>
           <div className="junk-info">
             <div className="junk-title-row">
@@ -493,9 +825,7 @@ export function CleanerView({
 
             {cat.accessNote && (
               <div className="mono" style={{ fontSize: 10.5, color: 'var(--status-warn-ink)', marginTop: 4 }}>
-                {isEn
-                  ? 'Some system files may require administrator privileges.'
-                  : cat.accessNote}
+                {ui.accessNote(cat.accessNote)}
               </div>
             )}
           </div>
@@ -507,8 +837,8 @@ export function CleanerView({
             </div>
             <div className="junk-count">
               {isSelected && stats.excludedCount > 0
-                ? `${stats.selectedCount.toLocaleString()} / ${cat.fileCount.toLocaleString()} ${t('itemsWord')}`
-                : `${cat.fileCount.toLocaleString()} ${t('itemsWord')}`}
+                ? `${stats.selectedCount.toLocaleString(locale)} / ${cat.fileCount.toLocaleString(locale)} ${t('itemsWord')}`
+                : `${cat.fileCount.toLocaleString(locale)} ${t('itemsWord')}`}
             </div>
           </div>
         </div>
@@ -517,14 +847,8 @@ export function CleanerView({
           <div className="junk-samples">
             <div className="junk-samples-head">
               <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                {isEn
-                  ? `Showing ${cat.sampleFiles.length} of ${cat.fileCount.toLocaleString()} item(s)`
-                  : `${cat.fileCount.toLocaleString()} öğeden ${cat.sampleFiles.length} tanesi gösteriliyor`}
-                {isRecycleBin
-                  ? isEn
-                    ? ' · Recycle Bin is emptied as a whole'
-                    : ' · Geri Dönüşüm Kutusu toplu olarak boşaltılır'
-                  : ''}
+                {ui.showingSamples(cat.sampleFiles.length, cat.fileCount.toLocaleString(locale))}
+                {isRecycleBin ? ui.recycleBinWholeNote : ''}
               </span>
               {!isRecycleBin && (
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -540,7 +864,7 @@ export function CleanerView({
                       });
                     }}
                   >
-                    {isEn ? 'Select all' : 'Tümünü seç'}
+                    {ui.selectAll}
                   </button>
                   <button
                     type="button"
@@ -553,7 +877,7 @@ export function CleanerView({
                       });
                     }}
                   >
-                    {isEn ? 'Clear selection' : 'Seçimi temizle'}
+                    {ui.clearSelection}
                   </button>
                 </div>
               )}
@@ -562,10 +886,10 @@ export function CleanerView({
             <div className="junk-file-table">
               <div className="junk-file-thead">
                 <span />
-                <span>{isEn ? 'Name' : 'Dosya adı'}</span>
-                <span>{isEn ? 'Location' : 'Konum'}</span>
-                <span>{isEn ? 'Modified' : 'Değiştirilme'}</span>
-                <span style={{ textAlign: 'right' }}>{isEn ? 'Size' : 'Boyut'}</span>
+                <span>{ui.colName}</span>
+                <span>{ui.colLocation}</span>
+                <span>{ui.colModified}</span>
+                <span style={{ textAlign: 'right' }}>{ui.colSize}</span>
               </div>
               {cat.sampleFiles.map((file, idx) => {
                 const fileChecked = isSelected && !excludedPaths.has(file.path);
@@ -706,25 +1030,19 @@ export function CleanerView({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <CheckCircle2 size={16} color="var(--status-safe)" />
             <strong style={{ fontSize: 13 }}>
-              {lastResult.cancelled
-                ? isEn
-                  ? 'Cleanup stopped'
-                  : 'Temizlik durduruldu'
-                : isEn
-                  ? 'Cleanup completed'
-                  : 'Temizlik tamamlandı'}
+              {lastResult.cancelled ? ui.cleanupStopped : ui.cleanupCompleted}
             </strong>
             <span className="summary-dot">·</span>
             <span className="mono" style={{ fontSize: 12, color: 'var(--status-safe)', fontWeight: 700 }}>
-              {formatBytes(lastResult.freedBytes)} {isEn ? 'reclaimed' : 'alan açıldı'}
+              {formatBytes(lastResult.freedBytes)} {ui.reclaimedWord}
             </span>
             <span className="summary-dot">·</span>
             <span className="mono" style={{ fontSize: 12 }}>
-              {lastResult.cleanedFiles.toLocaleString()} {isEn ? 'deleted' : 'silindi'}
+              {lastResult.cleanedFiles.toLocaleString(locale)} {ui.deletedWord}
             </span>
             <span className="summary-dot">·</span>
             <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-              {lastResult.skippedFiles.toLocaleString()} {isEn ? 'skipped' : 'atlandı'}
+              {lastResult.skippedFiles.toLocaleString(locale)} {ui.skippedWord}
             </span>
             <span className="summary-dot">·</span>
             <span
@@ -734,15 +1052,14 @@ export function CleanerView({
                 color: (lastResult.failedFiles ?? 0) > 0 ? 'var(--status-warn-ink)' : 'var(--ink-secondary)',
               }}
             >
-              {(lastResult.failedFiles ?? 0).toLocaleString()}{' '}
-              {isEn ? 'unable to delete' : 'silinemedi'}
+              {(lastResult.failedFiles ?? 0).toLocaleString(locale)} {ui.unableToDeleteWord}
             </span>
           </div>
           <button
             type="button"
             className="icon-btn"
             onClick={() => setShowResultBanner(false)}
-            aria-label={isEn ? 'Dismiss result' : 'Sonucu kapat'}
+            aria-label={ui.dismissResultAria}
           >
             <X size={14} />
           </button>
@@ -788,14 +1105,14 @@ export function CleanerView({
             }}
           >
             <span>
-              {progress.processedFiles.toLocaleString()} / {progress.totalFiles.toLocaleString()}{' '}
+              {progress.processedFiles.toLocaleString(locale)} / {progress.totalFiles.toLocaleString(locale)}{' '}
               {t('cleanProcessedLabel')} ·{' '}
               <strong style={{ color: 'var(--status-safe)' }}>
                 {formatBytes(progress.freedBytes)} {t('cleanFreedSoFar')}
               </strong>
             </span>
             <span>
-              {progress.rateFilesPerSec.toLocaleString()} {t('cleanSpeedUnit')} ·{' '}
+              {progress.rateFilesPerSec.toLocaleString(locale)} {t('cleanSpeedUnit')} ·{' '}
               {(progress.elapsedMs / 1000).toFixed(1)}s
             </span>
           </div>
@@ -824,22 +1141,21 @@ export function CleanerView({
           {/* Simplified 2-Field Summary Bar (combined Found/Selected + honest Last Cleanup) */}
           <div className="cleaner-summary-bar">
             <div className="cleaner-summary-cell">
-              <span className="cleaner-summary-label">
-                {isEn ? 'Found & Selected' : 'Bulunan ve Seçili'}
-              </span>
+              <span className="cleaner-summary-label">{ui.foundAndSelected}</span>
               <div className="cleaner-summary-main">
                 {scanResult ? (
                   <>
                     <strong className="mono">{formatBytes(standardTotalBytes)}</strong>{' '}
-                    <span>{isEn ? 'found' : 'bulundu'}</span>
+                    <span>{ui.foundWord}</span>
                     <span className="summary-dot">·</span>
                     <strong className="mono" style={{ color: 'var(--ink-primary)' }}>
                       {formatBytes(selectedSizeBytes)}
                     </strong>{' '}
                     <span>
-                      {isEn
-                        ? `selected (${selectedFileCount.toLocaleString()} of ${standardTotalFiles.toLocaleString()} items)`
-                        : `seçili (${selectedFileCount.toLocaleString()} / ${standardTotalFiles.toLocaleString()} öğe)`}
+                      {ui.selectedItemsSummary(
+                        selectedFileCount.toLocaleString(locale),
+                        standardTotalFiles.toLocaleString(locale)
+                      )}
                     </span>
                   </>
                 ) : (
@@ -858,9 +1174,11 @@ export function CleanerView({
                     </strong>
                     <span className="summary-dot">·</span>
                     <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      {isEn
-                        ? `${lastResult.cleanedFiles} deleted · ${lastResult.skippedFiles} skipped · ${lastResult.failedFiles ?? 0} unable to delete`
-                        : `${lastResult.cleanedFiles} silindi · ${lastResult.skippedFiles} atlandı · ${lastResult.failedFiles ?? 0} silinemedi`}
+                      {ui.lastCleanStats(
+                        lastResult.cleanedFiles,
+                        lastResult.skippedFiles,
+                        lastResult.failedFiles ?? 0
+                      )}
                     </span>
                   </>
                 ) : (
@@ -1044,7 +1362,7 @@ export function CleanerView({
                 <div className="kpi-card">
                   <span className="kpi-label">{t('kpiStageFilter')}</span>
                   <span className="kpi-value" style={{ fontSize: 19 }}>
-                    {diskResult.totalScannedFiles.toLocaleString()} &rarr; {diskResult.stage2Candidates}
+                    {diskResult.totalScannedFiles.toLocaleString(locale)} &rarr; {diskResult.stage2Candidates}
                   </span>
                   <span className="kpi-sub">
                     {diskResult.durationMs} ms · S1: {diskResult.stage1Candidates}
@@ -1446,27 +1764,15 @@ export function CleanerView({
         description={
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div>
-              {isEn ? (
-                <>
-                  <strong>{selectedFileCount.toLocaleString()}</strong> files totaling{' '}
-                  <strong>{formatBytes(selectedSizeBytes)}</strong> will be{' '}
-                  {mode === 'permanent'
-                    ? 'permanently deleted. This cannot be undone.'
-                    : 'moved to the Windows Recycle Bin.'}
-                </>
-              ) : (
-                <>
-                  Toplam <strong>{selectedFileCount.toLocaleString()}</strong> dosya (
-                  <strong>{formatBytes(selectedSizeBytes)}</strong>){' '}
-                  {mode === 'permanent'
-                    ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
-                    : 'Windows Geri Dönüşüm Kutusuna taşınacak.'}
-                </>
+              {ui.confirmCleanDesc(
+                selectedFileCount.toLocaleString(locale),
+                formatBytes(selectedSizeBytes),
+                mode === 'permanent'
               )}
             </div>
             <div className="confirm-cat-summary">
               <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 4 }}>
-                {isEn ? 'Selected categories:' : 'Seçili kategoriler:'}
+                {ui.selectedCategoriesLabel}
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {activeSelectedCategories.map((c) => {
@@ -1477,7 +1783,7 @@ export function CleanerView({
                         {catText[c.id]?.title ?? c.title}
                       </strong>
                       <span className="mono">
-                        {st.selectedCount.toLocaleString()} · {formatBytes(st.selectedBytes)}
+                        {st.selectedCount.toLocaleString(locale)} · {formatBytes(st.selectedBytes)}
                       </span>
                     </span>
                   );
@@ -1497,25 +1803,11 @@ export function CleanerView({
       <ConfirmModal
         open={nmConfirmOpen}
         title={mode === 'permanent' ? t('modalPermTitle') : t('nmHeading')}
-        description={
-          isEn ? (
-            <>
-              <strong>{selectedNmPaths.size}</strong> stale <code>node_modules</code> folder(s) (
-              <strong>{formatBytes(selectedNmBytes)}</strong>) will be{' '}
-              {mode === 'permanent'
-                ? 'permanently deleted. This cannot be undone.'
-                : 'moved to the Windows Recycle Bin.'}
-            </>
-          ) : (
-            <>
-              Seçili <strong>{selectedNmPaths.size}</strong> eski <code>node_modules</code> klasörü (
-              <strong>{formatBytes(selectedNmBytes)}</strong>){' '}
-              {mode === 'permanent'
-                ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
-                : 'Geri Dönüşüm Kutusuna taşınacak.'}
-            </>
-          )
-        }
+        description={ui.confirmNmDesc(
+          selectedNmPaths.size,
+          formatBytes(selectedNmBytes),
+          mode === 'permanent'
+        )}
         variant={mode === 'permanent' ? 'danger' : 'primary'}
         confirmLabel={mode === 'permanent' ? t('modalPermConfirm') : t('nmCleanSelectedBtn')}
         cancelLabel={t('cancelBtn')}

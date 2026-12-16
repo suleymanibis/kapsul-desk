@@ -508,6 +508,120 @@ function getAppIconPath(): string {
     : path.join(__dirname, '..', '..', 'build', 'icon.png');
 }
 
+const MAIN_TEXT: Record<
+  AppLanguage,
+  {
+    profilePrefix: string;
+    profileNotFound: string;
+    createGroupPrefix: string;
+    updateGroupPrefix: string;
+    moveItemPrefix: string;
+    groupProfileNotFound: string;
+    lockedGroupError: string;
+    emptyPathError: string;
+    renameSubfolders: string;
+    moveSubfolders: string;
+    windowNotReady: string;
+    exportBackupTitle: string;
+    importBackupTitle: string;
+  }
+> = {
+  tr: {
+    profilePrefix: 'Profil',
+    profileNotFound: 'Kayıtlı masaüstü profili bulunamadı.',
+    createGroupPrefix: 'Grup oluştur',
+    updateGroupPrefix: 'Grubu düzenle',
+    moveItemPrefix: 'Öğe taşı',
+    groupProfileNotFound: 'Grup profili bulunamadı.',
+    lockedGroupError: 'Bu grup şifre ile kilitli. Önce kilidi açın.',
+    emptyPathError: 'Dosya yolu boş.',
+    renameSubfolders: 'Alt klasör adlandır',
+    moveSubfolders: 'Alt klasör taşı',
+    windowNotReady: 'Pencere hazır değil.',
+    exportBackupTitle: 'Kapsül Profil Yedeğini Dışa Aktar',
+    importBackupTitle: 'Kapsül Profil Yedeğini İçe Aktar',
+  },
+  en: {
+    profilePrefix: 'Profile',
+    profileNotFound: 'Saved desktop profile not found.',
+    createGroupPrefix: 'Create group',
+    updateGroupPrefix: 'Update group',
+    moveItemPrefix: 'Move item',
+    groupProfileNotFound: 'Group profile not found.',
+    lockedGroupError: 'This group is password-locked. Unlock it first.',
+    emptyPathError: 'File path is empty.',
+    renameSubfolders: 'Rename subfolders',
+    moveSubfolders: 'Move subfolders',
+    windowNotReady: 'Window is not ready.',
+    exportBackupTitle: 'Export Kapsül Profile Backup',
+    importBackupTitle: 'Import Kapsül Profile Backup',
+  },
+  de: {
+    profilePrefix: 'Profil',
+    profileNotFound: 'Gespeichertes Desktop-Profil nicht gefunden.',
+    createGroupPrefix: 'Gruppe erstellen',
+    updateGroupPrefix: 'Gruppe bearbeiten',
+    moveItemPrefix: 'Element verschieben',
+    groupProfileNotFound: 'Gruppenprofil nicht gefunden.',
+    lockedGroupError: 'Diese Gruppe ist passwortgeschützt. Entsperre sie zuerst.',
+    emptyPathError: 'Dateipfad ist leer.',
+    renameSubfolders: 'Unterordner umbenennen',
+    moveSubfolders: 'Unterordner verschieben',
+    windowNotReady: 'Fenster ist nicht bereit.',
+    exportBackupTitle: 'Kapsül-Profilsicherung exportieren',
+    importBackupTitle: 'Kapsül-Profilsicherung importieren',
+  },
+  es: {
+    profilePrefix: 'Perfil',
+    profileNotFound: 'No se encontró el perfil de escritorio guardado.',
+    createGroupPrefix: 'Crear grupo',
+    updateGroupPrefix: 'Actualizar grupo',
+    moveItemPrefix: 'Mover elemento',
+    groupProfileNotFound: 'No se encontró el perfil de grupo.',
+    lockedGroupError: 'Este grupo está protegido con contraseña. Desbloquéalo primero.',
+    emptyPathError: 'La ruta del archivo está vacía.',
+    renameSubfolders: 'Renombrar subcarpetas',
+    moveSubfolders: 'Mover subcarpetas',
+    windowNotReady: 'La ventana no está lista.',
+    exportBackupTitle: 'Exportar copia de seguridad de perfil de Kapsül',
+    importBackupTitle: 'Importar copia de seguridad de perfil de Kapsül',
+  },
+  fr: {
+    profilePrefix: 'Profil',
+    profileNotFound: 'Profil de bureau enregistré introuvable.',
+    createGroupPrefix: 'Créer un groupe',
+    updateGroupPrefix: 'Modifier le groupe',
+    moveItemPrefix: 'Déplacer un élément',
+    groupProfileNotFound: 'Profil de groupe introuvable.',
+    lockedGroupError: 'Ce groupe est protégé par mot de passe. Déverrouillez-le d’abord.',
+    emptyPathError: 'Le chemin du fichier est vide.',
+    renameSubfolders: 'Renommer des sous-dossiers',
+    moveSubfolders: 'Déplacer des sous-dossiers',
+    windowNotReady: 'La fenêtre n’est pas prête.',
+    exportBackupTitle: 'Exporter la sauvegarde du profil Kapsül',
+    importBackupTitle: 'Importer une sauvegarde du profil Kapsül',
+  },
+  pt: {
+    profilePrefix: 'Perfil',
+    profileNotFound: 'Perfil da área de trabalho salvo não encontrado.',
+    createGroupPrefix: 'Criar grupo',
+    updateGroupPrefix: 'Atualizar grupo',
+    moveItemPrefix: 'Mover item',
+    groupProfileNotFound: 'Perfil de grupo não encontrado.',
+    lockedGroupError: 'Este grupo está protegido por senha. Desbloqueie-o primeiro.',
+    emptyPathError: 'O caminho do arquivo está vazio.',
+    renameSubfolders: 'Renomear subpastas',
+    moveSubfolders: 'Mover subpastas',
+    windowNotReady: 'A janela não está pronta.',
+    exportBackupTitle: 'Exportar backup de perfil do Kapsül',
+    importBackupTitle: 'Importar backup de perfil do Kapsül',
+  },
+};
+
+function mt() {
+  return MAIN_TEXT[currentLanguage] ?? MAIN_TEXT.en;
+}
+
 async function applyNamedProfileById(profileId: string): Promise<{
   ok: boolean;
   profileName?: string;
@@ -517,11 +631,11 @@ async function applyNamedProfileById(profileId: string): Promise<{
   const profiles = await listSavedZoneProfiles();
   const target = profiles.find((p) => p.id === profileId);
   if (!target) {
-    return { ok: false, error: 'Kayıtlı masaüstü profili bulunamadı.' };
+    return { ok: false, error: mt().profileNotFound };
   }
   try {
     const res = await applyDesktopZoneLayout({
-      label: `${currentLanguage !== 'tr' ? 'Profile' : 'Profil'}: ${target.name}`,
+      label: `${mt().profilePrefix}: ${target.name}`,
       profileId: target.id,
       profileName: target.name,
       patternId: target.patternId,
@@ -1276,7 +1390,7 @@ function registerIpcHandlers(): void {
       if (!res.group.passwordProtected) {
         undoRedoManager.push({
           id: `grp-create-${createdId}-${Date.now()}`,
-          label: `${currentLanguage !== 'tr' ? 'Create group' : 'Grup oluştur'}: ${res.group.title}`,
+          label: `${mt().createGroupPrefix}: ${res.group.title}`,
           undo: async () => {
             const beforeDel = (await listDesktopGroups()).find((g) => g.id === createdId);
             for (const it of beforeDel?.items ?? []) {
@@ -1379,7 +1493,7 @@ function registerIpcHandlers(): void {
         if (changed) {
           undoRedoManager.push({
             id: `grp-upd-${groupId}-${Date.now()}`,
-            label: `${currentLanguage !== 'tr' ? 'Update group' : 'Grubu düzenle'}: ${afterGroup.title}`,
+            label: `${mt().updateGroupPrefix}: ${afterGroup.title}`,
             undo: async () => {
               await updateDesktopGroupProps(groupId, beforePatch, getPrimaryWorkArea());
               await broadcastDesktopGroupsState();
@@ -1480,7 +1594,7 @@ function registerIpcHandlers(): void {
         const afterIndex = payload.targetIndex ?? 0;
         undoRedoManager.push({
           id: `grp-move-${payload.itemId}-${Date.now()}`,
-          label: `${currentLanguage !== 'tr' ? 'Move item' : 'Öğe taşı'}: ${movedItemName}`,
+          label: `${mt().moveItemPrefix}: ${movedItemName}`,
           undo: async () => {
             await moveItemBetweenDesktopGroups({
               fromGroupId: payload.toGroupId,
@@ -1699,9 +1813,7 @@ function registerIpcHandlers(): void {
       const profiles = await listSavedGroupProfiles();
       const target = profiles.find((p) => p.id === profileId);
       if (!target) {
-        throw new Error(
-          currentLanguage !== 'tr' ? 'Group profile not found.' : 'Grup profili bulunamadı.'
-        );
+        throw new Error(mt().groupProfileNotFound);
       }
       const res = await applyDesktopGroupProfile({
         profile: target,
@@ -1762,15 +1874,12 @@ function registerIpcHandlers(): void {
     getActiveWallpaperInfo(Boolean(force), 1440)
   );
   ipcMain.handle('groups:openItem', async (_event, itemPath: string) => {
-    if (!itemPath) return { ok: false, error: 'Dosya yolu boş.' };
+    if (!itemPath) return { ok: false, error: mt().emptyPathError };
     const storedGroups = await listDesktopGroups();
     if (isPathInsideLockedGroup(itemPath, storedGroups)) {
       return {
         ok: false,
-        error:
-          currentLanguage !== 'tr'
-            ? 'This group is password-locked. Unlock it first.'
-            : 'Bu grup şifre ile kilitli. Önce kilidi açın.',
+        error: mt().lockedGroupError,
       };
     }
     if (itemPath.startsWith('system://')) {
@@ -1900,7 +2009,7 @@ function registerIpcHandlers(): void {
         undoRedoManager.push(
           makeHistoryTxOperation(
             res.transactionId,
-            payload.label || (currentLanguage !== 'tr' ? 'Rename subfolders' : 'Alt klasör adlandır')
+            payload.label || mt().renameSubfolders
           )
         );
         broadcastUndoRedoStatus();
@@ -1928,7 +2037,7 @@ function registerIpcHandlers(): void {
         undoRedoManager.push(
           makeHistoryTxOperation(
             res.transactionId,
-            payload.label || (currentLanguage !== 'tr' ? 'Move subfolders' : 'Alt klasör taşı')
+            payload.label || mt().moveSubfolders
           )
         );
         broadcastUndoRedoStatus();
@@ -2263,10 +2372,10 @@ function registerIpcHandlers(): void {
 
   // Portable JSON Backup (Export / Import)
   ipcMain.handle('backup:export', async (): Promise<BackupExportResult> => {
-    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Pencere hazır değil.' };
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: mt().windowNotReady };
     const dateStamp = new Date().toISOString().slice(0, 10);
     const res = await dialog.showSaveDialog(mainWindow, {
-      title: currentLanguage !== 'tr' ? 'Export Kapsül Profile Backup' : 'Kapsül Profil Yedeğini Dışa Aktar',
+      title: mt().exportBackupTitle,
       defaultPath: `kapsul-profile-${dateStamp}.json`,
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
@@ -2284,9 +2393,9 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('backup:import', async (): Promise<BackupImportResult> => {
-    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: 'Pencere hazır değil.' };
+    if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, error: mt().windowNotReady };
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: currentLanguage !== 'tr' ? 'Import Kapsül Profile Backup' : 'Kapsül Profil Yedeğini İçe Aktar',
+      title: mt().importBackupTitle,
       properties: ['openFile'],
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });

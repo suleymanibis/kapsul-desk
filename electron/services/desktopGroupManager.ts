@@ -16,7 +16,11 @@ import type {
   SemanticDesktopGroup,
   SystemDesktopIconId,
 } from '../../shared/types';
-import { DESKTOP_GROUP_COLORS, DESKTOP_GROUP_TEMPLATES } from '../../shared/groupTemplates';
+import {
+  DESKTOP_GROUP_COLORS,
+  DESKTOP_GROUP_TEMPLATES,
+  getGroupTemplateSlotTitle,
+} from '../../shared/groupTemplates';
 import {
   pickNonOverlappingGroupCoords,
   resolveDesktopGroupReflow,
@@ -158,6 +162,141 @@ export function resetUnlockedDesktopGroups(): void {
   unlockedGroupIds.clear();
 }
 
+const GROUP_MGR_TEXT: Record<
+  AppLanguage,
+  {
+    pwdLength: string;
+    newPwdLength: string;
+    groupNotFound: string;
+    widgetNoPwd: string;
+    currentPwdWrong: string;
+    pwdWrong: string;
+    notProtected: string;
+    noRecoveryKey: string;
+    invalidRecoveryKey: string;
+    noSecurityQuestion: string;
+    securityAnswerWrong: string;
+    useRecoveryMethod: string;
+    groupNameMismatch: string;
+    maxTodoGroups: string;
+    maxWeatherGroups: string;
+    maxFileGroups: (max: number) => string;
+  }
+> = {
+  tr: {
+    pwdLength: 'Şifre 3 ile 64 karakter arasında olmalıdır.',
+    newPwdLength: 'Yeni şifre 3 ile 64 karakter arasında olmalıdır.',
+    groupNotFound: 'Grup bulunamadı.',
+    widgetNoPwd: 'Widget grupları şifreyle koruma altına alınamaz.',
+    currentPwdWrong: 'Mevcut şifre yanlış.',
+    pwdWrong: 'Şifre hatalı.',
+    notProtected: 'Bu grup şifre korumalı değil.',
+    noRecoveryKey: 'Bu grup için kurtarma anahtarı tanımlı değil.',
+    invalidRecoveryKey: 'Kurtarma anahtarı hatalı.',
+    noSecurityQuestion: 'Bu grup için güvenlik sorusu tanımlı değil.',
+    securityAnswerWrong: 'Güvenlik sorusu cevabı hatalı.',
+    useRecoveryMethod: 'Bu grubun şifresini kurtarma anahtarı veya güvenlik sorusu ile sıfırla.',
+    groupNameMismatch: 'Grup adı eşleşmiyor.',
+    maxTodoGroups: 'Masaüstünde en fazla 1 Yapılacaklar grubu eklenebilir.',
+    maxWeatherGroups: 'Masaüstünde en fazla 1 Hava Durumu grubu eklenebilir.',
+    maxFileGroups: (max) => `Masaüstünde en fazla ${max} grup penceresi oluşturulabilir.`,
+  },
+  en: {
+    pwdLength: 'Password must be between 3 and 64 characters.',
+    newPwdLength: 'New password must be between 3 and 64 characters.',
+    groupNotFound: 'Group not found.',
+    widgetNoPwd: 'Widget groups cannot be password protected.',
+    currentPwdWrong: 'Current password is incorrect.',
+    pwdWrong: 'Incorrect password.',
+    notProtected: 'This group is not password protected.',
+    noRecoveryKey: 'No recovery key was configured for this group.',
+    invalidRecoveryKey: 'Invalid recovery key.',
+    noSecurityQuestion: 'No security question was configured for this group.',
+    securityAnswerWrong: 'Security answer is incorrect.',
+    useRecoveryMethod: 'Use your recovery key or security question to reset this group.',
+    groupNameMismatch: 'Group name does not match.',
+    maxTodoGroups: 'Only one To-Do List group can be added.',
+    maxWeatherGroups: 'Only one Weather group can be added.',
+    maxFileGroups: (max) => `Maximum ${max} desktop group windows allowed.`,
+  },
+  de: {
+    pwdLength: 'Das Passwort muss zwischen 3 und 64 Zeichen lang sein.',
+    newPwdLength: 'Das neue Passwort muss zwischen 3 und 64 Zeichen lang sein.',
+    groupNotFound: 'Gruppe nicht gefunden.',
+    widgetNoPwd: 'Widget-Gruppen können nicht mit einem Passwort geschützt werden.',
+    currentPwdWrong: 'Aktuelles Passwort ist falsch.',
+    pwdWrong: 'Falsches Passwort.',
+    notProtected: 'Diese Gruppe ist nicht passwortgeschützt.',
+    noRecoveryKey: 'Für diese Gruppe wurde kein Wiederherstellungsschlüssel eingerichtet.',
+    invalidRecoveryKey: 'Ungültiger Wiederherstellungsschlüssel.',
+    noSecurityQuestion: 'Für diese Gruppe wurde keine Sicherheitsfrage eingerichtet.',
+    securityAnswerWrong: 'Die Sicherheitsantwort ist falsch.',
+    useRecoveryMethod: 'Setze diese Gruppe über den Wiederherstellungsschlüssel oder die Sicherheitsfrage zurück.',
+    groupNameMismatch: 'Der Gruppenname stimmt nicht überein.',
+    maxTodoGroups: 'Es kann nur eine Aufgabenlisten-Gruppe hinzugefügt werden.',
+    maxWeatherGroups: 'Es kann nur eine Wetter-Gruppe hinzugefügt werden.',
+    maxFileGroups: (max) => `Maximal ${max} Desktop-Gruppenfenster erlaubt.`,
+  },
+  es: {
+    pwdLength: 'La contraseña debe tener entre 3 y 64 caracteres.',
+    newPwdLength: 'La nueva contraseña debe tener entre 3 y 64 caracteres.',
+    groupNotFound: 'Grupo no encontrado.',
+    widgetNoPwd: 'Los grupos de widgets no se pueden proteger con contraseña.',
+    currentPwdWrong: 'La contraseña actual es incorrecta.',
+    pwdWrong: 'Contraseña incorrecta.',
+    notProtected: 'Este grupo no está protegido con contraseña.',
+    noRecoveryKey: 'No se configuró una clave de recuperación para este grupo.',
+    invalidRecoveryKey: 'Clave de recuperación no válida.',
+    noSecurityQuestion: 'No se configuró una pregunta de seguridad para este grupo.',
+    securityAnswerWrong: 'La respuesta de seguridad es incorrecta.',
+    useRecoveryMethod: 'Usa tu clave de recuperación o pregunta de seguridad para restablecer este grupo.',
+    groupNameMismatch: 'El nombre del grupo no coincide.',
+    maxTodoGroups: 'Solo se puede agregar un grupo de lista de tareas.',
+    maxWeatherGroups: 'Solo se puede agregar un grupo de clima.',
+    maxFileGroups: (max) => `Se permiten como máximo ${max} ventanas de grupo en el escritorio.`,
+  },
+  fr: {
+    pwdLength: 'Le mot de passe doit contenir entre 3 et 64 caractères.',
+    newPwdLength: 'Le nouveau mot de passe doit contenir entre 3 et 64 caractères.',
+    groupNotFound: 'Groupe introuvable.',
+    widgetNoPwd: 'Les groupes de widgets ne peuvent pas être protégés par mot de passe.',
+    currentPwdWrong: 'Le mot de passe actuel est incorrect.',
+    pwdWrong: 'Mot de passe incorrect.',
+    notProtected: 'Ce groupe n’est pas protégé par mot de passe.',
+    noRecoveryKey: 'Aucune clé de récupération n’a été configurée pour ce groupe.',
+    invalidRecoveryKey: 'Clé de récupération invalide.',
+    noSecurityQuestion: 'Aucune question de sécurité n’a été configurée pour ce groupe.',
+    securityAnswerWrong: 'La réponse de sécurité est incorrecte.',
+    useRecoveryMethod: 'Utilisez votre clé de récupération ou votre question de sécurité pour réinitialiser ce groupe.',
+    groupNameMismatch: 'Le nom du groupe ne correspond pas.',
+    maxTodoGroups: 'Un seul groupe de liste de tâches peut être ajouté.',
+    maxWeatherGroups: 'Un seul groupe météo peut être ajouté.',
+    maxFileGroups: (max) => `Maximum ${max} fenêtres de groupe sur le bureau.`,
+  },
+  pt: {
+    pwdLength: 'A senha deve ter entre 3 e 64 caracteres.',
+    newPwdLength: 'A nova senha deve ter entre 3 e 64 caracteres.',
+    groupNotFound: 'Grupo não encontrado.',
+    widgetNoPwd: 'Grupos de widgets não podem ser protegidos por senha.',
+    currentPwdWrong: 'A senha atual está incorreta.',
+    pwdWrong: 'Senha incorreta.',
+    notProtected: 'Este grupo não está protegido por senha.',
+    noRecoveryKey: 'Nenhuma chave de recuperação foi configurada para este grupo.',
+    invalidRecoveryKey: 'Chave de recuperação inválida.',
+    noSecurityQuestion: 'Nenhuma pergunta de segurança foi configurada para este grupo.',
+    securityAnswerWrong: 'A resposta de segurança está incorreta.',
+    useRecoveryMethod: 'Use sua chave de recuperação ou pergunta de segurança para redefinir este grupo.',
+    groupNameMismatch: 'O nome do grupo não coincide.',
+    maxTodoGroups: 'Só é possível adicionar um grupo de lista de tarefas.',
+    maxWeatherGroups: 'Só é possível adicionar um grupo de clima.',
+    maxFileGroups: (max) => `Máximo de ${max} janelas de grupo na área de trabalho.`,
+  },
+};
+
+function gmt(lang?: AppLanguage) {
+  return GROUP_MGR_TEXT[lang ?? 'tr'] ?? GROUP_MGR_TEXT.en;
+}
+
 export async function setDesktopGroupPassword(params: {
   groupId: string;
   newPassword: string;
@@ -170,10 +309,7 @@ export async function setDesktopGroupPassword(params: {
   if (cleanNew.length < 3 || cleanNew.length > 64) {
     return {
       ok: false,
-      error:
-        params.lang !== 'tr'
-          ? 'Password must be between 3 and 64 characters.'
-          : 'Şifre 3 ile 64 karakter arasında olmalıdır.',
+      error: gmt(params.lang).pwdLength,
       groups: await listDesktopGroups(),
     };
   }
@@ -183,19 +319,16 @@ export async function setDesktopGroupPassword(params: {
   const groups = await updateDesktopGroups((prev) => {
     const target = prev.find((g) => g.id === params.groupId);
     if (!target) {
-      errMsg = params.lang !== 'tr' ? 'Group not found.' : 'Grup bulunamadı.';
+      errMsg = gmt(params.lang).groupNotFound;
       return prev;
     }
     if (isWidgetGroup(target)) {
-      errMsg =
-        params.lang !== 'tr'
-          ? 'Widget groups cannot be password protected.'
-          : 'Widget grupları şifreyle koruma altına alınamaz.';
+      errMsg = gmt(params.lang).widgetNoPwd;
       return prev;
     }
     if (target.passwordProtected && target.passwordHash && target.passwordSalt) {
       if (!verifyGroupPassword((params.currentPassword || '').trim(), target.passwordHash, target.passwordSalt)) {
-        errMsg = params.lang !== 'tr' ? 'Current password is incorrect.' : 'Mevcut şifre yanlış.';
+        errMsg = gmt(params.lang).currentPwdWrong;
         return prev;
       }
     }
@@ -243,14 +376,14 @@ export async function removeDesktopGroupPassword(params: {
   const groups = await updateDesktopGroups((prev) => {
     const target = prev.find((g) => g.id === params.groupId);
     if (!target) {
-      errMsg = params.lang !== 'tr' ? 'Group not found.' : 'Grup bulunamadı.';
+      errMsg = gmt(params.lang).groupNotFound;
       return prev;
     }
     if (!target.passwordProtected || !target.passwordHash || !target.passwordSalt) {
       return prev;
     }
     if (!verifyGroupPassword((params.currentPassword || '').trim(), target.passwordHash, target.passwordSalt)) {
-      errMsg = params.lang !== 'tr' ? 'Incorrect password.' : 'Şifre hatalı.';
+      errMsg = gmt(params.lang).pwdWrong;
       return prev;
     }
     unlockedGroupIds.delete(target.id);
@@ -288,10 +421,7 @@ export async function recoverDesktopGroupPassword(params: {
   if (cleanNew.length < 3 || cleanNew.length > 64) {
     return {
       ok: false,
-      error:
-        params.lang !== 'tr'
-          ? 'New password must be between 3 and 64 characters.'
-          : 'Yeni şifre 3 ile 64 karakter arasında olmalıdır.',
+      error: gmt(params.lang).newPwdLength,
       groups: await listDesktopGroups(),
     };
   }
@@ -302,29 +432,22 @@ export async function recoverDesktopGroupPassword(params: {
   const groups = await updateDesktopGroups((prev) => {
     const target = prev.find((g) => g.id === params.groupId);
     if (!target) {
-      errMsg = params.lang !== 'tr' ? 'Group not found.' : 'Grup bulunamadı.';
+      errMsg = gmt(params.lang).groupNotFound;
       return prev;
     }
     if (!target.passwordProtected) {
-      errMsg =
-        params.lang !== 'tr'
-          ? 'This group is not password protected.'
-          : 'Bu grup şifre korumalı değil.';
+      errMsg = gmt(params.lang).notProtected;
       return prev;
     }
 
     if (params.method === 'recovery-key') {
       if (!target.recoveryKeyHash || !target.recoveryKeySalt) {
-        errMsg =
-          params.lang !== 'tr'
-            ? 'No recovery key was configured for this group.'
-            : 'Bu grup için kurtarma anahtarı tanımlı değil.';
+        errMsg = gmt(params.lang).noRecoveryKey;
         return prev;
       }
       const normKey = normalizeRecoverySecret(params.secret);
       if (!verifyGroupPassword(normKey, target.recoveryKeyHash, target.recoveryKeySalt)) {
-        errMsg =
-          params.lang !== 'tr' ? 'Invalid recovery key.' : 'Kurtarma anahtarı hatalı.';
+        errMsg = gmt(params.lang).invalidRecoveryKey;
         return prev;
       }
       const nextKey = generateRecoveryKey();
@@ -348,16 +471,12 @@ export async function recoverDesktopGroupPassword(params: {
 
     // Security question recovery
     if (!target.securityQuestion || !target.securityAnswerHash || !target.securityAnswerSalt) {
-      errMsg =
-        params.lang !== 'tr'
-          ? 'No security question was configured for this group.'
-          : 'Bu grup için güvenlik sorusu tanımlı değil.';
+      errMsg = gmt(params.lang).noSecurityQuestion;
       return prev;
     }
     const normAns = normalizeSecurityAnswer(params.secret);
     if (!verifyGroupPassword(normAns, target.securityAnswerHash, target.securityAnswerSalt)) {
-      errMsg =
-        params.lang !== 'tr' ? 'Security answer is incorrect.' : 'Güvenlik sorusu cevabı hatalı.';
+      errMsg = gmt(params.lang).securityAnswerWrong;
       return prev;
     }
     const nextPwd = hashGroupPassword(cleanNew);
@@ -393,7 +512,7 @@ export async function emergencyResetLegacyLockedGroup(params: {
   const groups = await updateDesktopGroups(async (prev) => {
     const target = prev.find((g) => g.id === params.groupId);
     if (!target) {
-      errMsg = params.lang !== 'tr' ? 'Group not found.' : 'Grup bulunamadı.';
+      errMsg = gmt(params.lang).groupNotFound;
       return prev;
     }
     const hasRec = Boolean(
@@ -401,20 +520,14 @@ export async function emergencyResetLegacyLockedGroup(params: {
         (target.securityQuestion && target.securityAnswerHash && target.securityAnswerSalt)
     );
     if (hasRec) {
-      errMsg =
-        params.lang !== 'tr'
-          ? 'Use your recovery key or security question to reset this group.'
-          : 'Bu grubun şifresini kurtarma anahtarı veya güvenlik sorusu ile sıfırla.';
+      errMsg = gmt(params.lang).useRecoveryMethod;
       return prev;
     }
     if (
       (params.confirmTitle || '').trim().toLocaleLowerCase('tr-TR') !==
       target.title.trim().toLocaleLowerCase('tr-TR')
     ) {
-      errMsg =
-        params.lang !== 'tr'
-          ? 'Group name does not match.'
-          : 'Grup adı eşleşmiyor.';
+      errMsg = gmt(params.lang).groupNameMismatch;
       return prev;
     }
 
@@ -460,7 +573,7 @@ export async function unlockDesktopGroup(params: {
   if (!target) {
     return {
       ok: false,
-      error: params.lang !== 'tr' ? 'Group not found.' : 'Grup bulunamadı.',
+      error: gmt(params.lang).groupNotFound,
       groups,
     };
   }
@@ -470,7 +583,7 @@ export async function unlockDesktopGroup(params: {
   if (!verifyGroupPassword((params.password || '').trim(), target.passwordHash, target.passwordSalt)) {
     return {
       ok: false,
-      error: params.lang !== 'tr' ? 'Incorrect password.' : 'Şifre hatalı.',
+      error: gmt(params.lang).pwdWrong,
       groups,
     };
   }
@@ -675,39 +788,23 @@ export async function createDesktopGroup(params: {
     params.kind === 'todo' || params.kind === 'weather' ? params.kind : 'files';
   const cleanPwd = kind === 'files' ? (params.password || '').trim() : '';
   if (cleanPwd.length > 0 && (cleanPwd.length < 3 || cleanPwd.length > 64)) {
-    throw new Error(
-      params.lang !== 'tr'
-        ? 'Password must be between 3 and 64 characters.'
-        : 'Şifre 3 ile 64 karakter arasında olmalıdır.'
-    );
+    throw new Error(gmt(params.lang).pwdLength);
   }
   const groups = await updateDesktopGroups((prev) => {
     if (kind === 'todo') {
       const todoCount = prev.filter((g) => g.kind === 'todo').length;
       if (todoCount >= MAX_TODO_GROUPS) {
-        throw new Error(
-          params.lang !== 'tr'
-            ? 'Only one To-Do List group can be added.'
-            : 'Masaüstünde en fazla 1 Yapılacaklar grubu eklenebilir.'
-        );
+        throw new Error(gmt(params.lang).maxTodoGroups);
       }
     } else if (kind === 'weather') {
       const weatherCount = prev.filter((g) => g.kind === 'weather').length;
       if (weatherCount >= MAX_WEATHER_GROUPS) {
-        throw new Error(
-          params.lang !== 'tr'
-            ? 'Only one Weather group can be added.'
-            : 'Masaüstünde en fazla 1 Hava Durumu grubu eklenebilir.'
-        );
+        throw new Error(gmt(params.lang).maxWeatherGroups);
       }
     } else {
       const fileCount = prev.filter((g) => !g.kind || g.kind === 'files').length;
       if (fileCount >= MAX_DESKTOP_GROUPS) {
-        throw new Error(
-          params.lang !== 'tr'
-            ? `Maximum ${MAX_DESKTOP_GROUPS} desktop group windows allowed.`
-            : `Masaüstünde en fazla ${MAX_DESKTOP_GROUPS} grup penceresi oluşturulabilir.`
-        );
+        throw new Error(gmt(params.lang).maxFileGroups(MAX_DESKTOP_GROUPS));
       }
     }
 
@@ -1744,7 +1841,7 @@ export async function applyDesktopGroupTemplate(params: {
     const gy = Math.round((g.yPct / 100) * params.workArea.height);
     const group: DesktopGroupWindow = {
       id: `dgrp-${Date.now()}-${idx}-${crypto.randomBytes(2).toString('hex')}`,
-      title: params.lang !== 'tr' ? g.titleEn : g.titleTr,
+      title: getGroupTemplateSlotTitle(g, params.lang ?? 'tr'),
       kind: 'files',
       x: gx,
       y: gy,

@@ -14,16 +14,367 @@ import {
   Search,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   AppUsageSummary,
   PcHealthSummary,
   UsageRange,
   UsageSnapshot,
   UsageTimelinePoint,
 } from '@shared/types';
-import { CATEGORY_I18N, useI18n } from '../i18n';
+import { CATEGORY_I18N, getLocaleTag, useI18n } from '../i18n';
 import { formatBytes, formatDuration, getInitials, normalizeTurkishSearch } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 import { PcHealthSummaryCard } from './PcHealthSummaryCard';
+
+interface UsageUI {
+  telemetryReadFailed: string;
+  statsResetToast: string;
+  activePeriodToday: string;
+  activePeriod7d: string;
+  activePeriodAll: string;
+  chartTitleToday: string;
+  chartTitle7d: string;
+  chartTitle14d: string;
+  liveSectionAria: string;
+  liveNow: string;
+  liveNote: string;
+  liveRam: string;
+  liveCpu: string;
+  liveGpu: string;
+  openApps: string;
+  usageSummary: string;
+  timePeriodAria: string;
+  appsUsedSuffix: string;
+  foregroundDefinition: string;
+  mostUsedInPeriod: string;
+  foregroundWord: string;
+  openWord: string;
+  collectingSamples: string;
+  chartSubtitle: string;
+  jumpToPeak: string;
+  peakPrefix: string;
+  prevSlotAria: string;
+  prevTitle: string;
+  nextSlotAria: string;
+  nextTitle: string;
+  nowPill: string;
+  peakPill: string;
+  noForegroundInSlot: string;
+  distEmpty: string;
+  distNoDataWindow: string;
+  sortByResourceAria: string;
+  tabActiveTime: string;
+  diskSpaceOccupied: string;
+  searchAppsPlaceholder: string;
+  colForegroundActive: string;
+  runningNowTitle: string;
+  openBadge: string;
+  totalOpenTimeTitle: string;
+  liveTag: string;
+  resetModalTitle: string;
+  resetModalDesc: string;
+}
+
+const UI: Record<AppLanguage, UsageUI> = {
+  tr: {
+    telemetryReadFailed: 'Kullanım verisi okunamadı.',
+    statsResetToast: 'Kullanım istatistikleri sıfırlandı.',
+    activePeriodToday: 'Bugünkü aktif kullanım',
+    activePeriod7d: 'Aktif kullanım (son 7 gün)',
+    activePeriodAll: 'Toplam aktif kullanım',
+    chartTitleToday: 'Gün İçi Kullanım Dağılımı (Saatlik)',
+    chartTitle7d: 'Günlük Kullanım Dağılımı (Son 7 Gün)',
+    chartTitle14d: 'Günlük Kullanım Dağılımı (Son 14 Gün)',
+    liveSectionAria: 'Anlık kaynak kullanımı',
+    liveNow: 'Anlık durum',
+    liveNote: 'Anlık ölçüm · dönem filtresinden bağımsız',
+    liveRam: 'Anlık RAM',
+    liveCpu: 'Anlık CPU',
+    liveGpu: 'Anlık GPU',
+    openApps: 'Açık uygulama',
+    usageSummary: 'Kullanım Özeti',
+    timePeriodAria: 'Zaman aralığı',
+    appsUsedSuffix: 'uygulama kullanıldı',
+    foregroundDefinition:
+      'Ön planda odaklanılan pencere süresini ölçer; arka planda açık kalma hariçtir.',
+    mostUsedInPeriod: 'Dönemde en çok kullanılan',
+    foregroundWord: 'ön plan',
+    openWord: 'açık',
+    collectingSamples: 'Kullanım verisi toplanıyor...',
+    chartSubtitle: 'Zaman dilimlerine göre ön plan kullanım dağılımı',
+    jumpToPeak: 'Zirve zaman dilimine git',
+    peakPrefix: 'Zirve:',
+    prevSlotAria: 'Önceki zaman dilimi',
+    prevTitle: 'Önceki',
+    nextSlotAria: 'Sonraki zaman dilimi',
+    nextTitle: 'Sonraki',
+    nowPill: 'Şu an',
+    peakPill: 'Zirve',
+    noForegroundInSlot: '0 dk · Ön plan kaydı yok',
+    distEmpty: 'Kapsül ön plan kullanımını kaydettikçe dağılım grafiği burada oluşur.',
+    distNoDataWindow: 'Bu aralıkta henüz ön plan kullanım kaydı oluşmadı.',
+    sortByResourceAria: 'Kaynağa göre sırala',
+    tabActiveTime: 'Aktif Süre',
+    diskSpaceOccupied: 'Kapladığı disk alanı',
+    searchAppsPlaceholder: 'Uygulama ara...',
+    colForegroundActive: 'Ön Plan Aktif',
+    runningNowTitle: 'Şu an çalışıyor',
+    openBadge: 'Açık',
+    totalOpenTimeTitle: 'Toplam açık kalma süresi (arka plan dahil)',
+    liveTag: 'anlık',
+    resetModalTitle: 'Kullanım İstatistiklerini Sıfırla',
+    resetModalDesc: 'Kaydedilen tüm uygulama kullanım süreleri ve geçmiş ortalamalar temizlenecek.',
+  },
+  en: {
+    telemetryReadFailed: 'Telemetry read failed.',
+    statsResetToast: 'Usage statistics reset.',
+    activePeriodToday: 'Active usage today',
+    activePeriod7d: 'Active usage (last 7 days)',
+    activePeriodAll: 'Total active usage',
+    chartTitleToday: 'Usage Distribution Today (Hourly)',
+    chartTitle7d: 'Daily Usage Distribution (Last 7 Days)',
+    chartTitle14d: 'Daily Usage Distribution (Last 14 Days)',
+    liveSectionAria: 'Real-time resource usage',
+    liveNow: 'Live now',
+    liveNote: 'Current snapshot · independent of period filter',
+    liveRam: 'Live RAM',
+    liveCpu: 'Live CPU',
+    liveGpu: 'Live GPU',
+    openApps: 'Open apps',
+    usageSummary: 'Usage Summary',
+    timePeriodAria: 'Time period',
+    appsUsedSuffix: 'applications used',
+    foregroundDefinition: 'Measures foreground window focus time, excluding background open time.',
+    mostUsedInPeriod: 'Most used in period',
+    foregroundWord: 'foreground',
+    openWord: 'open',
+    collectingSamples: 'Collecting activity samples...',
+    chartSubtitle: 'Foreground focus distribution across time',
+    jumpToPeak: 'Jump to peak slot',
+    peakPrefix: 'Peak:',
+    prevSlotAria: 'Previous time slot',
+    prevTitle: 'Previous',
+    nextSlotAria: 'Next time slot',
+    nextTitle: 'Next',
+    nowPill: 'Now',
+    peakPill: 'Peak',
+    noForegroundInSlot: '0m · No foreground activity',
+    distEmpty: 'Activity distribution will appear as Kapsül records foreground usage.',
+    distNoDataWindow: 'No foreground activity recorded yet in this window.',
+    sortByResourceAria: 'Sort by resource',
+    tabActiveTime: 'Active Time',
+    diskSpaceOccupied: 'Disk space occupied',
+    searchAppsPlaceholder: 'Search apps...',
+    colForegroundActive: 'Foreground Active',
+    runningNowTitle: 'Running right now',
+    openBadge: 'Open',
+    totalOpenTimeTitle: 'Total time open (including background)',
+    liveTag: 'live',
+    resetModalTitle: 'Reset Usage Statistics',
+    resetModalDesc: 'All tracked app usage durations and historical averages will be cleared.',
+  },
+  de: {
+    telemetryReadFailed: 'Nutzungsdaten konnten nicht gelesen werden.',
+    statsResetToast: 'Nutzungsstatistiken zurückgesetzt.',
+    activePeriodToday: 'Aktive Nutzung heute',
+    activePeriod7d: 'Aktive Nutzung (letzte 7 Tage)',
+    activePeriodAll: 'Gesamte aktive Nutzung',
+    chartTitleToday: 'Heutige Nutzungsverteilung (Stündlich)',
+    chartTitle7d: 'Tägliche Nutzungsverteilung (Letzte 7 Tage)',
+    chartTitle14d: 'Tägliche Nutzungsverteilung (Letzte 14 Tage)',
+    liveSectionAria: 'Ressourcennutzung in Echtzeit',
+    liveNow: 'Live',
+    liveNote: 'Aktuelle Momentaufnahme · unabhängig vom Zeitraumfilter',
+    liveRam: 'Live-RAM',
+    liveCpu: 'Live-CPU',
+    liveGpu: 'Live-GPU',
+    openApps: 'Offene Apps',
+    usageSummary: 'Nutzungsübersicht',
+    timePeriodAria: 'Zeitraum',
+    appsUsedSuffix: 'Anwendungen genutzt',
+    foregroundDefinition:
+      'Misst die Fokuszeit im Vordergrund; Hintergrundzeit wird nicht mitgezählt.',
+    mostUsedInPeriod: 'Meistgenutzt im Zeitraum',
+    foregroundWord: 'Vordergrund',
+    openWord: 'offen',
+    collectingSamples: 'Aktivitätsdaten werden gesammelt...',
+    chartSubtitle: 'Verteilung der Vordergrund-Fokuszeit im Zeitverlauf',
+    jumpToPeak: 'Zum Spitzenzeitraum springen',
+    peakPrefix: 'Spitze:',
+    prevSlotAria: 'Vorheriger Zeitabschnitt',
+    prevTitle: 'Zurück',
+    nextSlotAria: 'Nächster Zeitabschnitt',
+    nextTitle: 'Weiter',
+    nowPill: 'Jetzt',
+    peakPill: 'Spitze',
+    noForegroundInSlot: '0 Min. · Keine Vordergrundaktivität',
+    distEmpty: 'Die Aktivitätsverteilung erscheint, sobald Kapsül die Vordergrundnutzung erfasst.',
+    distNoDataWindow: 'In diesem Zeitraum wurde noch keine Vordergrundaktivität erfasst.',
+    sortByResourceAria: 'Nach Ressource sortieren',
+    tabActiveTime: 'Aktive Zeit',
+    diskSpaceOccupied: 'Belegter Speicherplatz',
+    searchAppsPlaceholder: 'Apps durchsuchen...',
+    colForegroundActive: 'Vordergrund aktiv',
+    runningNowTitle: 'Wird gerade ausgeführt',
+    openBadge: 'Offen',
+    totalOpenTimeTitle: 'Gesamte Öffnungszeit (inkl. Hintergrund)',
+    liveTag: 'live',
+    resetModalTitle: 'Nutzungsstatistiken zurücksetzen',
+    resetModalDesc:
+      'Alle erfassten Nutzungsdauern und historischen Durchschnittswerte werden gelöscht.',
+  },
+  es: {
+    telemetryReadFailed: 'No se pudieron leer los datos de uso.',
+    statsResetToast: 'Estadísticas de uso restablecidas.',
+    activePeriodToday: 'Uso activo hoy',
+    activePeriod7d: 'Uso activo (últimos 7 días)',
+    activePeriodAll: 'Uso activo total',
+    chartTitleToday: 'Distribución de uso hoy (por hora)',
+    chartTitle7d: 'Distribución diaria de uso (últimos 7 días)',
+    chartTitle14d: 'Distribución diaria de uso (últimos 14 días)',
+    liveSectionAria: 'Uso de recursos en tiempo real',
+    liveNow: 'En vivo',
+    liveNote: 'Medición actual · independiente del filtro de período',
+    liveRam: 'RAM actual',
+    liveCpu: 'CPU actual',
+    liveGpu: 'GPU actual',
+    openApps: 'Apps abiertas',
+    usageSummary: 'Resumen de uso',
+    timePeriodAria: 'Período de tiempo',
+    appsUsedSuffix: 'aplicaciones usadas',
+    foregroundDefinition:
+      'Mide el tiempo de enfoque en primer plano; excluye el tiempo en segundo plano.',
+    mostUsedInPeriod: 'Más usada en el período',
+    foregroundWord: 'primer plano',
+    openWord: 'abierta',
+    collectingSamples: 'Recopilando muestras de actividad...',
+    chartSubtitle: 'Distribución del enfoque en primer plano en el tiempo',
+    jumpToPeak: 'Ir al pico de actividad',
+    peakPrefix: 'Pico:',
+    prevSlotAria: 'Franja anterior',
+    prevTitle: 'Anterior',
+    nextSlotAria: 'Franja siguiente',
+    nextTitle: 'Siguiente',
+    nowPill: 'Ahora',
+    peakPill: 'Pico',
+    noForegroundInSlot: '0 min · Sin actividad en primer plano',
+    distEmpty: 'La distribución aparecerá a medida que Kapsül registre el uso en primer plano.',
+    distNoDataWindow: 'Aún no se registró actividad en primer plano en este período.',
+    sortByResourceAria: 'Ordenar por recurso',
+    tabActiveTime: 'Tiempo activo',
+    diskSpaceOccupied: 'Espacio en disco',
+    searchAppsPlaceholder: 'Buscar apps...',
+    colForegroundActive: 'Activo en 1.er plano',
+    runningNowTitle: 'En ejecución ahora',
+    openBadge: 'Abierta',
+    totalOpenTimeTitle: 'Tiempo total abierta (incl. segundo plano)',
+    liveTag: 'actual',
+    resetModalTitle: 'Restablecer estadísticas de uso',
+    resetModalDesc:
+      'Se borrarán todas las duraciones de uso registradas y los promedios históricos.',
+  },
+  fr: {
+    telemetryReadFailed: 'Échec de la lecture des données d’utilisation.',
+    statsResetToast: 'Statistiques d’utilisation réinitialisées.',
+    activePeriodToday: 'Utilisation active aujourd’hui',
+    activePeriod7d: 'Utilisation active (7 derniers jours)',
+    activePeriodAll: 'Utilisation active totale',
+    chartTitleToday: 'Répartition d’utilisation du jour (par heure)',
+    chartTitle7d: 'Répartition quotidienne (7 derniers jours)',
+    chartTitle14d: 'Répartition quotidienne (14 derniers jours)',
+    liveSectionAria: 'Utilisation des ressources en temps réel',
+    liveNow: 'En direct',
+    liveNote: 'Instantané actuel · indépendant du filtre de période',
+    liveRam: 'RAM en direct',
+    liveCpu: 'CPU en direct',
+    liveGpu: 'GPU en direct',
+    openApps: 'Apps ouvertes',
+    usageSummary: 'Résumé d’utilisation',
+    timePeriodAria: 'Période',
+    appsUsedSuffix: 'applications utilisées',
+    foregroundDefinition:
+      'Mesure le temps de focus au premier plan, hors temps en arrière-plan.',
+    mostUsedInPeriod: 'La plus utilisée sur la période',
+    foregroundWord: 'premier plan',
+    openWord: 'ouverte',
+    collectingSamples: 'Collecte des données d’activité...',
+    chartSubtitle: 'Répartition du focus au premier plan dans le temps',
+    jumpToPeak: 'Aller au pic d’activité',
+    peakPrefix: 'Pic :',
+    prevSlotAria: 'Créneau précédent',
+    prevTitle: 'Précédent',
+    nextSlotAria: 'Créneau suivant',
+    nextTitle: 'Suivant',
+    nowPill: 'Maintenant',
+    peakPill: 'Pic',
+    noForegroundInSlot: '0 min · Aucune activité au premier plan',
+    distEmpty:
+      'La répartition apparaîtra dès que Kapsül enregistrera l’utilisation au premier plan.',
+    distNoDataWindow: 'Aucune activité au premier plan enregistrée sur cette période.',
+    sortByResourceAria: 'Trier par ressource',
+    tabActiveTime: 'Temps actif',
+    diskSpaceOccupied: 'Espace disque occupé',
+    searchAppsPlaceholder: 'Rechercher des apps...',
+    colForegroundActive: 'Actif au 1er plan',
+    runningNowTitle: 'En cours d’exécution',
+    openBadge: 'Ouverte',
+    totalOpenTimeTitle: 'Temps total ouvert (arrière-plan inclus)',
+    liveTag: 'direct',
+    resetModalTitle: 'Réinitialiser les statistiques',
+    resetModalDesc:
+      'Toutes les durées d’utilisation enregistrées et moyennes historiques seront effacées.',
+  },
+  pt: {
+    telemetryReadFailed: 'Falha ao ler os dados de uso.',
+    statsResetToast: 'Estatísticas de uso redefinidas.',
+    activePeriodToday: 'Uso ativo hoje',
+    activePeriod7d: 'Uso ativo (últimos 7 dias)',
+    activePeriodAll: 'Uso ativo total',
+    chartTitleToday: 'Distribuição de uso hoje (por hora)',
+    chartTitle7d: 'Distribuição diária de uso (últimos 7 dias)',
+    chartTitle14d: 'Distribuição diária de uso (últimos 14 dias)',
+    liveSectionAria: 'Uso de recursos em tempo real',
+    liveNow: 'Ao vivo',
+    liveNote: 'Medição atual · independente do filtro de período',
+    liveRam: 'RAM ao vivo',
+    liveCpu: 'CPU ao vivo',
+    liveGpu: 'GPU ao vivo',
+    openApps: 'Apps abertos',
+    usageSummary: 'Resumo de uso',
+    timePeriodAria: 'Período',
+    appsUsedSuffix: 'aplicativos usados',
+    foregroundDefinition:
+      'Mede o tempo de foco em primeiro plano, excluindo o tempo em segundo plano.',
+    mostUsedInPeriod: 'Mais usado no período',
+    foregroundWord: 'primeiro plano',
+    openWord: 'aberto',
+    collectingSamples: 'Coletando amostras de atividade...',
+    chartSubtitle: 'Distribuição do foco em primeiro plano ao longo do tempo',
+    jumpToPeak: 'Ir para o horário de pico',
+    peakPrefix: 'Pico:',
+    prevSlotAria: 'Intervalo anterior',
+    prevTitle: 'Anterior',
+    nextSlotAria: 'Próximo intervalo',
+    nextTitle: 'Próximo',
+    nowPill: 'Agora',
+    peakPill: 'Pico',
+    noForegroundInSlot: '0 min · Sem atividade em primeiro plano',
+    distEmpty: 'A distribuição aparecerá conforme o Kapsül registrar o uso em primeiro plano.',
+    distNoDataWindow: 'Nenhuma atividade em primeiro plano registrada neste período ainda.',
+    sortByResourceAria: 'Ordenar por recurso',
+    tabActiveTime: 'Tempo ativo',
+    diskSpaceOccupied: 'Espaço em disco',
+    searchAppsPlaceholder: 'Buscar apps...',
+    colForegroundActive: 'Ativo em 1º plano',
+    runningNowTitle: 'Em execução agora',
+    openBadge: 'Aberto',
+    totalOpenTimeTitle: 'Tempo total aberto (incl. segundo plano)',
+    liveTag: 'ao vivo',
+    resetModalTitle: 'Redefinir estatísticas de uso',
+    resetModalDesc:
+      'Todas as durações de uso registradas e médias históricas serão apagadas.',
+  },
+};
 
 type SortMetric = 'active' | 'ram' | 'cpu' | 'gpu' | 'storage';
 
@@ -47,7 +398,8 @@ export function UsageView({
   onOpenCleaner,
 }: UsageViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
+  const locale = getLocaleTag(lang);
   const catText = CATEGORY_I18N[lang];
 
   const [range, setRange] = useState<UsageRange>('today');
@@ -84,11 +436,7 @@ export function UsageView({
       } catch (err) {
         if (!silent && reqId === snapshotReqRef.current) {
           onToast(
-            err instanceof Error
-              ? err.message
-              : isEn
-                ? 'Telemetry read failed.'
-                : 'Kullanım verisi okunamadı.',
+            err instanceof Error ? err.message : ui.telemetryReadFailed,
             true
           );
         }
@@ -96,7 +444,7 @@ export function UsageView({
         if (!silent && reqId === snapshotReqRef.current) setLoading(false);
       }
     },
-    [isEn, onToast]
+    [ui, onToast]
   );
 
   useEffect(() => {
@@ -113,7 +461,7 @@ export function UsageView({
   const handleReset = async () => {
     await window.kapsul.usage.reset();
     setConfirmReset(false);
-    onToast(isEn ? 'Usage statistics reset.' : 'Kullanım istatistikleri sıfırlandı.');
+    onToast(ui.statsResetToast);
     await loadSnapshot(range, false);
   };
 
@@ -249,7 +597,7 @@ export function UsageView({
     if (range === 'today') return formatHourlyRangeLabel(pt);
     const d = new Date(`${pt.key}T00:00:00`);
     if (Number.isNaN(d.getTime())) return pt.label;
-    return d.toLocaleDateString(isEn ? 'en-US' : 'tr-TR', {
+    return d.toLocaleDateString(locale, {
       weekday: 'short',
       day: '2-digit',
       month: 'short',
@@ -265,11 +613,11 @@ export function UsageView({
     const d = new Date(`${pt.key}T00:00:00`);
     if (Number.isNaN(d.getTime())) return pt.label;
     if (range === '7d') {
-      return d.toLocaleDateString(isEn ? 'en-US' : 'tr-TR', { weekday: 'short' });
+      return d.toLocaleDateString(locale, { weekday: 'short' });
     }
     // 14-day view: show every 2nd date
     if (index % 2 === 0 || index === total - 1) {
-      return d.toLocaleDateString(isEn ? 'en-US' : 'tr-TR', { day: '2-digit', month: 'short' });
+      return d.toLocaleDateString(locale, { day: '2-digit', month: 'short' });
     }
     return '';
   };
@@ -278,7 +626,7 @@ export function UsageView({
     if (range === 'today') return pt.label;
     const d = new Date(`${pt.key}T00:00:00`);
     if (Number.isNaN(d.getTime())) return pt.label;
-    return d.toLocaleDateString(isEn ? 'en-US' : 'tr-TR', {
+    return d.toLocaleDateString(locale, {
       weekday: 'short',
       day: '2-digit',
       month: 'short',
@@ -287,29 +635,17 @@ export function UsageView({
 
   const activePeriodHeading =
     range === 'today'
-      ? isEn
-        ? 'Active usage today'
-        : 'Bugünkü aktif kullanım'
+      ? ui.activePeriodToday
       : range === '7d'
-        ? isEn
-          ? 'Active usage (last 7 days)'
-          : 'Aktif kullanım (son 7 gün)'
-        : isEn
-          ? 'Total active usage'
-          : 'Toplam aktif kullanım';
+        ? ui.activePeriod7d
+        : ui.activePeriodAll;
 
   const chartTitle =
     range === 'today'
-      ? isEn
-        ? 'Usage Distribution Today (Hourly)'
-        : 'Gün İçi Kullanım Dağılımı (Saatlik)'
+      ? ui.chartTitleToday
       : range === '7d'
-        ? isEn
-          ? 'Daily Usage Distribution (Last 7 Days)'
-          : 'Günlük Kullanım Dağılımı (Son 7 Gün)'
-        : isEn
-          ? 'Daily Usage Distribution (Last 14 Days)'
-          : 'Günlük Kullanım Dağılımı (Son 14 Gün)';
+        ? ui.chartTitle7d
+        : ui.chartTitle14d;
 
   const rangeLabel =
     range === 'today' ? t('usageRangeToday') : range === '7d' ? t('usageRange7d') : t('usageRangeAll');
@@ -344,36 +680,34 @@ export function UsageView({
       />
 
       {/* 2. Separate Real-Time Section (Clearly Independent of Period Filter) */}
-      <section className="usage-live-strip" aria-label={isEn ? 'Real-time resource usage' : 'Anlık kaynak kullanımı'}>
+      <section className="usage-live-strip" aria-label={ui.liveSectionAria}>
         <div className="usage-live-head">
           <span className="usage-live-badge">
             <span className="usage-live-dot" />
-            {isEn ? 'Live now' : 'Anlık durum'}
+            {ui.liveNow}
           </span>
-          <span className="usage-live-note">
-            {isEn ? 'Current snapshot · independent of period filter' : 'Anlık ölçüm · dönem filtresinden bağımsız'}
-          </span>
+          <span className="usage-live-note">{ui.liveNote}</span>
         </div>
 
         <div className="usage-live-metrics">
           <div className="usage-live-item">
             <MemoryStick size={13} />
-            <span className="usage-live-label">{isEn ? 'Live RAM' : 'Anlık RAM'}</span>
+            <span className="usage-live-label">{ui.liveRam}</span>
             <strong className="mono">{formatBytes(snapshot?.liveTotalRamBytes ?? 0)}</strong>
           </div>
           <div className="usage-live-item">
             <Cpu size={13} />
-            <span className="usage-live-label">{isEn ? 'Live CPU' : 'Anlık CPU'}</span>
+            <span className="usage-live-label">{ui.liveCpu}</span>
             <strong className="mono">{(snapshot?.liveTotalCpuPct ?? 0).toFixed(1)}%</strong>
           </div>
           <div className="usage-live-item">
             <Gauge size={13} />
-            <span className="usage-live-label">{isEn ? 'Live GPU' : 'Anlık GPU'}</span>
+            <span className="usage-live-label">{ui.liveGpu}</span>
             <strong className="mono">{(snapshot?.liveTotalGpuPct ?? 0).toFixed(1)}%</strong>
           </div>
           <div className="usage-live-item">
             <Activity size={13} />
-            <span className="usage-live-label">{isEn ? 'Open apps' : 'Açık uygulama'}</span>
+            <span className="usage-live-label">{ui.openApps}</span>
             <strong className="mono">{runningNowCount}</strong>
           </div>
         </div>
@@ -384,10 +718,10 @@ export function UsageView({
         <div className="usage-period-bar">
           <div className="usage-period-heading">
             <Clock size={14} />
-            <span>{isEn ? 'Usage Summary' : 'Kullanım Özeti'}</span>
+            <span>{ui.usageSummary}</span>
             <span className="usage-period-tag">{rangeLabel}</span>
           </div>
-          <div className="segmented" role="group" aria-label={isEn ? 'Time period' : 'Zaman aralığı'}>
+          <div className="segmented" role="group" aria-label={ui.timePeriodAria}>
             <button type="button" className={range === 'today' ? 'active' : ''} onClick={() => setRange('today')}>
               {t('usageRangeToday')}
             </button>
@@ -410,34 +744,27 @@ export function UsageView({
               </div>
               <div className="usage-period-card-sub">
                 <strong>
-                  {usedAppCount} {isEn ? 'applications used' : 'uygulama kullanıldı'}
+                  {usedAppCount} {ui.appsUsedSuffix}
                 </strong>
-                <span className="usage-period-definition">
-                  {isEn
-                    ? 'Measures foreground window focus time, excluding background open time.'
-                    : 'Ön planda odaklanılan pencere süresini ölçer; arka planda açık kalma hariçtir.'}
-                </span>
+                <span className="usage-period-definition">{ui.foregroundDefinition}</span>
               </div>
             </div>
 
             <div className="usage-period-card">
-              <div className="usage-period-card-label">
-                {isEn ? 'Most used in period' : 'Dönemde en çok kullanılan'}
-              </div>
+              <div className="usage-period-card-label">{ui.mostUsedInPeriod}</div>
               <div className="usage-period-card-val" style={{ fontSize: 18 }}>
                 {topActiveApp ? topActiveApp.displayName : '—'}
               </div>
               <div className="usage-period-card-sub">
                 {topActiveApp && topActiveApp.activeSeconds > 0 ? (
                   <span className="mono">
-                    {formatDuration(topActiveApp.activeSeconds, lang)}{' '}
-                    {isEn ? 'foreground' : 'ön plan'}
+                    {formatDuration(topActiveApp.activeSeconds, lang)} {ui.foregroundWord}
                     {topActiveApp.runningSeconds > topActiveApp.activeSeconds
-                      ? ` · ${formatDuration(topActiveApp.runningSeconds, lang)} ${isEn ? 'open' : 'açık'}`
+                      ? ` · ${formatDuration(topActiveApp.runningSeconds, lang)} ${ui.openWord}`
                       : ''}
                   </span>
                 ) : (
-                  <span>{isEn ? 'Collecting activity samples...' : 'Kullanım verisi toplanıyor...'}</span>
+                  <span>{ui.collectingSamples}</span>
                 )}
               </div>
             </div>
@@ -448,20 +775,16 @@ export function UsageView({
             <div className="usage-dist-head">
               <div>
                 <h3>{chartTitle}</h3>
-                <span className="usage-dist-sub">
-                  {isEn
-                    ? 'Foreground focus distribution across time'
-                    : 'Zaman dilimlerine göre ön plan kullanım dağılımı'}
-                </span>
+                <span className="usage-dist-sub">{ui.chartSubtitle}</span>
               </div>
               {peakPoint && (
                 <button
                   type="button"
                   className={`usage-dist-peak mono ${activePoint?.key === peakPoint.key ? 'active' : ''}`}
                   onClick={() => setSelectedPointKey(peakPoint.key)}
-                  title={isEn ? 'Jump to peak slot' : 'Zirve zaman dilimine git'}
+                  title={ui.jumpToPeak}
                 >
-                  {isEn ? 'Peak:' : 'Zirve:'} {formatTimelineTooltipLabel(peakPoint)} ·{' '}
+                  {ui.peakPrefix} {formatTimelineTooltipLabel(peakPoint)} ·{' '}
                   {formatDuration(peakPoint.activeSeconds, lang)}
                 </button>
               )}
@@ -496,9 +819,7 @@ export function UsageView({
                         : 0;
                     const tick = formatTimelineTick(pt, idx, timeline.length);
                     const isSelected = activePoint?.key === pt.key;
-                    const tip = `${formatTimelineDetailLabel(pt)} · ${formatDuration(pt.activeSeconds, lang)} ${
-                      isEn ? 'foreground' : 'ön plan'
-                    }`;
+                    const tip = `${formatTimelineDetailLabel(pt)} · ${formatDuration(pt.activeSeconds, lang)} ${ui.foregroundWord}`;
                     return (
                       <button
                         key={pt.key}
@@ -531,8 +852,8 @@ export function UsageView({
                         className="usage-dist-nav-btn"
                         disabled={activePointIndex <= 0}
                         onClick={() => stepSelectedPoint(-1)}
-                        aria-label={isEn ? 'Previous time slot' : 'Önceki zaman dilimi'}
-                        title={isEn ? 'Previous' : 'Önceki'}
+                        aria-label={ui.prevSlotAria}
+                        title={ui.prevTitle}
                       >
                         <ChevronLeft size={14} />
                       </button>
@@ -541,8 +862,8 @@ export function UsageView({
                         className="usage-dist-nav-btn"
                         disabled={activePointIndex >= timeline.length - 1}
                         onClick={() => stepSelectedPoint(1)}
-                        aria-label={isEn ? 'Next time slot' : 'Sonraki zaman dilimi'}
-                        title={isEn ? 'Next' : 'Sonraki'}
+                        aria-label={ui.nextSlotAria}
+                        title={ui.nextTitle}
                       >
                         <ChevronRight size={14} />
                       </button>
@@ -550,10 +871,10 @@ export function UsageView({
                     <div className="usage-dist-inspector-meta">
                       <strong className="mono">{formatTimelineDetailLabel(activePoint)}</strong>
                       {activePoint.isCurrent && (
-                        <span className="usage-dist-pill">{isEn ? 'Now' : 'Şu an'}</span>
+                        <span className="usage-dist-pill">{ui.nowPill}</span>
                       )}
                       {peakPoint && peakPoint.key === activePoint.key && (
-                        <span className="usage-dist-pill">{isEn ? 'Peak' : 'Zirve'}</span>
+                        <span className="usage-dist-pill">{ui.peakPill}</span>
                       )}
                     </div>
                     <div className="usage-dist-inspector-val mono">
@@ -567,28 +888,18 @@ export function UsageView({
                           )}
                         </>
                       ) : (
-                        <span className="usage-dist-share">
-                          {isEn ? '0m · No foreground activity' : '0 dk · Ön plan kaydı yok'}
-                        </span>
+                        <span className="usage-dist-share">{ui.noForegroundInSlot}</span>
                       )}
                     </div>
                   </div>
                 )}
               </>
             ) : (
-              <div className="usage-dist-empty">
-                {isEn
-                  ? 'Activity distribution will appear as Kapsül records foreground usage.'
-                  : 'Kapsül ön plan kullanımını kaydettikçe dağılım grafiği burada oluşur.'}
-              </div>
+              <div className="usage-dist-empty">{ui.distEmpty}</div>
             )}
 
             {!timelineHasData && timeline.length > 0 && (
-              <div className="usage-dist-footnote">
-                {isEn
-                  ? 'No foreground activity recorded yet in this window.'
-                  : 'Bu aralıkta henüz ön plan kullanım kaydı oluşmadı.'}
-              </div>
+              <div className="usage-dist-footnote">{ui.distNoDataWindow}</div>
             )}
           </div>
         </div>
@@ -597,7 +908,7 @@ export function UsageView({
       {/* 4. App Comparison Table with Clear Resource Sort Tabs & Highlighted Column */}
       <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
         <div className="usage-table-toolbar">
-          <div className="segmented" role="tablist" aria-label={isEn ? 'Sort by resource' : 'Kaynağa göre sırala'}>
+          <div className="segmented" role="tablist" aria-label={ui.sortByResourceAria}>
             <button
               type="button"
               role="tab"
@@ -606,7 +917,7 @@ export function UsageView({
               onClick={() => setSortBy('active')}
             >
               <Clock size={12} />
-              <span>{isEn ? 'Active Time' : 'Aktif Süre'}</span>
+              <span>{ui.tabActiveTime}</span>
             </button>
             <button
               type="button"
@@ -646,7 +957,7 @@ export function UsageView({
               onClick={() => setSortBy('storage')}
             >
               <HardDrive size={12} />
-              <span>{isEn ? 'Disk space occupied' : 'Kapladığı disk alanı'}</span>
+              <span>{ui.diskSpaceOccupied}</span>
             </button>
           </div>
 
@@ -655,7 +966,7 @@ export function UsageView({
             <input
               className="text-input apps-search-input"
               style={{ width: 210 }}
-              placeholder={isEn ? 'Search apps...' : 'Uygulama ara...'}
+              placeholder={ui.searchAppsPlaceholder}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -676,7 +987,7 @@ export function UsageView({
                 className={`usage-th-btn ${sortBy === 'active' ? 'col-sorted' : ''}`}
                 onClick={() => setSortBy('active')}
               >
-                <span>{isEn ? 'Foreground Active' : 'Ön Plan Aktif'}</span>
+                <span>{ui.colForegroundActive}</span>
                 {sortBy === 'active' && <ArrowDown size={11} />}
               </button>
               <button
@@ -708,7 +1019,7 @@ export function UsageView({
                 className={`usage-th-btn right ${sortBy === 'storage' ? 'col-sorted' : ''}`}
                 onClick={() => setSortBy('storage')}
               >
-                <span>{isEn ? 'Disk space occupied' : 'Kapladığı disk alanı'}</span>
+                <span>{ui.diskSpaceOccupied}</span>
                 {sortBy === 'storage' && <ArrowDown size={11} />}
               </button>
             </div>
@@ -739,11 +1050,8 @@ export function UsageView({
                           {item.displayName}
                         </strong>
                         {item.isRunningNow && (
-                          <span
-                            className="usage-live-pill"
-                            title={isEn ? 'Running right now' : 'Şu an çalışıyor'}
-                          >
-                            {isEn ? 'Open' : 'Açık'}
+                          <span className="usage-live-pill" title={ui.runningNowTitle}>
+                            {ui.openBadge}
                           </span>
                         )}
                       </div>
@@ -758,8 +1066,8 @@ export function UsageView({
                     <div className="usage-active-top">
                       <strong className="mono">{formatDuration(item.activeSeconds, lang)}</strong>
                       {item.runningSeconds > item.activeSeconds && (
-                        <span className="usage-open-sub mono" title={isEn ? 'Total time open (including background)' : 'Toplam açık kalma süresi (arka plan dahil)'}>
-                          / {formatDuration(item.runningSeconds, lang)} {isEn ? 'open' : 'açık'}
+                        <span className="usage-open-sub mono" title={ui.totalOpenTimeTitle}>
+                          / {formatDuration(item.runningSeconds, lang)} {ui.openWord}
                         </span>
                       )}
                     </div>
@@ -772,7 +1080,7 @@ export function UsageView({
                   <div className={`usage-cell right mono ${sortBy === 'ram' ? 'col-sorted' : ''}`}>
                     <span>{ramVal > 0 ? formatBytes(ramVal) : '—'}</span>
                     {item.isRunningNow && item.liveRamBytes > 0 && (
-                      <span className="usage-cell-tag">{isEn ? 'live' : 'anlık'}</span>
+                      <span className="usage-cell-tag">{ui.liveTag}</span>
                     )}
                   </div>
 
@@ -799,12 +1107,8 @@ export function UsageView({
 
       <ConfirmModal
         open={confirmReset}
-        title={isEn ? 'Reset Usage Statistics' : 'Kullanım İstatistiklerini Sıfırla'}
-        description={
-          isEn
-            ? 'All tracked app usage durations and historical averages will be cleared.'
-            : 'Kaydedilen tüm uygulama kullanım süreleri ve geçmiş ortalamalar temizlenecek.'
-        }
+        title={ui.resetModalTitle}
+        description={ui.resetModalDesc}
         variant="danger"
         confirmLabel={t('usageResetBtn')}
         cancelLabel={t('cancelBtn')}

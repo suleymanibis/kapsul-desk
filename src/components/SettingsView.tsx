@@ -26,6 +26,7 @@ import {
   LANGUAGE_META,
   SUPPORTED_LANGUAGES,
   type AntiScrambleStatus,
+  type AppLanguage,
   type AppSettings,
   type AppTheme,
   type AutoLaunchStatus,
@@ -37,6 +38,156 @@ import {
 } from '@shared/types';
 import { getLocaleTag, useI18n } from '../i18n';
 import { formatRelativeTime } from '../utils/format';
+
+const UI: Record<
+  AppLanguage,
+  {
+    removeFolder: string;
+    maxFoldersAllowed: (max: number) => string;
+    addFolderCount: (cur: number, max: number) => string;
+    uptimeHeading: string;
+    uptimeDesc: string;
+    uptimeToggle: string;
+    uptimeCurrent: (hours: number, minutes: number) => string;
+    uptimeTest: string;
+    uptimeThreshold: string;
+    uptimeTotal: string;
+    uptimeInterval: string;
+    startupBlockedNote: string;
+    openStartupSettings: string;
+    startupStoreRegistered: string;
+    startupRegistered: string;
+    updateInStore: string;
+    startTour: string;
+  }
+> = {
+  tr: {
+    removeFolder: 'Klasörü kaldır',
+    maxFoldersAllowed: (max) => `En fazla ${max} klasör izlenebilir.`,
+    addFolderCount: (cur, max) => `Klasör Ekle (${cur}/${max})`,
+    uptimeHeading: 'Bilgisayar Açık Kalma Bildirimleri',
+    uptimeDesc:
+      'Bilgisayar belirlediğin süreden uzun açık kaldığında ilk bildirimi gönderir, ardından seçtiğin aralıkla hatırlatır.',
+    uptimeToggle: 'Bilgisayar açık kalma hatırlatmalarını aç',
+    uptimeCurrent: (h, m) => `Şu an açık: ${h} sa ${m} dk`,
+    uptimeTest: 'Test Et',
+    uptimeThreshold: 'Eşik süresi (saat)',
+    uptimeTotal: 'Toplam bildirim sayısı',
+    uptimeInterval: 'Bildirim aralığı (dakika)',
+    startupBlockedNote:
+      'Windows Başlangıç Uygulamaları şu an Kapsül otomatik açılışını engelliyor. Etkinleştirmek için Windows Ayarları üzerinden aç.',
+    openStartupSettings: 'Windows Başlangıç Ayarlarını Aç',
+    startupStoreRegistered: 'Windows Başlangıç Görevi (Microsoft Store) ile kayıtlı.',
+    startupRegistered: 'Windows başlangıcına onaylı olarak kayıtlı.',
+    updateInStore: "Microsoft Store'da Güncelle",
+    startTour: 'Rehber Turunu Başlat',
+  },
+  en: {
+    removeFolder: 'Remove folder',
+    maxFoldersAllowed: (max) => `Maximum ${max} folders allowed.`,
+    addFolderCount: (cur, max) => `Add Folder (${cur}/${max})`,
+    uptimeHeading: 'PC Uptime Notifications',
+    uptimeDesc:
+      'Send a reminder when your PC stays powered on past your threshold, then repeat at your chosen interval.',
+    uptimeToggle: 'Enable PC uptime reminders',
+    uptimeCurrent: (h, m) => `Current uptime: ${h}h ${m}m`,
+    uptimeTest: 'Test',
+    uptimeThreshold: 'Uptime threshold (hours)',
+    uptimeTotal: 'Total notifications',
+    uptimeInterval: 'Interval (minutes)',
+    startupBlockedNote:
+      'Windows Startup Apps currently blocks Kapsül from auto-starting. Enable it in Windows Settings to allow launch at login.',
+    openStartupSettings: 'Open Windows Startup Settings',
+    startupStoreRegistered: 'Registered via Windows Startup Task (Microsoft Store).',
+    startupRegistered: 'Registered in Windows Startup (approved).',
+    updateInStore: 'Update in Microsoft Store',
+    startTour: 'Start Guided Tour',
+  },
+  de: {
+    removeFolder: 'Ordner entfernen',
+    maxFoldersAllowed: (max) => `Maximal ${max} Ordner zulässig.`,
+    addFolderCount: (cur, max) => `Ordner hinzufügen (${cur}/${max})`,
+    uptimeHeading: 'PC-Laufzeitbenachrichtigungen',
+    uptimeDesc:
+      'Sendet eine Erinnerung, wenn Ihr PC länger als festgelegt eingeschaltet bleibt, und wiederholt sie im gewählten Intervall.',
+    uptimeToggle: 'PC-Laufzeiterinnerungen aktivieren',
+    uptimeCurrent: (h, m) => `Aktuelle Laufzeit: ${h} Std. ${m} Min.`,
+    uptimeTest: 'Testen',
+    uptimeThreshold: 'Schwellenwert (Stunden)',
+    uptimeTotal: 'Benachrichtigungen gesamt',
+    uptimeInterval: 'Intervall (Minuten)',
+    startupBlockedNote:
+      'Windows-Autostart-Apps blockiert derzeit den automatischen Start von Kapsül. Aktivieren Sie ihn in den Windows-Einstellungen.',
+    openStartupSettings: 'Windows-Autostart-Einstellungen öffnen',
+    startupStoreRegistered: 'Über Windows-Autostart-Aufgabe (Microsoft Store) registriert.',
+    startupRegistered: 'Im Windows-Autostart registriert (genehmigt).',
+    updateInStore: 'Im Microsoft Store aktualisieren',
+    startTour: 'Einführungstour starten',
+  },
+  es: {
+    removeFolder: 'Quitar carpeta',
+    maxFoldersAllowed: (max) => `Se permiten como máximo ${max} carpetas.`,
+    addFolderCount: (cur, max) => `Añadir carpeta (${cur}/${max})`,
+    uptimeHeading: 'Notificaciones de tiempo encendido',
+    uptimeDesc:
+      'Envía un recordatorio cuando el equipo supera el límite de tiempo encendido y lo repite en el intervalo elegido.',
+    uptimeToggle: 'Activar recordatorios de tiempo encendido',
+    uptimeCurrent: (h, m) => `Tiempo encendido: ${h} h ${m} min`,
+    uptimeTest: 'Probar',
+    uptimeThreshold: 'Umbral de tiempo (horas)',
+    uptimeTotal: 'Notificaciones totales',
+    uptimeInterval: 'Intervalo (minutos)',
+    startupBlockedNote:
+      'Aplicaciones de inicio de Windows bloquea actualmente el inicio automático de Kapsül. Actívalo en Configuración de Windows.',
+    openStartupSettings: 'Abrir Configuración de inicio de Windows',
+    startupStoreRegistered: 'Registrado mediante tarea de inicio de Windows (Microsoft Store).',
+    startupRegistered: 'Registrado en el inicio de Windows (aprobado).',
+    updateInStore: 'Actualizar en Microsoft Store',
+    startTour: 'Iniciar recorrido guiado',
+  },
+  fr: {
+    removeFolder: 'Retirer le dossier',
+    maxFoldersAllowed: (max) => `Maximum ${max} dossiers autorisés.`,
+    addFolderCount: (cur, max) => `Ajouter un dossier (${cur}/${max})`,
+    uptimeHeading: 'Notifications de temps de fonctionnement',
+    uptimeDesc:
+      'Envoie un rappel lorsque votre PC reste allumé au-delà du seuil, puis le répète selon l’intervalle choisi.',
+    uptimeToggle: 'Activer les rappels de temps de fonctionnement',
+    uptimeCurrent: (h, m) => `Durée actuelle : ${h} h ${m} min`,
+    uptimeTest: 'Tester',
+    uptimeThreshold: 'Seuil de durée (heures)',
+    uptimeTotal: 'Nombre total de notifications',
+    uptimeInterval: 'Intervalle (minutes)',
+    startupBlockedNote:
+      'Applications au démarrage de Windows bloque actuellement le lancement automatique de Kapsül. Activez-le dans les Paramètres Windows.',
+    openStartupSettings: 'Ouvrir les paramètres de démarrage Windows',
+    startupStoreRegistered: 'Enregistré via la tâche de démarrage Windows (Microsoft Store).',
+    startupRegistered: 'Enregistré au démarrage de Windows (approuvé).',
+    updateInStore: 'Mettre à jour dans le Microsoft Store',
+    startTour: 'Lancer la visite guidée',
+  },
+  pt: {
+    removeFolder: 'Remover pasta',
+    maxFoldersAllowed: (max) => `Máximo de ${max} pastas permitido.`,
+    addFolderCount: (cur, max) => `Adicionar pasta (${cur}/${max})`,
+    uptimeHeading: 'Notificações de tempo ligado do PC',
+    uptimeDesc:
+      'Envia um lembrete quando o PC permanece ligado além do limite e repete no intervalo escolhido.',
+    uptimeToggle: 'Ativar lembretes de tempo ligado',
+    uptimeCurrent: (h, m) => `Tempo ligado: ${h}h ${m}min`,
+    uptimeTest: 'Testar',
+    uptimeThreshold: 'Limite de tempo (horas)',
+    uptimeTotal: 'Total de notificações',
+    uptimeInterval: 'Intervalo (minutos)',
+    startupBlockedNote:
+      'Os Aplicativos de Inicialização do Windows bloqueiam o início automático do Kapsül. Ative-o nas Configurações do Windows.',
+    openStartupSettings: 'Abrir Configurações de Inicialização do Windows',
+    startupStoreRegistered: 'Registrado via Tarefa de Inicialização do Windows (Microsoft Store).',
+    startupRegistered: 'Registrado na Inicialização do Windows (aprovado).',
+    updateInStore: 'Atualizar na Microsoft Store',
+    startTour: 'Iniciar tour guiado',
+  },
+};
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -76,6 +227,7 @@ export function SettingsView({
   onStartTour,
 }: SettingsViewProps) {
   const { lang, t } = useI18n();
+  const ui = UI[lang];
   const [autoLaunchStatus, setAutoLaunchStatus] = useState<AutoLaunchStatus | null>(null);
   const [uptimeStatus, setUptimeStatus] = useState<UptimeAlertStatus | null>(null);
 
@@ -326,7 +478,7 @@ export function SettingsView({
                             fontSize: 12,
                             lineHeight: 1,
                           }}
-                          title={lang !== 'tr' ? 'Remove folder' : 'Klasörü kaldır'}
+                          title={ui.removeFolder}
                           onClick={() => {
                             const next = watchedDirs.filter((d) => d.toLowerCase() !== dir.toLowerCase());
                             void onUpdateSettings({ autoWatchFolderPaths: next });
@@ -342,13 +494,7 @@ export function SettingsView({
                   <button
                     className="btn btn-sm"
                     disabled={isAtMax}
-                    title={
-                      isAtMax
-                        ? lang === 'en'
-                          ? `Maximum ${maxFolders} folders allowed.`
-                          : `En fazla ${maxFolders} klasör izlenebilir.`
-                        : undefined
-                    }
+                    title={isAtMax ? ui.maxFoldersAllowed(maxFolders) : undefined}
                     onClick={async () => {
                       const picked = await window.kapsul.folder.pick();
                       if (!picked) return;
@@ -359,9 +505,7 @@ export function SettingsView({
                     }}
                   >
                     <FolderOpen size={13} />
-                    {lang === 'en'
-                      ? `Add Folder (${watchedDirs.length}/${maxFolders})`
-                      : `Klasör Ekle (${watchedDirs.length}/${maxFolders})`}
+                    {ui.addFolderCount(watchedDirs.length, maxFolders)}
                   </button>
                   <div className="segmented">
                     {(
@@ -435,16 +579,14 @@ export function SettingsView({
               size={16}
               color={settings.uptimeAlertsEnabled ? 'var(--status-safe)' : 'var(--ink-muted)'}
             />
-            <h3>{lang !== 'tr' ? 'PC Uptime Notifications' : 'Bilgisayar Açık Kalma Bildirimleri'}</h3>
+            <h3>{ui.uptimeHeading}</h3>
           </div>
           <span className={`risk-pill ${settings.uptimeAlertsEnabled ? 'safe' : 'review'}`}>
             {settings.uptimeAlertsEnabled ? t('onLabel') : t('offLabel')}
           </span>
         </div>
         <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-          {lang === 'en'
-            ? 'Send a reminder when your PC stays powered on past your threshold, then repeat at your chosen interval.'
-            : 'Bilgisayar belirlediğin süreden uzun açık kaldığında ilk bildirimi gönderir, ardından seçtiğin aralıkla hatırlatır.'}
+          {ui.uptimeDesc}
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -455,16 +597,15 @@ export function SettingsView({
                 checked={Boolean(settings.uptimeAlertsEnabled)}
                 onChange={(e) => void onUpdateSettings({ uptimeAlertsEnabled: e.target.checked })}
               />
-              {lang !== 'tr' ? 'Enable PC uptime reminders' : 'Bilgisayar açık kalma hatırlatmalarını aç'}
+              {ui.uptimeToggle}
             </label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {uptimeStatus && (
                 <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                  {lang !== 'tr' ? 'Current uptime:' : 'Şu an açık:'}{' '}
-                  {Math.floor(uptimeStatus.uptimeSeconds / 3600)}
-                  {lang !== 'tr' ? 'h ' : ' sa '}
-                  {Math.floor((uptimeStatus.uptimeSeconds % 3600) / 60)}
-                  {lang !== 'tr' ? 'm' : ' dk'}
+                  {ui.uptimeCurrent(
+                    Math.floor(uptimeStatus.uptimeSeconds / 3600),
+                    Math.floor((uptimeStatus.uptimeSeconds % 3600) / 60)
+                  )}
                 </span>
               )}
               <button
@@ -473,14 +614,14 @@ export function SettingsView({
                 onClick={() => void window.kapsul.uptime?.test()}
               >
                 <BellRing size={12} />
-                {lang !== 'tr' ? 'Test' : 'Test Et'}
+                {ui.uptimeTest}
               </button>
             </div>
           </div>
 
           <div className="uptime-grid">
             <label className="field-label">
-              <span>{lang !== 'tr' ? 'Uptime threshold (hours)' : 'Eşik süresi (saat)'}</span>
+              <span>{ui.uptimeThreshold}</span>
               <input
                 type="number"
                 className="text-input mono"
@@ -495,7 +636,7 @@ export function SettingsView({
             </label>
 
             <label className="field-label">
-              <span>{lang !== 'tr' ? 'Total notifications' : 'Toplam bildirim sayısı'}</span>
+              <span>{ui.uptimeTotal}</span>
               <input
                 type="number"
                 className="text-input mono"
@@ -510,7 +651,7 @@ export function SettingsView({
             </label>
 
             <label className="field-label">
-              <span>{lang !== 'tr' ? 'Interval (minutes)' : 'Bildirim aralığı (dakika)'}</span>
+              <span>{ui.uptimeInterval}</span>
               <input
                 type="number"
                 className="text-input mono"
@@ -569,29 +710,21 @@ export function SettingsView({
                 color: 'var(--ink-primary)',
               }}
             >
-              <span>
-                {lang === 'en'
-                  ? 'Windows Startup Apps currently blocks Kapsül from auto-starting. Enable it in Windows Settings to allow launch at login.'
-                  : 'Windows Başlangıç Uygulamaları şu an Kapsül otomatik açılışını engelliyor. Etkinleştirmek için Windows Ayarları üzerinden aç.'}
-              </span>
+              <span>{ui.startupBlockedNote}</span>
               <button
                 className="btn btn-sm"
                 onClick={() => void window.kapsul.system.openExternal('ms-settings:startupapps')}
               >
                 <ExternalLink size={13} />
-                {lang !== 'tr' ? 'Open Windows Startup Settings' : 'Windows Başlangıç Ayarlarını Aç'}
+                {ui.openStartupSettings}
               </button>
             </div>
           )}
           {autoLaunchStatus?.supported && autoLaunchStatus.enabled && (
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
               {autoLaunchStatus.mode === 'store'
-                ? lang === 'en'
-                  ? 'Registered via Windows Startup Task (Microsoft Store).'
-                  : 'Windows Başlangıç Görevi (Microsoft Store) ile kayıtlı.'
-                : lang === 'en'
-                  ? 'Registered in Windows Startup (approved).'
-                  : 'Windows başlangıcına onaylı olarak kayıtlı.'}
+                ? ui.startupStoreRegistered
+                : ui.startupRegistered}
             </div>
           )}
         </div>
@@ -668,7 +801,7 @@ export function SettingsView({
                     }
                   >
                     <ExternalLink size={13} />
-                    {lang !== 'tr' ? 'Update in Microsoft Store' : "Microsoft Store'da Güncelle"}
+                    {ui.updateInStore}
                     <span className="btn-count">v{updateState.release.version}</span>
                   </button>
                 ) : updateState.release.downloadUrl ? (
@@ -771,7 +904,7 @@ export function SettingsView({
           {onStartTour && (
             <button className="btn btn-sm" onClick={onStartTour}>
               <Compass size={13} />
-              {lang !== 'tr' ? 'Start Guided Tour' : 'Rehber Turunu Başlat'}
+              {ui.startTour}
             </button>
           )}
           <button className="btn btn-sm" onClick={() => void window.kapsul.settings.openDataDir()}>

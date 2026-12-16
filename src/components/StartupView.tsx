@@ -13,10 +13,370 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { InstalledApp, StartupAppEntry, StartupScope } from '@shared/types';
-import { useI18n } from '../i18n';
+import type { AppLanguage, InstalledApp, StartupAppEntry, StartupScope } from '@shared/types';
+import { getLocaleTag, useI18n } from '../i18n';
 import { getInitials, normalizeTurkishSearch } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
+
+interface StartupUI {
+  loadError: string;
+  genericError: string;
+  toggleToast: (name: string, enabled: boolean) => string;
+  deletedToast: (name: string) => string;
+  addedToast: (name: string) => string;
+  impactUnknown: string;
+  impactUnknownTitle: string;
+  estSuffix: string;
+  impactEstTitle: string;
+  entries: string;
+  activeLower: string;
+  disabledLower: string;
+  activeHighImpactTitle: string;
+  activeHighImpactLabel: string;
+  taskManagerSyncTip: string;
+  filterActive: string;
+  scopeFilterAria: string;
+  allScopes: string;
+  scopeUser: string;
+  scopeSystem: string;
+  sortAria: string;
+  sortStatus: string;
+  sortImpact: string;
+  sortName: string;
+  searchPlaceholder: string;
+  colApp: string;
+  colImpact: string;
+  colStatus: string;
+  runAtStartup: string;
+  adminBadge: string;
+  unknownPublisher: string;
+  statusEnabled: string;
+  statusDisabled: string;
+  moreActionsAria: string;
+  viewDetails: string;
+  openFileLocation: string;
+  deleteEntry: string;
+  userScopeLabel: string;
+  systemScopeLabel: string;
+  fullFilePath: string;
+  copied: string;
+  copy: string;
+  commandArgs: string;
+  none: string;
+  entrySource: string;
+  close: string;
+  deleteConfirmDesc: (name: string) => string;
+}
+
+const UI: Record<AppLanguage, StartupUI> = {
+  tr: {
+    loadError: 'Başlangıç uygulamaları yüklenemedi.',
+    genericError: 'Hata',
+    toggleToast: (name, enabled) =>
+      `${name} başlangıçta ${enabled ? 'aktif edildi' : 'devre dışı bırakıldı'}.`,
+    deletedToast: (name) => `"${name}" başlangıç kaydı silindi.`,
+    addedToast: (name) => `"${name}" Windows başlangıcına eklendi.`,
+    impactUnknown: 'Bilinmiyor',
+    impactUnknownTitle: 'Bu kayıt için başlangıç etki verisi mevcut değil',
+    estSuffix: ' (tahmini)',
+    impactEstTitle: 'Uygulama türüne göre tahmini açılış etkisi',
+    entries: 'kayıt',
+    activeLower: 'aktif',
+    disabledLower: 'devre dışı',
+    activeHighImpactTitle: 'Yalnızca tahmini yüksek açılış etkisine sahip aktif kayıtları sayar',
+    activeHighImpactLabel: 'aktif yüksek etki (tahmini)',
+    taskManagerSyncTip:
+      'Windows Görev Yöneticisi uyumlu — değişiklikler doğrudan Windows StartupApproved kayıtlarıyla senkronize olur.',
+    filterActive: 'Aktif',
+    scopeFilterAria: 'Kapsam filtresi',
+    allScopes: 'Tümü',
+    scopeUser: 'Kullanıcı',
+    scopeSystem: 'Sistem',
+    sortAria: 'Sıralama',
+    sortStatus: 'Durum (önce aktifler)',
+    sortImpact: 'Açılış etkisi',
+    sortName: 'Ad (A–Z)',
+    searchPlaceholder: 'Başlangıç kayıtlarında ara...',
+    colApp: 'Uygulama',
+    colImpact: 'Etki',
+    colStatus: 'Durum',
+    runAtStartup: 'Başlangıçta çalıştır',
+    adminBadge: 'Yönetici',
+    unknownPublisher: 'Bilinmeyen yayıncı',
+    statusEnabled: 'Etkin',
+    statusDisabled: 'Devre Dışı',
+    moreActionsAria: 'Diğer işlemler',
+    viewDetails: 'Detayları görüntüle',
+    openFileLocation: 'Dosya konumunu aç',
+    deleteEntry: 'Başlangıç kaydını sil',
+    userScopeLabel: 'Kullanıcı kapsamı',
+    systemScopeLabel: 'Sistem kapsamı',
+    fullFilePath: 'Tam dosya yolu',
+    copied: 'Kopyalandı',
+    copy: 'Kopyala',
+    commandArgs: 'Komut argümanları',
+    none: 'Yok',
+    entrySource: 'Kayıt kaynağı',
+    close: 'Kapat',
+    deleteConfirmDesc: (name) =>
+      `"${name}" başlangıç kaydı silinsin mi? Uygulamanın kendisi bilgisayarda kurulu kalmaya devam eder.`,
+  },
+  en: {
+    loadError: 'Failed to load startup apps.',
+    genericError: 'Error',
+    toggleToast: (name, enabled) => `${name} ${enabled ? 'enabled' : 'disabled'} at startup.`,
+    deletedToast: (name) => `Deleted startup entry "${name}".`,
+    addedToast: (name) => `Added "${name}" to Windows startup.`,
+    impactUnknown: 'Unknown',
+    impactUnknownTitle: 'Startup impact data is not available for this entry',
+    estSuffix: ' (est.)',
+    impactEstTitle: 'Estimated startup impact based on application type',
+    entries: 'entries',
+    activeLower: 'active',
+    disabledLower: 'disabled',
+    activeHighImpactTitle: 'Counts enabled startup entries with estimated high boot impact',
+    activeHighImpactLabel: 'active high-impact (est.)',
+    taskManagerSyncTip:
+      'Windows Task Manager compatible — changes sync directly with Windows StartupApproved registry keys.',
+    filterActive: 'Active',
+    scopeFilterAria: 'Scope filter',
+    allScopes: 'All scopes',
+    scopeUser: 'User',
+    scopeSystem: 'System',
+    sortAria: 'Sort entries',
+    sortStatus: 'Status (active first)',
+    sortImpact: 'Impact',
+    sortName: 'Name (A–Z)',
+    searchPlaceholder: 'Search startup entries...',
+    colApp: 'Application',
+    colImpact: 'Impact',
+    colStatus: 'Status',
+    runAtStartup: 'Run at startup',
+    adminBadge: 'Admin',
+    unknownPublisher: 'Unknown publisher',
+    statusEnabled: 'Enabled',
+    statusDisabled: 'Disabled',
+    moreActionsAria: 'More actions',
+    viewDetails: 'View details',
+    openFileLocation: 'Open file location',
+    deleteEntry: 'Delete startup entry',
+    userScopeLabel: 'User scope',
+    systemScopeLabel: 'System scope',
+    fullFilePath: 'Full file path',
+    copied: 'Copied',
+    copy: 'Copy',
+    commandArgs: 'Command arguments',
+    none: 'None',
+    entrySource: 'Entry source',
+    close: 'Close',
+    deleteConfirmDesc: (name) =>
+      `Delete the startup entry for "${name}"? The application itself will remain installed on your PC.`,
+  },
+  de: {
+    loadError: 'Autostart-Apps konnten nicht geladen werden.',
+    genericError: 'Fehler',
+    toggleToast: (name, enabled) => `${name} im Autostart ${enabled ? 'aktiviert' : 'deaktiviert'}.`,
+    deletedToast: (name) => `Autostart-Eintrag „${name}“ gelöscht.`,
+    addedToast: (name) => `„${name}“ zum Windows-Autostart hinzugefügt.`,
+    impactUnknown: 'Unbekannt',
+    impactUnknownTitle: 'Für diesen Eintrag sind keine Daten zur Startauswirkung verfügbar',
+    estSuffix: ' (gesch.)',
+    impactEstTitle: 'Geschätzte Startauswirkung basierend auf dem Anwendungstyp',
+    entries: 'Einträge',
+    activeLower: 'aktiv',
+    disabledLower: 'deaktiviert',
+    activeHighImpactTitle: 'Zählt aktive Autostart-Einträge mit geschätzt hoher Startauswirkung',
+    activeHighImpactLabel: 'aktiv mit hoher Auswirkung (gesch.)',
+    taskManagerSyncTip:
+      'Kompatibel mit dem Windows Task-Manager — Änderungen werden direkt mit den StartupApproved-Registrierungsschlüsseln synchronisiert.',
+    filterActive: 'Aktiv',
+    scopeFilterAria: 'Bereichsfilter',
+    allScopes: 'Alle Bereiche',
+    scopeUser: 'Benutzer',
+    scopeSystem: 'System',
+    sortAria: 'Einträge sortieren',
+    sortStatus: 'Status (aktive zuerst)',
+    sortImpact: 'Auswirkung',
+    sortName: 'Name (A–Z)',
+    searchPlaceholder: 'Autostart-Einträge durchsuchen...',
+    colApp: 'Anwendung',
+    colImpact: 'Auswirkung',
+    colStatus: 'Status',
+    runAtStartup: 'Beim Start ausführen',
+    adminBadge: 'Admin',
+    unknownPublisher: 'Unbekannter Herausgeber',
+    statusEnabled: 'Aktiviert',
+    statusDisabled: 'Deaktiviert',
+    moreActionsAria: 'Weitere Aktionen',
+    viewDetails: 'Details anzeigen',
+    openFileLocation: 'Dateipfad öffnen',
+    deleteEntry: 'Autostart-Eintrag löschen',
+    userScopeLabel: 'Benutzerbereich',
+    systemScopeLabel: 'Systembereich',
+    fullFilePath: 'Vollständiger Dateipfad',
+    copied: 'Kopiert',
+    copy: 'Kopieren',
+    commandArgs: 'Befehlsargumente',
+    none: 'Keine',
+    entrySource: 'Eintragsquelle',
+    close: 'Schließen',
+    deleteConfirmDesc: (name) =>
+      `Autostart-Eintrag für „${name}“ löschen? Die Anwendung selbst bleibt auf Ihrem PC installiert.`,
+  },
+  es: {
+    loadError: 'No se pudieron cargar las apps de inicio.',
+    genericError: 'Error',
+    toggleToast: (name, enabled) => `${name} ${enabled ? 'activado' : 'desactivado'} al inicio.`,
+    deletedToast: (name) => `Entrada de inicio "${name}" eliminada.`,
+    addedToast: (name) => `"${name}" añadido al inicio de Windows.`,
+    impactUnknown: 'Desconocido',
+    impactUnknownTitle: 'No hay datos de impacto al inicio disponibles para esta entrada',
+    estSuffix: ' (est.)',
+    impactEstTitle: 'Impacto estimado al inicio según el tipo de aplicación',
+    entries: 'entradas',
+    activeLower: 'activas',
+    disabledLower: 'desactivadas',
+    activeHighImpactTitle: 'Cuenta las entradas de inicio activas con impacto alto estimado',
+    activeHighImpactLabel: 'activas de alto impacto (est.)',
+    taskManagerSyncTip:
+      'Compatible con el Administrador de tareas de Windows: los cambios se sincronizan directamente con las claves StartupApproved.',
+    filterActive: 'Activas',
+    scopeFilterAria: 'Filtro de ámbito',
+    allScopes: 'Todos',
+    scopeUser: 'Usuario',
+    scopeSystem: 'Sistema',
+    sortAria: 'Ordenar entradas',
+    sortStatus: 'Estado (activas primero)',
+    sortImpact: 'Impacto',
+    sortName: 'Nombre (A–Z)',
+    searchPlaceholder: 'Buscar entradas de inicio...',
+    colApp: 'Aplicación',
+    colImpact: 'Impacto',
+    colStatus: 'Estado',
+    runAtStartup: 'Ejecutar al inicio',
+    adminBadge: 'Admin',
+    unknownPublisher: 'Editor desconocido',
+    statusEnabled: 'Activado',
+    statusDisabled: 'Desactivado',
+    moreActionsAria: 'Más acciones',
+    viewDetails: 'Ver detalles',
+    openFileLocation: 'Abrir ubicación del archivo',
+    deleteEntry: 'Eliminar entrada de inicio',
+    userScopeLabel: 'Ámbito de usuario',
+    systemScopeLabel: 'Ámbito del sistema',
+    fullFilePath: 'Ruta completa del archivo',
+    copied: 'Copiado',
+    copy: 'Copiar',
+    commandArgs: 'Argumentos del comando',
+    none: 'Ninguno',
+    entrySource: 'Origen de la entrada',
+    close: 'Cerrar',
+    deleteConfirmDesc: (name) =>
+      `¿Eliminar la entrada de inicio de "${name}"? La aplicación seguirá instalada en tu PC.`,
+  },
+  fr: {
+    loadError: 'Impossible de charger les apps au démarrage.',
+    genericError: 'Erreur',
+    toggleToast: (name, enabled) => `${name} ${enabled ? 'activé' : 'désactivé'} au démarrage.`,
+    deletedToast: (name) => `Entrée de démarrage « ${name} » supprimée.`,
+    addedToast: (name) => `« ${name} » ajouté au démarrage de Windows.`,
+    impactUnknown: 'Inconnu',
+    impactUnknownTitle: 'Aucune donnée d’impact au démarrage disponible pour cette entrée',
+    estSuffix: ' (est.)',
+    impactEstTitle: 'Impact estimé au démarrage selon le type d’application',
+    entries: 'entrées',
+    activeLower: 'actives',
+    disabledLower: 'désactivées',
+    activeHighImpactTitle: 'Compte les entrées actives avec un impact estimé élevé au démarrage',
+    activeHighImpactLabel: 'actives à fort impact (est.)',
+    taskManagerSyncTip:
+      'Compatible avec le Gestionnaire des tâches Windows — les modifications se synchronisent directement avec les clés StartupApproved.',
+    filterActive: 'Actives',
+    scopeFilterAria: 'Filtre de portée',
+    allScopes: 'Toutes',
+    scopeUser: 'Utilisateur',
+    scopeSystem: 'Système',
+    sortAria: 'Trier les entrées',
+    sortStatus: 'Statut (actives d’abord)',
+    sortImpact: 'Impact',
+    sortName: 'Nom (A–Z)',
+    searchPlaceholder: 'Rechercher des entrées...',
+    colApp: 'Application',
+    colImpact: 'Impact',
+    colStatus: 'Statut',
+    runAtStartup: 'Lancer au démarrage',
+    adminBadge: 'Admin',
+    unknownPublisher: 'Éditeur inconnu',
+    statusEnabled: 'Activé',
+    statusDisabled: 'Désactivé',
+    moreActionsAria: 'Plus d’actions',
+    viewDetails: 'Voir les détails',
+    openFileLocation: 'Ouvrir l’emplacement du fichier',
+    deleteEntry: 'Supprimer l’entrée de démarrage',
+    userScopeLabel: 'Portée utilisateur',
+    systemScopeLabel: 'Portée système',
+    fullFilePath: 'Chemin complet du fichier',
+    copied: 'Copié',
+    copy: 'Copier',
+    commandArgs: 'Arguments de commande',
+    none: 'Aucun',
+    entrySource: 'Source de l’entrée',
+    close: 'Fermer',
+    deleteConfirmDesc: (name) =>
+      `Supprimer l’entrée de démarrage pour « ${name} » ? L’application restera installée sur votre PC.`,
+  },
+  pt: {
+    loadError: 'Falha ao carregar os apps de inicialização.',
+    genericError: 'Erro',
+    toggleToast: (name, enabled) => `${name} ${enabled ? 'ativado' : 'desativado'} na inicialização.`,
+    deletedToast: (name) => `Entrada de inicialização "${name}" excluída.`,
+    addedToast: (name) => `"${name}" adicionado à inicialização do Windows.`,
+    impactUnknown: 'Desconhecido',
+    impactUnknownTitle: 'Dados de impacto na inicialização indisponíveis para esta entrada',
+    estSuffix: ' (est.)',
+    impactEstTitle: 'Impacto estimado na inicialização com base no tipo de aplicativo',
+    entries: 'entradas',
+    activeLower: 'ativos',
+    disabledLower: 'desativados',
+    activeHighImpactTitle: 'Conta entradas ativas com alto impacto estimado na inicialização',
+    activeHighImpactLabel: 'ativos de alto impacto (est.)',
+    taskManagerSyncTip:
+      'Compatível com o Gerenciador de Tarefas do Windows — alterações sincronizam diretamente com as chaves StartupApproved.',
+    filterActive: 'Ativos',
+    scopeFilterAria: 'Filtro de escopo',
+    allScopes: 'Todos',
+    scopeUser: 'Usuário',
+    scopeSystem: 'Sistema',
+    sortAria: 'Ordenar entradas',
+    sortStatus: 'Status (ativos primeiro)',
+    sortImpact: 'Impacto',
+    sortName: 'Nome (A–Z)',
+    searchPlaceholder: 'Buscar entradas de inicialização...',
+    colApp: 'Aplicativo',
+    colImpact: 'Impacto',
+    colStatus: 'Status',
+    runAtStartup: 'Executar ao iniciar',
+    adminBadge: 'Admin',
+    unknownPublisher: 'Editor desconhecido',
+    statusEnabled: 'Ativado',
+    statusDisabled: 'Desativado',
+    moreActionsAria: 'Mais ações',
+    viewDetails: 'Ver detalhes',
+    openFileLocation: 'Abrir local do arquivo',
+    deleteEntry: 'Excluir entrada de inicialização',
+    userScopeLabel: 'Escopo do usuário',
+    systemScopeLabel: 'Escopo do sistema',
+    fullFilePath: 'Caminho completo do arquivo',
+    copied: 'Copiado',
+    copy: 'Copiar',
+    commandArgs: 'Argumentos de comando',
+    none: 'Nenhum',
+    entrySource: 'Origem da entrada',
+    close: 'Fechar',
+    deleteConfirmDesc: (name) =>
+      `Excluir a entrada de inicialização de "${name}"? O aplicativo continuará instalado no seu PC.`,
+  },
+};
 
 interface StartupViewProps {
   installedApps: InstalledApp[];
@@ -69,7 +429,7 @@ function getSourceFallback(scope: StartupScope): string {
 
 export function StartupView({ installedApps, onChanged, onToast }: StartupViewProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
   const [items, setItems] = useState<StartupAppEntry[]>([]);
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -108,17 +468,13 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
       }
     } catch (err) {
       onToastRef.current(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'Failed to load startup apps.'
-            : 'Başlangıç uygulamaları yüklenemedi.',
+        err instanceof Error ? err.message : ui.loadError,
         true
       );
     } finally {
       setLoading(false);
     }
-  }, [isEn]);
+  }, [ui]);
 
   useEffect(() => {
     void loadStartup();
@@ -179,13 +535,9 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         );
         setDetailEntry((cur) => (cur && cur.id === entry.id ? { ...cur, enabled: nextEnabled } : cur));
         onChanged?.();
-        onToast(
-          isEn
-            ? `${entry.name} ${nextEnabled ? 'enabled' : 'disabled'} at startup.`
-            : `${entry.name} başlangıçta ${nextEnabled ? 'aktif edildi' : 'devre dışı bırakıldı'}.`
-        );
+        onToast(ui.toggleToast(entry.name, nextEnabled));
       } else {
-        onToast(res.error || 'Error', true);
+        onToast(res.error || ui.genericError, true);
       }
     } finally {
       setBusyId(null);
@@ -204,13 +556,9 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         setItems((prev) => prev.filter((i) => i.id !== entry.id));
         setDetailEntry((cur) => (cur && cur.id === entry.id ? null : cur));
         onChanged?.();
-        onToast(
-          isEn
-            ? `Deleted startup entry "${entry.name}".`
-            : `"${entry.name}" başlangıç kaydı silindi.`
-        );
+        onToast(ui.deletedToast(entry.name));
       } else {
-        onToast(res.error || 'Error', true);
+        onToast(res.error || ui.genericError, true);
       }
     } finally {
       setBusyId(null);
@@ -245,13 +593,9 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         setNewArgs('');
         await loadStartup();
         onChanged?.();
-        onToast(
-          isEn
-            ? `Added "${addedName}" to Windows startup.`
-            : `"${addedName}" Windows başlangıcına eklendi.`
-        );
+        onToast(ui.addedToast(addedName));
       } else {
-        onToast(res.error || 'Error', true);
+        onToast(res.error || ui.genericError, true);
       }
     } finally {
       setAdding(false);
@@ -291,18 +635,19 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
       );
     });
 
+    const locale = getLocaleTag(lang);
     return [...list].sort((a, b) => {
       if (sortMode === 'status') {
         if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
-        return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en');
+        return a.name.localeCompare(b.name, locale);
       }
       if (sortMode === 'impact') {
         const diff = impactRank(a.impact) - impactRank(b.impact);
         if (diff !== 0) return diff;
         if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
-        return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en');
+        return a.name.localeCompare(b.name, locale);
       }
-      return a.name.localeCompare(b.name, lang === 'tr' ? 'tr' : 'en');
+      return a.name.localeCompare(b.name, locale);
     });
   }, [items, statusFilter, scopeFilter, sortMode, query, lang]);
 
@@ -316,31 +661,29 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
     if (item.impact === 'unknown') {
       return {
         cls: 'neutral',
-        label: isEn ? 'Unknown' : 'Bilinmiyor',
-        title: isEn
-          ? 'Startup impact data is not available for this entry'
-          : 'Bu kayıt için başlangıç etki verisi mevcut değil',
+        label: ui.impactUnknown,
+        title: ui.impactUnknownTitle,
       };
     }
-    const estSuffix = isEn ? ' (est.)' : ' (tahmini)';
+    const estSuffix = ui.estSuffix;
     if (item.impact === 'high') {
       return {
         cls: 'danger',
         label: `${t('startupImpactHigh')}${estSuffix}`,
-        title: isEn ? 'Estimated startup impact based on application type' : 'Uygulama türüne göre tahmini açılış etkisi',
+        title: ui.impactEstTitle,
       };
     }
     if (item.impact === 'medium') {
       return {
         cls: 'review',
         label: `${t('startupImpactMedium')}${estSuffix}`,
-        title: isEn ? 'Estimated startup impact based on application type' : 'Uygulama türüne göre tahmini açılış etkisi',
+        title: ui.impactEstTitle,
       };
     }
     return {
       cls: 'safe',
       label: `${t('startupImpactLow')}${estSuffix}`,
-      title: isEn ? 'Estimated startup impact based on application type' : 'Uygulama türüne göre tahmini açılış etkisi',
+      title: ui.impactEstTitle,
     };
   };
 
@@ -377,45 +720,32 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
         <div className="compact-summary-metrics">
           <span>
             <strong className="mono">{items.length}</strong>{' '}
-            {isEn ? 'entries' : 'kayıt'}
+            {ui.entries}
           </span>
           <span className="summary-dot" aria-hidden="true">·</span>
           <span>
             <strong className="mono" style={{ color: 'var(--status-safe)' }}>
               {enabledCount}
             </strong>{' '}
-            {isEn ? 'active' : 'aktif'}
+            {ui.activeLower}
           </span>
           <span className="summary-dot" aria-hidden="true">·</span>
           <span>
             <strong className="mono">{disabledCount}</strong>{' '}
-            {isEn ? 'disabled' : 'devre dışı'}
+            {ui.disabledLower}
           </span>
           <span className="summary-dot" aria-hidden="true">·</span>
-          <span
-            title={
-              isEn
-                ? 'Counts enabled startup entries with estimated high boot impact'
-                : 'Yalnızca tahmini yüksek açılış etkisine sahip aktif kayıtları sayar'
-            }
-          >
+          <span title={ui.activeHighImpactTitle}>
             <strong
               className="mono"
               style={{ color: activeHighImpactCount > 0 ? 'var(--status-warn-ink)' : 'var(--ink-primary)' }}
             >
               {activeHighImpactCount}
             </strong>{' '}
-            {isEn ? 'active high-impact (est.)' : 'aktif yüksek etki (tahmini)'}
+            {ui.activeHighImpactLabel}
           </span>
         </div>
-        <span
-          className="compact-summary-info"
-          title={
-            isEn
-              ? 'Windows Task Manager compatible — changes sync directly with Windows StartupApproved registry keys.'
-              : 'Windows Görev Yöneticisi uyumlu — değişiklikler doğrudan Windows StartupApproved kayıtlarıyla senkronize olur.'
-          }
-        >
+        <span className="compact-summary-info" title={ui.taskManagerSyncTip}>
           <Info size={13} />
         </span>
       </div>
@@ -435,7 +765,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
               className={statusFilter === 'enabled' ? 'active' : ''}
               onClick={() => setStatusFilter('enabled')}
             >
-              {isEn ? 'Active' : 'Aktif'}
+              {ui.filterActive}
               <span className="seg-count">{enabledCount}</span>
             </button>
             <button
@@ -447,25 +777,25 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
             </button>
           </div>
 
-          <div className="segmented" aria-label={isEn ? 'Scope filter' : 'Kapsam filtresi'}>
+          <div className="segmented" aria-label={ui.scopeFilterAria}>
             <button
               className={scopeFilter === 'all' ? 'active' : ''}
               onClick={() => setScopeFilter('all')}
             >
-              {isEn ? 'All scopes' : 'Tümü'}
+              {ui.allScopes}
             </button>
             <button
               className={scopeFilter === 'user' ? 'active' : ''}
               onClick={() => setScopeFilter('user')}
             >
-              {isEn ? 'User' : 'Kullanıcı'}
+              {ui.scopeUser}
               <span className="seg-count">{userScopeCount}</span>
             </button>
             <button
               className={scopeFilter === 'system' ? 'active' : ''}
               onClick={() => setScopeFilter('system')}
             >
-              {isEn ? 'System' : 'Sistem'}
+              {ui.scopeSystem}
               <span className="seg-count">{systemScopeCount}</span>
             </button>
           </div>
@@ -475,19 +805,19 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
           <select
             className="text-input"
             style={{ width: 175 }}
-            aria-label={isEn ? 'Sort entries' : 'Sıralama'}
+            aria-label={ui.sortAria}
             value={sortMode}
             onChange={(e) => setSortMode(e.target.value as SortMode)}
           >
-            <option value="status">{isEn ? 'Status (active first)' : 'Durum (önce aktifler)'}</option>
-            <option value="impact">{isEn ? 'Impact' : 'Açılış etkisi'}</option>
-            <option value="name">{isEn ? 'Name (A–Z)' : 'Ad (A–Z)'}</option>
+            <option value="status">{ui.sortStatus}</option>
+            <option value="impact">{ui.sortImpact}</option>
+            <option value="name">{ui.sortName}</option>
           </select>
 
           <input
             className="text-input"
             style={{ width: 220 }}
-            placeholder={isEn ? 'Search startup entries...' : 'Başlangıç kayıtlarında ara...'}
+            placeholder={ui.searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -503,10 +833,10 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
       ) : (
         <div className="startup-table-card">
           <div className="startup-list-head">
-            <span>{isEn ? 'Application' : 'Uygulama'}</span>
-            <span>{isEn ? 'Impact' : 'Etki'}</span>
-            <span>{isEn ? 'Status' : 'Durum'}</span>
-            <span style={{ textAlign: 'right' }}>{isEn ? 'Run at startup' : 'Başlangıçta çalıştır'}</span>
+            <span>{ui.colApp}</span>
+            <span>{ui.colImpact}</span>
+            <span>{ui.colStatus}</span>
+            <span style={{ textAlign: 'right' }}>{ui.runAtStartup}</span>
             <span />
           </div>
 
@@ -540,12 +870,12 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                       {!item.canToggle && (
                         <span className="app-badge" title={t('startupAdminNote')}>
                           <ShieldAlert size={10} style={{ marginRight: 3, verticalAlign: -1 }} />
-                          {isEn ? 'Admin' : 'Yönetici'}
+                          {ui.adminBadge}
                         </span>
                       )}
                     </div>
                     <div className="startup-app-pub" title={item.publisher || item.targetPath}>
-                      {item.publisher || (isEn ? 'Unknown publisher' : 'Bilinmeyen yayıncı')}
+                      {item.publisher || ui.unknownPublisher}
                     </div>
                   </div>
                 </div>
@@ -559,13 +889,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                 <div>
                   <span className={`startup-status-label ${item.enabled ? 'active' : 'disabled'}`}>
                     <span className="startup-status-dot" aria-hidden="true" />
-                    {item.enabled
-                      ? isEn
-                        ? 'Enabled'
-                        : 'Etkin'
-                      : isEn
-                        ? 'Disabled'
-                        : 'Devre Dışı'}
+                    {item.enabled ? ui.statusEnabled : ui.statusDisabled}
                   </span>
                 </div>
 
@@ -577,16 +901,10 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                     type="button"
                     role="switch"
                     aria-checked={item.enabled}
-                    aria-label={`${isEn ? 'Run at startup' : 'Başlangıçta çalıştır'}: ${item.name}`}
+                    aria-label={`${ui.runAtStartup}: ${item.name}`}
                     className={`toggle-switch ${item.enabled ? 'on' : 'off'}`}
                     disabled={busyId === item.id || !item.canToggle}
-                    title={
-                      !item.canToggle
-                        ? t('startupAdminNote')
-                        : isEn
-                          ? 'Run at startup'
-                          : 'Başlangıçta çalıştır'
-                    }
+                    title={!item.canToggle ? t('startupAdminNote') : ui.runAtStartup}
                     onClick={() => void handleToggle(item)}
                   >
                     <span className="toggle-switch-thumb" />
@@ -600,7 +918,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={isEn ? 'More actions' : 'Diğer işlemler'}
+                    aria-label={ui.moreActionsAria}
                     onClick={(e) => openRowMenu(e, item)}
                   >
                     <MoreHorizontal size={15} />
@@ -629,7 +947,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
               }}
             >
               <Info size={13} />
-              <span>{isEn ? 'View details' : 'Detayları görüntüle'}</span>
+              <span>{ui.viewDetails}</span>
             </button>
             {rowMenu.entry.targetPath && (
               <button
@@ -641,7 +959,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                 }}
               >
                 <FolderOpen size={13} />
-                <span>{isEn ? 'Open file location' : 'Dosya konumunu aç'}</span>
+                <span>{ui.openFileLocation}</span>
               </button>
             )}
             {rowMenu.entry.canDelete && (
@@ -655,7 +973,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                 }}
               >
                 <Trash2 size={13} />
-                <span>{isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}</span>
+                <span>{ui.deleteEntry}</span>
               </button>
             )}
           </div>,
@@ -686,14 +1004,8 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                   <div style={{ minWidth: 0 }}>
                     <h3 style={{ margin: 0, fontSize: 15.5 }}>{detailEntry.name}</h3>
                     <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      {detailEntry.publisher || (isEn ? 'Unknown publisher' : 'Bilinmeyen yayıncı')} ·{' '}
-                      {isUserScope(detailEntry.scope)
-                        ? isEn
-                          ? 'User scope'
-                          : 'Kullanıcı kapsamı'
-                        : isEn
-                          ? 'System scope'
-                          : 'Sistem kapsamı'}
+                      {detailEntry.publisher || ui.unknownPublisher} ·{' '}
+                      {isUserScope(detailEntry.scope) ? ui.userScopeLabel : ui.systemScopeLabel}
                     </div>
                   </div>
                 </div>
@@ -705,7 +1017,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
               <div className="startup-detail-fields">
                 <div className="startup-detail-field">
                   <div className="startup-detail-label">
-                    <span>{isEn ? 'Full file path' : 'Tam dosya yolu'}</span>
+                    <span>{ui.fullFilePath}</span>
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -713,7 +1025,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                       onClick={() => void copyValue('path', detailEntry.targetPath)}
                     >
                       {copiedField === 'path' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedField === 'path' ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
+                      <span>{copiedField === 'path' ? ui.copied : ui.copy}</span>
                     </button>
                   </div>
                   <div className="startup-detail-value mono">
@@ -723,7 +1035,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
 
                 <div className="startup-detail-field">
                   <div className="startup-detail-label">
-                    <span>{isEn ? 'Command arguments' : 'Komut argümanları'}</span>
+                    <span>{ui.commandArgs}</span>
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -731,17 +1043,17 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                       onClick={() => void copyValue('args', detailEntry.args || detailEntry.command)}
                     >
                       {copiedField === 'args' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedField === 'args' ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
+                      <span>{copiedField === 'args' ? ui.copied : ui.copy}</span>
                     </button>
                   </div>
                   <div className="startup-detail-value mono">
-                    {detailEntry.args || (isEn ? 'None' : 'Yok')}
+                    {detailEntry.args || ui.none}
                   </div>
                 </div>
 
                 <div className="startup-detail-field">
                   <div className="startup-detail-label">
-                    <span>{isEn ? 'Entry source' : 'Kayıt kaynağı'}</span>
+                    <span>{ui.entrySource}</span>
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -750,7 +1062,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                       }
                     >
                       {copiedField === 'source' ? <Check size={12} /> : <Copy size={12} />}
-                      <span>{copiedField === 'source' ? (isEn ? 'Copied' : 'Kopyalandı') : isEn ? 'Copy' : 'Kopyala'}</span>
+                      <span>{copiedField === 'source' ? ui.copied : ui.copy}</span>
                     </button>
                   </div>
                   <div className="startup-detail-value mono">
@@ -768,7 +1080,7 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                       onClick={() => void window.kapsul.apps.openFolder(detailEntry.targetPath)}
                     >
                       <FolderOpen size={13} />
-                      {isEn ? 'Open file location' : 'Dosya konumunu aç'}
+                      {ui.openFileLocation}
                     </button>
                   )}
                   {detailEntry.canDelete && (
@@ -778,12 +1090,12 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
                       onClick={() => setConfirmDeleteItem(detailEntry)}
                     >
                       <Trash2 size={13} />
-                      {isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}
+                      {ui.deleteEntry}
                     </button>
                   )}
                 </div>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setDetailEntry(null)}>
-                  {isEn ? 'Close' : 'Kapat'}
+                  {ui.close}
                 </button>
               </div>
             </div>
@@ -926,15 +1238,11 @@ export function StartupView({ installedApps, onChanged, onToast }: StartupViewPr
 
       <ConfirmModal
         open={Boolean(confirmDeleteItem)}
-        title={isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}
+        title={ui.deleteEntry}
         description={
-          confirmDeleteItem
-            ? isEn
-              ? `Delete the startup entry for "${confirmDeleteItem.name}"? The application itself will remain installed on your PC.`
-              : `"${confirmDeleteItem.name}" başlangıç kaydı silinsin mi? Uygulamanın kendisi bilgisayarda kurulu kalmaya devam eder.`
-            : undefined
+          confirmDeleteItem ? ui.deleteConfirmDesc(confirmDeleteItem.name) : undefined
         }
-        confirmLabel={isEn ? 'Delete startup entry' : 'Başlangıç kaydını sil'}
+        confirmLabel={ui.deleteEntry}
         cancelLabel={t('cancelBtn')}
         variant="danger"
         busy={Boolean(confirmDeleteItem && busyId === confirmDeleteItem.id)}

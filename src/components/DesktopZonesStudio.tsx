@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   AntiScrambleStatus,
+  AppLanguage,
   AppSettings,
   AutoWatchStatus,
   DesktopZoneDef,
@@ -47,6 +48,247 @@ interface DesktopZonesStudioProps {
 
 const ACCENT_SWATCHES = ['#38bdf8', '#f59e0b', '#f43f5e', '#34d399', '#e879f9', '#fb923c', '#a3a8b8'];
 
+interface ZonesStudioUi {
+  readLiveFailed: string;
+  profileSaved: (name: string) => string;
+  profileSaveFailed: string;
+  profileSwitched: (name: string, count: number) => string;
+  profileDeleted: (name: string) => string;
+  profileLabel: string;
+  visualZonesLabel: string;
+  customLabel: string;
+  appliedZones: (count: number, withWallpaper: boolean) => string;
+  applyZonesFailed: string;
+  restoredPartial: (restored: number, total: number) => string;
+  restoredFull: (restored: number) => string;
+  restoreFailed: string;
+  restoreSummary: (restored: number, total: number) => string;
+  dismiss: string;
+  restoreBtn: string;
+  tabZone: string;
+  tabStyle: string;
+  tabProfiles: string;
+  tabGuard: string;
+  profilePresets: string[];
+  autoWatchDesc: string;
+  lastPlaced: string;
+  genericError: string;
+  confirmDesc: (applyWallpaper: boolean, applyIconPositions: boolean, iconCount: number) => ReactNode;
+}
+
+const UI: Record<AppLanguage, ZonesStudioUi> = {
+  tr: {
+    readLiveFailed: 'Canlı masaüstü durumu okunamadı.',
+    profileSaved: (name) => `"${name}" masaüstü profili kaydedildi.`,
+    profileSaveFailed: 'Profil kaydedilemedi.',
+    profileSwitched: (name, count) => `"${name}" profiline geçildi (${count} ikon yerleştirildi).`,
+    profileDeleted: (name) => `"${name}" profili silindi.`,
+    profileLabel: 'Profil',
+    visualZonesLabel: 'Görsel Bölgeler',
+    customLabel: 'Özel',
+    appliedZones: (count, withWp) =>
+      `${count} masaüstü ikonu bölgelere yerleştirildi${withWp ? ' ve bölge arkaplanı uygulandı' : ''}.`,
+    applyZonesFailed: 'Bölge düzeni uygulanamadı.',
+    restoredPartial: (restored, total) => `Kısmi geri yükleme (${restored}/${total} simge).`,
+    restoredFull: (restored) => `Eski masaüstü geri yüklendi (${restored} ikon).`,
+    restoreFailed: 'Geri yükleme başarısız.',
+    restoreSummary: (restored, total) => `Geri Yükleme: ${restored}/${total} simge yerleştirildi.`,
+    dismiss: 'Kapat',
+    restoreBtn: 'Geri Yükle',
+    tabZone: 'Bölge',
+    tabStyle: 'Görünüm',
+    tabProfiles: 'Profiller',
+    tabGuard: 'Koruma',
+    profilePresets: ['İş', 'Oyun', 'Odak', 'Sunum'],
+    autoWatchDesc: 'Masaüstüne eklenen yeni ikonları otomatik ilgili bölgeye yerleştirir.',
+    lastPlaced: 'Son yerleştirilen:',
+    genericError: 'Hata',
+    confirmDesc: (applyWp, applyIcons, iconCount) => (
+      <>
+        Hiçbir dosya klasöre taşınmaz; mevcut duvar kağıdın ve tüm ikon koordinatların otomatik yedeklenir.
+        {applyWp && ' Etiketli bölge arkaplanı uygulanacak.'}
+        {applyIcons && ` ${iconCount} masaüstü ikonu kendi bölgelerine yerleştirilecek.`}
+        {' '}İstediğin zaman tek tıkla <strong>Geri Yükle</strong> yapabilirsin.
+      </>
+    ),
+  },
+  en: {
+    readLiveFailed: 'Failed to read live desktop state.',
+    profileSaved: (name) => `Saved desktop profile "${name}".`,
+    profileSaveFailed: 'Failed to save profile.',
+    profileSwitched: (name, count) => `Switched to "${name}" profile (${count} icons placed).`,
+    profileDeleted: (name) => `Deleted profile "${name}".`,
+    profileLabel: 'Profile',
+    visualZonesLabel: 'Visual Zones',
+    customLabel: 'Custom',
+    appliedZones: (count, withWp) =>
+      `Placed ${count} desktop icons into zones${withWp ? ' and applied zone wallpaper' : ''}.`,
+    applyZonesFailed: 'Failed to apply zone layout.',
+    restoredPartial: (restored, total) => `Partially restored (${restored}/${total} icons).`,
+    restoredFull: (restored) => `Original desktop restored (${restored} icons).`,
+    restoreFailed: 'Restore failed.',
+    restoreSummary: (restored, total) => `Restore Summary: ${restored}/${total} icons placed.`,
+    dismiss: 'Dismiss',
+    restoreBtn: 'Restore',
+    tabZone: 'Zone',
+    tabStyle: 'Style',
+    tabProfiles: 'Profiles',
+    tabGuard: 'Guard',
+    profilePresets: ['Work', 'Gaming', 'Focus', 'Presentation'],
+    autoWatchDesc: 'Automatically routes new desktop icons into their matching zone.',
+    lastPlaced: 'Last placed:',
+    genericError: 'Error',
+    confirmDesc: (applyWp, applyIcons, iconCount) => (
+      <>
+        No files will be moved into folders. Your current wallpaper and all icon coordinates are backed up automatically.
+        {applyWp && ' Labeled zone wallpaper will be applied.'}
+        {applyIcons && ` ${iconCount} desktop icons will be aligned into their zones.`}
+        {' '}You can restore your original desktop anytime in one click.
+      </>
+    ),
+  },
+  de: {
+    readLiveFailed: 'Live-Desktop-Status konnte nicht gelesen werden.',
+    profileSaved: (name) => `Desktop-Profil „${name}“ gespeichert.`,
+    profileSaveFailed: 'Profil konnte nicht gespeichert werden.',
+    profileSwitched: (name, count) => `Zu Profil „${name}“ gewechselt (${count} Symbole platziert).`,
+    profileDeleted: (name) => `Profil „${name}“ gelöscht.`,
+    profileLabel: 'Profil',
+    visualZonesLabel: 'Visuelle Zonen',
+    customLabel: 'Benutzerdefiniert',
+    appliedZones: (count, withWp) =>
+      `${count} Desktop-Symbole in Zonen platziert${withWp ? ' und Zonen-Hintergrund angewendet' : ''}.`,
+    applyZonesFailed: 'Zonenlayout konnte nicht angewendet werden.',
+    restoredPartial: (restored, total) => `Teilweise wiederhergestellt (${restored}/${total} Symbole).`,
+    restoredFull: (restored) => `Ursprünglicher Desktop wiederhergestellt (${restored} Symbole).`,
+    restoreFailed: 'Wiederherstellung fehlgeschlagen.',
+    restoreSummary: (restored, total) => `Wiederherstellung: ${restored}/${total} Symbole platziert.`,
+    dismiss: 'Schließen',
+    restoreBtn: 'Wiederherstellen',
+    tabZone: 'Zone',
+    tabStyle: 'Stil',
+    tabProfiles: 'Profile',
+    tabGuard: 'Schutz',
+    profilePresets: ['Arbeit', 'Gaming', 'Fokus', 'Präsentation'],
+    autoWatchDesc: 'Leitet neue Desktop-Symbole automatisch in die passende Zone.',
+    lastPlaced: 'Zuletzt platziert:',
+    genericError: 'Fehler',
+    confirmDesc: (applyWp, applyIcons, iconCount) => (
+      <>
+        Es werden keine Dateien in Ordner verschoben. Dein aktueller Hintergrund und alle Symbolkoordinaten werden automatisch gesichert.
+        {applyWp && ' Beschrifteter Zonen-Hintergrund wird angewendet.'}
+        {applyIcons && ` ${iconCount} Desktop-Symbole werden in ihren Zonen ausgerichtet.`}
+        {' '}Du kannst deinen ursprünglichen Desktop jederzeit mit einem Klick wiederherstellen.
+      </>
+    ),
+  },
+  es: {
+    readLiveFailed: 'No se pudo leer el estado actual del escritorio.',
+    profileSaved: (name) => `Perfil de escritorio "${name}" guardado.`,
+    profileSaveFailed: 'No se pudo guardar el perfil.',
+    profileSwitched: (name, count) => `Cambiado al perfil "${name}" (${count} íconos ubicados).`,
+    profileDeleted: (name) => `Perfil "${name}" eliminado.`,
+    profileLabel: 'Perfil',
+    visualZonesLabel: 'Zonas visuales',
+    customLabel: 'Personalizado',
+    appliedZones: (count, withWp) =>
+      `Se ubicaron ${count} íconos del escritorio en zonas${withWp ? ' y se aplicó el fondo de zonas' : ''}.`,
+    applyZonesFailed: 'No se pudo aplicar el diseño de zonas.',
+    restoredPartial: (restored, total) => `Restauración parcial (${restored}/${total} íconos).`,
+    restoredFull: (restored) => `Escritorio original restaurado (${restored} íconos).`,
+    restoreFailed: 'Error al restaurar.',
+    restoreSummary: (restored, total) => `Resumen de restauración: ${restored}/${total} íconos ubicados.`,
+    dismiss: 'Cerrar',
+    restoreBtn: 'Restaurar',
+    tabZone: 'Zona',
+    tabStyle: 'Estilo',
+    tabProfiles: 'Perfiles',
+    tabGuard: 'Protección',
+    profilePresets: ['Trabajo', 'Juegos', 'Enfoque', 'Presentación'],
+    autoWatchDesc: 'Envía automáticamente los nuevos íconos del escritorio a su zona correspondiente.',
+    lastPlaced: 'Último ubicado:',
+    genericError: 'Error',
+    confirmDesc: (applyWp, applyIcons, iconCount) => (
+      <>
+        No se moverá ningún archivo a carpetas. Tu fondo actual y todas las coordenadas de íconos se respaldan automáticamente.
+        {applyWp && ' Se aplicará el fondo con etiquetas de zona.'}
+        {applyIcons && ` Se alinearán ${iconCount} íconos del escritorio en sus zonas.`}
+        {' '}Puedes restaurar tu escritorio original en cualquier momento con un clic.
+      </>
+    ),
+  },
+  fr: {
+    readLiveFailed: "Impossible de lire l'état en direct du bureau.",
+    profileSaved: (name) => `Profil de bureau « ${name} » enregistré.`,
+    profileSaveFailed: "Impossible d'enregistrer le profil.",
+    profileSwitched: (name, count) => `Bascule vers le profil « ${name} » (${count} icônes placées).`,
+    profileDeleted: (name) => `Profil « ${name} » supprimé.`,
+    profileLabel: 'Profil',
+    visualZonesLabel: 'Zones visuelles',
+    customLabel: 'Personnalisé',
+    appliedZones: (count, withWp) =>
+      `${count} icônes du bureau placées dans leurs zones${withWp ? ' et fond de zones appliqué' : ''}.`,
+    applyZonesFailed: "Impossible d'appliquer la disposition des zones.",
+    restoredPartial: (restored, total) => `Restauration partielle (${restored}/${total} icônes).`,
+    restoredFull: (restored) => `Bureau d'origine restauré (${restored} icônes).`,
+    restoreFailed: 'Échec de la restauration.',
+    restoreSummary: (restored, total) => `Résumé de restauration : ${restored}/${total} icônes placées.`,
+    dismiss: 'Fermer',
+    restoreBtn: 'Restaurer',
+    tabZone: 'Zone',
+    tabStyle: 'Style',
+    tabProfiles: 'Profils',
+    tabGuard: 'Protection',
+    profilePresets: ['Travail', 'Jeu', 'Focus', 'Présentation'],
+    autoWatchDesc: 'Place automatiquement les nouvelles icônes du bureau dans leur zone correspondante.',
+    lastPlaced: 'Dernière placée :',
+    genericError: 'Erreur',
+    confirmDesc: (applyWp, applyIcons, iconCount) => (
+      <>
+        Aucun fichier ne sera déplacé dans des dossiers. Votre fond d'écran actuel et toutes les coordonnées des icônes sont sauvegardés automatiquement.
+        {applyWp && ' Le fond de zones étiqueté sera appliqué.'}
+        {applyIcons && ` ${iconCount} icônes du bureau seront alignées dans leurs zones.`}
+        {" "}Vous pouvez restaurer votre bureau d'origine à tout moment en un clic.
+      </>
+    ),
+  },
+  pt: {
+    readLiveFailed: 'Não foi possível ler o estado ao vivo da área de trabalho.',
+    profileSaved: (name) => `Perfil da área de trabalho "${name}" salvo.`,
+    profileSaveFailed: 'Falha ao salvar o perfil.',
+    profileSwitched: (name, count) => `Alterado para o perfil "${name}" (${count} ícones posicionados).`,
+    profileDeleted: (name) => `Perfil "${name}" excluído.`,
+    profileLabel: 'Perfil',
+    visualZonesLabel: 'Zonas visuais',
+    customLabel: 'Personalizado',
+    appliedZones: (count, withWp) =>
+      `${count} ícones da área de trabalho posicionados nas zonas${withWp ? ' e papel de parede das zonas aplicado' : ''}.`,
+    applyZonesFailed: 'Falha ao aplicar o layout de zonas.',
+    restoredPartial: (restored, total) => `Restaurado parcialmente (${restored}/${total} ícones).`,
+    restoredFull: (restored) => `Área de trabalho original restaurada (${restored} ícones).`,
+    restoreFailed: 'Falha ao restaurar.',
+    restoreSummary: (restored, total) => `Resumo da restauração: ${restored}/${total} ícones posicionados.`,
+    dismiss: 'Fechar',
+    restoreBtn: 'Restaurar',
+    tabZone: 'Zona',
+    tabStyle: 'Estilo',
+    tabProfiles: 'Perfis',
+    tabGuard: 'Proteção',
+    profilePresets: ['Trabalho', 'Jogos', 'Foco', 'Apresentação'],
+    autoWatchDesc: 'Direciona automaticamente novos ícones da área de trabalho para a zona correspondente.',
+    lastPlaced: 'Último posicionado:',
+    genericError: 'Erro',
+    confirmDesc: (applyWp, applyIcons, iconCount) => (
+      <>
+        Nenhum arquivo será movido para pastas. Seu papel de parede atual e todas as coordenadas dos ícones são salvos automaticamente.
+        {applyWp && ' O papel de parede com zonas identificadas será aplicado.'}
+        {applyIcons && ` ${iconCount} ícones da área de trabalho serão alinhados em suas zonas.`}
+        {' '}Você pode restaurar sua área de trabalho original a qualquer momento em um clique.
+      </>
+    ),
+  },
+};
+
 export function DesktopZonesStudio({
   settings,
   wallpaperUrl,
@@ -57,7 +299,7 @@ export function DesktopZonesStudio({
   onToast,
 }: DesktopZonesStudioProps) {
   const { lang, t } = useI18n();
-  const isEn = lang !== 'tr';
+  const ui = UI[lang];
   const localizedPatterns = useMemo(() => getLocalizedZonePatterns(lang), [lang]);
   const semText = SEMANTIC_GROUP_I18N[lang];
   const onToastRef = useRef(onToast);
@@ -161,9 +403,7 @@ export function DesktopZonesStudio({
       onToastRef.current(
         err instanceof Error
           ? err.message
-          : langRef.current === 'en'
-            ? 'Failed to read live desktop state.'
-            : 'Canlı masaüstü durumu okunamadı.',
+          : UI[langRef.current].readLiveFailed,
         true
       );
     } finally {
@@ -230,14 +470,10 @@ export function DesktopZonesStudio({
       setSavedProfiles(res.profiles);
       setActiveProfileId(res.profile.id);
       setProfileNameInput('');
-      onToast(
-        isEn
-          ? `Saved desktop profile "${res.profile.name}".`
-          : `"${res.profile.name}" masaüstü profili kaydedildi.`
-      );
+      onToast(ui.profileSaved(res.profile.name));
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message : isEn ? 'Failed to save profile.' : 'Profil kaydedilemedi.',
+        err instanceof Error ? err.message : ui.profileSaveFailed,
         true
       );
     } finally {
@@ -263,13 +499,9 @@ export function DesktopZonesStudio({
       const res = await window.kapsul.zones.applyProfile(prof.id);
       if (res.ok) {
         await loadDesktopAndSnapshots();
-        onToast(
-          isEn
-            ? `Switched to "${prof.name}" profile (${res.positionedCount ?? 0} icons placed).`
-            : `"${prof.name}" profiline geçildi (${res.positionedCount ?? 0} ikon yerleştirildi).`
-        );
+        onToast(ui.profileSwitched(prof.name, res.positionedCount ?? 0));
       } else {
-        onToast(res.error || 'Error', true);
+        onToast(res.error || ui.genericError, true);
       }
     } finally {
       setSwitchingProfileId(null);
@@ -280,7 +512,7 @@ export function DesktopZonesStudio({
     const next = await window.kapsul.zones.deleteProfile(profileId);
     setSavedProfiles(next);
     if (activeProfileId === profileId) setActiveProfileId(null);
-    onToast(isEn ? `Deleted profile "${name}".` : `"${name}" profili silindi.`);
+    onToast(ui.profileDeleted(name));
   };
 
   const handlePickCustomImage = async () => {
@@ -309,8 +541,8 @@ export function DesktopZonesStudio({
       const activeNamed = savedProfiles.find((p) => p.id === activeProfileId);
       const res = await window.kapsul.zones.apply({
         label: activeNamed
-          ? `${isEn ? 'Profile' : 'Profil'}: ${activeNamed.name}`
-          : `${isEn ? 'Visual Zones' : 'Görsel Bölgeler'}: ${patMeta?.name ?? 'Custom'}`,
+          ? `${ui.profileLabel}: ${activeNamed.name}`
+          : `${ui.visualZonesLabel}: ${patMeta?.name ?? ui.customLabel}`,
         profileId: activeNamed?.id ?? null,
         profileName: activeNamed?.name ?? null,
         patternId,
@@ -319,14 +551,10 @@ export function DesktopZonesStudio({
         manualOverrides,
       });
       await loadDesktopAndSnapshots();
-      onToast(
-        isEn
-          ? `Placed ${res.positionedCount} desktop icons into zones${res.wallpaperPath ? ' and applied zone wallpaper' : ''}.`
-          : `${res.positionedCount} masaüstü ikonu bölgelere yerleştirildi${res.wallpaperPath ? ' ve bölge arkaplanı uygulandı' : ''}.`
-      );
+      onToast(ui.appliedZones(res.positionedCount, Boolean(res.wallpaperPath)));
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message : isEn ? 'Failed to apply zone layout.' : 'Bölge düzeni uygulanamadı.',
+        err instanceof Error ? err.message : ui.applyZonesFailed,
         true
       );
     } finally {
@@ -342,18 +570,14 @@ export function DesktopZonesStudio({
       await loadDesktopAndSnapshots();
       const hasPartial = res.unplacedIcons.length > 0 || Boolean(res.wallpaperWarning);
       onToast(
-        isEn
-          ? hasPartial
-            ? `Partially restored (${res.restoredIcons}/${res.totalSnapshotIcons} icons).`
-            : `Original desktop restored (${res.restoredIcons} icons).`
-          : hasPartial
-            ? `Kısmi geri yükleme (${res.restoredIcons}/${res.totalSnapshotIcons} simge).`
-            : `Eski masaüstü geri yüklendi (${res.restoredIcons} ikon).`,
+        hasPartial
+          ? ui.restoredPartial(res.restoredIcons, res.totalSnapshotIcons)
+          : ui.restoredFull(res.restoredIcons),
         hasPartial
       );
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message : isEn ? 'Restore failed.' : 'Geri yükleme başarısız.',
+        err instanceof Error ? err.message : ui.restoreFailed,
         true
       );
     } finally {
@@ -416,12 +640,10 @@ export function DesktopZonesStudio({
         <div className="winget-strip error">
           <AlertTriangle size={14} color="var(--status-warn)" />
           <span style={{ flex: 1 }}>
-            {isEn
-              ? `Restore Summary: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} icons placed.`
-              : `Geri Yükleme: ${lastRestoreReport.restoredIcons}/${lastRestoreReport.totalSnapshotIcons} simge yerleştirildi.`}
+            {ui.restoreSummary(lastRestoreReport.restoredIcons, lastRestoreReport.totalSnapshotIcons)}
           </span>
           <button type="button" className="btn btn-sm" onClick={() => setLastRestoreReport(null)}>
-            {isEn ? 'Dismiss' : 'Kapat'}
+            {ui.dismiss}
           </button>
         </div>
       )}
@@ -474,7 +696,7 @@ export function DesktopZonesStudio({
               onClick={() => void handleRestore(latestRestorableSnapshot.id)}
             >
               <RotateCcw size={12} />
-              <span>{isEn ? 'Restore' : 'Geri Yükle'}</span>
+              <span>{ui.restoreBtn}</span>
             </button>
           )}
           <button
@@ -512,7 +734,7 @@ export function DesktopZonesStudio({
               onClick={() => setOpenDrawer('zone')}
             >
               <Layers size={12} />
-              <span>{isEn ? 'Zone' : 'Bölge'}</span>
+              <span>{ui.tabZone}</span>
             </button>
             <button
               type="button"
@@ -520,7 +742,7 @@ export function DesktopZonesStudio({
               onClick={() => setOpenDrawer('appearance')}
             >
               <SlidersHorizontal size={12} />
-              <span>{isEn ? 'Style' : 'Görünüm'}</span>
+              <span>{ui.tabStyle}</span>
             </button>
             <button
               type="button"
@@ -528,7 +750,7 @@ export function DesktopZonesStudio({
               onClick={() => setOpenDrawer('profiles')}
             >
               <Bookmark size={12} />
-              <span>{isEn ? 'Profiles' : 'Profiller'}</span>
+              <span>{ui.tabProfiles}</span>
             </button>
             <button
               type="button"
@@ -536,7 +758,7 @@ export function DesktopZonesStudio({
               onClick={() => setOpenDrawer('protection')}
             >
               <Radar size={12} />
-              <span>{isEn ? 'Guard' : 'Koruma'}</span>
+              <span>{ui.tabGuard}</span>
             </button>
           </div>
 
@@ -693,8 +915,7 @@ export function DesktopZonesStudio({
                 </div>
 
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                  {(isEn ? ['Work', 'Gaming', 'Focus', 'Presentation'] : ['İş', 'Oyun', 'Odak', 'Sunum']).map(
-                    (preset) => (
+                  {ui.profilePresets.map((preset) => (
                       <button
                         key={preset}
                         type="button"
@@ -704,8 +925,7 @@ export function DesktopZonesStudio({
                       >
                         {preset}
                       </button>
-                    )
-                  )}
+                    ))}
                 </div>
 
                 {savedProfiles.length === 0 ? (
@@ -770,11 +990,7 @@ export function DesktopZonesStudio({
                       {settings.autoWatchDesktop ? t('onLabel') : t('offLabel')}
                     </label>
                   </div>
-                  <p className="desk-guard-desc">
-                    {isEn
-                      ? 'Automatically routes new desktop icons into their matching zone.'
-                      : 'Masaüstüne eklenen yeni ikonları otomatik ilgili bölgeye yerleştirir.'}
-                  </p>
+                  <p className="desk-guard-desc">{ui.autoWatchDesc}</p>
                 </div>
 
                 <div className="desk-guard-block">
@@ -808,7 +1024,7 @@ export function DesktopZonesStudio({
 
                 {watchStatus && watchStatus.recentEvents.length > 0 && (
                   <div className="desk-locked-note mono" style={{ fontSize: 10.5 }}>
-                    {isEn ? 'Last placed:' : 'Son yerleştirilen:'} {watchStatus.recentEvents[0].iconName}
+                    {ui.lastPlaced} {watchStatus.recentEvents[0].iconName}
                   </div>
                 )}
               </>
@@ -933,25 +1149,11 @@ export function DesktopZonesStudio({
       <ConfirmModal
         open={confirmOpen}
         title={t('modalZonesTitle')}
-        description={
-          isEn ? (
-            <>
-              No files will be moved into folders. Your current wallpaper and all icon coordinates are backed up automatically.
-              {style.applyWallpaper && ' Labeled zone wallpaper will be applied.'}
-              {style.applyIconPositions &&
-                ` ${plan?.placements.length ?? 0} desktop icons will be aligned into their zones.`}
-              {' '}You can restore your original desktop anytime in one click.
-            </>
-          ) : (
-            <>
-              Hiçbir dosya klasöre taşınmaz; mevcut duvar kağıdın ve tüm ikon koordinatların otomatik yedeklenir.
-              {style.applyWallpaper && ' Etiketli bölge arkaplanı uygulanacak.'}
-              {style.applyIconPositions &&
-                ` ${plan?.placements.length ?? 0} masaüstü ikonu kendi bölgelerine yerleştirilecek.`}
-              {' '}İstediğin zaman tek tıkla <strong>Geri Yükle</strong> yapabilirsin.
-            </>
-          )
-        }
+        description={ui.confirmDesc(
+          style.applyWallpaper,
+          style.applyIconPositions,
+          plan?.placements.length ?? 0
+        )}
         confirmLabel={t('confirmApplyBtn')}
         cancelLabel={t('cancelBtn')}
         variant="primary"

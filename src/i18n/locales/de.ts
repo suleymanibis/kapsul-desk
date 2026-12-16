@@ -15,7 +15,7 @@ export const DE_LOCALE: LocaleBundle = {
     games: {
       label: 'Spiele',
       shortLabel: 'Spiele',
-      description: 'Steam-, Epic-, Riot-, Xbox-Spiele und Game-Launcher',
+      description: 'Steam-, Epic-, Riot- und Xbox-Spiele sowie Spiele-Launcher',
     },
     creative: {
       label: 'Design & Medien',
@@ -23,14 +23,14 @@ export const DE_LOCALE: LocaleBundle = {
       description: 'Grafikdesign, Video-/Audiobearbeitung, 3D und Mediaplayer',
     },
     communication: {
-      label: 'Kommunikation & Soziales',
+      label: 'Kommunikation & Social',
       shortLabel: 'Kommunikation',
       description: 'Messenger, Sprach-/Videoanrufe und E-Mail-Programme',
     },
     productivity: {
       label: 'Büro & Produktivität',
       shortLabel: 'Produktivität',
-      description: 'Dokumentbearbeitung, Notizen, PDF und Cloud-Synchronisierung',
+      description: 'Dokumentenbearbeitung, Notizen, PDF und Cloud-Synchronisierung',
     },
     security: {
       label: 'Sicherheit & Netzwerk',
@@ -40,7 +40,7 @@ export const DE_LOCALE: LocaleBundle = {
     utilities: {
       label: 'System & Werkzeuge',
       shortLabel: 'Werkzeuge',
-      description: 'Packprogramme, Hardware-Monitoring, Screenshots und Systemtools',
+      description: 'Packprogramme, Hardware-Monitore, Screenshot-Tools und Systemwerkzeuge',
     },
     other: {
       label: 'Weitere Apps',
@@ -66,13 +66,13 @@ export const DE_LOCALE: LocaleBundle = {
       name: 'Gamer-Cockpit',
       tagline: 'Spiele, Streaming und Clips im Vordergrund',
       description:
-        'Ordnet Spielverknüpfungen, Discord-/OBS-Streaming-Apps sowie Gameplay-Clips und Screenshots in übersichtliche Bereiche.',
+        'Sortiert Spielverknüpfungen, Discord-/OBS-Streaming-Apps sowie Gameplay-Clips und Screenshots in übersichtliche Bereiche.',
     },
     'minimalist-zen': {
-      name: 'Minimalistisch & Aufgeräumt',
+      name: 'Minimalistisch & aufgeräumt',
       tagline: 'Verknüpfungen behalten, lose Dateien archivieren',
       description:
-        'Verschiebt alle losen Dateien in einen datierten Ordner "Masaustu_Arsivi" mit Unterordnern und hält den Desktop makellos frei.',
+        'Verschiebt alle losen Dateien in einen datierten Ordner "Masaustu_Arsivi" mit Unterordnern und hält den Desktop sauber und aufgeräumt.',
     },
     'by-file-type': {
       name: 'Klassisch nach Dateityp',
@@ -84,13 +84,13 @@ export const DE_LOCALE: LocaleBundle = {
       name: 'Chronologisches Archiv',
       tagline: 'Zeitliche Gruppierung nach Jahr und Monat',
       description:
-        'Gruppiert lose Dateien nach Änderungsdatum wie Arsiv_2026-11 – ideal für Projektphasen und intensive Arbeitszeiten.',
+        'Gruppiert lose Dateien nach Änderungsdatum in Ordner wie Arsiv_2026-11 – ideal für Projektphasen und Meilensteine.',
     },
   },
 
   zonePatterns: {
     'command-quad': {
-      name: 'Kommando-Quad',
+      name: 'Kommando-Raster',
       tagline: '4 ausgewogene Zonen, klare Titel',
       description:
         'Erstellt vier klar beschriftete Bereiche für Entwicklung, Spiele, Browser/Chat und Ordner/System.',
@@ -105,7 +105,7 @@ export const DE_LOCALE: LocaleBundle = {
       name: 'Entwickler-Werkbank',
       tagline: 'Breite IDE-Spalte links + Projekte & System',
       description:
-        'Reserviert die breite linke Spalte für IDEs und Dev-Tools, die Mitte für Ordner/Dokumente und rechts für Browser & System.',
+        'Reserviert die breite linke Spalte für IDEs und Dev-Tools, die Mitte für Ordner/Dokumente und die rechte Seite für Browser & System.',
       zones: {
         'dev-main': { title: 'IDE & ENTWICKLUNG', subtitle: 'VS Code, IntelliJ, Git, Terminal' },
         projects: { title: 'ORDNER & PROJEKTE', subtitle: 'Arbeitsordner und Repositories' },
@@ -155,14 +155,14 @@ export const DE_LOCALE: LocaleBundle = {
       title: 'Temporäre Benutzerdateien',
       description:
         'Temporäre App-Dateien älter als 24 Stunden. Apps erstellen sie bei Bedarf neu; aktive Dateien werden übersprungen.',
-      badge: 'Wiederherstellbar',
+      badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
     'browser-cache': {
       title: 'Browser-Caches',
       description:
         'Caches werden bei Bedarf neu aufgebaut. Nur Cache-Ordner werden gescannt; Cookies und Anmeldedaten bleiben unberührt.',
-      badge: 'Wiederherstellbar',
+      badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
     'recycle-bin': {
@@ -176,13 +176,13 @@ export const DE_LOCALE: LocaleBundle = {
       title: 'Temporäre Windows-Dateien',
       description:
         'Temporäre Systemdateien älter als 24 Stunden in Windows Temp. Gesperrte Dateien werden übersprungen.',
-      badge: 'Wiederherstellbar',
+      badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
     'crash-dumps': {
       title: 'Absturzberichte & Shader',
       description:
-        'Anwendungs-Absturzprotokolle und veraltete Direct3D-Shader-Caches. Nur zur Fehleranalyse nach Abstürzen nötig.',
+        'Absturzprotokolle von Apps und veraltete Direct3D-Shader-Caches. Nur zur Fehleranalyse nach Abstürzen nötig.',
       badge: 'Fehlerprotokolle',
       badgeTone: 'neutral',
     },
@@ -190,13 +190,13 @@ export const DE_LOCALE: LocaleBundle = {
       title: 'Miniaturansichten-Cache',
       description:
         'Vorschau-Cache des Explorers. Windows erstellt Miniaturansichten beim Öffnen von Ordnern automatisch neu.',
-      badge: 'Wiederherstellbar',
+      badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
     'old-installers': {
       title: 'Alte Installationsdateien',
       description:
-        'Installationspakete älter als 30 Tage in Downloads. Behalte Pakete, die offline neu installiert werden sollen.',
+        'Installationspakete älter als 30 Tage im Ordner Downloads. Pakete für spätere Offline-Installationen behalten.',
       badge: 'Inhalt prüfen',
       badgeTone: 'review',
     },
@@ -211,14 +211,14 @@ export const DE_LOCALE: LocaleBundle = {
       title: 'Entwickler-Caches',
       description:
         'Paket-Caches von npm, pnpm, Yarn, pip, NuGet, Gradle und Cargo. Pakete werden bei Bedarf erneut geladen.',
-      badge: 'Wiederherstellbar',
+      badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
     'gamer-caches': {
       title: 'Gamer-Caches',
       description:
-        'NVIDIA/AMD-Shader-Caches und Steam-_CommonRedist-Reste. Shader werden beim nächsten Spielstart neu kompiliert.',
-      badge: 'Wiederherstellbar',
+        'NVIDIA/AMD-Shader-Caches und _CommonRedist-Reste von Steam. Shader werden beim nächsten Spielstart neu kompiliert.',
+      badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
   },
@@ -273,7 +273,7 @@ export const DE_LOCALE: LocaleBundle = {
     tabUsage: 'Systemzustand',
     tabUsageSub: 'Status, RAM & CPU',
     tabSettings: 'Einstellungen',
-    tabSettingsSub: 'Design, Sprache & Automation',
+    tabSettingsSub: 'Design, Sprache & Automatisierung',
     tabAbout: 'Über',
     tabAboutSub: 'Version & Links',
 
@@ -312,7 +312,7 @@ export const DE_LOCALE: LocaleBundle = {
     viewGrid: 'Raster',
     allCategories: 'Alle Kategorien',
     appsScanningMsg: 'Installierte Programme und Spielebibliotheken werden gescannt...',
-    appsEmptyMsg: 'Keine Anwendungen passen zu deinem Filter.',
+    appsEmptyMsg: 'Keine passenden Anwendungen für diesen Filter gefunden.',
     launchBtn: 'Öffnen',
     launchTitle: 'Anwendung starten',
     openFolderTitle: 'Im Ordner anzeigen',
@@ -339,7 +339,7 @@ export const DE_LOCALE: LocaleBundle = {
     recommendedBadge: 'Empfohlen',
     optKeepShortcuts: 'App-Verknüpfungen auf dem Desktop belassen',
     optIncludeFolders: 'Bestehende Ordner einbeziehen',
-    optPrefixNumbers: 'Nummern-Präfixe hinzufügen',
+    optPrefixNumbers: 'Nummernpräfixe hinzufügen',
     blueprintTitle: 'Desktop-Vorschau',
     toMoveWord: 'zu verschieben',
     toKeepWord: 'behalten',
@@ -354,14 +354,14 @@ export const DE_LOCALE: LocaleBundle = {
     colSize: 'Größe',
     folderWord: 'Ordner',
     desktopHistoryTitle: 'Verlauf',
-    undoneBadge: 'Rückgängig',
+    undoneBadge: 'Widerrufen',
     undoBtn: 'Rückgängig',
     modalDesktopTitle: 'Desktop-Layout anwenden',
     cancelBtn: 'Abbrechen',
     confirmApplyBtn: 'Anwenden',
 
     // Desktop Zones Studio
-    autoWatchBarTitle: 'Desktop Auto-Wächter',
+    autoWatchBarTitle: 'Desktop-Auto-Wächter',
     autoWatchBarDesc: 'Platziert neue Desktop-Elemente automatisch in der passenden Zone.',
     desktopIconsLabel: 'Symbole',
     readingDesktop: 'Desktop wird gelesen...',
@@ -375,7 +375,7 @@ export const DE_LOCALE: LocaleBundle = {
     appearanceHeading: 'Hintergrund & Stil',
     themeCurrentWp: 'Aktuelles Hintergrundbild',
     themeObsidian: 'Obsidian',
-    themeSlate: 'Mitternacht-Schiefer',
+    themeSlate: 'Mitternachtsschiefer',
     themeAmber: 'Bernstein-Studio',
     themeCustom: 'Eigenes Bild',
     panelOpacity: 'Deckkraft der Felder',
@@ -387,8 +387,8 @@ export const DE_LOCALE: LocaleBundle = {
     zoneTitleLabel: 'Titel',
     zoneSubLabel: 'Beschreibung',
     accentColorLabel: 'Akzentfarbe',
-    iconAssignHeading: 'Symbol-Zuordnungen',
-    iconAssignHint: 'Weise unten jedes Symbol einer anderen Zone zu.',
+    iconAssignHeading: 'Symbolzuordnungen',
+    iconAssignHint: 'Weise unten ein beliebiges Symbol einer anderen Zone zu.',
     colDeskIcon: 'Symbol',
     colDetectedType: 'Typ',
     colAssignedZone: 'Zone',
@@ -425,19 +425,19 @@ export const DE_LOCALE: LocaleBundle = {
     modeCustomRules: 'Eigene Regeln',
     optScanSubfolders: 'Unterordner einbeziehen',
     optGroupRare: 'Seltene Endungen bündeln',
-    optAddPrefix: 'Nummern-Präfixe hinzufügen',
+    optAddPrefix: 'Nummernpräfixe hinzufügen',
     customRulesHeading: 'Eigene Regeln',
     addRuleBtn: 'Regel hinzufügen',
     saveRulesBtn: 'Speichern',
     folderEmptyPickTitle: 'Ordner zum Sortieren wählen',
-    folderEmptyPickSub: 'Wähle oben einen Schnellordner oder durchsuche ein beliebiges Verzeichnis.',
+    folderEmptyPickSub: 'Wähle oben einen Schnellordner oder suche ein beliebiges Verzeichnis aus.',
     folderScanning: 'Ordner wird gescannt...',
     folderBucketsHeading: 'Zielordner',
     fileMoveDetailsHeading: 'Verschiebevorschau',
     colFile: 'Datei',
     colTargetCat: 'Zielordner',
     colRule: 'Regel',
-    noNewFilesMsg: 'Mit diesem Modus gibt es keine Dateien zum Verschieben.',
+    noNewFilesMsg: 'In diesem Modus gibt es keine Dateien zum Verschieben.',
     folderHistoryHeading: 'Verlauf',
     modalFolderTitle: 'Ordner sortieren',
     modalFolderConfirm: 'Sortieren',
@@ -460,7 +460,7 @@ export const DE_LOCALE: LocaleBundle = {
     replaceLabel: 'Ersetzen',
     caseLabel: 'Schreibweise',
     caseKeep: 'Original behalten',
-    caseTitle: 'Titel-Schreibweise',
+    caseTitle: 'Titelschreibweise',
     caseLower: 'kleinschreibung',
     caseUpper: 'GROSSSCHREIBUNG',
     caseSlug: 'Bereinigter Name',
@@ -514,7 +514,7 @@ export const DE_LOCALE: LocaleBundle = {
     cleanerReadyTitle: 'Bereit für den Scan',
     startScanBtn: 'Scan starten',
     cleanerScanningMsg: 'Temporäre Dateien und Caches werden gescannt...',
-    riskSafe: 'Wiederherstellbar',
+    riskSafe: 'Neu erstellbar',
     riskReview: 'Inhalt prüfen',
     itemsWord: 'Elemente',
     largestSamplesHeading: 'Dateien',
@@ -522,14 +522,14 @@ export const DE_LOCALE: LocaleBundle = {
     modalPermTitle: 'Endgültiges Löschen bestätigen',
     modalCleanTitle: 'Bereinigung bestätigen',
     modalPermConfirm: 'Endgültig löschen',
-    modalCleanConfirm: 'In Papierkorb verschieben',
+    modalCleanConfirm: 'In den Papierkorb verschieben',
 
     // Settings View
     settingsHeading: 'Einstellungen',
-    settingsDesc: 'Design, Sprache, Wächter, Tastenkürzel und Profil-Backups verwalten.',
+    settingsDesc: 'Design, Sprache, Auto-Wächter, Tastenkürzel und Profil-Backups verwalten.',
     secLanguage: 'Sprache',
     secLanguageDesc: 'Wechselt die Sprache der Oberfläche sofort.',
-    secAutoWatch: 'Desktop Auto-Wächter',
+    secAutoWatch: 'Desktop-Auto-Wächter',
     secAutoWatchDesc:
       'Platziert neu hinzugefügte Desktop-Elemente automatisch in der passenden visuellen Zone.',
     toggleAutoWatch: 'Neue Desktop-Elemente automatisch platzieren',
@@ -548,12 +548,12 @@ export const DE_LOCALE: LocaleBundle = {
     // About View
     aboutHeading: 'Über',
     aboutTagline:
-      'Open-Source Desktop-Organizer, App-Manager und Datenträgerbereinigung für Windows 10 & 11.',
+      'Open-Source-Desktop-Organizer, App-Manager und Datenträgerbereinigung für Windows 10 & 11.',
     aboutDeveloper: 'Entwickler',
     aboutLicense: 'Lizenz',
     aboutRuntime: 'Laufzeitumgebung',
     aboutLinks: 'Links',
-    aboutPortfolio: 'Website',
+    aboutPortfolio: 'Webseite',
     aboutAppPage: 'App-Seite',
     aboutGithub: 'GitHub',
     aboutReleases: 'Versionen',
@@ -568,11 +568,11 @@ export const DE_LOCALE: LocaleBundle = {
     modalCriticalBanner: 'KRITISCHE SYSTEMWARNUNG',
     modalWarningBanner: 'WICHTIGER APP-HINWEIS',
     critReasonDriver:
-      'Dies ist eine Hardware-Treiberkomponente. Das Entfernen kann Anzeige, Audio oder Systemstabilität beeinträchtigen.',
+      'Dies ist eine Hardware-Treiberkomponente. Das Entfernen kann Anzeige, Audio oder die Systemstabilität beeinträchtigen.',
     critReasonWindows:
-      'Dies ist ein Windows-Kerntool. Das Entfernen kann grundlegende Betriebssystemfunktionen stören.',
+      'Dies ist ein Windows-Kernwerkzeug. Das Entfernen kann grundlegende Betriebssystemfunktionen beeinträchtigen.',
     critReasonSecurity:
-      'Dies ist ein Sicherheits-, Antivirus- oder Passwort-Tool. Sichere deine Daten vor dem Entfernen.',
+      'Dies ist ein Sicherheits-, Antiviren- oder Passwort-Tool. Sichere deine Daten vor dem Entfernen.',
     critReasonRuntime:
       'Dies ist eine gemeinsame Laufzeitabhängigkeit. Andere Apps benötigen sie möglicherweise.',
     critReasonOem:
@@ -583,7 +583,7 @@ export const DE_LOCALE: LocaleBundle = {
 
     // Startup Manager
     startupHeading: 'Autostart-Anwendungen',
-    startupDesc: 'Steuere Apps, die mit Windows starten, oder füge neue Einträge hinzu.',
+    startupDesc: 'Verwalte Apps, die mit Windows starten, oder füge neue Einträge hinzu.',
     addStartupBtn: 'App hinzufügen',
     kpiStartupTotal: 'Einträge gesamt',
     kpiStartupEnabled: 'Aktiviert',
@@ -604,8 +604,8 @@ export const DE_LOCALE: LocaleBundle = {
     startupPickInstalledTab: 'Installierte Apps',
     startupPickFileTab: 'Datei wählen',
     startupNameLabel: 'Name',
-    startupPathLabel: 'Ausführbarer Pfad',
-    startupArgsLabel: 'Argumente',
+    startupPathLabel: 'Programmpfad',
+    startupArgsLabel: 'Startparameter',
     startupBrowseBtn: 'Durchsuchen',
     startupEmptyMsg: 'Keine Autostart-Einträge gefunden.',
     startupDeleteTitle: 'Eintrag entfernen',
@@ -626,7 +626,7 @@ export const DE_LOCALE: LocaleBundle = {
     usageRangeToday: 'Heute',
     usageRange7d: '7 Tage',
     usageRangeAll: 'Gesamt',
-    usageOnlyRunning: 'Nur laufende',
+    usageOnlyRunning: 'Nur laufende Apps',
     usageResetBtn: 'Zurücksetzen',
     usageRefreshBtn: 'Aktualisieren',
     kpiUsageActiveTime: 'Aktive Zeit',
@@ -669,7 +669,7 @@ export const DE_LOCALE: LocaleBundle = {
     updateStatusAvailable: 'Update verfügbar',
     updateStatusDownloading: 'Wird heruntergeladen...',
     updateStatusDownloaded: 'Bereit zur Installation',
-    updateStatusInstalling: 'Installer wird gestartet...',
+    updateStatusInstalling: 'Setup wird gestartet...',
     updateStatusError: 'Prüfung fehlgeschlagen',
     updateModalTitle: 'Kapsül-Update',
     updateCurrentLabel: 'Aktuell',
@@ -681,18 +681,18 @@ export const DE_LOCALE: LocaleBundle = {
     updateNoNotes: 'Keine weiteren Hinweise.',
     updateSkippedNotice: 'Version übersprungen. Du kannst sie jederzeit hier installieren.',
     updatePortableNote: 'Die portable Anwendung wird direkt aktualisiert und neu gestartet.',
-    updateInstallerNote: 'Das Setup aktualisiert die App unter Beibehaltung deiner Einstellungen.',
+    updateInstallerNote: 'Das Setup aktualisiert die App und behält deine Einstellungen bei.',
     secUpdates: 'App-Updates',
     secUpdatesDesc: 'Prüft GitHub-Releases im Hintergrund. Updates sind immer optional.',
-    secUpdatesDescStore: 'Prüft Microsoft Store und GitHub-Releases.',
-    updateStorePendingPill: 'Store ausstehend',
+    secUpdatesDescStore: 'Prüft den Microsoft Store und GitHub-Releases.',
+    updateStorePendingPill: 'Store-Prüfung',
     updateStorePendingNote: 'Auf GitHub veröffentlicht, wartet auf Store-Freigabe.',
     updateSha256Verified: 'SHA-256 verifiziert',
     toggleAutoCheckUpdates: 'Beim Start nach Updates suchen',
     updateLastChecked: 'Zuletzt geprüft',
 
     // Folder Auto-Watch, Anti-Scramble, Profiles, Backup
-    secFolderAutoWatch: 'Ordner Auto-Wächter',
+    secFolderAutoWatch: 'Ordner-Auto-Wächter',
     secFolderAutoWatchDesc:
       'Sortiert neue Dateien im überwachten Ordner automatisch. Laufende Browser-Downloads werden sicher abgewartet.',
     toggleFolderAutoWatch: 'Neue Dateien automatisch sortieren',
@@ -704,7 +704,7 @@ export const DE_LOCALE: LocaleBundle = {
 
     secAntiScramble: 'Symbol-Schutzsperre',
     secAntiScrambleDesc:
-      'Stellt Desktop-Symbolpositionen nach Monitor- oder Vollbildspiel-Auflösungswechseln automatisch wieder her.',
+      'Stellt Desktop-Symbolpositionen nach Monitor- oder Auflösungswechseln in Vollbildspielen automatisch wieder her.',
     toggleAntiScramble: 'Symbolpositionen bei Auflösungswechsel schützen',
     antiScrambleLockedLabel: 'Gesperrte Auflösung',
     antiScrambleRestoresLabel: 'Wiederherstellungen',
@@ -715,7 +715,7 @@ export const DE_LOCALE: LocaleBundle = {
     zoneProfileSaveBtn: 'Speichern',
     zoneProfileApplyBtn: 'Anwenden',
     zoneProfileDeleteTitle: 'Profil löschen',
-    zoneProfileTrayHint: 'Gespeicherte Profile über Infobereich oder Befehlspalette wechseln.',
+    zoneProfileTrayHint: 'Gespeicherte Profile über den Infobereich oder die Befehlspalette wechseln.',
     zoneProfileEmptyHint: 'Speichere dieses Layout unter einem Namen für den Wechsel per Klick.',
 
     secBackupRestore: 'Einstellungen sichern',
@@ -734,16 +734,17 @@ export const DE_LOCALE: LocaleBundle = {
     groupsContextMenuToggle: 'Zum Desktop-Kontextmenü hinzufügen',
     groupsContextMenuHint: 'Keine Adminrechte nötig · Auch im Infobereich verfügbar',
     groupsTemplatesHeading: 'Vorlagen',
-    groupsAutoPopulateOpt: 'Bestehende Desktop-Elemente in Vorlage einsortieren',
+    groupsAutoPopulateOpt: 'Bestehende Desktop-Elemente in die Vorlage einsortieren',
     groupsActiveListHeading: 'Aktive Gruppen',
-    groupsDirectEditHint: 'Direkt auf dem Desktop verschieben, skalieren, fixieren oder einklappen.',
+    groupsDirectEditHint:
+      'Direkt auf dem Desktop verschieben, in der Größe anpassen, fixieren oder einklappen.',
     groupsEmptyTitle: 'Keine aktiven Gruppenfenster',
-    groupsEmptySub: 'Wähle oben eine Vorlage oder klicke auf Neue Gruppe.',
+    groupsEmptySub: 'Wähle oben eine Vorlage oder klicke auf „Neue Gruppe“.',
     groupsDeleteTitle: 'Gruppe löschen',
 
     // Appearance & Theme
     secTheme: 'Erscheinungsbild',
-    secThemeDesc: 'Zwischen Dunkel-, Hell- oder Windows-Systemdesign wechseln.',
+    secThemeDesc: 'Zwischen dunklem, hellem oder dem Windows-Systemdesign wechseln.',
     themeDark: 'Dunkel',
     themeLight: 'Hell',
     themeSystem: 'System',
@@ -754,7 +755,7 @@ export const DE_LOCALE: LocaleBundle = {
     secPaletteShortcut: 'Globale Befehlspalette',
     secPaletteShortcutDesc:
       'Drücke in Kapsül jederzeit Strg+K, um Apps zu starten, Profile zu wechseln oder Schnellaktionen auszuführen.',
-    toggleAltSpaceShortcut: 'Globales Tastenkürzel Alt+Leertaste systemweit in Windows aktivieren',
+    toggleAltSpaceShortcut: 'Tastenkürzel Alt+Leertaste systemweit in Windows aktivieren',
 
     // WinGet App Updater
     wingetCheckBtn: 'Updates suchen',
@@ -765,18 +766,18 @@ export const DE_LOCALE: LocaleBundle = {
     wingetBadgePrefix: 'Update',
     wingetFilterUpdates: 'Aktualisierbar',
     wingetUpToDateToast: 'Alle WinGet-Pakete sind auf dem neuesten Stand.',
-    wingetBannerSub: 'Wird im Hintergrund über das offizielle Windows WinGet aktualisiert.',
+    wingetBannerSub: 'Wird im Hintergrund über das offizielle WinGet von Windows aktualisiert.',
     wingetUnmatchedHeading: 'Weitere Paket-Updates',
     wingetCancelBatchBtn: 'Stoppen',
 
     // Post-Uninstall Safe Leftover Scanner
-    leftoverPromptTitle: 'Reste scannen',
+    leftoverPromptTitle: 'Restdateien scannen',
     leftoverPromptDesc:
       'Kapsül löscht niemals automatisch Restdateien. Prüfe verbleibende Ordner und verschiebe die Auswahl in den Papierkorb.',
-    leftoverScanBtn: 'Reste scannen',
+    leftoverScanBtn: 'Restdateien scannen',
     leftoverScanningBtn: 'Wird gescannt...',
     leftoverNoneFound: 'Keine verbleibenden Ordner für diese App gefunden.',
-    leftoverCleanSelectedBtn: 'In Papierkorb verschieben',
+    leftoverCleanSelectedBtn: 'In den Papierkorb verschieben',
     leftoverSkipBtn: 'Überspringen',
     leftoverConfidenceHigh: 'Hohe Sicherheit',
     leftoverConfidenceMed: 'Mittlere Sicherheit',
@@ -784,13 +785,13 @@ export const DE_LOCALE: LocaleBundle = {
 
     // Cleaner Sub-Tabs, Duplicates, Large Files, Dev & Gamer Packs
     cleanerTabSystem: 'Systembereinigung',
-    cleanerTabDisk: 'Duplikate & Große Dateien',
+    cleanerTabDisk: 'Duplikate & große Dateien',
     cleanerTabDevGamer: 'Entwickler & Gamer',
     diskScopeHeading: 'Zielordner',
     diskScanBtn: 'Speicher analysieren',
     diskScanningBtn: 'Wird analysiert...',
     diskMinDupLabel: 'Min. Duplikatgröße',
-    diskMinLargeLabel: 'Min. Große Datei',
+    diskMinLargeLabel: 'Min. große Datei',
     diskAlgoBadge: '3-Stufen-SHA-256-Engine',
     diskDupHeading: 'Doppelte Dateien',
     diskLargeHeading: 'Große Dateien',
@@ -798,14 +799,14 @@ export const DE_LOCALE: LocaleBundle = {
     diskCopyBadge: 'Kopie',
     diskSelectCopiesBtn: 'Zusätzliche Kopien wählen',
     diskClearSelBtn: 'Auswahl aufheben',
-    diskTrashSelectedBtn: 'In Papierkorb verschieben',
+    diskTrashSelectedBtn: 'In den Papierkorb verschieben',
     diskEmptyTitle: 'Nach Duplikaten und großen Dateien suchen',
     diskEmptySub:
       'Geschützte Systemordner werden übersprungen und die älteste Originaldatei bleibt immer erhalten.',
     diskNoDuplicates: 'Keine Duplikate oberhalb dieses Schwellenwerts gefunden.',
     diskNoLargeFiles: 'Keine großen Dateien oberhalb dieses Schwellenwerts gefunden.',
-    kpiWastedSpace: 'Duplikat-Verschwendung',
-    kpiDuplicateGroups: 'Duplikat-Gruppen',
+    kpiWastedSpace: 'Verschwendeter Speicher',
+    kpiDuplicateGroups: 'Duplikatgruppen',
     kpiLargeFiles: 'Große Dateien',
     kpiStageFilter: 'Filtereffizienz',
     devGamerNotice:
@@ -817,7 +818,7 @@ export const DE_LOCALE: LocaleBundle = {
     nmScanningBtn: 'Wird gescannt...',
     nmMinAgeLabel: 'Inaktivitätszeit',
     nmDaysSuffix: 'Tage+',
-    nmDaysAgoSuffix: 'Tagen',
+    nmDaysAgoSuffix: 'Tage her',
     nmCleanSelectedBtn: 'Auswahl bereinigen',
     nmEmptyMsg: 'Keine veralteten node_modules-Ordner gefunden.',
   },

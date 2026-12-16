@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AppLanguage,
   BulkRenameCaseMode,
   BulkRenameOptions,
   BulkRenamePreviewItem,
@@ -42,6 +43,143 @@ const GROUP_COLORS: Record<SubfolderCategoryGroup, string> = {
 
 type ToolDrawer = 'none' | 'move' | 'bulk-rename' | 'auto-group';
 
+interface SubfolderUi {
+  readSubfoldersFailed: string;
+  renameFailed: string;
+  renamedOne: (oldName: string, newName: string) => string;
+  createdSubfolder: (name: string) => string;
+  enterTargetFolderName: string;
+  invalidFolderName: string;
+  noDestinationSelected: string;
+  movedPartial: (moved: number, failed: number) => string;
+  movedSuccess: (moved: number) => string;
+  renamedBatchPartial: (renamed: number, failed: number) => string;
+  renamedBatchSuccess: (renamed: number) => string;
+  autoGroupLabel: string;
+  groupedPartial: (moved: number, failed: number) => string;
+  groupedSuccess: (moved: number, buckets: number) => string;
+  newGroupPlaceholder: string;
+  prefixPlaceholder: string;
+  genericError: string;
+}
+
+const UI: Record<AppLanguage, SubfolderUi> = {
+  tr: {
+    readSubfoldersFailed: 'Alt klasörler okunamadı.',
+    renameFailed: 'Yeniden adlandırma başarısız.',
+    renamedOne: (oldName, newName) => `"${oldName}" klasörü "${newName}" olarak yeniden adlandırıldı.`,
+    createdSubfolder: (name) => `"${name}" alt klasörü oluşturuldu.`,
+    enterTargetFolderName: 'Yeni hedef klasör adını gir.',
+    invalidFolderName: 'Geçersiz klasör adı. Özel yol karakterleri kullanılamaz.',
+    noDestinationSelected: 'Hedef klasör seçilmedi.',
+    movedPartial: (moved, failed) => `${moved} klasör taşındı, ${failed} klasörde hata oluştu.`,
+    movedSuccess: (moved) => `${moved} alt klasör hedef klasöre taşındı.`,
+    renamedBatchPartial: (renamed, failed) => `${renamed} klasör yeniden adlandırıldı, ${failed} başarısız.`,
+    renamedBatchSuccess: (renamed) => `${renamed} alt klasör yeniden adlandırıldı.`,
+    autoGroupLabel: 'Alt Klasör Gruplama',
+    groupedPartial: (moved, failed) => `${moved} alt klasör gruplandı, ${failed} başarısız.`,
+    groupedSuccess: (moved, buckets) => `${moved} alt klasör ${buckets} kategori grubuna taşındı.`,
+    newGroupPlaceholder: '01_Projeler / Arsiv_2026',
+    prefixPlaceholder: 'Proje_',
+    genericError: 'Hata',
+  },
+  en: {
+    readSubfoldersFailed: 'Failed to read subfolders.',
+    renameFailed: 'Rename failed.',
+    renamedOne: (oldName, newName) => `Renamed "${oldName}" to "${newName}".`,
+    createdSubfolder: (name) => `Created subfolder "${name}".`,
+    enterTargetFolderName: 'Enter a target folder name.',
+    invalidFolderName: 'Invalid folder name. Special path characters are not allowed.',
+    noDestinationSelected: 'No destination selected.',
+    movedPartial: (moved, failed) => `Moved ${moved} folders, ${failed} failed.`,
+    movedSuccess: (moved) => `Moved ${moved} subfolders into destination.`,
+    renamedBatchPartial: (renamed, failed) => `Renamed ${renamed} folders, ${failed} failed.`,
+    renamedBatchSuccess: (renamed) => `Renamed ${renamed} subfolders.`,
+    autoGroupLabel: 'Subfolder Auto-Group',
+    groupedPartial: (moved, failed) => `Grouped ${moved} subfolders, ${failed} failed.`,
+    groupedSuccess: (moved, buckets) => `Grouped ${moved} subfolders into ${buckets} categories.`,
+    newGroupPlaceholder: '01_Projects / Archive_2026',
+    prefixPlaceholder: 'Project_',
+    genericError: 'Error',
+  },
+  de: {
+    readSubfoldersFailed: 'Unterordner konnten nicht gelesen werden.',
+    renameFailed: 'Umbenennen fehlgeschlagen.',
+    renamedOne: (oldName, newName) => `„${oldName}“ in „${newName}“ umbenannt.`,
+    createdSubfolder: (name) => `Unterordner „${name}“ erstellt.`,
+    enterTargetFolderName: 'Zielordnernamen eingeben.',
+    invalidFolderName: 'Ungültiger Ordnername. Sonderzeichen für Pfade sind nicht zulässig.',
+    noDestinationSelected: 'Kein Ziel ausgewählt.',
+    movedPartial: (moved, failed) => `${moved} Ordner verschoben, ${failed} fehlgeschlagen.`,
+    movedSuccess: (moved) => `${moved} Unterordner ins Ziel verschoben.`,
+    renamedBatchPartial: (renamed, failed) => `${renamed} Ordner umbenannt, ${failed} fehlgeschlagen.`,
+    renamedBatchSuccess: (renamed) => `${renamed} Unterordner umbenannt.`,
+    autoGroupLabel: 'Unterordner-Gruppierung',
+    groupedPartial: (moved, failed) => `${moved} Unterordner gruppiert, ${failed} fehlgeschlagen.`,
+    groupedSuccess: (moved, buckets) => `${moved} Unterordner in ${buckets} Kategorien gruppiert.`,
+    newGroupPlaceholder: '01_Projekte / Archiv_2026',
+    prefixPlaceholder: 'Projekt_',
+    genericError: 'Fehler',
+  },
+  es: {
+    readSubfoldersFailed: 'No se pudieron leer las subcarpetas.',
+    renameFailed: 'Error al renombrar.',
+    renamedOne: (oldName, newName) => `"${oldName}" renombrada a "${newName}".`,
+    createdSubfolder: (name) => `Subcarpeta "${name}" creada.`,
+    enterTargetFolderName: 'Ingresa un nombre para la carpeta de destino.',
+    invalidFolderName: 'Nombre de carpeta no válido. No se permiten caracteres especiales de ruta.',
+    noDestinationSelected: 'No se seleccionó ningún destino.',
+    movedPartial: (moved, failed) => `Se movieron ${moved} carpetas, ${failed} con error.`,
+    movedSuccess: (moved) => `Se movieron ${moved} subcarpetas al destino.`,
+    renamedBatchPartial: (renamed, failed) => `Se renombraron ${renamed} carpetas, ${failed} con error.`,
+    renamedBatchSuccess: (renamed) => `Se renombraron ${renamed} subcarpetas.`,
+    autoGroupLabel: 'Agrupación de subcarpetas',
+    groupedPartial: (moved, failed) => `Se agruparon ${moved} subcarpetas, ${failed} con error.`,
+    groupedSuccess: (moved, buckets) => `Se agruparon ${moved} subcarpetas en ${buckets} categorías.`,
+    newGroupPlaceholder: '01_Proyectos / Archivo_2026',
+    prefixPlaceholder: 'Proyecto_',
+    genericError: 'Error',
+  },
+  fr: {
+    readSubfoldersFailed: 'Impossible de lire les sous-dossiers.',
+    renameFailed: 'Échec du renommage.',
+    renamedOne: (oldName, newName) => `« ${oldName} » renommé en « ${newName} ».`,
+    createdSubfolder: (name) => `Sous-dossier « ${name} » créé.`,
+    enterTargetFolderName: 'Saisissez un nom de dossier cible.',
+    invalidFolderName: 'Nom de dossier invalide. Les caractères spéciaux de chemin ne sont pas autorisés.',
+    noDestinationSelected: 'Aucune destination sélectionnée.',
+    movedPartial: (moved, failed) => `${moved} dossiers déplacés, ${failed} en échec.`,
+    movedSuccess: (moved) => `${moved} sous-dossiers déplacés vers la destination.`,
+    renamedBatchPartial: (renamed, failed) => `${renamed} dossiers renommés, ${failed} en échec.`,
+    renamedBatchSuccess: (renamed) => `${renamed} sous-dossiers renommés.`,
+    autoGroupLabel: 'Regroupement automatique',
+    groupedPartial: (moved, failed) => `${moved} sous-dossiers regroupés, ${failed} en échec.`,
+    groupedSuccess: (moved, buckets) => `${moved} sous-dossiers regroupés en ${buckets} catégories.`,
+    newGroupPlaceholder: '01_Projets / Archives_2026',
+    prefixPlaceholder: 'Projet_',
+    genericError: 'Erreur',
+  },
+  pt: {
+    readSubfoldersFailed: 'Não foi possível ler as subpastas.',
+    renameFailed: 'Falha ao renomear.',
+    renamedOne: (oldName, newName) => `"${oldName}" renomeada para "${newName}".`,
+    createdSubfolder: (name) => `Subpasta "${name}" criada.`,
+    enterTargetFolderName: 'Digite o nome da pasta de destino.',
+    invalidFolderName: 'Nome de pasta inválido. Caracteres especiais de caminho não são permitidos.',
+    noDestinationSelected: 'Nenhum destino selecionado.',
+    movedPartial: (moved, failed) => `${moved} pastas movidas, ${failed} com falha.`,
+    movedSuccess: (moved) => `${moved} subpastas movidas para o destino.`,
+    renamedBatchPartial: (renamed, failed) => `${renamed} pastas renomeadas, ${failed} com falha.`,
+    renamedBatchSuccess: (renamed) => `${renamed} subpastas renomeadas.`,
+    autoGroupLabel: 'Agrupamento de subpastas',
+    groupedPartial: (moved, failed) => `${moved} subpastas agrupadas, ${failed} com falha.`,
+    groupedSuccess: (moved, buckets) => `${moved} subpastas agrupadas em ${buckets} categorias.`,
+    newGroupPlaceholder: '01_Projetos / Arquivo_2026',
+    prefixPlaceholder: 'Projeto_',
+    genericError: 'Erro',
+  },
+};
+
 export function SubfolderManagerPanel({
   folderPath,
   refreshKey,
@@ -49,6 +187,7 @@ export function SubfolderManagerPanel({
   onChanged,
 }: SubfolderManagerPanelProps) {
   const { lang, t } = useI18n();
+  const ui = UI[lang];
   const groupText = SUBFOLDER_GROUP_I18N[lang];
   const onChangedRef = useRef(onChanged);
   const langRef = useRef(lang);
@@ -100,9 +239,7 @@ export function SubfolderManagerPanel({
       await onChangedRef.current(
         err instanceof Error
           ? err.message
-          : langRef.current === 'en'
-            ? 'Failed to read subfolders.'
-            : 'Alt klasörler okunamadı.',
+          : UI[langRef.current].readSubfoldersFailed,
         true
       );
     } finally {
@@ -225,17 +362,13 @@ export function SubfolderManagerPanel({
         items: [{ fullPath: item.fullPath, newName: trimmed }],
       });
       if (res.failedCount > 0) {
-        await onChanged(res.errors[0]?.message || (lang !== 'tr' ? 'Rename failed.' : 'Yeniden adlandırma başarısız.'), true);
+        await onChanged(res.errors[0]?.message || ui.renameFailed, true);
       } else {
         await loadSubfolders();
-        await onChanged(
-          lang === 'en'
-            ? `Renamed "${item.name}" to "${trimmed}".`
-            : `"${item.name}" klasörü "${trimmed}" olarak yeniden adlandırıldı.`
-        );
+        await onChanged(ui.renamedOne(item.name, trimmed));
       }
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Error', true);
+      await onChanged(err instanceof Error ? err.message : ui.genericError, true);
     } finally {
       setBusy(false);
       setEditingPath(null);
@@ -250,11 +383,9 @@ export function SubfolderManagerPanel({
       await window.kapsul.subfolder.create(folderPath, trimmed);
       setNewFolderName('');
       await loadSubfolders();
-      await onChanged(
-        lang !== 'tr' ? `Created subfolder "${trimmed}".` : `"${trimmed}" alt klasörü oluşturuldu.`
-      );
+      await onChanged(ui.createdSubfolder(trimmed));
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Error', true);
+      await onChanged(err instanceof Error ? err.message : ui.genericError, true);
     } finally {
       setBusy(false);
     }
@@ -278,16 +409,11 @@ export function SubfolderManagerPanel({
     } else if (moveTargetMode === 'new') {
       const clean = newGroupTarget.trim();
       if (!clean) {
-        await onChanged(lang !== 'tr' ? 'Enter a target folder name.' : 'Yeni hedef klasör adını gir.', true);
+        await onChanged(ui.enterTargetFolderName, true);
         return;
       }
       if (clean === '.' || clean === '..' || /[<>:"/\\|?*\x00-\x1f]/.test(clean)) {
-        await onChanged(
-          lang === 'en'
-            ? 'Invalid folder name. Special path characters are not allowed.'
-            : 'Geçersiz klasör adı. Özel yol karakterleri kullanılamaz.',
-          true
-        );
+        await onChanged(ui.invalidFolderName, true);
         return;
       }
       const baseDir = folderPath.replace(/[\\/]+$/, '');
@@ -297,7 +423,7 @@ export function SubfolderManagerPanel({
     }
 
     if (!destinationDir) {
-      await onChanged(lang !== 'tr' ? 'No destination selected.' : 'Hedef klasör seçilmedi.', true);
+      await onChanged(ui.noDestinationSelected, true);
       return;
     }
 
@@ -313,16 +439,12 @@ export function SubfolderManagerPanel({
       await loadSubfolders();
       await onChanged(
         res.failedCount > 0
-          ? lang === 'en'
-            ? `Moved ${res.movedCount} folders, ${res.failedCount} failed.`
-            : `${res.movedCount} klasör taşındı, ${res.failedCount} klasörde hata oluştu.`
-          : lang === 'en'
-            ? `Moved ${res.movedCount} subfolders into destination.`
-            : `${res.movedCount} alt klasör hedef klasöre taşındı.`,
+          ? ui.movedPartial(res.movedCount, res.failedCount)
+          : ui.movedSuccess(res.movedCount),
         res.failedCount > 0
       );
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Error', true);
+      await onChanged(err instanceof Error ? err.message : ui.genericError, true);
     } finally {
       setBusy(false);
     }
@@ -341,16 +463,12 @@ export function SubfolderManagerPanel({
       await loadSubfolders();
       await onChanged(
         res.failedCount > 0
-          ? lang === 'en'
-            ? `Renamed ${res.renamedCount} folders, ${res.failedCount} failed.`
-            : `${res.renamedCount} klasör yeniden adlandırıldı, ${res.failedCount} başarısız.`
-          : lang === 'en'
-            ? `Renamed ${res.renamedCount} subfolders.`
-            : `${res.renamedCount} alt klasör yeniden adlandırıldı.`,
+          ? ui.renamedBatchPartial(res.renamedCount, res.failedCount)
+          : ui.renamedBatchSuccess(res.renamedCount),
         res.failedCount > 0
       );
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Error', true);
+      await onChanged(err instanceof Error ? err.message : ui.genericError, true);
     } finally {
       setBusy(false);
     }
@@ -364,7 +482,7 @@ export function SubfolderManagerPanel({
     try {
       const folderName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
       const res = await window.kapsul.folder.apply({
-        label: `${lang !== 'tr' ? 'Subfolder Auto-Group' : 'Alt Klasör Gruplama'} · ${folderName}`,
+        label: `${ui.autoGroupLabel} · ${folderName}`,
         rootPath: autoPlan.rootPath,
         moves: autoPlan.moves,
       });
@@ -373,16 +491,12 @@ export function SubfolderManagerPanel({
       await loadSubfolders();
       await onChanged(
         res.failedCount > 0
-          ? lang === 'en'
-            ? `Grouped ${res.movedCount} subfolders, ${res.failedCount} failed.`
-            : `${res.movedCount} alt klasör gruplandı, ${res.failedCount} başarısız.`
-          : lang === 'en'
-            ? `Grouped ${res.movedCount} subfolders into ${activeBucketCount} categories.`
-            : `${res.movedCount} alt klasör ${activeBucketCount} kategori grubuna taşındı.`,
+          ? ui.groupedPartial(res.movedCount, res.failedCount)
+          : ui.groupedSuccess(res.movedCount, activeBucketCount),
         res.failedCount > 0
       );
     } catch (err) {
-      await onChanged(err instanceof Error ? err.message : 'Error', true);
+      await onChanged(err instanceof Error ? err.message : ui.genericError, true);
     } finally {
       setBusy(false);
     }
@@ -500,7 +614,7 @@ export function SubfolderManagerPanel({
               <input
                 className="text-input"
                 style={{ minWidth: 280 }}
-                placeholder={lang !== 'tr' ? '01_Projects / Archive_2026' : '01_Projeler / Arsiv_2026'}
+                placeholder={ui.newGroupPlaceholder}
                 value={newGroupTarget}
                 onChange={(e) => setNewGroupTarget(e.target.value)}
                 onKeyDown={(e) => {
@@ -547,7 +661,7 @@ export function SubfolderManagerPanel({
               <span>{t('prefixLabel')}</span>
               <input
                 className="text-input"
-                placeholder={lang !== 'tr' ? 'Project_' : 'Proje_'}
+                placeholder={ui.prefixPlaceholder}
                 value={renameOpts.prefix}
                 onChange={(e) => setRenameOpts({ ...renameOpts, prefix: e.target.value })}
               />

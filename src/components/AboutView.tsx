@@ -10,8 +10,48 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import type { RuntimeAboutInfo, UpdateState } from '@shared/types';
+import type { AppLanguage, RuntimeAboutInfo, UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
+
+const UI: Record<
+  AppLanguage,
+  {
+    subtitle: string;
+    updateInStore: string;
+    openSource: string;
+  }
+> = {
+  tr: {
+    subtitle: 'Windows Masaüstü Komuta Merkezi',
+    updateInStore: "Store'da Güncelle",
+    openSource: 'Açık Kaynak',
+  },
+  en: {
+    subtitle: 'Windows Desktop Command Center',
+    updateInStore: 'Update in Store',
+    openSource: 'Open Source',
+  },
+  de: {
+    subtitle: 'Windows-Desktop-Kontrollzentrum',
+    updateInStore: 'Im Store aktualisieren',
+    openSource: 'Open Source',
+  },
+  es: {
+    subtitle: 'Centro de control de escritorio para Windows',
+    updateInStore: 'Actualizar en la Store',
+    openSource: 'Código abierto',
+  },
+  fr: {
+    subtitle: 'Centre de commande du bureau Windows',
+    updateInStore: 'Mettre à jour dans le Store',
+    openSource: 'Open source',
+  },
+  pt: {
+    subtitle: 'Central de comando da Área de Trabalho do Windows',
+    updateInStore: 'Atualizar na Store',
+    openSource: 'Código aberto',
+  },
+};
 
 interface AboutViewProps {
   updateState: UpdateState | null;
@@ -29,6 +69,7 @@ export function AboutView({
   onOpenUpdateModal,
 }: AboutViewProps) {
   const { lang, t } = useI18n();
+  const ui = UI[lang];
   const [info, setInfo] = useState<RuntimeAboutInfo | null>(null);
 
   useEffect(() => {
@@ -67,7 +108,7 @@ export function AboutView({
               <span className="pattern-tag">v{info?.appVersion || __APP_VERSION__}</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
-              {lang !== 'tr' ? 'Windows Desktop Command Center' : 'Windows Masaüstü Komuta Merkezi'}
+              {ui.subtitle}
             </div>
             {updateState && (
               <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
@@ -99,7 +140,7 @@ export function AboutView({
                   onClick={() => openUrl('ms-windows-store://pdp/?productid=9NHKP673L85Z')}
                 >
                   <ExternalLink size={13} />
-                  {lang !== 'tr' ? 'Update in Store' : "Store'da Güncelle"}
+                  {ui.updateInStore}
                   <span className="btn-count">v{updateState.release.version}</span>
                 </button>
               ) : updateState.release.downloadUrl ? (
@@ -168,7 +209,7 @@ export function AboutView({
           <span className="kpi-value" style={{ fontSize: 18 }}>
             MIT
           </span>
-          <span className="kpi-sub">{lang !== 'tr' ? 'Open Source' : 'Açık Kaynak'}</span>
+          <span className="kpi-sub">{ui.openSource}</span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Electron / Chrome</span>

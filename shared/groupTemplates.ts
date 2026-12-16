@@ -1,4 +1,4 @@
-import type { DesktopGroupTemplateDef } from './types';
+import type { AppLanguage, DesktopGroupTemplateDef } from './types';
 
 export const DESKTOP_GROUP_COLORS = [
   '#e4e4e7', // Neutral Chalk
@@ -16,13 +16,37 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     id: 'command-quad',
     nameTr: 'Komuta Dörtlüsü',
     nameEn: 'Command Quad',
+    names: {
+      tr: 'Komuta Dörtlüsü',
+      en: 'Command Quad',
+      de: 'Kommando-Quartett',
+      es: 'Cuadrante de control',
+      fr: 'Quadrant de commande',
+      pt: 'Quadrante de comando',
+    },
     taglineTr: 'Uygulamalar, Geliştirme, Belgeler ve Oyunlar',
     taglineEn: 'Apps, Dev Tools, Documents and Games',
+    taglines: {
+      tr: 'Uygulamalar, Geliştirme, Belgeler ve Oyunlar',
+      en: 'Apps, Dev Tools, Documents and Games',
+      de: 'Apps, Entwicklung, Dokumente und Spiele',
+      es: 'Apps, desarrollo, documentos y juegos',
+      fr: 'Applications, développement, documents et jeux',
+      pt: 'Apps, desenvolvimento, documentos e jogos',
+    },
     recommended: true,
     groups: [
       {
         titleTr: 'Uygulamalar',
         titleEn: 'Applications',
+        titles: {
+          tr: 'Uygulamalar',
+          en: 'Applications',
+          de: 'Anwendungen',
+          es: 'Aplicaciones',
+          fr: 'Applications',
+          pt: 'Aplicativos',
+        },
         color: '#6b8cae',
         bgOpacity: 0.72,
         xPct: 2,
@@ -34,6 +58,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Geliştirme & Araçlar',
         titleEn: 'Dev & Tools',
+        titles: {
+          tr: 'Geliştirme & Araçlar',
+          en: 'Dev & Tools',
+          de: 'Entwicklung & Tools',
+          es: 'Desarrollo y herramientas',
+          fr: 'Dév & Outils',
+          pt: 'Dev e Ferramentas',
+        },
         color: '#c49a5c',
         bgOpacity: 0.72,
         xPct: 2,
@@ -45,6 +77,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Belgeler & Klasörler',
         titleEn: 'Docs & Folders',
+        titles: {
+          tr: 'Belgeler & Klasörler',
+          en: 'Docs & Folders',
+          de: 'Dokumente & Ordner',
+          es: 'Documentos y carpetas',
+          fr: 'Documents & Dossiers',
+          pt: 'Documentos e Pastas',
+        },
         color: '#5f9a82',
         bgOpacity: 0.72,
         xPct: 67,
@@ -57,6 +97,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Oyunlar & Medya',
         titleEn: 'Games & Media',
+        titles: {
+          tr: 'Oyunlar & Medya',
+          en: 'Games & Media',
+          de: 'Spiele & Medien',
+          es: 'Juegos y multimedia',
+          fr: 'Jeux & Médias',
+          pt: 'Jogos e Mídia',
+        },
         color: '#b56b78',
         bgOpacity: 0.72,
         xPct: 67,
@@ -71,12 +119,36 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     id: 'minimal-rails',
     nameTr: 'Kenar Rafları',
     nameEn: 'Edge Rails',
+    names: {
+      tr: 'Kenar Rafları',
+      en: 'Edge Rails',
+      de: 'Seitenleisten',
+      es: 'Barras laterales',
+      fr: 'Bandeaux latéraux',
+      pt: 'Barras laterais',
+    },
     taglineTr: 'Orta alan boş kalır, iki yan pencere',
     taglineEn: 'Open center with two side rails',
+    taglines: {
+      tr: 'Orta alan boş kalır, iki yan pencere',
+      en: 'Open center with two side rails',
+      de: 'Freie Mitte mit zwei Seitenfenstern',
+      es: 'Centro libre con dos paneles laterales',
+      fr: 'Centre dégagé avec deux panneaux latéraux',
+      pt: 'Centro livre com dois painéis laterais',
+    },
     groups: [
       {
         titleTr: 'Hızlı Başlat',
         titleEn: 'Quick Launch',
+        titles: {
+          tr: 'Hızlı Başlat',
+          en: 'Quick Launch',
+          de: 'Schnellstart',
+          es: 'Inicio rápido',
+          fr: 'Lancement rapide',
+          pt: 'Início rápido',
+        },
         color: '#6b8cae',
         bgOpacity: 0.68,
         xPct: 1.5,
@@ -88,6 +160,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Dosyalar & Projeler',
         titleEn: 'Files & Projects',
+        titles: {
+          tr: 'Dosyalar & Projeler',
+          en: 'Files & Projects',
+          de: 'Dateien & Projekte',
+          es: 'Archivos y proyectos',
+          fr: 'Fichiers & Projets',
+          pt: 'Arquivos e Projetos',
+        },
         color: '#c49a5c',
         bgOpacity: 0.68,
         xPct: 75.5,
@@ -103,12 +183,36 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     id: 'dev-workbench',
     nameTr: 'Geliştirici Masası',
     nameEn: 'Developer Desk',
+    names: {
+      tr: 'Geliştirici Masası',
+      en: 'Developer Desk',
+      de: 'Entwickler-Arbeitsplatz',
+      es: 'Escritorio de desarrollo',
+      fr: 'Poste développeur',
+      pt: 'Mesa de desenvolvimento',
+    },
     taglineTr: 'IDE, projeler, tarayıcı ve gelen kutusu',
     taglineEn: 'IDEs, projects, browsers and inbox',
+    taglines: {
+      tr: 'IDE, projeler, tarayıcı ve gelen kutusu',
+      en: 'IDEs, projects, browsers and inbox',
+      de: 'IDEs, Projekte, Browser und Eingang',
+      es: 'IDEs, proyectos, navegadores y bandeja',
+      fr: 'IDE, projets, navigateurs et boîte de réception',
+      pt: 'IDEs, projetos, navegadores e caixa de entrada',
+    },
     groups: [
       {
         titleTr: 'IDE & Terminaller',
         titleEn: 'IDE & Terminals',
+        titles: {
+          tr: 'IDE & Terminaller',
+          en: 'IDE & Terminals',
+          de: 'IDE & Terminals',
+          es: 'IDE y terminales',
+          fr: 'IDE & Terminaux',
+          pt: 'IDE e Terminais',
+        },
         color: '#6b8cae',
         bgOpacity: 0.74,
         xPct: 2,
@@ -120,6 +224,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Tarayıcı & İletişim',
         titleEn: 'Browsers & Comms',
+        titles: {
+          tr: 'Tarayıcı & İletişim',
+          en: 'Browsers & Comms',
+          de: 'Browser & Kommunikation',
+          es: 'Navegadores y comunicación',
+          fr: 'Navigateurs & Communication',
+          pt: 'Navegadores e Comunicação',
+        },
         color: '#8b7cb8',
         bgOpacity: 0.74,
         xPct: 2,
@@ -131,6 +243,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Projeler & Belgeler',
         titleEn: 'Projects & Docs',
+        titles: {
+          tr: 'Projeler & Belgeler',
+          en: 'Projects & Docs',
+          de: 'Projekte & Dokumente',
+          es: 'Proyectos y documentos',
+          fr: 'Projets & Documents',
+          pt: 'Projetos e Documentos',
+        },
         color: '#5f9a82',
         bgOpacity: 0.74,
         xPct: 70,
@@ -142,6 +262,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Gelen Kutusu',
         titleEn: 'Inbox & Misc',
+        titles: {
+          tr: 'Gelen Kutusu',
+          en: 'Inbox & Misc',
+          de: 'Eingang & Sonstiges',
+          es: 'Entrada y varios',
+          fr: 'Boîte de réception',
+          pt: 'Entrada e Outros',
+        },
         color: '#b8845a',
         bgOpacity: 0.74,
         xPct: 70,
@@ -157,12 +285,36 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     id: 'gamer-arena',
     nameTr: 'Oyuncu Arenası',
     nameEn: 'Gamer Arena',
+    names: {
+      tr: 'Oyuncu Arenası',
+      en: 'Gamer Arena',
+      de: 'Gaming-Arena',
+      es: 'Arena gamer',
+      fr: 'Arène gamer',
+      pt: 'Arena gamer',
+    },
     taglineTr: 'Geniş oyun vitrini, sohbet ve dosyalar',
     taglineEn: 'Wide game showcase, chat and files',
+    taglines: {
+      tr: 'Geniş oyun vitrini, sohbet ve dosyalar',
+      en: 'Wide game showcase, chat and files',
+      de: 'Großes Spielefenster, Chat und Dateien',
+      es: 'Amplio panel de juegos, chat y archivos',
+      fr: 'Large vitrine de jeux, discussion et fichiers',
+      pt: 'Ampla vitrine de jogos, chat e arquivos',
+    },
     groups: [
       {
         titleTr: 'Oyunlar',
         titleEn: 'Games',
+        titles: {
+          tr: 'Oyunlar',
+          en: 'Games',
+          de: 'Spiele',
+          es: 'Juegos',
+          fr: 'Jeux',
+          pt: 'Jogos',
+        },
         color: '#b56b78',
         bgOpacity: 0.72,
         xPct: 2,
@@ -174,6 +326,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'İletişim & Yayın',
         titleEn: 'Comms & Stream',
+        titles: {
+          tr: 'İletişim & Yayın',
+          en: 'Comms & Stream',
+          de: 'Chat & Streaming',
+          es: 'Chat y transmisión',
+          fr: 'Chat & Streaming',
+          pt: 'Chat e Streaming',
+        },
         color: '#8b7cb8',
         bgOpacity: 0.72,
         xPct: 68,
@@ -185,6 +345,14 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
       {
         titleTr: 'Sistem & Dosyalar',
         titleEn: 'System & Files',
+        titles: {
+          tr: 'Sistem & Dosyalar',
+          en: 'System & Files',
+          de: 'System & Dateien',
+          es: 'Sistema y archivos',
+          fr: 'Système & Fichiers',
+          pt: 'Sistema e Arquivos',
+        },
         color: '#6b8cae',
         bgOpacity: 0.72,
         xPct: 68,
@@ -200,12 +368,36 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     id: 'blank-starter',
     nameTr: 'Tek Pencere',
     nameEn: 'Single Window',
+    names: {
+      tr: 'Tek Pencere',
+      en: 'Single Window',
+      de: 'Einzelfenster',
+      es: 'Ventana única',
+      fr: 'Fenêtre unique',
+      pt: 'Janela única',
+    },
     taglineTr: 'Boş bir pencere aç, öğelerini kendin sürükle',
     taglineEn: 'Start with one blank window and drag items in',
+    taglines: {
+      tr: 'Boş bir pencere aç, öğelerini kendin sürükle',
+      en: 'Start with one blank window and drag items in',
+      de: 'Mit einem leeren Fenster starten und Elemente hineinziehen',
+      es: 'Comienza con una ventana vacía y arrastra tus elementos',
+      fr: 'Démarrez avec une fenêtre vide et glissez-y vos éléments',
+      pt: 'Comece com uma janela vazia e arraste seus itens para dentro',
+    },
     groups: [
       {
         titleTr: 'Yeni Grup',
         titleEn: 'New Group',
+        titles: {
+          tr: 'Yeni Grup',
+          en: 'New Group',
+          de: 'Neue Gruppe',
+          es: 'Nuevo grupo',
+          fr: 'Nouveau groupe',
+          pt: 'Novo grupo',
+        },
         color: '#c49a5c',
         bgOpacity: 0.72,
         xPct: 4,
@@ -217,3 +409,18 @@ export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [
     ],
   },
 ];
+
+export function getGroupTemplateName(tpl: DesktopGroupTemplateDef, lang: AppLanguage): string {
+  return tpl.names?.[lang] ?? (lang === 'tr' ? tpl.nameTr : tpl.nameEn);
+}
+
+export function getGroupTemplateTagline(tpl: DesktopGroupTemplateDef, lang: AppLanguage): string {
+  return tpl.taglines?.[lang] ?? (lang === 'tr' ? tpl.taglineTr : tpl.taglineEn);
+}
+
+export function getGroupTemplateSlotTitle(
+  slot: DesktopGroupTemplateDef['groups'][number],
+  lang: AppLanguage
+): string {
+  return slot.titles?.[lang] ?? (lang === 'tr' ? slot.titleTr : slot.titleEn);
+}

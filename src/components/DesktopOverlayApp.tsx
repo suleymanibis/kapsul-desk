@@ -47,6 +47,438 @@ const MIN_HEIGHT = 150;
 const COLLAPSE_ANIM_MS = 220;
 const INTERNAL_DRAG_MIME = 'application/x-kapsul-group-item';
 
+const UI: Record<
+  AppLanguage,
+  {
+    defaultSecQuestion: string;
+    incorrectPassword: string;
+    couldNotSavePassword: string;
+    groupNameMismatch: string;
+    verificationFailed: string;
+    passwordLocked: string;
+    privateVaultUnlocked: string;
+    lockPrivateGroupTitle: string;
+    colorAndOpacity: string;
+    unpinPosSize: string;
+    pinPosSize: string;
+    expandGroupTitle: string;
+    collapseToHeaderTitle: string;
+    chooseAnyColor: string;
+    opacity: string;
+    toggleSmoothBlur: string;
+    managePasswordTitle: string;
+    protectWithPasswordTitle: string;
+    deleteGroupRestoreTitle: string;
+    currentPassword: string;
+    newPasswordMin3: string;
+    setPasswordMin3: string;
+    secAnswerOptional: string;
+    remove: string;
+    save: string;
+    removeLock: string;
+    cancel: string;
+    saveRecoveryKeyPrompt: string;
+    copy: string;
+    passwordRecovery: string;
+    keyTab: string;
+    questionTab: string;
+    secAnswerPlaceholder: string;
+    newPasswordPlaceholder: string;
+    legacyResetPrompt: (title: string) => string;
+    reset: string;
+    back: string;
+    protectedHiddenItems: (count: number) => string;
+    enterPasswordPlaceholder: string;
+    unlock: string;
+    forgotPassword: string;
+    dropIntoSlot1: string;
+    emptyDropHint: string;
+    resizeTitle: string;
+    ctxRefreshIcons: string;
+    ctxRenameGroup: string;
+    ctxLockPrivateGroup: string;
+    ctxProtectWithPassword: string;
+    ctxRemovePassword: string;
+    ctxPullSystemIcons: string;
+    ctxUnpinPosition: string;
+    ctxPinPosition: string;
+    ctxExpandGroup: string;
+    ctxCollapseToHeader: string;
+    ctxRemoveGroupRestore: string;
+    ctxOpen: string;
+    ctxShowInFolder: string;
+    ctxReturnToDesktop: string;
+    ctxRemoveFromGroup: string;
+  }
+> = {
+  tr: {
+    defaultSecQuestion: 'İlk evcil hayvanının adı nedir?',
+    incorrectPassword: 'Şifre hatalı.',
+    couldNotSavePassword: 'Şifre kaydedilemedi.',
+    groupNameMismatch: 'Grup adı eşleşmiyor.',
+    verificationFailed: 'Doğrulama başarısız.',
+    passwordLocked: 'Şifre ile kilitli',
+    privateVaultUnlocked: 'Gizli grup açık',
+    lockPrivateGroupTitle: 'Gizli grubu kilitle',
+    colorAndOpacity: 'Renk ve Şeffaflık',
+    unpinPosSize: 'Konum sabitlemeyi kaldır',
+    pinPosSize: 'Konum ve boyutu sabitle',
+    expandGroupTitle: 'Pencereyi aç',
+    collapseToHeaderTitle: 'Başlığa katla',
+    chooseAnyColor: 'İstediğin rengi seç',
+    opacity: 'Şeffaflık',
+    toggleSmoothBlur: 'Yumuşak bulanıklığı aç/kapat',
+    managePasswordTitle: 'Şifreyi yönet',
+    protectWithPasswordTitle: 'Şifre ekle',
+    deleteGroupRestoreTitle: 'Grubu sil (tüm ikonlar masaüstüne geri döner)',
+    currentPassword: 'Mevcut şifre',
+    newPasswordMin3: 'Yeni şifre (en az 3)',
+    setPasswordMin3: 'Şifre belirle (en az 3)',
+    secAnswerOptional: 'Güvenlik sorusu cevabı (opsiyonel)',
+    remove: 'Kaldır',
+    save: 'Kaydet',
+    removeLock: 'Şifreyi Kaldır',
+    cancel: 'İptal',
+    saveRecoveryKeyPrompt: 'Kurtarma anahtarını kaydet:',
+    copy: 'Kopyala',
+    passwordRecovery: 'Şifre Kurtarma',
+    keyTab: 'Anahtar',
+    questionTab: 'Soru',
+    secAnswerPlaceholder: 'Cevap',
+    newPasswordPlaceholder: 'Yeni şifre',
+    legacyResetPrompt: (title) => `Kilidi sıfırlamak için "${title}" yaz:`,
+    reset: 'Sıfırla',
+    back: 'Geri',
+    protectedHiddenItems: (n) => `Şifre korumalı · ${n} gizli öğe`,
+    enterPasswordPlaceholder: 'Şifreyi gir...',
+    unlock: 'Aç',
+    forgotPassword: 'Şifremi unuttum?',
+    dropIntoSlot1: '1. sıraya eklemek için bırak',
+    emptyDropHint: 'Uygulama, dosya veya klasör sürükleyip bırak',
+    resizeTitle: 'Boyutlandır',
+    ctxRefreshIcons: 'Yenile',
+    ctxRenameGroup: 'İsimlendir',
+    ctxLockPrivateGroup: 'Gizli Grubu Kilitle',
+    ctxProtectWithPassword: 'Şifre Ekle',
+    ctxRemovePassword: 'Şifreyi Kaldır',
+    ctxPullSystemIcons: 'Sistem İkonlarını Buraya Al',
+    ctxUnpinPosition: 'Konum Sabitlemeyi Kaldır',
+    ctxPinPosition: 'Konumu Sabitle',
+    ctxExpandGroup: 'Pencereyi Aç',
+    ctxCollapseToHeader: 'Başlığa Katla',
+    ctxRemoveGroupRestore: 'Grubu Kaldır (İkonları Geri Koy)',
+    ctxOpen: 'Aç',
+    ctxShowInFolder: 'Klasörde Göster',
+    ctxReturnToDesktop: 'Masaüstüne Geri Koy',
+    ctxRemoveFromGroup: 'Gruptan Kaldır',
+  },
+  en: {
+    defaultSecQuestion: 'What was the name of your first pet?',
+    incorrectPassword: 'Incorrect password.',
+    couldNotSavePassword: 'Could not save password.',
+    groupNameMismatch: 'Group name does not match.',
+    verificationFailed: 'Verification failed.',
+    passwordLocked: 'Password locked',
+    privateVaultUnlocked: 'Private vault unlocked',
+    lockPrivateGroupTitle: 'Lock private group',
+    colorAndOpacity: 'Color & Opacity',
+    unpinPosSize: 'Unpin position & size',
+    pinPosSize: 'Pin position & size',
+    expandGroupTitle: 'Expand group',
+    collapseToHeaderTitle: 'Collapse to header',
+    chooseAnyColor: 'Choose any color',
+    opacity: 'Opacity',
+    toggleSmoothBlur: 'Toggle smooth blur',
+    managePasswordTitle: 'Manage password',
+    protectWithPasswordTitle: 'Protect with password',
+    deleteGroupRestoreTitle: 'Delete group (restores all icons to Desktop)',
+    currentPassword: 'Current password',
+    newPasswordMin3: 'New password (min 3)',
+    setPasswordMin3: 'Set password (min 3)',
+    secAnswerOptional: 'Security answer (optional)',
+    remove: 'Remove',
+    save: 'Save',
+    removeLock: 'Remove Lock',
+    cancel: 'Cancel',
+    saveRecoveryKeyPrompt: 'Save your recovery key:',
+    copy: 'Copy',
+    passwordRecovery: 'Password Recovery',
+    keyTab: 'Key',
+    questionTab: 'Question',
+    secAnswerPlaceholder: 'Security answer',
+    newPasswordPlaceholder: 'New password',
+    legacyResetPrompt: (title) => `Type "${title}" to unlock & restore items:`,
+    reset: 'Reset',
+    back: 'Back',
+    protectedHiddenItems: (n) => `Protected · ${n} hidden item${n === 1 ? '' : 's'}`,
+    enterPasswordPlaceholder: 'Enter password...',
+    unlock: 'Unlock',
+    forgotPassword: 'Forgot password?',
+    dropIntoSlot1: 'Drop to add into slot #1',
+    emptyDropHint: 'Drag apps, files or folders here',
+    resizeTitle: 'Resize',
+    ctxRefreshIcons: 'Refresh Icons',
+    ctxRenameGroup: 'Rename Group',
+    ctxLockPrivateGroup: 'Lock Private Group',
+    ctxProtectWithPassword: 'Protect with Password',
+    ctxRemovePassword: 'Remove Password',
+    ctxPullSystemIcons: 'Pull System Icons Here',
+    ctxUnpinPosition: 'Unpin Position',
+    ctxPinPosition: 'Pin Position',
+    ctxExpandGroup: 'Expand Group',
+    ctxCollapseToHeader: 'Collapse to Header',
+    ctxRemoveGroupRestore: 'Remove Group (Restore Icons)',
+    ctxOpen: 'Open',
+    ctxShowInFolder: 'Show in Folder',
+    ctxReturnToDesktop: 'Return to Desktop',
+    ctxRemoveFromGroup: 'Remove from Group',
+  },
+  de: {
+    defaultSecQuestion: 'Wie hieß dein erstes Haustier?',
+    incorrectPassword: 'Falsches Passwort.',
+    couldNotSavePassword: 'Passwort konnte nicht gespeichert werden.',
+    groupNameMismatch: 'Gruppenname stimmt nicht überein.',
+    verificationFailed: 'Überprüfung fehlgeschlagen.',
+    passwordLocked: 'Mit Passwort gesperrt',
+    privateVaultUnlocked: 'Privater Tresor entsperrt',
+    lockPrivateGroupTitle: 'Private Gruppe sperren',
+    colorAndOpacity: 'Farbe & Deckkraft',
+    unpinPosSize: 'Position & Größe lösen',
+    pinPosSize: 'Position & Größe fixieren',
+    expandGroupTitle: 'Gruppe erweitern',
+    collapseToHeaderTitle: 'Auf Kopfzeile einklappen',
+    chooseAnyColor: 'Beliebige Farbe wählen',
+    opacity: 'Deckkraft',
+    toggleSmoothBlur: 'Sanfte Unschärfe umschalten',
+    managePasswordTitle: 'Passwort verwalten',
+    protectWithPasswordTitle: 'Mit Passwort schützen',
+    deleteGroupRestoreTitle: 'Gruppe löschen (alle Symbole kehren auf den Desktop zurück)',
+    currentPassword: 'Aktuelles Passwort',
+    newPasswordMin3: 'Neues Passwort (mind. 3)',
+    setPasswordMin3: 'Passwort festlegen (mind. 3)',
+    secAnswerOptional: 'Sicherheitsantwort (optional)',
+    remove: 'Entfernen',
+    save: 'Speichern',
+    removeLock: 'Sperre entfernen',
+    cancel: 'Abbrechen',
+    saveRecoveryKeyPrompt: 'Wiederherstellungsschlüssel speichern:',
+    copy: 'Kopieren',
+    passwordRecovery: 'Passwortwiederherstellung',
+    keyTab: 'Schlüssel',
+    questionTab: 'Frage',
+    secAnswerPlaceholder: 'Sicherheitsantwort',
+    newPasswordPlaceholder: 'Neues Passwort',
+    legacyResetPrompt: (title) => `Gib "${title}" ein, um zu entsperren & Elemente wiederherzustellen:`,
+    reset: 'Zurücksetzen',
+    back: 'Zurück',
+    protectedHiddenItems: (n) => `Geschützt · ${n} verborgene${n === 1 ? 's Element' : ' Elemente'}`,
+    enterPasswordPlaceholder: 'Passwort eingeben...',
+    unlock: 'Entsperren',
+    forgotPassword: 'Passwort vergessen?',
+    dropIntoSlot1: 'Ablegen für Platz #1',
+    emptyDropHint: 'Apps, Dateien oder Ordner hierher ziehen',
+    resizeTitle: 'Größe ändern',
+    ctxRefreshIcons: 'Symbole aktualisieren',
+    ctxRenameGroup: 'Gruppe umbenennen',
+    ctxLockPrivateGroup: 'Private Gruppe sperren',
+    ctxProtectWithPassword: 'Mit Passwort schützen',
+    ctxRemovePassword: 'Passwort entfernen',
+    ctxPullSystemIcons: 'Systemsymbole hierher holen',
+    ctxUnpinPosition: 'Position lösen',
+    ctxPinPosition: 'Position fixieren',
+    ctxExpandGroup: 'Gruppe erweitern',
+    ctxCollapseToHeader: 'Auf Kopfzeile einklappen',
+    ctxRemoveGroupRestore: 'Gruppe entfernen (Symbole wiederherstellen)',
+    ctxOpen: 'Öffnen',
+    ctxShowInFolder: 'Im Ordner anzeigen',
+    ctxReturnToDesktop: 'Zurück auf den Desktop',
+    ctxRemoveFromGroup: 'Aus Gruppe entfernen',
+  },
+  es: {
+    defaultSecQuestion: '¿Cómo se llamaba tu primera mascota?',
+    incorrectPassword: 'Contraseña incorrecta.',
+    couldNotSavePassword: 'No se pudo guardar la contraseña.',
+    groupNameMismatch: 'El nombre del grupo no coincide.',
+    verificationFailed: 'Error de verificación.',
+    passwordLocked: 'Bloqueado con contraseña',
+    privateVaultUnlocked: 'Bóveda privada desbloqueada',
+    lockPrivateGroupTitle: 'Bloquear grupo privado',
+    colorAndOpacity: 'Color y opacidad',
+    unpinPosSize: 'Desfijar posición y tamaño',
+    pinPosSize: 'Fijar posición y tamaño',
+    expandGroupTitle: 'Expandir grupo',
+    collapseToHeaderTitle: 'Contraer a la barra',
+    chooseAnyColor: 'Elegir cualquier color',
+    opacity: 'Opacidad',
+    toggleSmoothBlur: 'Alternar desenfoque suave',
+    managePasswordTitle: 'Gestionar contraseña',
+    protectWithPasswordTitle: 'Proteger con contraseña',
+    deleteGroupRestoreTitle: 'Eliminar grupo (devuelve todos los iconos al escritorio)',
+    currentPassword: 'Contraseña actual',
+    newPasswordMin3: 'Nueva contraseña (mín. 3)',
+    setPasswordMin3: 'Definir contraseña (mín. 3)',
+    secAnswerOptional: 'Respuesta de seguridad (opcional)',
+    remove: 'Quitar',
+    save: 'Guardar',
+    removeLock: 'Quitar bloqueo',
+    cancel: 'Cancelar',
+    saveRecoveryKeyPrompt: 'Guarda tu clave de recuperación:',
+    copy: 'Copiar',
+    passwordRecovery: 'Recuperar contraseña',
+    keyTab: 'Clave',
+    questionTab: 'Pregunta',
+    secAnswerPlaceholder: 'Respuesta de seguridad',
+    newPasswordPlaceholder: 'Nueva contraseña',
+    legacyResetPrompt: (title) => `Escribe "${title}" para desbloquear y restaurar elementos:`,
+    reset: 'Restablecer',
+    back: 'Volver',
+    protectedHiddenItems: (n) => `Protegido · ${n} elemento${n === 1 ? '' : 's'} oculto${n === 1 ? '' : 's'}`,
+    enterPasswordPlaceholder: 'Ingresa la contraseña...',
+    unlock: 'Desbloquear',
+    forgotPassword: '¿Olvidaste la contraseña?',
+    dropIntoSlot1: 'Suelta para añadir en la posición #1',
+    emptyDropHint: 'Arrastra apps, archivos o carpetas aquí',
+    resizeTitle: 'Redimensionar',
+    ctxRefreshIcons: 'Actualizar iconos',
+    ctxRenameGroup: 'Renombrar grupo',
+    ctxLockPrivateGroup: 'Bloquear grupo privado',
+    ctxProtectWithPassword: 'Proteger con contraseña',
+    ctxRemovePassword: 'Quitar contraseña',
+    ctxPullSystemIcons: 'Traer iconos del sistema aquí',
+    ctxUnpinPosition: 'Desfijar posición',
+    ctxPinPosition: 'Fijar posición',
+    ctxExpandGroup: 'Expandir grupo',
+    ctxCollapseToHeader: 'Contraer a la barra',
+    ctxRemoveGroupRestore: 'Eliminar grupo (restaurar iconos)',
+    ctxOpen: 'Abrir',
+    ctxShowInFolder: 'Mostrar en carpeta',
+    ctxReturnToDesktop: 'Devolver al escritorio',
+    ctxRemoveFromGroup: 'Quitar del grupo',
+  },
+  fr: {
+    defaultSecQuestion: 'Quel était le nom de votre premier animal ?',
+    incorrectPassword: 'Mot de passe incorrect.',
+    couldNotSavePassword: "Impossible d'enregistrer le mot de passe.",
+    groupNameMismatch: 'Le nom du groupe ne correspond pas.',
+    verificationFailed: 'Échec de la vérification.',
+    passwordLocked: 'Verrouillé par mot de passe',
+    privateVaultUnlocked: 'Coffre privé déverrouillé',
+    lockPrivateGroupTitle: 'Verrouiller le groupe privé',
+    colorAndOpacity: 'Couleur et opacité',
+    unpinPosSize: 'Détacher position et taille',
+    pinPosSize: 'Épingler position et taille',
+    expandGroupTitle: 'Développer le groupe',
+    collapseToHeaderTitle: "Réduire à l'en-tête",
+    chooseAnyColor: 'Choisir une couleur',
+    opacity: 'Opacité',
+    toggleSmoothBlur: 'Activer/désactiver le flou doux',
+    managePasswordTitle: 'Gérer le mot de passe',
+    protectWithPasswordTitle: 'Protéger par mot de passe',
+    deleteGroupRestoreTitle: 'Supprimer le groupe (restaure les icônes sur le bureau)',
+    currentPassword: 'Mot de passe actuel',
+    newPasswordMin3: 'Nouveau mot de passe (min. 3)',
+    setPasswordMin3: 'Définir un mot de passe (min. 3)',
+    secAnswerOptional: 'Réponse de sécurité (facultatif)',
+    remove: 'Retirer',
+    save: 'Enregistrer',
+    removeLock: 'Retirer le verrou',
+    cancel: 'Annuler',
+    saveRecoveryKeyPrompt: 'Enregistrez votre clé de récupération :',
+    copy: 'Copier',
+    passwordRecovery: 'Récupération du mot de passe',
+    keyTab: 'Clé',
+    questionTab: 'Question',
+    secAnswerPlaceholder: 'Réponse de sécurité',
+    newPasswordPlaceholder: 'Nouveau mot de passe',
+    legacyResetPrompt: (title) => `Saisissez « ${title} » pour déverrouiller et restaurer les éléments :`,
+    reset: 'Réinitialiser',
+    back: 'Retour',
+    protectedHiddenItems: (n) => `Protégé · ${n} élément${n > 1 ? 's' : ''} masqué${n > 1 ? 's' : ''}`,
+    enterPasswordPlaceholder: 'Saisir le mot de passe...',
+    unlock: 'Déverrouiller',
+    forgotPassword: 'Mot de passe oublié ?',
+    dropIntoSlot1: 'Déposer pour ajouter en position #1',
+    emptyDropHint: 'Glissez des applications, fichiers ou dossiers ici',
+    resizeTitle: 'Redimensionner',
+    ctxRefreshIcons: 'Actualiser les icônes',
+    ctxRenameGroup: 'Renommer le groupe',
+    ctxLockPrivateGroup: 'Verrouiller le groupe privé',
+    ctxProtectWithPassword: 'Protéger par mot de passe',
+    ctxRemovePassword: 'Retirer le mot de passe',
+    ctxPullSystemIcons: 'Importer les icônes système ici',
+    ctxUnpinPosition: 'Détacher la position',
+    ctxPinPosition: 'Épingler la position',
+    ctxExpandGroup: 'Développer le groupe',
+    ctxCollapseToHeader: "Réduire à l'en-tête",
+    ctxRemoveGroupRestore: 'Supprimer le groupe (restaurer les icônes)',
+    ctxOpen: 'Ouvrir',
+    ctxShowInFolder: 'Afficher dans le dossier',
+    ctxReturnToDesktop: 'Remettre sur le bureau',
+    ctxRemoveFromGroup: 'Retirer du groupe',
+  },
+  pt: {
+    defaultSecQuestion: 'Qual era o nome do seu primeiro animal de estimação?',
+    incorrectPassword: 'Senha incorreta.',
+    couldNotSavePassword: 'Não foi possível salvar a senha.',
+    groupNameMismatch: 'O nome do grupo não corresponde.',
+    verificationFailed: 'Falha na verificação.',
+    passwordLocked: 'Bloqueado por senha',
+    privateVaultUnlocked: 'Cofre privado desbloqueado',
+    lockPrivateGroupTitle: 'Bloquear grupo privado',
+    colorAndOpacity: 'Cor e opacidade',
+    unpinPosSize: 'Desafixar posição e tamanho',
+    pinPosSize: 'Fixar posição e tamanho',
+    expandGroupTitle: 'Expandir grupo',
+    collapseToHeaderTitle: 'Recolher ao cabeçalho',
+    chooseAnyColor: 'Escolher qualquer cor',
+    opacity: 'Opacidade',
+    toggleSmoothBlur: 'Alternar desfoque suave',
+    managePasswordTitle: 'Gerenciar senha',
+    protectWithPasswordTitle: 'Proteger com senha',
+    deleteGroupRestoreTitle: 'Excluir grupo (restaura todos os ícones para a Área de Trabalho)',
+    currentPassword: 'Senha atual',
+    newPasswordMin3: 'Nova senha (mín. 3)',
+    setPasswordMin3: 'Definir senha (mín. 3)',
+    secAnswerOptional: 'Resposta de segurança (opcional)',
+    remove: 'Remover',
+    save: 'Salvar',
+    removeLock: 'Remover bloqueio',
+    cancel: 'Cancelar',
+    saveRecoveryKeyPrompt: 'Salve sua chave de recuperação:',
+    copy: 'Copiar',
+    passwordRecovery: 'Recuperação de senha',
+    keyTab: 'Chave',
+    questionTab: 'Pergunta',
+    secAnswerPlaceholder: 'Resposta de segurança',
+    newPasswordPlaceholder: 'Nova senha',
+    legacyResetPrompt: (title) => `Digite "${title}" para desbloquear e restaurar os itens:`,
+    reset: 'Redefinir',
+    back: 'Voltar',
+    protectedHiddenItems: (n) => `Protegido · ${n} ${n === 1 ? 'item oculto' : 'itens ocultos'}`,
+    enterPasswordPlaceholder: 'Digite a senha...',
+    unlock: 'Desbloquear',
+    forgotPassword: 'Esqueceu a senha?',
+    dropIntoSlot1: 'Solte para adicionar na posição #1',
+    emptyDropHint: 'Arraste aplicativos, arquivos ou pastas aqui',
+    resizeTitle: 'Redimensionar',
+    ctxRefreshIcons: 'Atualizar ícones',
+    ctxRenameGroup: 'Renomear grupo',
+    ctxLockPrivateGroup: 'Bloquear grupo privado',
+    ctxProtectWithPassword: 'Proteger com senha',
+    ctxRemovePassword: 'Remover senha',
+    ctxPullSystemIcons: 'Trazer ícones do sistema para cá',
+    ctxUnpinPosition: 'Desafixar posição',
+    ctxPinPosition: 'Fixar posição',
+    ctxExpandGroup: 'Expandir grupo',
+    ctxCollapseToHeader: 'Recolher ao cabeçalho',
+    ctxRemoveGroupRestore: 'Remover grupo (restaurar ícones)',
+    ctxOpen: 'Abrir',
+    ctxShowInFolder: 'Mostrar na pasta',
+    ctxReturnToDesktop: 'Devolver à Área de Trabalho',
+    ctxRemoveFromGroup: 'Remover do grupo',
+  },
+};
+
 function SystemIconGlyph({ id }: { id: SystemDesktopIconId }) {
   switch (id) {
     case 'this-pc':
@@ -203,6 +635,7 @@ export function DesktopOverlayApp() {
   groupsRef.current = groups;
 
   const [lang, setLang] = useState<AppLanguage>('tr');
+  const ui = UI[lang];
   const [gridSnapEnabled, setGridSnapEnabled] = useState(true);
   const gridSnapRef = useRef(true);
   gridSnapRef.current = gridSnapEnabled;
@@ -719,7 +1152,7 @@ export function DesktopOverlayApp() {
     setPwdMode(mode);
     setPwdCurrent('');
     setPwdNew('');
-    setPwdSecQuestion(lang !== 'tr' ? 'What was the name of your first pet?' : 'İlk evcil hayvanının adı nedir?');
+    setPwdSecQuestion(ui.defaultSecQuestion);
     setPwdSecAnswer('');
     setPwdError(null);
     if (group.collapsed) {
@@ -742,7 +1175,7 @@ export function DesktopOverlayApp() {
     if (pwdMode === 'remove') {
       const res = await window.kapsul.groups.removePassword(group.id, pwdCurrent);
       if (!res.ok) {
-        setPwdError(res.error || (lang !== 'tr' ? 'Incorrect password.' : 'Şifre hatalı.'));
+        setPwdError(res.error || ui.incorrectPassword);
         return;
       }
       closePasswordDrawer();
@@ -756,7 +1189,7 @@ export function DesktopOverlayApp() {
       pwdSecAnswer.trim() || undefined
     );
     if (!res.ok) {
-      setPwdError(res.error || (lang !== 'tr' ? 'Could not save password.' : 'Şifre kaydedilemedi.'));
+      setPwdError(res.error || ui.couldNotSavePassword);
       return;
     }
     if (res.recoveryKey) {
@@ -770,7 +1203,7 @@ export function DesktopOverlayApp() {
     if (!group.hasRecovery) {
       const res = await window.kapsul.groups.emergencyResetLegacy(group.id, recoverSecret);
       if (!res.ok) {
-        setRecoverError(res.error || (lang !== 'tr' ? 'Group name does not match.' : 'Grup adı eşleşmiyor.'));
+        setRecoverError(res.error || ui.groupNameMismatch);
         return;
       }
       setRecoverGroupId(null);
@@ -786,7 +1219,7 @@ export function DesktopOverlayApp() {
       newPassword: recoverNewPwd,
     });
     if (!res.ok) {
-      setRecoverError(res.error || (lang !== 'tr' ? 'Verification failed.' : 'Doğrulama başarısız.'));
+      setRecoverError(res.error || ui.verificationFailed);
       return;
     }
     if (res.newRecoveryKey) {
@@ -805,7 +1238,7 @@ export function DesktopOverlayApp() {
     if (!res.ok) {
       setUnlockErrors((prev) => ({
         ...prev,
-        [groupId]: res.error || (lang !== 'tr' ? 'Incorrect password.' : 'Şifre hatalı.'),
+        [groupId]: res.error || ui.incorrectPassword,
       }));
       return;
     }
@@ -909,8 +1342,6 @@ export function DesktopOverlayApp() {
       await window.kapsul.groups.addItems(groupId, paths);
     }
   };
-
-  const isEn = lang !== 'tr';
 
   return (
     <div
@@ -1047,15 +1478,7 @@ export function DesktopOverlayApp() {
               {group.passwordProtected && (
                 <span
                   className="dg-vault-chip"
-                  title={
-                    isVaultLocked
-                      ? isEn
-                        ? 'Password locked'
-                        : 'Şifre ile kilitli'
-                      : isEn
-                        ? 'Private vault unlocked'
-                        : 'Gizli grup açık'
-                  }
+                  title={isVaultLocked ? ui.passwordLocked : ui.privateVaultUnlocked}
                 >
                   {isVaultLocked ? <Lock size={10} /> : <Shield size={10} />}
                 </span>
@@ -1108,7 +1531,7 @@ export function DesktopOverlayApp() {
                   <button
                     type="button"
                     className="dg-icon-btn active"
-                    title={isEn ? 'Lock private group' : 'Gizli grubu kilitle'}
+                    title={ui.lockPrivateGroupTitle}
                     onClick={() => {
                       setStyleOpenGroupId(null);
                       setPwdOpenGroupId(null);
@@ -1121,7 +1544,7 @@ export function DesktopOverlayApp() {
                 <button
                   type="button"
                   className={`dg-icon-btn ${isStyleOpen ? 'active' : ''}`}
-                  title={isEn ? 'Color & Opacity' : 'Renk ve Şeffaflık'}
+                  title={ui.colorAndOpacity}
                   onClick={() => {
                     setPwdOpenGroupId(null);
                     if (group.collapsed) {
@@ -1137,15 +1560,7 @@ export function DesktopOverlayApp() {
                 <button
                   type="button"
                   className={`dg-icon-btn ${group.locked ? 'active' : ''}`}
-                  title={
-                    group.locked
-                      ? isEn
-                        ? 'Unpin position & size'
-                        : 'Konum sabitlemeyi kaldır'
-                      : isEn
-                        ? 'Pin position & size'
-                        : 'Konum ve boyutu sabitle'
-                  }
+                  title={group.locked ? ui.unpinPosSize : ui.pinPosSize}
                   onClick={() => void window.kapsul.groups.update(group.id, { locked: !group.locked })}
                 >
                   {group.locked ? <Pin size={11.5} /> : <PinOff size={11.5} />}
@@ -1153,15 +1568,7 @@ export function DesktopOverlayApp() {
                 <button
                   type="button"
                   className="dg-icon-btn"
-                  title={
-                    group.collapsed
-                      ? isEn
-                        ? 'Expand group'
-                        : 'Pencereyi aç'
-                      : isEn
-                        ? 'Collapse to header'
-                        : 'Başlığa katla'
-                  }
+                  title={group.collapsed ? ui.expandGroupTitle : ui.collapseToHeaderTitle}
                   onClick={() => {
                     setStyleOpenGroupId(null);
                     setPwdOpenGroupId(null);
@@ -1200,7 +1607,7 @@ export function DesktopOverlayApp() {
                   <div className="dg-custom-color-wrap">
                     <label
                       className="dg-color-picker-btn"
-                      title={isEn ? 'Choose any color' : 'İstediğin rengi seç'}
+                      title={ui.chooseAnyColor}
                     >
                       <input
                         type="color"
@@ -1246,7 +1653,7 @@ export function DesktopOverlayApp() {
                   </div>
                 </div>
                 <div className="dg-opacity-row">
-                  <span>{isEn ? 'Opacity' : 'Şeffaflık'}</span>
+                  <span>{ui.opacity}</span>
                   <input
                     type="range"
                     min={0.15}
@@ -1276,7 +1683,7 @@ export function DesktopOverlayApp() {
                   <button
                     type="button"
                     className={`dg-icon-btn ${useSmoothBlur ? 'active' : ''}`}
-                    title={isEn ? 'Toggle smooth blur' : 'Yumuşak bulanıklığı aç/kapat'}
+                    title={ui.toggleSmoothBlur}
                     onClick={() =>
                       void window.kapsul.groups.update(group.id, { blurEnabled: !useSmoothBlur })
                     }
@@ -1289,12 +1696,8 @@ export function DesktopOverlayApp() {
                       className="dg-icon-btn"
                       title={
                         group.passwordProtected
-                          ? isEn
-                            ? 'Manage password'
-                            : 'Şifreyi yönet'
-                          : isEn
-                            ? 'Protect with password'
-                            : 'Şifre ekle'
+                          ? ui.managePasswordTitle
+                          : ui.protectWithPasswordTitle
                       }
                       onClick={() => beginPasswordDrawer(group, 'set')}
                     >
@@ -1305,11 +1708,7 @@ export function DesktopOverlayApp() {
                     <button
                       type="button"
                       className="dg-delete-btn"
-                      title={
-                        isEn
-                          ? 'Delete group (restores all icons to Desktop)'
-                          : 'Grubu sil (tüm ikonlar masaüstüne geri döner)'
-                      }
+                      title={ui.deleteGroupRestoreTitle}
                       onClick={() => animatedDeleteGroup(group.id)}
                     >
                       <Trash2 size={12} />
@@ -1327,7 +1726,7 @@ export function DesktopOverlayApp() {
                     <input
                       type="password"
                       className="dg-pwd-input"
-                      placeholder={isEn ? 'Current password' : 'Mevcut şifre'}
+                      placeholder={ui.currentPassword}
                       value={pwdCurrent}
                       autoFocus
                       onChange={(e) => setPwdCurrent(e.target.value)}
@@ -1346,12 +1745,8 @@ export function DesktopOverlayApp() {
                         className="dg-pwd-input"
                         placeholder={
                           group.passwordProtected
-                            ? isEn
-                              ? 'New password (min 3)'
-                              : 'Yeni şifre (en az 3)'
-                            : isEn
-                              ? 'Set password (min 3)'
-                              : 'Şifre belirle (en az 3)'
+                            ? ui.newPasswordMin3
+                            : ui.setPasswordMin3
                         }
                         value={pwdNew}
                         autoFocus={!group.passwordProtected}
@@ -1361,7 +1756,7 @@ export function DesktopOverlayApp() {
                     <div className="dg-pwd-row">
                       <input
                         className="dg-pwd-input"
-                        placeholder={isEn ? 'Security answer (optional)' : 'Güvenlik sorusu cevabı (opsiyonel)'}
+                        placeholder={ui.secAnswerOptional}
                         title={pwdSecQuestion}
                         value={pwdSecAnswer}
                         onChange={(e) => setPwdSecAnswer(e.target.value)}
@@ -1379,13 +1774,7 @@ export function DesktopOverlayApp() {
                     className="dg-pwd-btn"
                     onClick={() => void submitPasswordDrawer(group)}
                   >
-                    {pwdMode === 'remove'
-                      ? isEn
-                        ? 'Remove'
-                        : 'Kaldır'
-                      : isEn
-                        ? 'Save'
-                        : 'Kaydet'}
+                    {pwdMode === 'remove' ? ui.remove : ui.save}
                   </button>
                   {group.passwordProtected && pwdMode === 'set' && (
                     <button
@@ -1396,11 +1785,11 @@ export function DesktopOverlayApp() {
                         setPwdError(null);
                       }}
                     >
-                      {isEn ? 'Remove Lock' : 'Şifreyi Kaldır'}
+                      {ui.removeLock}
                     </button>
                   )}
                   <button type="button" className="dg-pwd-btn ghost" onClick={closePasswordDrawer}>
-                    {isEn ? 'Cancel' : 'İptal'}
+                    {ui.cancel}
                   </button>
                 </div>
                 {pwdError && <div className="dg-pwd-error">{pwdError}</div>}
@@ -1411,7 +1800,7 @@ export function DesktopOverlayApp() {
             {pwdRecoveryNotice && pwdRecoveryNotice.groupId === group.id && !group.collapsed && (
               <div className="dg-pwd-drawer">
                 <div style={{ fontSize: 10.5, color: '#e4e4e7', fontWeight: 600 }}>
-                  {isEn ? 'Save your recovery key:' : 'Kurtarma anahtarını kaydet:'}
+                  {ui.saveRecoveryKeyPrompt}
                 </div>
                 <div className="dg-pwd-row">
                   <code className="dg-recovery-code">{pwdRecoveryNotice.key}</code>
@@ -1419,7 +1808,7 @@ export function DesktopOverlayApp() {
                     type="button"
                     className="dg-pwd-btn"
                     onClick={() => void navigator.clipboard.writeText(pwdRecoveryNotice.key)}
-                    title={isEn ? 'Copy' : 'Kopyala'}
+                    title={ui.copy}
                   >
                     <Copy size={11} />
                   </button>
@@ -1445,7 +1834,7 @@ export function DesktopOverlayApp() {
                   {recoverGroupId === group.id ? (
                     <>
                       <div className="dg-locked-meta" style={{ fontWeight: 600, color: '#f4f4f5' }}>
-                        {isEn ? 'Password Recovery' : 'Şifre Kurtarma'}
+                        {ui.passwordRecovery}
                       </div>
                       {group.hasRecovery ? (
                         <>
@@ -1459,7 +1848,7 @@ export function DesktopOverlayApp() {
                                 setRecoverError(null);
                               }}
                             >
-                              {isEn ? 'Key' : 'Anahtar'}
+                              {ui.keyTab}
                             </button>
                             {group.securityQuestion && (
                               <button
@@ -1471,7 +1860,7 @@ export function DesktopOverlayApp() {
                                   setRecoverError(null);
                                 }}
                               >
-                                {isEn ? 'Question' : 'Soru'}
+                                {ui.questionTab}
                               </button>
                             )}
                           </div>
@@ -1484,9 +1873,7 @@ export function DesktopOverlayApp() {
                             placeholder={
                               recoverMethod === 'recovery-key'
                                 ? 'KPS-XXXX-XXXX-XXXX'
-                                : isEn
-                                  ? 'Security answer'
-                                  : 'Cevap'
+                                : ui.secAnswerPlaceholder
                             }
                             value={recoverSecret}
                             onFocus={() => window.kapsul.groups.setFocusable(true)}
@@ -1497,7 +1884,7 @@ export function DesktopOverlayApp() {
                             type="password"
                             className="dg-pwd-input"
                             style={{ width: '100%' }}
-                            placeholder={isEn ? 'New password' : 'Yeni şifre'}
+                            placeholder={ui.newPasswordPlaceholder}
                             value={recoverNewPwd}
                             onFocus={() => window.kapsul.groups.setFocusable(true)}
                             onBlur={() => window.kapsul.groups.setFocusable(false)}
@@ -1510,9 +1897,7 @@ export function DesktopOverlayApp() {
                       ) : (
                         <>
                           <div className="dg-locked-meta">
-                            {isEn
-                              ? `Type "${group.title}" to unlock & restore items:`
-                              : `Kilidi sıfırlamak için "${group.title}" yaz:`}
+                            {ui.legacyResetPrompt(group.title)}
                           </div>
                           <input
                             className="dg-pwd-input"
@@ -1535,7 +1920,7 @@ export function DesktopOverlayApp() {
                           style={{ flex: 1 }}
                           onClick={() => void submitRecoverGroup(group)}
                         >
-                          {isEn ? 'Reset' : 'Sıfırla'}
+                          {ui.reset}
                         </button>
                         <button
                           type="button"
@@ -1546,7 +1931,7 @@ export function DesktopOverlayApp() {
                             window.kapsul.groups.setFocusable(false);
                           }}
                         >
-                          {isEn ? 'Back' : 'Geri'}
+                          {ui.back}
                         </button>
                       </div>
                       {recoverError && <div className="dg-pwd-error">{recoverError}</div>}
@@ -1557,15 +1942,13 @@ export function DesktopOverlayApp() {
                         <Lock size={16} />
                       </div>
                       <div className="dg-locked-meta">
-                        {isEn
-                          ? `Protected · ${visibleCount} hidden item${visibleCount === 1 ? '' : 's'}`
-                          : `Şifre korumalı · ${visibleCount} gizli öğe`}
+                        {ui.protectedHiddenItems(visibleCount ?? 0)}
                       </div>
                       <div className="dg-locked-form">
                         <input
                           type="password"
                           className="dg-pwd-input"
-                          placeholder={isEn ? 'Enter password...' : 'Şifreyi gir...'}
+                          placeholder={ui.enterPasswordPlaceholder}
                           value={unlockInputs[group.id] || ''}
                           onFocus={() => window.kapsul.groups.setFocusable(true)}
                           onBlur={() => window.kapsul.groups.setFocusable(false)}
@@ -1589,7 +1972,7 @@ export function DesktopOverlayApp() {
                           className="dg-pwd-btn"
                           onClick={() => void submitUnlockGroup(group.id)}
                         >
-                          {isEn ? 'Unlock' : 'Aç'}
+                          {ui.unlock}
                         </button>
                       </div>
                       <button
@@ -1604,7 +1987,7 @@ export function DesktopOverlayApp() {
                           window.kapsul.groups.setFocusable(true);
                         }}
                       >
-                        {isEn ? 'Forgot password?' : 'Şifremi unuttum?'}
+                        {ui.forgotPassword}
                       </button>
                       {unlockErrors[group.id] && (
                         <div className="dg-pwd-error">{unlockErrors[group.id]}</div>
@@ -1617,18 +2000,14 @@ export function DesktopOverlayApp() {
                   {isDropTarget && !group.collapsed && (
                     <div className="dg-drop-pill">
                       <Upload size={11} />
-                      <span>{isEn ? 'Drop to add into slot #1' : '1. sıraya eklemek için bırak'}</span>
+                      <span>{ui.dropIntoSlot1}</span>
                     </div>
                   )}
 
                   {group.items.length === 0 ? (
                     <div className="dg-empty">
                       <Upload size={16} style={{ opacity: 0.65 }} />
-                      <span>
-                        {isEn
-                          ? 'Drag apps, files or folders here'
-                          : 'Uygulama, dosya veya klasör sürükleyip bırak'}
-                      </span>
+                      <span>{ui.emptyDropHint}</span>
                     </div>
                   ) : (
                     <div className="dg-grid">
@@ -1708,7 +2087,7 @@ export function DesktopOverlayApp() {
             {!group.locked && !group.collapsed && (
               <div
                 className="dg-resize-handle"
-                title={isEn ? 'Resize' : 'Boyutlandır'}
+                title={ui.resizeTitle}
                 onPointerDown={(e) => startResize(e, group)}
               />
             )}
@@ -1731,7 +2110,7 @@ export function DesktopOverlayApp() {
             }}
           >
             <RefreshCw size={12} />
-            {isEn ? 'Refresh Icons' : 'Yenile'}
+            {ui.ctxRefreshIcons}
           </button>
           <button
             type="button"
@@ -1742,7 +2121,7 @@ export function DesktopOverlayApp() {
             }}
           >
             <Pencil size={12} />
-            {isEn ? 'Rename Group' : 'İsimlendir'}
+            {ui.ctxRenameGroup}
           </button>
           {!groupMenu.group.isPasswordLocked &&
             groupMenu.group.kind !== 'todo' &&
@@ -1761,12 +2140,8 @@ export function DesktopOverlayApp() {
             >
               {groupMenu.group.passwordProtected ? <Lock size={12} /> : <KeyRound size={12} />}
               {groupMenu.group.passwordProtected
-                ? isEn
-                  ? 'Lock Private Group'
-                  : 'Gizli Grubu Kilitle'
-                : isEn
-                  ? 'Protect with Password'
-                  : 'Şifre Ekle'}
+                ? ui.ctxLockPrivateGroup
+                : ui.ctxProtectWithPassword}
             </button>
           )}
           {groupMenu.group.passwordProtected && !groupMenu.group.isPasswordLocked && (
@@ -1775,7 +2150,7 @@ export function DesktopOverlayApp() {
               onClick={() => beginPasswordDrawer(groupMenu.group, 'remove')}
             >
               <ShieldOff size={12} />
-              {isEn ? 'Remove Password' : 'Şifreyi Kaldır'}
+              {ui.ctxRemovePassword}
             </button>
           )}
           {!groupMenu.group.isPasswordLocked &&
@@ -1790,7 +2165,7 @@ export function DesktopOverlayApp() {
               }}
             >
               <Monitor size={12} />
-              {isEn ? 'Pull System Icons Here' : 'Sistem İkonlarını Buraya Al'}
+              {ui.ctxPullSystemIcons}
             </button>
           )}
           <button
@@ -1802,13 +2177,7 @@ export function DesktopOverlayApp() {
             }}
           >
             {groupMenu.group.locked ? <PinOff size={12} /> : <Pin size={12} />}
-            {groupMenu.group.locked
-              ? isEn
-                ? 'Unpin Position'
-                : 'Konum Sabitlemeyi Kaldır'
-              : isEn
-                ? 'Pin Position'
-                : 'Konumu Sabitle'}
+            {groupMenu.group.locked ? ui.ctxUnpinPosition : ui.ctxPinPosition}
           </button>
           <button
             type="button"
@@ -1819,13 +2188,7 @@ export function DesktopOverlayApp() {
             }}
           >
             <ChevronDown size={12} className={`dg-chevron ${groupMenu.group.collapsed ? '' : 'expanded'}`} />
-            {groupMenu.group.collapsed
-              ? isEn
-                ? 'Expand Group'
-                : 'Pencereyi Aç'
-              : isEn
-                ? 'Collapse to Header'
-                : 'Başlığa Katla'}
+            {groupMenu.group.collapsed ? ui.ctxExpandGroup : ui.ctxCollapseToHeader}
           </button>
           {!groupMenu.group.isPasswordLocked && (
             <button
@@ -1834,7 +2197,7 @@ export function DesktopOverlayApp() {
               onClick={() => animatedDeleteGroup(groupMenu.group.id)}
             >
               <Trash2 size={12} />
-              {isEn ? 'Remove Group (Restore Icons)' : 'Grubu Kaldır (İkonları Geri Koy)'}
+              {ui.ctxRemoveGroupRestore}
             </button>
           )}
         </div>
@@ -1856,7 +2219,7 @@ export function DesktopOverlayApp() {
             }}
           >
             <ExternalLink size={12} />
-            {isEn ? 'Open' : 'Aç'}
+            {ui.ctxOpen}
           </button>
           {itemMenu.item.storageMode !== 'system' && (
             <button
@@ -1868,7 +2231,7 @@ export function DesktopOverlayApp() {
               }}
             >
               <FolderOpen size={12} />
-              {isEn ? 'Show in Folder' : 'Klasörde Göster'}
+              {ui.ctxShowInFolder}
             </button>
           )}
           <button
@@ -1878,12 +2241,8 @@ export function DesktopOverlayApp() {
           >
             <RotateCcw size={12} />
             {itemMenu.item.storageMode === 'vaulted' || itemMenu.item.storageMode === 'system'
-              ? isEn
-                ? 'Return to Desktop'
-                : 'Masaüstüne Geri Koy'
-              : isEn
-                ? 'Remove from Group'
-                : 'Gruptan Kaldır'}
+              ? ui.ctxReturnToDesktop
+              : ui.ctxRemoveFromGroup}
           </button>
         </div>
       )}
