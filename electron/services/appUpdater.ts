@@ -25,7 +25,7 @@ export const MICROSOFT_STORE_WEB_URL = `https://apps.microsoft.com/detail/${MICR
 export const MICROSOFT_STORE_CATALOG_API = `https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=${MICROSOFT_STORE_PRODUCT_ID}&market=US&languages=en-US&MS-CV=DGU1mcuYo0WMMp+F.1`;
 export const UPDATE_CACHE_DIR = path.join(os.tmpdir(), 'kapsul-updates');
 
-const DOWNLOAD_STALL_TIMEOUT_MS = 30_000;
+const DOWNLOAD_STALL_TIMEOUT_MS = 60_000;
 const MAX_CHECKSUM_BYTES = 64 * 1024;
 
 export interface GitHubReleaseAsset {
@@ -530,10 +530,15 @@ async function waitForStreamDrain(
       reject(new DOMException('Download aborted', 'AbortError'));
       return;
     }
+    if (stream.destroyed || stream.writableEnded) {
+      reject(new Error('Write stream closed before draining.'));
+      return;
+    }
 
     const cleanup = () => {
       stream.off('drain', onDrain);
       stream.off('error', onError);
+      stream.off('close', onClose);
       signal.removeEventListener('abort', onAbort);
     };
     const onDrain = () => {
@@ -544,6 +549,10 @@ async function waitForStreamDrain(
       cleanup();
       reject(err);
     };
+    const onClose = () => {
+      cleanup();
+      reject(new Error('Write stream closed before draining.'));
+    };
     const onAbort = () => {
       cleanup();
       reject(new DOMException('Download aborted', 'AbortError'));
@@ -551,7 +560,34 @@ async function waitForStreamDrain(
 
     stream.once('drain', onDrain);
     stream.once('error', onError);
+    stream.once('close', onClose);
     signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function safelyDestroyWriteStream(
+  stream: ReturnType<typeof createWriteStream>,
+  timeoutMs = 1500
+): Promise<void> {
+  if (stream.closed) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stream.off('close', done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    stream.once('close', done);
+    try {
+      if (!stream.destroyed) {
+        stream.destroy();
+      }
+    } catch {
+      done();
+    }
   });
 }
 
@@ -1171,6 +1207,12 @@ export class AppUpdaterService {
       const totalBytes = contentLenHeader > 0 ? contentLenHeader : release.assetSize;
 
       const outStream = createWriteStream(partPath);
+      let streamError: Error | null = null;
+      // Always attach a persistent error listener so in-flight fs.write callbacks
+      // racing with destroy()/abort() never surface as an uncaught main-process exception.
+      outStream.on('error', (err) => {
+        if (!streamError) streamError = err;
+      });
       const reader = response.body.getReader();
       const sha256Hash = crypto.createHash('sha256');
 
@@ -1184,6 +1226,16 @@ export class AppUpdaterService {
           const { done, value } = await reader.read();
           if (done) break;
           if (!value) continue;
+
+          if (signal.aborted) {
+            throw new DOMException('Download aborted', 'AbortError');
+          }
+          if (streamError) {
+            throw streamError;
+          }
+          if (outStream.destroyed || outStream.writableEnded) {
+            throw new Error('Download write stream closed unexpectedly.');
+          }
 
           downloadedBytes += value.byteLength;
           sha256Hash.update(value);
@@ -1213,22 +1265,39 @@ export class AppUpdaterService {
           stallTimer = null;
         }
 
+        if (streamError) {
+          throw streamError;
+        }
+
         await new Promise<void>((resolve, reject) => {
+          if (outStream.destroyed) {
+            reject(streamError || new Error('Download write stream closed unexpectedly.'));
+            return;
+          }
           const onFinish = () => {
             outStream.off('error', onError);
+            outStream.off('close', onClose);
             resolve();
           };
           const onError = (err: Error) => {
             outStream.off('finish', onFinish);
+            outStream.off('close', onClose);
             reject(err);
+          };
+          const onClose = () => {
+            outStream.off('finish', onFinish);
+            outStream.off('error', onError);
+            if (outStream.writableFinished) resolve();
+            else reject(streamError || new Error('Download write stream closed unexpectedly.'));
           };
           outStream.once('finish', onFinish);
           outStream.once('error', onError);
+          outStream.once('close', onClose);
           outStream.end();
         });
       } catch (streamErr) {
         await reader.cancel().catch(() => {});
-        outStream.destroy();
+        await safelyDestroyWriteStream(outStream);
         await fs.rm(partPath, { force: true }).catch(() => {});
         throw streamErr;
       }
@@ -1280,7 +1349,7 @@ export class AppUpdaterService {
         return this.emit({
           status: 'error',
           bytesPerSec: 0,
-          errorMessage: 'Download timed out after 30 seconds of inactivity. Please retry.',
+          errorMessage: 'Download timed out after 60 seconds of inactivity. Please retry.',
         });
       }
 

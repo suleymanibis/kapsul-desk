@@ -148,6 +148,7 @@ import {
   isTrustedDownloadUrl,
   parseSha256Sums,
   parseStoreCatalogVersion,
+  safelyDestroyWriteStream,
   selectReleaseAsset,
   verifyWindowsExecutable,
 } from '../electron/services/appUpdater';
@@ -3714,5 +3715,25 @@ describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup
         expect(magic).toBe(40);
       }
     }
+  });
+
+  it('destroys active updater write stream safely without uncaught ERR_STREAM_DESTROYED', async () => {
+    const { createWriteStream } = await import('node:fs');
+    const tmpFile = path.join(os.tmpdir(), `kapsul-updater-abort-race-${Date.now()}.part`);
+    const outStream = createWriteStream(tmpFile);
+    const errors: Error[] = [];
+    outStream.on('error', (err) => errors.push(err));
+
+    // Queue multiple writes then immediately abort/destroy while fs.write callbacks are in flight
+    const chunk = Buffer.alloc(64 * 1024, 0xab);
+    outStream.write(chunk);
+    outStream.write(chunk);
+    await safelyDestroyWriteStream(outStream);
+
+    // Give Node.js libuv callbacks a tick to flush; must not throw uncaught exception
+    await new Promise((r) => setTimeout(r, 40));
+    expect(outStream.destroyed).toBe(true);
+    await fs.rm(tmpFile, { force: true });
+    await expect(fs.access(tmpFile)).rejects.toThrow();
   });
 });

@@ -163,8 +163,7 @@ import {
   stopWallpaperWatcher,
 } from './services/wallpaperService';
 import {
-  applyWindowsTaskbarIdentity,
-  buildRelaunchCommand,
+  reconcileWindowsStartMenuAumid,
   registerWindowsAppUserModelRegistry,
   resolveWindowsAumid,
 } from './services/windowIconService';
@@ -203,35 +202,29 @@ function getAppWindowIconPath(): string {
 
 function registerWindowsAppUserModelIcon(): void {
   if (process.platform !== 'win32') return;
+  const icoPath = getAppWindowIconPath();
   registerWindowsAppUserModelRegistry({
     aumid: windowsAppUserModelId,
     displayName: 'Kapsül',
-    icoPath: getAppWindowIconPath(),
+    icoPath,
     isStorePackage: isWindowsStorePkg,
+  });
+  void reconcileWindowsStartMenuAumid({
+    aumid: windowsAppUserModelId,
+    execPath: process.execPath,
+    icoPath,
+    displayName: 'Kapsül',
+    isStorePackage: isWindowsStorePkg,
+    isPackaged: app.isPackaged,
   });
 }
 
 function applyMainWindowTaskbarIcon(win: BrowserWindow): void {
   if (process.platform !== 'win32' || win.isDestroyed()) return;
-  const icoPath = getAppWindowIconPath();
   try {
-    win.setIcon(icoPath);
+    win.setIcon(getAppWindowIconPath());
   } catch {
     // ignore if unsupported
-  }
-  try {
-    const hwndDecimal = extractNativeHwndDecimal(win.getNativeWindowHandle());
-    void applyWindowsTaskbarIdentity({
-      hwndDecimal,
-      icoPath,
-      aumid: windowsAppUserModelId,
-      displayName: 'Kapsül',
-      relaunchCommand: buildRelaunchCommand(app.isPackaged, process.execPath, app.getAppPath()),
-      isStorePackage: isWindowsStorePkg,
-      isPackaged: app.isPackaged,
-    });
-  } catch {
-    // ignore native handle errors
   }
 }
 
