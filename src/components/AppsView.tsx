@@ -392,6 +392,7 @@ export function AppsView({
       setLeftoverTarget(null);
       setLeftoverResult(null);
       setSelectedLeftovers(new Set());
+      onRescan();
     } finally {
       setCleaningLeftovers(false);
     }
@@ -465,6 +466,12 @@ export function AppsView({
   };
 
   const apps = scanResult?.apps ?? [];
+
+  useEffect(() => {
+    if (detailAppId && !apps.some((a) => a.id === detailAppId)) {
+      setDetailAppId(null);
+    }
+  }, [apps, detailAppId]);
 
   const systemComponentIds = useMemo(() => {
     const ids = new Set<string>();

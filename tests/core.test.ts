@@ -138,6 +138,7 @@ import {
 } from '../electron/services/autoLaunchService';
 import { buildUsageTimeline, normalizeAppProcessKey } from '../electron/services/usageTracker';
 import { hasHealthSuggestions, isSystemComponentApp, matchAppToUsage } from '../shared/appHelpers';
+import { buildRelaunchCommand, resolveWindowsAumid } from '../electron/services/windowIconService';
 import {
   AppUpdaterService,
   buildUpdaterPowerShellScript,
@@ -3625,5 +3626,93 @@ describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup
     expect(mapWallpaperStyleToObjectFit('2', '0')).toBe('fill');
     expect(mapWallpaperStyleToObjectFit('0', '0')).toBe('none');
     expect(mapWallpaperStyleToObjectFit('10', '1')).toBe('none');
+  });
+
+  it('accurately separates Windows system utilities, drivers, SDKs, and system UWP packages from everyday apps', () => {
+    const mk = (
+      overrides: Partial<import('../shared/types').InstalledApp>
+    ): import('../shared/types').InstalledApp => ({
+      id: 'app-id',
+      name: 'Sample App',
+      publisher: 'Vendor',
+      version: '1.0',
+      category: 'other',
+      categoryAuto: 'other',
+      categoryOverridden: false,
+      sources: ['registry'],
+      launchTarget: '',
+      launchType: 'exe',
+      isGame: false,
+      isFavorite: false,
+      systemCriticalLevel: 'none',
+      ...overrides,
+    });
+
+    // Trailing-slash-free System32 / SysWOW64 installLocation & Start Menu system folders
+    expect(isSystemComponentApp(mk({ name: 'dfrgui', installLocation: 'C:\\WINDOWS\\system32', launchType: 'lnk' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'LiveCaptions', installLocation: 'C:\\WINDOWS\\system32', launchType: 'lnk' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'RecoveryDrive', launchTarget: 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools\\RecoveryDrive.lnk', launchType: 'lnk' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Steps Recorder', launchTarget: 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Accessories\\Steps Recorder.lnk', launchType: 'lnk' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Windows PowerShell ISE 5.1', launchTarget: 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Windows PowerShell\\Windows PowerShell ISE 5.1.lnk', launchType: 'lnk' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'GPUView', launchTarget: 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Windows Kits\\Windows Performance Toolkit\\GPUView.lnk', launchType: 'lnk' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'x64 Native Tools Command Prompt for VS', launchTarget: 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Visual Studio 2026\\Visual Studio Tools\\VC\\x64 Native Tools Command Prompt for VS.lnk', launchType: 'lnk' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Developer PowerShell for VS' }))).toBe(true);
+
+    // Hardware drivers, SDKs, runtimes, anti-cheat
+    expect(isSystemComponentApp(mk({ name: 'NVIDIA Graphics Driver 621.24', publisher: 'NVIDIA Corporation' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'NVIDIA HD Audio Driver 1.4.6.6', publisher: 'NVIDIA Corporation' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Realtek Audio Driver', publisher: 'Realtek Semiconductor Corp.' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Microsoft .NET SDK 9.0.305 (x64)', publisher: 'Microsoft Corporation' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Microsoft SQL Server 2025 LocalDB', publisher: 'Microsoft Corporation' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'IIS 10.0 Express', publisher: 'Microsoft Corporation' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Visual Studio Derleme Araçları 2026', publisher: 'Microsoft Corporation' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Denuvo Anti-Cheat' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'PunkBuster Services' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'WSL', installLocation: 'C:\\Program Files\\WSL' }))).toBe(true);
+
+    // Language-independent UWP system packages
+    expect(isSystemComponentApp(mk({ name: 'Windows Yedekleme', launchType: 'uwp', launchTarget: 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy!WindowsBackup' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Game Bar', launchType: 'uwp', launchTarget: 'Microsoft.XboxGamingOverlay_8wekyb3d8bbwe!App' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Realtek Audio Console', launchType: 'uwp', launchTarget: 'RealtekSemiconductorCorp.RealtekAudioControl_dt26b99r8h8gj!App' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'DTS Audio Processing', launchType: 'uwp', launchTarget: 'DTSInc.DTSAudioProcessing_t5j2fzbtdg37r!App' }))).toBe(true);
+    expect(isSystemComponentApp(mk({ name: 'Intel® Grafikleri Kontrol Merkezi', launchType: 'uwp', launchTarget: 'AppUp.IntelGraphicsExperience_8j3eq9eme6ctt!App' }))).toBe(true);
+
+    // Everyday user apps must remain visible (no false positives)
+    expect(isSystemComponentApp(mk({ name: 'NVIDIA App 11.0.9.585', publisher: 'NVIDIA Corporation' }))).toBe(false);
+    expect(isSystemComponentApp(mk({ name: 'Visual Studio Community 2026', publisher: 'Microsoft Corporation' }))).toBe(false);
+    expect(isSystemComponentApp(mk({ name: 'Google Chrome', publisher: 'Google LLC' }))).toBe(false);
+    expect(isSystemComponentApp(mk({ name: 'Discord', publisher: 'Discord Inc.' }))).toBe(false);
+    expect(isSystemComponentApp(mk({ name: 'Node.js', publisher: 'Node.js Foundation', launchTarget: 'C:\\Program Files\\nodejs\\node.exe' }))).toBe(false);
+    expect(isSystemComponentApp(mk({ name: 'PostgreSQL 18', publisher: 'PostgreSQL Global Development Group' }))).toBe(false);
+    expect(isSystemComponentApp(mk({ name: 'ChatGPT', launchType: 'uwp', launchTarget: 'OpenAI.Codex_2p2nqsd0c76g0!App' }))).toBe(false);
+    expect(isSystemComponentApp(mk({ name: 'MSI Center', launchType: 'uwp', launchTarget: '9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!App' }))).toBe(false);
+  });
+
+  it('resolves Windows taskbar AUMID/relaunch identity and verifies hybrid DIB+PNG build/icon.ico', async () => {
+    expect(resolveWindowsAumid(true)).toBe('com.kapsul.desk');
+    expect(resolveWindowsAumid(false)).toBe('com.kapsul.desk.dev');
+    expect(buildRelaunchCommand(true, 'C:\\Program Files\\Kapsul\\Kapsul.exe')).toBe(
+      '"C:\\Program Files\\Kapsul\\Kapsul.exe"'
+    );
+    expect(buildRelaunchCommand(false, 'C:\\dev\\electron.exe', 'C:\\dev\\kapsul')).toBe(
+      '"C:\\dev\\electron.exe" "C:\\dev\\kapsul"'
+    );
+
+    const icoBuf = await fs.readFile(path.resolve(__dirname, '..', 'build', 'icon.ico'));
+    const count = icoBuf.readUInt16LE(4);
+    expect(count).toBeGreaterThanOrEqual(7);
+    for (let i = 0; i < count; i++) {
+      const entryOffset = 6 + i * 16;
+      const width = icoBuf[entryOffset] === 0 ? 256 : icoBuf[entryOffset];
+      const dataOffset = icoBuf.readUInt32LE(entryOffset + 12);
+      const magic = icoBuf.readUInt32LE(dataOffset);
+      if (width === 256) {
+        // PNG signature 0x89 0x50 0x4E 0x47 -> LE 0x474E5089
+        expect(magic).toBe(0x474e5089);
+      } else {
+        // BITMAPINFOHEADER biSize = 40 (0x00000028)
+        expect(magic).toBe(40);
+      }
+    }
   });
 });

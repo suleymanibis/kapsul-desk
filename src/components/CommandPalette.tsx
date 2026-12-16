@@ -27,7 +27,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AppLanguage, InstalledApp, NamedZoneProfile } from '@shared/types';
+import type { AppLanguage, InstalledApp, NamedDesktopGroupProfile, NamedZoneProfile } from '@shared/types';
 import type { ActiveTab } from './TitleBar';
 import { CATEGORY_I18N } from '../i18n';
 import { getInitials, normalizeTurkishSearch } from '../utils/format';
@@ -49,11 +49,13 @@ export interface CommandPaletteProps {
   isCustomFrequent: boolean;
   icons: Record<string, string>;
   profiles: NamedZoneProfile[];
+  groupProfiles?: NamedDesktopGroupProfile[];
   resolvedTheme: 'dark' | 'light';
   onClose: () => void;
   onLaunchApp: (app: InstalledApp) => void;
   onSavePinnedApps: (ids: string[] | null) => void;
   onApplyProfile: (profileId: string) => void;
+  onApplyGroupProfile?: (profileId: string) => void;
   onNavigate: (tab: ActiveTab) => void;
   onQuickAction: (action: CommandPaletteQuickAction) => void;
 }
@@ -106,11 +108,13 @@ export function CommandPalette({
   isCustomFrequent,
   icons,
   profiles,
+  groupProfiles = [],
   resolvedTheme,
   onClose,
   onLaunchApp,
   onSavePinnedApps,
   onApplyProfile,
+  onApplyGroupProfile,
   onNavigate,
   onQuickAction,
 }: CommandPaletteProps) {
@@ -323,16 +327,31 @@ export function CommandPalette({
   }, [isEn, onNavigate, onQuickAction, resolvedTheme]);
 
   const profileEntries = useMemo<PaletteEntry[]>(() => {
-    return profiles.map((profile) => ({
+    const groupItems: PaletteEntry[] = groupProfiles.map((profile) => {
+      const count = profile.groups.length;
+      return {
+        id: `group-profile:${profile.id}`,
+        group: 'profiles',
+        label: profile.name,
+        meta: isEn ? `Groups · ${count}` : `Grup · ${count} kutu`,
+        icon: <LayoutGrid size={14} />,
+        keywords: `${profile.name} grup group kapsul profile profil masaustu desktop fences`,
+        onSelect: () => onApplyGroupProfile?.(profile.id),
+      };
+    });
+
+    const zoneItems: PaletteEntry[] = profiles.map((profile) => ({
       id: `profile:${profile.id}`,
       group: 'profiles',
       label: profile.name,
-      meta: isEn ? `${profile.zones.length} zones` : `${profile.zones.length} bölge`,
+      meta: isEn ? `Zones · ${profile.zones.length}` : `Bölge · ${profile.zones.length}`,
       icon: <Layers size={14} />,
-      keywords: `${profile.name} ${profile.patternId} profile profil masaustu desktop`,
+      keywords: `${profile.name} ${profile.patternId} profile profil bolge zone masaustu desktop`,
       onSelect: () => onApplyProfile(profile.id),
     }));
-  }, [isEn, onApplyProfile, profiles]);
+
+    return [...groupItems, ...zoneItems];
+  }, [groupProfiles, isEn, onApplyGroupProfile, onApplyProfile, profiles]);
 
   const groupedResults = useMemo(() => {
     const trimmed = query.trim();
@@ -366,7 +385,7 @@ export function CommandPalette({
         sections.push({
           id: 'profiles',
           title: isEn ? 'Desktop Profiles' : 'Masaüstü Profilleri',
-          items: profileEntries.slice(0, 4),
+          items: profileEntries.slice(0, 6),
         });
       }
       return sections;

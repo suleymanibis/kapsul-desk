@@ -15,6 +15,7 @@ import type {
   InstalledApp,
   JunkCleanResult,
   JunkScanResult,
+  NamedDesktopGroupProfile,
   NamedZoneProfile,
   PcHealthSummary,
   SystemTelemetry,
@@ -85,6 +86,7 @@ export function App() {
   const [palettePinnedIds, setPalettePinnedIds] = useState<string[] | null>(null);
   const [usageSnapshotItems, setUsageSnapshotItems] = useState<AppUsageSummary[]>([]);
   const [savedProfiles, setSavedProfiles] = useState<NamedZoneProfile[]>([]);
+  const [savedGroupProfiles, setSavedGroupProfiles] = useState<NamedDesktopGroupProfile[]>([]);
   const [healthSummary, setHealthSummary] = useState<PcHealthSummary | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
   const [folderJumpPath, setFolderJumpPath] = useState<string | null>(null);
@@ -92,6 +94,9 @@ export function App() {
   const [wingetCheckNonce, setWingetCheckNonce] = useState(0);
   const [folderRefreshNonce, setFolderRefreshNonce] = useState(0);
   const scanAppsReqRef = useRef(0);
+  const pendingUninstallsRef = useRef<Map<string, { id: string; name: string; startedAt: number }>>(new Map());
+  const uninstallPollTimerRef = useRef<number | null>(null);
+  const uninstallCheckBusyRef = useRef(false);
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
   const [watchStatus, setWatchStatus] = useState<AutoWatchStatus | null>(null);
@@ -196,8 +201,12 @@ export function App() {
 
   const loadProfiles = useCallback(async () => {
     try {
-      const list = await window.kapsul.zones.listProfiles();
-      setSavedProfiles(list);
+      const [zoneList, groupList] = await Promise.all([
+        window.kapsul.zones.listProfiles().catch(() => [] as NamedZoneProfile[]),
+        window.kapsul.groups.listProfiles().catch(() => [] as NamedDesktopGroupProfile[]),
+      ]);
+      setSavedProfiles(zoneList);
+      setSavedGroupProfiles(groupList);
     } catch {
       // ignore
     }
@@ -224,38 +233,141 @@ export function App() {
     }
   }, []);
 
-  const scanApps = useCallback(async () => {
-    const reqId = ++scanAppsReqRef.current;
-    setAppsLoading(true);
-    try {
-      const res = await window.kapsul.apps.scan();
-      if (reqId !== scanAppsReqRef.current) return;
-      setAppScan(res);
+  const scanApps = useCallback(
+    async (options?: { silent?: boolean }): Promise<AppScanResult | null> => {
+      const silent = Boolean(options?.silent);
+      const reqId = ++scanAppsReqRef.current;
+      if (!silent) setAppsLoading(true);
+      try {
+        const res = await window.kapsul.apps.scan();
+        if (reqId !== scanAppsReqRef.current) return null;
+        setAppScan(res);
 
-      const withIcons = res.apps
-        .filter((a) => a.iconPath)
-        .map((a) => ({ id: a.id, iconPath: a.iconPath }));
+        const withIcons = res.apps
+          .filter((a) => a.iconPath)
+          .map((a) => ({ id: a.id, iconPath: a.iconPath }));
 
-      const batchSize = 36;
-      for (let i = 0; i < withIcons.length; i += batchSize) {
-        if (reqId !== scanAppsReqRef.current) return;
-        const chunk = withIcons.slice(i, i + batchSize);
-        const batchMap = await window.kapsul.apps.getIcons(chunk);
-        if (reqId !== scanAppsReqRef.current) return;
-        setIcons((prev) => ({ ...prev, ...batchMap }));
+        const batchSize = 36;
+        for (let i = 0; i < withIcons.length; i += batchSize) {
+          if (reqId !== scanAppsReqRef.current) return res;
+          const chunk = withIcons.slice(i, i + batchSize);
+          const batchMap = await window.kapsul.apps.getIcons(chunk);
+          if (reqId !== scanAppsReqRef.current) return res;
+          setIcons((prev) => ({ ...prev, ...batchMap }));
+        }
+        return res;
+      } catch (err) {
+        if (reqId !== scanAppsReqRef.current) return null;
+        if (!silent) {
+          showToast(
+            err instanceof Error ? err.message : lang !== 'tr' ? 'Scan failed.' : 'Tarama başarısız.',
+            'error'
+          );
+        }
+        return null;
+      } finally {
+        if (!silent && reqId === scanAppsReqRef.current) {
+          setAppsLoading(false);
+        }
       }
-    } catch (err) {
-      if (reqId !== scanAppsReqRef.current) return;
-      showToast(
-        err instanceof Error ? err.message : lang !== 'tr' ? 'Scan failed.' : 'Tarama başarısız.',
-        'error'
-      );
-    } finally {
-      if (reqId === scanAppsReqRef.current) {
-        setAppsLoading(false);
+    },
+    [lang, showToast]
+  );
+
+  const clearUninstallPollTimer = useCallback(() => {
+    if (uninstallPollTimerRef.current !== null) {
+      window.clearTimeout(uninstallPollTimerRef.current);
+      uninstallPollTimerRef.current = null;
+    }
+  }, []);
+
+  const checkPendingUninstalls = useCallback(async () => {
+    if (uninstallCheckBusyRef.current) return;
+    const pending = pendingUninstallsRef.current;
+    if (pending.size === 0) {
+      clearUninstallPollTimer();
+      return;
+    }
+
+    const now = Date.now();
+    for (const [id, entry] of pending.entries()) {
+      if (now - entry.startedAt > 180_000) {
+        pending.delete(id);
       }
     }
-  }, [lang, showToast]);
+    if (pending.size === 0) {
+      clearUninstallPollTimer();
+      return;
+    }
+
+    uninstallCheckBusyRef.current = true;
+    try {
+      const fresh = await scanApps({ silent: true });
+      if (fresh) {
+        const presentIds = new Set(fresh.apps.map((a) => a.id));
+        const removedNames: string[] = [];
+        for (const [id, entry] of pending.entries()) {
+          if (!presentIds.has(id)) {
+            pending.delete(id);
+            removedNames.push(entry.name);
+          }
+        }
+        if (removedNames.length > 0) {
+          void loadHealthSummary(false);
+          const label = removedNames.length === 1 ? removedNames[0] : `${removedNames.length}`;
+          showToast(
+            removedNames.length === 1
+              ? lang !== 'tr'
+                ? `${label} uninstalled. App list updated.`
+                : `${label} kaldırıldı, uygulama listesi güncellendi.`
+              : lang !== 'tr'
+                ? `${label} apps uninstalled. App list updated.`
+                : `${label} uygulama kaldırıldı, liste güncellendi.`
+          );
+        }
+      }
+    } finally {
+      uninstallCheckBusyRef.current = false;
+      clearUninstallPollTimer();
+      if (pending.size > 0) {
+        const newestStart = Math.max(...Array.from(pending.values()).map((p) => p.startedAt));
+        const elapsed = Date.now() - newestStart;
+        const nextDelayMs = elapsed < 35_000 ? 3500 : 8000;
+        uninstallPollTimerRef.current = window.setTimeout(() => {
+          void checkPendingUninstalls();
+        }, nextDelayMs);
+      }
+    }
+  }, [clearUninstallPollTimer, lang, loadHealthSummary, scanApps, showToast]);
+
+  const trackPendingUninstall = useCallback(
+    (app: Pick<InstalledApp, 'id' | 'name'>) => {
+      pendingUninstallsRef.current.set(app.id, {
+        id: app.id,
+        name: app.name,
+        startedAt: Date.now(),
+      });
+      clearUninstallPollTimer();
+      uninstallPollTimerRef.current = window.setTimeout(() => {
+        void checkPendingUninstalls();
+      }, 3000);
+    },
+    [checkPendingUninstalls, clearUninstallPollTimer]
+  );
+
+  useEffect(() => {
+    const onWindowFocus = () => {
+      if (pendingUninstallsRef.current.size === 0) return;
+      window.setTimeout(() => {
+        void checkPendingUninstalls();
+      }, 450);
+    };
+    window.addEventListener('focus', onWindowFocus);
+    return () => {
+      window.removeEventListener('focus', onWindowFocus);
+      clearUninstallPollTimer();
+    };
+  }, [checkPendingUninstalls, clearUninstallPollTimer]);
 
   const analyzeDesktop = useCallback(async () => {
     setDesktopLoading(true);
@@ -531,12 +643,32 @@ export function App() {
     const res = await window.kapsul.zones.applyProfile(profileId);
     if (res.ok && res.profileName) {
       showToast(
-        lang === 'en'
+        lang !== 'tr'
           ? `Switched to "${res.profileName}" profile.`
           : `"${res.profileName}" profiline geçildi.`
       );
     } else if (res.error) {
       showToast(res.error, 'error');
+    }
+  };
+
+  const handleApplyPaletteGroupProfile = async (profileId: string) => {
+    try {
+      const res = await window.kapsul.groups.applyProfile(profileId, true);
+      showToast(
+        lang !== 'tr'
+          ? `Applied "${res.profileName}" group profile.`
+          : `"${res.profileName}" grup profili uygulandı.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : lang !== 'tr'
+            ? 'Could not apply group profile.'
+            : 'Grup profili uygulanamadı.',
+        'error'
+      );
     }
   };
 
@@ -615,20 +747,32 @@ export function App() {
     });
     if (res.ok) {
       if (res.method === 'uwp' || res.waited) {
-        await scanApps();
-        void loadHealthSummary(false);
-        showToast(lang !== 'tr' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
+        const fresh = await scanApps({ silent: true });
+        const stillPresent = Boolean(fresh && fresh.apps.some((a) => a.id === app.id));
+        if (!stillPresent) {
+          void loadHealthSummary(false);
+          showToast(lang !== 'tr' ? `Uninstalled ${app.name}.` : `${app.name} kaldırıldı.`);
+        } else {
+          trackPendingUninstall(app);
+          showToast(
+            lang !== 'tr'
+              ? `Uninstaller running for ${app.name}. App list will update automatically.`
+              : `${app.name} kaldırıcısı çalışıyor. Tamamlanınca liste otomatik güncellenecek.`
+          );
+        }
       } else if (res.method === 'settings') {
+        trackPendingUninstall(app);
         showToast(
-          lang === 'en'
-            ? 'Opened Windows Installed Apps settings.'
-            : 'Windows Yüklü Uygulamalar ekranı açıldı.'
+          lang !== 'tr'
+            ? 'Opened Windows Installed Apps settings. List will refresh automatically after removal.'
+            : 'Windows Yüklü Uygulamalar açıldı. Kaldırma bitince liste otomatik güncellenecek.'
         );
       } else {
+        trackPendingUninstall(app);
         showToast(
-          lang === 'en'
-            ? `Uninstaller launched for ${app.name}. Rescan after completion.`
-            : `${app.name} kaldırıcısı başlatıldı. Tamamlanınca Yeniden Tara yapabilirsin.`
+          lang !== 'tr'
+            ? `Uninstaller launched for ${app.name}. List will refresh automatically after completion.`
+            : `${app.name} kaldırıcısı başlatıldı. Tamamlanınca liste otomatik güncellenecek.`
         );
       }
     } else {
@@ -986,12 +1130,14 @@ export function App() {
       setPaletteEditFrequent(editFrequent);
       setPaletteOpen(true);
 
-      // Refresh profiles & 7d usage lazily if stale (>30s) so palette opens at 0ms
+      // Always refresh lightweight local profiles so newly created group/zone profiles appear immediately
+      void loadProfiles();
+
+      // Refresh 7d usage lazily if stale (>30s) so palette opens at 0ms
       const now = Date.now();
       if (now - lastPaletteRefreshRef.current > 30_000) {
         lastPaletteRefreshRef.current = now;
         setTimeout(() => {
-          void loadProfiles();
           window.kapsul.usage
             .snapshot('7d')
             .then((snap) => setUsageSnapshotItems(snap.items ?? []))
@@ -1187,6 +1333,7 @@ export function App() {
             isCustomFrequent={palettePinnedIds !== null}
             icons={icons}
             profiles={savedProfiles}
+            groupProfiles={savedGroupProfiles}
             resolvedTheme={resolvedTheme}
             onClose={() => {
               setPaletteOpen(false);
@@ -1195,6 +1342,7 @@ export function App() {
             onLaunchApp={(app) => void handleLaunchApp(app)}
             onSavePinnedApps={(ids) => void handleSavePinnedApps(ids)}
             onApplyProfile={(profileId) => void handleApplyPaletteProfile(profileId)}
+            onApplyGroupProfile={(profileId) => void handleApplyPaletteGroupProfile(profileId)}
             onNavigate={setActiveTab}
             onQuickAction={(act) => void handlePaletteQuickAction(act)}
           />

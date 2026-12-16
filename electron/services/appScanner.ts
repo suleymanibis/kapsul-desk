@@ -53,7 +53,7 @@ const NOISE_NAME_PATTERNS: RegExp[] = [
   /^intel\(r\) (management engine|chipset|serial io|dynamic tuning)/i,
   /^vulkan runtime/i,
   /^directx/i,
-  /^physx system software/i,
+  /^(nvidia\s+)?physx system software/i,
   /^openal$/i,
   /^microsoft update health/i,
   /^update for /i,
@@ -64,6 +64,8 @@ const NOISE_NAME_PATTERNS: RegExp[] = [
   /\buninstall\b/i,
   /\(remove or repair\)/i,
   /\bkaldır\b/i,
+  /\bkılavuzu$/i,
+  /^telemetry log for /i,
   /^about java$/i,
   /^configure java$/i,
   /^check for updates$/i,
@@ -84,7 +86,7 @@ const NOISE_NAME_PATTERNS: RegExp[] = [
   /^windows driver package/i,
   /^office \d+ click-to-run/i,
   /^microsoft onedrive.*setup/i,
-  /^python \d+\.\d+\.\d+ (core|dev|doc|executables|pip|standard|tcltk|test|utility|launcher|add to path)/i,
+  /^python \d+\.\d+(\.\d+)?\s+(core|dev|doc|executables|pip|standard|tcltk|test|utility|launcher|add to path|module docs)/i,
 ];
 
 function isNoiseEntry(name: string): boolean {
@@ -245,6 +247,14 @@ $results | ConvertTo-Json -Depth 3 -Compress
 
   for (const row of rows) {
     if (!row?.Name || isNoiseEntry(row.Name)) continue;
+    // Ignore dev-only Electron shortcut pointing inside node_modules\electron\dist\electron.exe
+    if (
+      row.Source === 'startmenu' &&
+      /^electron$/i.test(row.Name.trim()) &&
+      /\\node_modules\\electron\\dist\\electron\.exe$/i.test(row.IconPath || row.InstallLocation || '')
+    ) {
+      continue;
+    }
     const icon = cleanIconPath(row.IconPath);
     let launchTarget = row.LaunchTarget || '';
     let launchType: RawAppEntry['launchType'] = 'exe';

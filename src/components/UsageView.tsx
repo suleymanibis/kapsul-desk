@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Cpu,
   Gauge,
@@ -57,6 +59,7 @@ export function UsageView({
   const snapshotReqRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [selectedPointKey, setSelectedPointKey] = useState<string | null>(null);
 
   const loadSnapshot = useCallback(
     async (r: UsageRange, silent = false) => {
@@ -189,6 +192,10 @@ export function UsageView({
     [timeline]
   );
 
+  useEffect(() => {
+    setSelectedPointKey(null);
+  }, [range]);
+
   const peakPoint = useMemo(() => {
     let best: UsageTimelinePoint | null = null;
     for (const pt of timeline) {
@@ -198,6 +205,56 @@ export function UsageView({
     }
     return best;
   }, [timeline]);
+
+  const timelineTotalSeconds = useMemo(
+    () => timeline.reduce((sum, pt) => sum + Math.max(0, pt.activeSeconds), 0),
+    [timeline]
+  );
+
+  const activePointIndex = useMemo(() => {
+    if (timeline.length === 0) return -1;
+    if (selectedPointKey) {
+      const idx = timeline.findIndex((p) => p.key === selectedPointKey);
+      if (idx >= 0) return idx;
+    }
+    if (peakPoint) {
+      const peakIdx = timeline.findIndex((p) => p.key === peakPoint.key);
+      if (peakIdx >= 0) return peakIdx;
+    }
+    const curIdx = timeline.findIndex((p) => p.isCurrent);
+    return curIdx >= 0 ? curIdx : timeline.length - 1;
+  }, [peakPoint, selectedPointKey, timeline]);
+
+  const activePoint = activePointIndex >= 0 ? timeline[activePointIndex] : null;
+
+  const stepSelectedPoint = useCallback(
+    (delta: -1 | 1) => {
+      if (timeline.length === 0) return;
+      const base = activePointIndex >= 0 ? activePointIndex : 0;
+      const nextIdx = Math.max(0, Math.min(timeline.length - 1, base + delta));
+      setSelectedPointKey(timeline[nextIdx].key);
+    },
+    [activePointIndex, timeline]
+  );
+
+  const formatHourlyRangeLabel = (pt: UsageTimelinePoint): string => {
+    const m = /^(\d{2}):00$/.exec(pt.label);
+    if (!m) return pt.label;
+    const h = Number(m[1]);
+    const nextH = String((h + 1) % 24).padStart(2, '0');
+    return `${m[1]}:00 – ${nextH}:00`;
+  };
+
+  const formatTimelineDetailLabel = (pt: UsageTimelinePoint): string => {
+    if (range === 'today') return formatHourlyRangeLabel(pt);
+    const d = new Date(`${pt.key}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return pt.label;
+    return d.toLocaleDateString(isEn ? 'en-US' : 'tr-TR', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+    });
+  };
 
   const formatTimelineTick = (pt: UsageTimelinePoint, index: number, total: number): string => {
     if (range === 'today') {
@@ -398,41 +455,126 @@ export function UsageView({
                 </span>
               </div>
               {peakPoint && (
-                <span className="usage-dist-peak mono">
+                <button
+                  type="button"
+                  className={`usage-dist-peak mono ${activePoint?.key === peakPoint.key ? 'active' : ''}`}
+                  onClick={() => setSelectedPointKey(peakPoint.key)}
+                  title={isEn ? 'Jump to peak slot' : 'Zirve zaman dilimine git'}
+                >
                   {isEn ? 'Peak:' : 'Zirve:'} {formatTimelineTooltipLabel(peakPoint)} ·{' '}
                   {formatDuration(peakPoint.activeSeconds, lang)}
-                </span>
+                </button>
               )}
             </div>
 
             {timeline.length > 0 ? (
-              <div className={`usage-dist-chart ${range === 'today' ? 'hourly' : 'daily'}`}>
-                {timeline.map((pt, idx) => {
-                  const pct =
-                    pt.activeSeconds > 0
-                      ? Math.max(8, Math.round((pt.activeSeconds / maxTimelineActive) * 100))
-                      : 0;
-                  const tick = formatTimelineTick(pt, idx, timeline.length);
-                  const tip = `${formatTimelineTooltipLabel(pt)} · ${formatDuration(pt.activeSeconds, lang)} ${
-                    isEn ? 'foreground' : 'ön plan'
-                  }`;
-                  return (
-                    <div
-                      key={pt.key}
-                      className={`usage-dist-col ${pt.isCurrent ? 'current' : ''} ${pt.activeSeconds > 0 ? 'has-val' : ''}`}
-                      title={tip}
-                    >
-                      <div className="usage-dist-bar-wrap">
-                        <div
-                          className="usage-dist-bar"
-                          style={{ height: pt.activeSeconds > 0 ? `${pct}%` : '2px' }}
-                        />
-                      </div>
-                      <span className="usage-dist-tick mono">{tick}</span>
+              <>
+                <div
+                  className={`usage-dist-chart ${range === 'today' ? 'hourly' : 'daily'}`}
+                  role="listbox"
+                  aria-label={chartTitle}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowLeft') {
+                      e.preventDefault();
+                      stepSelectedPoint(-1);
+                    } else if (e.key === 'ArrowRight') {
+                      e.preventDefault();
+                      stepSelectedPoint(1);
+                    } else if (e.key === 'Home' && timeline.length > 0) {
+                      e.preventDefault();
+                      setSelectedPointKey(timeline[0].key);
+                    } else if (e.key === 'End' && timeline.length > 0) {
+                      e.preventDefault();
+                      setSelectedPointKey(timeline[timeline.length - 1].key);
+                    }
+                  }}
+                >
+                  {timeline.map((pt, idx) => {
+                    const pct =
+                      pt.activeSeconds > 0
+                        ? Math.max(8, Math.round((pt.activeSeconds / maxTimelineActive) * 100))
+                        : 0;
+                    const tick = formatTimelineTick(pt, idx, timeline.length);
+                    const isSelected = activePoint?.key === pt.key;
+                    const tip = `${formatTimelineDetailLabel(pt)} · ${formatDuration(pt.activeSeconds, lang)} ${
+                      isEn ? 'foreground' : 'ön plan'
+                    }`;
+                    return (
+                      <button
+                        key={pt.key}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`usage-dist-col ${pt.isCurrent ? 'current' : ''} ${
+                          pt.activeSeconds > 0 ? 'has-val' : ''
+                        } ${isSelected ? 'selected' : ''}`}
+                        title={tip}
+                        onClick={() => setSelectedPointKey(pt.key)}
+                      >
+                        <div className="usage-dist-bar-wrap">
+                          <div
+                            className="usage-dist-bar"
+                            style={{ height: pt.activeSeconds > 0 ? `${pct}%` : '2px' }}
+                          />
+                        </div>
+                        <span className="usage-dist-tick mono">{tick}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activePoint && (
+                  <div className="usage-dist-inspector" aria-live="polite">
+                    <div className="usage-dist-inspector-nav">
+                      <button
+                        type="button"
+                        className="usage-dist-nav-btn"
+                        disabled={activePointIndex <= 0}
+                        onClick={() => stepSelectedPoint(-1)}
+                        aria-label={isEn ? 'Previous time slot' : 'Önceki zaman dilimi'}
+                        title={isEn ? 'Previous' : 'Önceki'}
+                      >
+                        <ChevronLeft size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="usage-dist-nav-btn"
+                        disabled={activePointIndex >= timeline.length - 1}
+                        onClick={() => stepSelectedPoint(1)}
+                        aria-label={isEn ? 'Next time slot' : 'Sonraki zaman dilimi'}
+                        title={isEn ? 'Next' : 'Sonraki'}
+                      >
+                        <ChevronRight size={14} />
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
+                    <div className="usage-dist-inspector-meta">
+                      <strong className="mono">{formatTimelineDetailLabel(activePoint)}</strong>
+                      {activePoint.isCurrent && (
+                        <span className="usage-dist-pill">{isEn ? 'Now' : 'Şu an'}</span>
+                      )}
+                      {peakPoint && peakPoint.key === activePoint.key && (
+                        <span className="usage-dist-pill">{isEn ? 'Peak' : 'Zirve'}</span>
+                      )}
+                    </div>
+                    <div className="usage-dist-inspector-val mono">
+                      {activePoint.activeSeconds > 0 ? (
+                        <>
+                          <span>{formatDuration(activePoint.activeSeconds, lang)}</span>
+                          {timelineTotalSeconds > 0 && (
+                            <span className="usage-dist-share">
+                              · {Math.round((activePoint.activeSeconds / timelineTotalSeconds) * 100)}%
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="usage-dist-share">
+                          {isEn ? '0m · No foreground activity' : '0 dk · Ön plan kaydı yok'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="usage-dist-empty">
                 {isEn

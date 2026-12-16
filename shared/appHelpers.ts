@@ -129,24 +129,80 @@ const SYSTEM_TOOL_EXACT_NAMES = new Set<string>([
   'odbc data sources (64-bit)',
   'odbc veri kaynakları (32 bit)',
   'odbc veri kaynakları (64 bit)',
+  'dfrgui',
+  'recoverydrive',
+  'livecaptions',
+  'magnify',
+  'voiceaccess',
+  'memory diagnostics tool',
+  'security configuration management',
+  'wsl',
+  'wsl settings',
+  'xbox service',
+  'game bar',
+  'mixed reality portal',
+  'başlarken',
+  'get started',
+  'yardım alın',
+  'get help',
+  'tıklayarak yap',
+  'click to do',
+  'tips',
+  'ipuçları',
+  'telemetry log for office',
+  'office language preferences',
+  'python launcher',
+  'gpuview',
 ]);
 
 const SYSTEM_TOOL_PATTERNS: RegExp[] = [
-  /^windows (administrative|powershell|defender|security|memory diagnostic|tools|backup|fax|system|speech)/i,
+  /^windows (administrative|powershell|defender|security|memory diagnostic|tools|backup|fax|system|speech|performance|app cert|software development kit|sdk\b)/i,
   /^(odbc data sources|odbc veri kaynakları)/i,
+  /^(x64|x86)(_x64|_x86)? (native|cross) tools command prompt/i,
+  /^developer (command prompt|powershell) for vs/i,
+  /^(application verifier|debuggable package manager)\b/i,
+  /^microsoft \.net (sdk|runtime|windows desktop runtime|asp\.net|host|targeting pack)/i,
+  /^microsoft visual c\+\+/i,
+  /^microsoft (sql server .* localdb|web deploy|odbc driver|system clr types|update health|gameinput|edge webview2|visual studio installer|windows application compatibility)/i,
+  /^(visual studio (installer|build tools|derleme araçları)|iis \d+(\.\d+)? express)/i,
+  /^nvidia (graphics driver|hd audio driver|usbc driver|physx|frameview sdk)/i,
+  /^(realtek|intel|amd|qualcomm|broadcom|killer|synaptics|elan|dts)\b.*(driver|audio processing|audio console|chipset|management engine|serial io|dynamic tuning|wifi|wi-fi|bluetooth|proset|grafikleri kontrol merkezi|graphics command center)/i,
+  /^(denuvo anti-cheat|punkbuster services|easy anti-cheat|battleye|riot vanguard)\b/i,
+  /^(install additional tools for node\.js|node\.js command prompt)$/i,
+  /^update for .*windows/i,
   /\b(administrative tools|yönetimsel araçlar|character map|karakter eşlem|registry editor|kayıt defteri)\b/i,
+  /\b(redistributable|runtime package|driver package)\b/i,
   /^microsoft\.windows\.(immersivecontrolpanel|sechealthui|shellexperiencehost)/i,
 ];
 
+const SYSTEM_UWP_PACKAGE_PATTERNS: RegExp[] = [
+  /^windows\.immersivecontrolpanel_/i,
+  /^microsoftwindows\.client\.(cbs|coreai|webexperience)_/i,
+  /^microsoft\.sechealthui_/i,
+  /^microsoft\.gethelp_/i,
+  /^microsoft\.getstarted_/i,
+  /^microsoft\.windowsfeedbackhub_/i,
+  /^microsoft\.xboxgamingoverlay_/i,
+  /^microsoft\.mixedreality\.portal_/i,
+  /^microsoft\.desktopappinstaller_/i,
+  /^microsoft\.storepurchaseapp_/i,
+  /^microsoft\.services\.store\./i,
+  /^microsoft\.(heif|hevc|vp9|av1|raw|webp|mpeg2|webmedia|dolby).*extension/i,
+  /^realteksemiconductorcorp\.realtekaudiocontrol_/i,
+  /^dtsinc\.dtsaudioprocessing_/i,
+  /^appup\.intelgraphicsexperience_/i,
+  /^appup\.intelarcsoftware_/i,
+];
+
 const WINDOWS_SYSTEM_BIN_RE =
-  /^[a-z]:\\windows\\(system32|syswow64|winsxs|immersivecontrolpanel|systemapps)\\/i;
+  /^[a-z]:\\windows\\(system32|syswow64|winsxs|immersivecontrolpanel|systemapps)(\\|$)/i;
 
 const WINDOWS_STARTMENU_SYS_RE =
-  /\\start menu\\programs\\(windows system|windows administrative tools|windows accessories|windows ease of access|accessibility|system tools|windows sistemi|windows yönetimsel araçları|windows donatıları|windows erişim kolaylığı)\\/i;
+  /\\start menu\\programs\\(windows system|windows administrative tools|administrative tools|windows accessories|accessories|windows ease of access|accessibility|system tools|windows powershell|windows kits|windows sistemi|windows yönetimsel araçları|yönetimsel araçlar|windows donatıları|donatılar|windows erişim kolaylığı|sistem araçları)\\|\\start menu\\programs\\visual studio[^\\]*\\visual studio tools\\/i;
 
 /**
- * Identifies built-in Windows system utilities and core components that should
- * be separated from everyday user applications by default.
+ * Identifies built-in Windows system utilities, drivers, SDK/runtime packages,
+ * and OS helper components that should be separated from everyday user apps.
  */
 export function isSystemComponentApp(app: InstalledApp): boolean {
   if (app.systemCriticalLevel === 'critical' && app.systemCriticalReasonKey === 'windows-core') {
@@ -164,6 +220,10 @@ export function isSystemComponentApp(app: InstalledApp): boolean {
   const target = (app.launchTarget || '').trim();
   const installLoc = (app.installLocation || '').trim();
   const combinedPath = `${target} ${installLoc}`.toLowerCase();
+
+  if (app.launchType === 'uwp' && target && SYSTEM_UWP_PACKAGE_PATTERNS.some((rx) => rx.test(target))) {
+    return true;
+  }
 
   if (
     /^ms-settings:/i.test(target) ||

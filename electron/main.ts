@@ -162,15 +162,20 @@ import {
   startWallpaperWatcher,
   stopWallpaperWatcher,
 } from './services/wallpaperService';
+import {
+  applyWindowsTaskbarIdentity,
+  buildRelaunchCommand,
+  registerWindowsAppUserModelRegistry,
+  resolveWindowsAumid,
+} from './services/windowIconService';
 
 // Set Windows AppUserModelId BEFORE app.whenReady() so Taskbar & Notifications bind cleanly.
 // Dev uses a separate AUMID so running `npm run dev` (electron.exe) never poisons the
 // packaged production icon cache; Microsoft Store MSIX owns its own AUMID automatically.
-if (process.platform === 'win32') {
-  const isStorePkg = Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
-  if (!isStorePkg) {
-    app.setAppUserModelId(app.isPackaged ? 'com.kapsul.desk' : 'com.kapsul.desk.dev');
-  }
+const isWindowsStorePkg = Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
+const windowsAppUserModelId = resolveWindowsAumid(app.isPackaged);
+if (process.platform === 'win32' && !isWindowsStorePkg) {
+  app.setAppUserModelId(windowsAppUserModelId);
 }
 
 function broadcastWallpaperUpdate(info: ActiveWallpaperInfo): void {
@@ -197,13 +202,37 @@ function getAppWindowIconPath(): string {
 }
 
 function registerWindowsAppUserModelIcon(): void {
-  if (process.platform !== 'win32' || !app.isPackaged) return;
-  const isStorePkg = Boolean((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore);
-  if (isStorePkg) return;
+  if (process.platform !== 'win32') return;
+  registerWindowsAppUserModelRegistry({
+    aumid: windowsAppUserModelId,
+    displayName: 'Kapsül',
+    icoPath: getAppWindowIconPath(),
+    isStorePackage: isWindowsStorePkg,
+  });
+}
+
+function applyMainWindowTaskbarIcon(win: BrowserWindow): void {
+  if (process.platform !== 'win32' || win.isDestroyed()) return;
   const icoPath = getAppWindowIconPath();
-  const key = 'HKCU\\Software\\Classes\\AppUserModelId\\com.kapsul.desk';
-  execFile('reg.exe', ['add', key, '/v', 'DisplayName', '/t', 'REG_SZ', '/d', 'Kapsül', '/f'], { windowsHide: true }, () => {});
-  execFile('reg.exe', ['add', key, '/v', 'IconUri', '/t', 'REG_SZ', '/d', icoPath, '/f'], { windowsHide: true }, () => {});
+  try {
+    win.setIcon(icoPath);
+  } catch {
+    // ignore if unsupported
+  }
+  try {
+    const hwndDecimal = extractNativeHwndDecimal(win.getNativeWindowHandle());
+    void applyWindowsTaskbarIdentity({
+      hwndDecimal,
+      icoPath,
+      aumid: windowsAppUserModelId,
+      displayName: 'Kapsül',
+      relaunchCommand: buildRelaunchCommand(app.isPackaged, process.execPath, app.getAppPath()),
+      isStorePackage: isWindowsStorePkg,
+      isPackaged: app.isPackaged,
+    });
+  } catch {
+    // ignore native handle errors
+  }
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -346,13 +375,13 @@ function ensureOverlayWindow(): void {
   }
 
   const wa = getPrimaryWorkArea();
-  const winIcon = nativeImage.createFromPath(getAppWindowIconPath());
+  const overlayIconPath = getAppWindowIconPath();
   overlayWindow = new BrowserWindow({
     x: wa.x,
     y: wa.y,
     width: wa.width,
     height: wa.height,
-    icon: winIcon.isEmpty() ? getAppIconPath() : winIcon,
+    icon: overlayIconPath,
     transparent: true,
     frame: false,
     skipTaskbar: true,
@@ -817,7 +846,6 @@ function destroyTray(): void {
 
 function createWindow(): void {
   const winIconPath = getAppWindowIconPath();
-  const winIcon = nativeImage.createFromPath(winIconPath);
 
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -825,7 +853,7 @@ function createWindow(): void {
     minWidth: 1080,
     minHeight: 700,
     backgroundColor: '#070708',
-    icon: winIcon.isEmpty() ? winIconPath : winIcon,
+    icon: winIconPath,
     frame: false,
     titleBarStyle: 'hidden',
     show: false,
@@ -837,13 +865,7 @@ function createWindow(): void {
     },
   });
 
-  if (!winIcon.isEmpty()) {
-    try {
-      mainWindow.setIcon(winIcon);
-    } catch {
-      // ignore if unsupported
-    }
-  }
+  applyMainWindowTaskbarIcon(mainWindow);
 
   mainWindow.on('close', (event) => {
     if (!isQuitting && shouldKeepTray() && process.env.KAPSUL_SMOKE_TEST !== '1') {
@@ -863,7 +885,16 @@ function createWindow(): void {
       ensureTray();
       return;
     }
-    mainWindow?.show();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      applyMainWindowTaskbarIcon(mainWindow);
+      mainWindow.show();
+    }
+  });
+
+  mainWindow.once('show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      applyMainWindowTaskbarIcon(mainWindow);
+    }
   });
 
   // Keep desktop groups overlay strictly beneath every open app (including during screenshots)
