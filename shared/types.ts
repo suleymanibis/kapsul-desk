@@ -860,6 +860,62 @@ export interface DesktopGroupItem {
 
 export type DesktopGroupKind = 'files' | 'todo' | 'weather';
 
+export type DesktopGroupSurfaceTheme = 'dark' | 'light' | 'tinted';
+export type DesktopGroupBorderStyle = 'subtle' | 'accent' | 'none';
+export type DesktopGroupShadowStyle = 'soft' | 'deep' | 'none';
+export type DesktopGroupHeaderStyle = 'bar' | 'minimal' | 'auto-hide';
+export type DesktopGroupTitleAlign = 'left' | 'center';
+export type DesktopGroupHeaderIcon =
+  | 'dot'
+  | 'folder'
+  | 'apps'
+  | 'gamepad'
+  | 'code'
+  | 'star'
+  | 'briefcase'
+  | 'music'
+  | 'image'
+  | 'shield'
+  | 'none';
+export type DesktopGroupViewMode = 'grid' | 'list';
+export type DesktopGroupIconSize = 'sm' | 'md' | 'lg';
+export type DesktopGroupLabelLines = 0 | 1 | 2;
+export type DesktopGroupSortOrder = 'manual' | 'name-asc' | 'name-desc' | 'type' | 'recent';
+
+export interface DesktopGroupAppearanceFields {
+  surfaceTheme?: DesktopGroupSurfaceTheme;
+  blurEnabled?: boolean;
+  blurStrength?: number; // 6..32 px
+  cornerRadius?: number; // 0..24 px
+  borderStyle?: DesktopGroupBorderStyle;
+  shadowStyle?: DesktopGroupShadowStyle;
+  headerStyle?: DesktopGroupHeaderStyle;
+  titleAlign?: DesktopGroupTitleAlign;
+  headerIcon?: DesktopGroupHeaderIcon;
+  showItemCount?: boolean;
+  viewMode?: DesktopGroupViewMode;
+  iconSize?: DesktopGroupIconSize;
+  labelLines?: DesktopGroupLabelLines;
+  sortOrder?: DesktopGroupSortOrder;
+}
+
+export type DesktopGroupUpdatePatch = Partial<
+  Pick<
+    DesktopGroupWindow,
+    | 'title'
+    | 'x'
+    | 'y'
+    | 'width'
+    | 'height'
+    | 'color'
+    | 'bgOpacity'
+    | 'locked'
+    | 'collapsed'
+    | 'matchGroups'
+  > &
+    DesktopGroupAppearanceFields
+>;
+
 export interface DesktopTodoItem {
   id: string;
   text: string;
@@ -908,12 +964,11 @@ export interface WeatherCityMatch {
   longitude: number;
 }
 
-export interface DesktopGroupProfileSlot {
+export interface DesktopGroupProfileSlot extends DesktopGroupAppearanceFields {
   title: string;
   kind?: DesktopGroupKind;
   color: string;
   bgOpacity: number;
-  blurEnabled?: boolean;
   locked?: boolean;
   collapsed?: boolean;
   xPct: number;
@@ -936,7 +991,7 @@ export interface NamedDesktopGroupProfile {
   updatedAt: string;
 }
 
-export interface DesktopGroupWindow {
+export interface DesktopGroupWindow extends DesktopGroupAppearanceFields {
   id: string;
   title: string;
   /** Group widget type (defaults to 'files') */
@@ -951,7 +1006,6 @@ export interface DesktopGroupWindow {
   height: number;
   color: string; // hex accent color e.g. '#6b8cae'
   bgOpacity: number; // 0.15..0.95
-  blurEnabled?: boolean;
   locked: boolean;
   collapsed: boolean;
   /** Semantic categories assigned to this group (used by auto-watch and templates/profiles) */

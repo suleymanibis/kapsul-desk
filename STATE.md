@@ -1,12 +1,12 @@
 # STATE.md — Kapsül Mevcut Durum
 
-**Son Sürüm:** `v1.9.13` (GitHub Release + NSIS/Portable + Store `.appx`)
+**Son Sürüm:** `v1.9.14` (GitHub Release + NSIS/Portable + Store `.appx`)
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`)
 **WinGet PR:** `microsoft/winget-pkgs#503465`
-**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 80/80 geçti · Electron smoke OK
+**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 83/83 geçti · Electron smoke OK
 
-## Tamamlananlar (v1.0 → v1.9.13)
+## Tamamlananlar (v1.0 → v1.9.14)
 - **Masaüstü Grup Pencereleri (Fences modu):** Tek katmanlı şeffaf overlay (`#overlay`), çift yönlü sürükle-bırak, 24px ızgara hizalama, çakışma önleme / elastik kaydırma, Windows sistem ikonları, 5 dosya grubu sınırı.
 - **Widget Grupları & Sağ Tık:** Yapılacaklar (Bugün/Yarın/İleri) ve Hava Durumu (otomatik IP + manuel şehir, °C/°F, 3 gün tahmin) widgetları (her biri maks 1 örnek); tek `Kapsül` sağ tık alt menüsü.
 - **Arka Plan & Buzlu Cam Bulanıklık:** Resim, Slayt, Spotlight ve Düz Renk (Solid Color) tespiti (`wallpaperService.ts`), canlı değişim izleyici, düz renklerde parlaklığa uyumlu Acrylic buzlu cam, Masaüstü önizlemesinde anlık duvar kağıdı.
@@ -19,6 +19,7 @@
 - **v1.9.11 Masaüstü & Kapsül Grup Sistemi Derin Hata Ayıklama ve Optimizasyonu:** Özel profillerde sabitlenmiş (`locked`), katlanmış (`collapsed`), bulanıklık (`blurEnabled`), hava durumu yapılandırması ve manuel ikon yerleşimlerinin (`pinnedItemKeys`) kayıt/aktarım/yedeklemede korunması; özel profil/şablon uygulamasında tüm masaüstü ikonlarının eksiksiz toplanması (PowerShell 5.1 boşluklu yol UAC kaçışı, noktalı dosya/kırık kısayol desteği, `desktopAutoWatcher` ref-counted `suspend`/`resume`, `originalPath` kasa çakışma düzeltmesi, `WorkerW` altında `SHELLDLL_DefView` masaüstü yenileme); kilidi açık özel kasaların profil geçişinde korunması; `DesktopGroupsState.workArea` ile DPI tutarlılığı; duvar kağıdı `reg.exe` sorgu birleştirme ve çift IPC çağrısının kaldırılması; `DesktopWindowBridge` thread senkronizasyonu ve `DesktopOverlayApp` refactor/temizliği.
 - **v1.9.12 Ayarlar ve Klasörler Sekmesi Yenilemesi:** Ayarlar sekmesi 5 temiz kategoriye (`Genel`, `Otomasyon`, `Sistem`, `Güncellemeler`, `Veri & Yedek`), modern anahtarlara (`toggle-switch`) ve Türkçe uyumlu anlık arama motoruna kavuşturuldu. Klasörler sekmesi tek hedef klasör şeridi, 4 odaklı çalışma sekmesi (`Dosyaları Düzenle`, `Alt Klasörler`, `Oto-Gözcü`, `Geçmiş`), tıklanabilir hedef klasör önizleme filtreleri, aranabilir taşıma tablosu ve sadeleştirilmiş Alt Klasör araç çubuğuyla yenilendi (6 dil tam destekli).
 - **v1.9.13 Sol Disk Paneli, Sade Masaüstü/Hakkında & Güncel Rehber:** Tüm sekmelerde görünen daraltılabilir sol `DiskRail` canlı disk durum paneli (`systemInfo.ts` çoklu sürücü taraması + 15 sn önbellek + `fs.statfs` yedeği) eklendi. Masaüstü sekmesi tek üst durum/işlem şeridi, kompakt `Widget / Gizli` menüsü, 3 sekmeli sağ panel (`Grup`, `Düzenler`, `Ayarlar`) ve modern anahtarlarla sadeleştirildi. Hakkında sekmesi tekrarsız, monokrom 2 sütunlu düzene taşındı; Uygulama Rehberi (`OnboardingTour`) 10 adımla yeni özelliklere uyarlandı (6 dil tam destekli).
+- **v1.9.14 Kapsül Grupları Gelişmiş Kişiselleştirme & Görüntü Ayarları:** Her kapsül grubu için 3 yüzey teması (`Koyu`, `Açık`, `Renkli`), 5 hazır stil, bulanıklık yoğunluğu (`6–32 px`), Win32 bölge senkronlu köşe yuvarlaklığı (`0–24 px`), kenarlık (`İnce/Vurgulu/Yok`), derinlik (`Yumuşak/Derin/Yok`), başlık stili (`Şerit/Minimal/Oto-Gizle`), başlık hizalama (`Sol/Orta`), 11 monokrom başlık ikonu, öğe sayacı anahtarı, `Izgara/Liste` görünümü, `Küçük/Orta/Büyük` ikon boyutu, etiket satırı (`2/1/Gizli`) ve canlı öğe sıralama (`Manuel/A→Z/Z→A/Tür/En Yeni`) eklendi. Masaüstü hızlı çekmecesi ve sağ tık menüsü genişletildi, `Ctrl+Z` destekli **Stili Tüm Gruplara Uygula** ve **Sıfırla** eklendi; tüm ayarlar canlı önizleme, özel profiller ve taşınabilir JSON yedekleriyle tam uyumlu (6 dil).
 
 ## Veri Saklama & IPC Özeti
 - **Yerel Depolama (DB yok):** `%APPDATA%\kapsul-desk\kapsul-state\state.json` (atomik yazım, makine dışı taşınabilir JSON yedekleme destekli) + masaüstü kasa dizini (`vault/`).

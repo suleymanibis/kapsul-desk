@@ -50,10 +50,18 @@ import { extractProcessCandidates } from '../electron/services/windowActivator';
 import { AntiScrambleGuard } from '../electron/services/antiScrambleGuard';
 import { buildPortableBackup, parseAndValidateBackup } from '../electron/services/backupService';
 import {
+  DEFAULT_GROUP_APPEARANCE,
+  DESKTOP_GROUP_STYLE_PRESETS,
+  resolveGroupAppearance,
+  sanitizeGroupAppearancePatch,
+  sortDesktopGroupItems,
+} from '../shared/groupAppearance';
+import {
   addItemsToDesktopGroup,
   addSystemIconsToDesktopGroup,
   addTodoToDesktopGroup,
   applyDesktopGroupProfile,
+  applyDesktopGroupStyleToAll,
   applyDesktopGroupTemplate,
   buildDesktopItemProfileKey,
   buildElevatedPowerShellCommand,
@@ -63,6 +71,7 @@ import {
   deleteTodoFromDesktopGroup,
   emergencyResetLegacyLockedGroup,
   hashGroupPassword,
+  restoreDesktopGroupStylesBatch,
   isPathInsideLockedGroup,
   isPointOutsideAllGroups,
   lockDesktopGroup,
@@ -3913,5 +3922,234 @@ describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup
     expect(desktopAutoWatcher.isSuspended()).toBe(true);
     await desktopAutoWatcher.resume();
     expect(desktopAutoWatcher.isSuspended()).toBe(false);
+  });
+
+  it('sanitizes, resolves, and sorts Desktop Group appearance settings accurately (v1.9.14)', () => {
+    expect(resolveGroupAppearance(undefined)).toEqual(DEFAULT_GROUP_APPEARANCE);
+
+    const sanitized = sanitizeGroupAppearancePatch({
+      surfaceTheme: 'light',
+      blurStrength: 999,
+      cornerRadius: -5,
+      borderStyle: 'accent',
+      shadowStyle: 'deep',
+      headerStyle: 'auto-hide',
+      titleAlign: 'center',
+      headerIcon: 'gamepad',
+      showItemCount: false,
+      viewMode: 'list',
+      iconSize: 'lg',
+      labelLines: 1,
+      sortOrder: 'type',
+    });
+    expect(sanitized).toEqual({
+      surfaceTheme: 'light',
+      blurStrength: 32,
+      cornerRadius: 0,
+      borderStyle: 'accent',
+      shadowStyle: 'deep',
+      headerStyle: 'auto-hide',
+      titleAlign: 'center',
+      headerIcon: 'gamepad',
+      showItemCount: false,
+      viewMode: 'list',
+      iconSize: 'lg',
+      labelLines: 1,
+      sortOrder: 'type',
+    });
+
+    // Reject invalid enum values gracefully
+    const invalid = sanitizeGroupAppearancePatch({
+      surfaceTheme: 'neon' as unknown as 'dark',
+      borderStyle: 'rainbow' as unknown as 'subtle',
+      labelLines: 9 as unknown as 2,
+      sortOrder: 'random' as unknown as 'manual',
+    });
+    expect(invalid).toEqual({});
+
+    // All built-in style presets resolve cleanly
+    expect(DESKTOP_GROUP_STYLE_PRESETS.length).toBeGreaterThanOrEqual(5);
+
+    const sampleItems = [
+      {
+        id: '1',
+        name: 'Zeta.txt',
+        currentPath: 'C:\\a\\Zeta.txt',
+        originalPath: 'C:\\a\\Zeta.txt',
+        storageMode: 'vaulted' as const,
+        isDirectory: false,
+        extension: '.txt',
+        addedAt: '2026-01-01T10:00:00.000Z',
+      },
+      {
+        id: '2',
+        name: 'AlphaDir',
+        currentPath: 'C:\\a\\AlphaDir',
+        originalPath: 'C:\\a\\AlphaDir',
+        storageMode: 'vaulted' as const,
+        isDirectory: true,
+        extension: '',
+        addedAt: '2026-01-02T10:00:00.000Z',
+      },
+      {
+        id: '3',
+        name: 'BetaApp.lnk',
+        currentPath: 'C:\\a\\BetaApp.lnk',
+        originalPath: 'C:\\a\\BetaApp.lnk',
+        storageMode: 'vaulted' as const,
+        isDirectory: false,
+        extension: '.lnk',
+        addedAt: '2026-01-03T10:00:00.000Z',
+      },
+    ];
+
+    expect(sortDesktopGroupItems(sampleItems, 'manual').map((i) => i.id)).toEqual(['1', '2', '3']);
+    expect(sortDesktopGroupItems(sampleItems, 'name-asc', 'en-US').map((i) => i.id)).toEqual([
+      '2',
+      '3',
+      '1',
+    ]);
+    expect(sortDesktopGroupItems(sampleItems, 'name-desc', 'en-US').map((i) => i.id)).toEqual([
+      '2',
+      '1',
+      '3',
+    ]);
+    expect(sortDesktopGroupItems(sampleItems, 'type', 'en-US').map((i) => i.id)).toEqual([
+      '2',
+      '3',
+      '1',
+    ]);
+    expect(sortDesktopGroupItems(sampleItems, 'recent', 'en-US').map((i) => i.id)).toEqual([
+      '3',
+      '2',
+      '1',
+    ]);
+  });
+
+  it('persists group appearance customizations, applies style to all groups with undo, and round-trips through profiles & backup (v1.9.14)', async () => {
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    const { group: g1 } = await createDesktopGroup({
+      title: 'Tasarım',
+      color: '#5f9a82',
+      workArea: wa,
+      lang: 'tr',
+    });
+    const { group: g2 } = await createDesktopGroup({
+      title: 'Oyunlar',
+      color: '#c49a5c',
+      headerIcon: 'gamepad',
+      workArea: wa,
+      lang: 'tr',
+    });
+
+    await updateDesktopGroupProps(g1.id, {
+      surfaceTheme: 'tinted',
+      bgOpacity: 0.65,
+      blurEnabled: true,
+      blurStrength: 26,
+      cornerRadius: 18,
+      borderStyle: 'accent',
+      shadowStyle: 'deep',
+      headerStyle: 'minimal',
+      titleAlign: 'center',
+      headerIcon: 'star',
+      showItemCount: false,
+      viewMode: 'list',
+      iconSize: 'lg',
+      labelLines: 1,
+      sortOrder: 'name-asc',
+    });
+
+    // Apply style from g1 to all groups -> g2 gets surface/layout style while keeping its own title, color & headerIcon
+    const appliedAll = await applyDesktopGroupStyleToAll(g1.id);
+    expect(appliedAll.updatedCount).toBe(1);
+    const g2Styled = appliedAll.groups.find((g) => g.id === g2.id)!;
+    expect(g2Styled.title).toBe('Oyunlar');
+    expect(g2Styled.color).toBe('#c49a5c');
+    expect(g2Styled.headerIcon).toBe('gamepad');
+    expect(g2Styled.surfaceTheme).toBe('tinted');
+    expect(g2Styled.cornerRadius).toBe(18);
+    expect(g2Styled.blurStrength).toBe(26);
+    expect(g2Styled.borderStyle).toBe('accent');
+    expect(g2Styled.shadowStyle).toBe('deep');
+    expect(g2Styled.headerStyle).toBe('minimal');
+    expect(g2Styled.titleAlign).toBe('center');
+    expect(g2Styled.showItemCount).toBe(false);
+    expect(g2Styled.viewMode).toBe('list');
+    expect(g2Styled.iconSize).toBe('lg');
+    expect(g2Styled.sortOrder).toBe('name-asc');
+
+    // Undo batch restore reverts g2 cleanly
+    const restored = await restoreDesktopGroupStylesBatch(appliedAll.previousByGroupId);
+    const g2Reverted = restored.find((g) => g.id === g2.id)!;
+    expect(g2Reverted.surfaceTheme).toBe('dark');
+    expect(g2Reverted.cornerRadius).toBe(12);
+    expect(g2Reverted.viewMode).toBe('grid');
+
+    // Save custom profile -> export portable JSON backup -> import -> apply profile -> verify appearance preserved
+    const slots = buildGroupProfileSlotsFromGroups(restored, wa);
+    const savedProf = await saveNamedGroupProfile({ name: 'Stil Testi', groups: slots });
+    const exported = buildPortableBackup(await loadUserData(), '1.9.14');
+    const validated = parseAndValidateBackup(JSON.stringify(exported));
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+
+    const importedSlot0 = validated.payload.savedGroupProfiles[0].groups[0];
+    expect(importedSlot0.surfaceTheme).toBe('tinted');
+    expect(importedSlot0.cornerRadius).toBe(18);
+    expect(importedSlot0.blurStrength).toBe(26);
+    expect(importedSlot0.headerIcon).toBe('star');
+    expect(importedSlot0.viewMode).toBe('list');
+    expect(importedSlot0.sortOrder).toBe('name-asc');
+
+    const appliedProf = await applyDesktopGroupProfile({
+      profile: savedProf.profile,
+      workArea: wa,
+      lang: 'tr',
+      autoPopulateDesktop: false,
+    });
+    const reappliedG1 = appliedProf.groups.find((g) => g.title === 'Tasarım')!;
+    expect(reappliedG1.surfaceTheme).toBe('tinted');
+    expect(reappliedG1.cornerRadius).toBe(18);
+    expect(reappliedG1.blurStrength).toBe(26);
+    expect(reappliedG1.borderStyle).toBe('accent');
+    expect(reappliedG1.headerStyle).toBe('minimal');
+    expect(reappliedG1.titleAlign).toBe('center');
+    expect(reappliedG1.headerIcon).toBe('star');
+    expect(reappliedG1.showItemCount).toBe(false);
+    expect(reappliedG1.viewMode).toBe('list');
+    expect(reappliedG1.iconSize).toBe('lg');
+    expect(reappliedG1.labelLines).toBe(1);
+    expect(reappliedG1.sortOrder).toBe('name-asc');
+  });
+
+  it('switches a sorted Desktop Group back to manual sortOrder when user drags to reorder an item (v1.9.14)', async () => {
+    const fakeDesk = path.join(tmpRoot, 'sort-reorder-desk');
+    await fs.mkdir(fakeDesk, { recursive: true });
+    const fA = path.join(fakeDesk, 'A.txt');
+    const fB = path.join(fakeDesk, 'B.txt');
+    await fs.writeFile(fA, 'a', 'utf-8');
+    await fs.writeFile(fB, 'b', 'utf-8');
+
+    const { group } = await createDesktopGroup({
+      title: 'Sıralı',
+      sortOrder: 'name-asc',
+      workArea: { x: 0, y: 0, width: 1920, height: 1032 },
+      lang: 'tr',
+    });
+    const added = await addItemsToDesktopGroup(group.id, [fA, fB], {
+      userDesktopOverride: fakeDesk,
+    });
+    const grp = added.groups.find((g) => g.id === group.id)!;
+    expect(grp.sortOrder).toBe('name-asc');
+
+    const afterMove = await moveItemBetweenDesktopGroups({
+      fromGroupId: group.id,
+      toGroupId: group.id,
+      itemId: grp.items[1].id,
+      targetIndex: 0,
+    });
+    const movedGrp = afterMove.find((g) => g.id === group.id)!;
+    expect(movedGrp.sortOrder).toBe('manual');
   });
 });

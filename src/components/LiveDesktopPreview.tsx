@@ -29,7 +29,14 @@ import {
   getGroupTemplateName,
   getGroupTemplateSlotTitle,
 } from '@shared/groupTemplates';
-import { useI18n } from '../i18n';
+import {
+  parseHexRgb,
+  resolveGroupAppearance,
+  rgbaFromHex,
+  sortDesktopGroupItems,
+} from '@shared/groupAppearance';
+import { getLocaleTag, useI18n } from '../i18n';
+import { GroupHeaderIconGlyph } from './GroupHeaderIconGlyph';
 
 interface LivePreviewUi {
   liveDesktopPreview: string;
@@ -574,6 +581,12 @@ export function GroupsLivePreview({
                 ? 8
                 : Math.max(14, Math.min(96 - topPct, (g.height / layoutH) * 100));
               const isVaultLocked = Boolean(g.isPasswordLocked);
+              const appearance = resolveGroupAppearance(g);
+              const isLight = appearance.surfaceTheme === 'light';
+              const isTinted = appearance.surfaceTheme === 'tinted';
+              const [ar, ag, ab] = parseHexRgb(g.color);
+              const scaledRadius = Math.max(0, Math.round(appearance.cornerRadius * 0.65));
+              const scaledBlur = Math.max(4, Math.round(appearance.blurStrength * 0.55));
               const count =
                 g.kind === 'todo'
                   ? (g.todoItems ?? []).filter((it) => !it.completed).length
@@ -583,42 +596,97 @@ export function GroupsLivePreview({
                       ? (g.hiddenItemCount ?? 0)
                       : g.items.length;
 
+              const previewBg = appearance.blurEnabled
+                ? isLight
+                  ? `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.92) 0%, rgba(242, 244, 249, ${Math.max(0.55, Math.min(0.88, g.bgOpacity * 0.9)).toFixed(2)}) 100%)`
+                  : isTinted
+                    ? `radial-gradient(125% 110% at 14% 0%, rgba(${ar}, ${ag}, ${ab}, ${Math.max(0.24, Math.min(0.5, g.bgOpacity * 0.48)).toFixed(2)}) 0%, rgba(14, 16, 22, ${Math.max(0.38, Math.min(0.78, g.bgOpacity * 0.72)).toFixed(2)}) 75%)`
+                    : `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.16) 0%, rgba(16, 18, 24, ${Math.max(0.28, Math.min(0.68, g.bgOpacity * 0.62)).toFixed(2)}) 62%, rgba(10, 11, 15, ${Math.max(0.36, Math.min(0.76, g.bgOpacity * 0.72)).toFixed(2)}) 100%)`
+                : isLight
+                  ? `rgba(246, 247, 250, ${Math.max(0.52, Math.min(0.95, g.bgOpacity)).toFixed(2)})`
+                  : isTinted
+                    ? `linear-gradient(155deg, rgba(${ar}, ${ag}, ${ab}, ${Math.max(0.2, Math.min(0.42, g.bgOpacity * 0.44)).toFixed(2)}) 0%, rgba(12, 13, 18, ${Math.max(0.45, Math.min(0.94, g.bgOpacity)).toFixed(2)}) 76%)`
+                    : `rgba(11, 11, 13, ${Math.max(0.42, Math.min(0.92, g.bgOpacity)).toFixed(2)})`;
+
+              const previewBorder = isSelected
+                ? isLight
+                  ? '#18181b'
+                  : '#ffffff'
+                : appearance.borderStyle === 'none'
+                  ? 'transparent'
+                  : appearance.borderStyle === 'accent'
+                    ? rgbaFromHex(g.color, 0.65)
+                    : isLight
+                      ? 'rgba(15, 15, 20, 0.18)'
+                      : 'rgba(255, 255, 255, 0.2)';
+
+              const previewShadow =
+                appearance.shadowStyle === 'none'
+                  ? undefined
+                  : appearance.shadowStyle === 'deep'
+                    ? '0 8px 20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22)'
+                    : appearance.blurEnabled
+                      ? 'inset 0 1px 0 rgba(255, 255, 255, 0.2)'
+                      : '0 4px 12px rgba(0, 0, 0, 0.3)';
+
+              const sortedItems =
+                !isVaultLocked && (!g.kind || g.kind === 'files')
+                  ? sortDesktopGroupItems(g.items, appearance.sortOrder, getLocaleTag(lang))
+                  : g.items;
+
+              const miniIconPx =
+                appearance.viewMode === 'list'
+                  ? 13
+                  : appearance.iconSize === 'sm'
+                    ? 14
+                    : appearance.iconSize === 'lg'
+                      ? 22
+                      : 18;
+
               return (
                 <button
                   key={g.id}
                   type="button"
-                  className={`live-group-win ${isSelected ? 'selected' : ''} ${g.collapsed ? 'collapsed' : ''}`}
+                  className={`live-group-win theme-${appearance.surfaceTheme} header-${appearance.headerStyle} ${appearance.titleAlign === 'center' ? 'title-center' : ''} ${isSelected ? 'selected' : ''} ${g.collapsed ? 'collapsed' : ''}`}
                   onClick={() => onSelectGroup(g.id)}
                   style={{
                     left: `${leftPct}%`,
                     top: `${topPct}%`,
                     width: `${widthPct}%`,
                     height: g.collapsed ? 'auto' : `${heightPct}%`,
-                    background:
-                      g.blurEnabled !== false
-                        ? `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.16) 0%, rgba(16, 18, 24, ${Math.max(0.28, Math.min(0.68, g.bgOpacity * 0.62)).toFixed(2)}) 62%, rgba(10, 11, 15, ${Math.max(0.36, Math.min(0.76, g.bgOpacity * 0.72)).toFixed(2)}) 100%)`
-                        : `rgba(11, 11, 13, ${Math.max(0.42, Math.min(0.92, g.bgOpacity)).toFixed(2)})`,
-                    backdropFilter: g.blurEnabled !== false ? 'blur(10px) saturate(1.22)' : 'none',
-                    WebkitBackdropFilter: g.blurEnabled !== false ? 'blur(10px) saturate(1.22)' : 'none',
-                    boxShadow:
-                      g.blurEnabled !== false
-                        ? 'inset 0 1px 0 rgba(255, 255, 255, 0.2)'
-                        : undefined,
-                    borderColor: isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.2)',
+                    borderRadius: `${scaledRadius}px`,
+                    background: previewBg,
+                    backdropFilter: appearance.blurEnabled ? `blur(${scaledBlur}px) saturate(1.22)` : 'none',
+                    WebkitBackdropFilter: appearance.blurEnabled ? `blur(${scaledBlur}px) saturate(1.22)` : 'none',
+                    boxShadow: previewShadow,
+                    borderColor: previewBorder,
                     opacity: enabled ? 1 : 0.45,
                   }}
                   title={g.title}
                 >
                   <div className="live-group-win-head">
-                    <span className="live-group-dot" style={{ background: g.color }} />
+                    {(!g.kind || g.kind === 'files') ? (
+                      <GroupHeaderIconGlyph
+                        icon={appearance.headerIcon}
+                        color={g.color}
+                        size={9.5}
+                        dotClassName="live-group-dot"
+                      />
+                    ) : (
+                      <span className="live-group-dot" style={{ background: g.color }} />
+                    )}
                     <span className="live-group-win-title">{g.title}</span>
-                    {g.locked && <Pin size={9} color="#a1a1aa" />}
-                    {g.passwordProtected && <Lock size={9} color="#a1a1aa" />}
-                    {count !== null && <span className="live-group-win-count">{count}</span>}
+                    {g.locked && <Pin size={9} color={isLight ? '#52525b' : '#a1a1aa'} />}
+                    {g.passwordProtected && <Lock size={9} color={isLight ? '#52525b' : '#a1a1aa'} />}
+                    {appearance.showItemCount && count !== null && (
+                      <span className="live-group-win-count">{count}</span>
+                    )}
                   </div>
 
                   {!g.collapsed && (
-                    <div className="live-group-win-body">
+                    <div
+                      className={`live-group-win-body view-${appearance.viewMode} size-${appearance.iconSize} labels-${appearance.labelLines}`}
+                    >
                       {g.kind === 'todo' ? (
                         <div className="live-group-win-empty">
                           {ui.activeTasks((g.todoItems ?? []).filter((it) => !it.completed).length)}
@@ -632,13 +700,13 @@ export function GroupsLivePreview({
                           <Lock size={14} />
                           <span>{ui.hiddenCount(count ?? 0)}</span>
                         </div>
-                      ) : g.items.length === 0 ? (
+                      ) : sortedItems.length === 0 ? (
                         <div className="live-group-win-empty">
                           {ui.dropItemsHere}
                         </div>
                       ) : (
                         <>
-                          {g.items.slice(0, 12).map((item) => (
+                          {sortedItems.slice(0, 12).map((item) => (
                             <div className="live-mini-icon" key={item.id} title={item.name}>
                               <div className="live-mini-glyph">
                                 <DesktopItemIcon
@@ -648,14 +716,16 @@ export function GroupsLivePreview({
                                   systemIconId={item.systemIconId}
                                   isSystemIcon={item.storageMode === 'system'}
                                   isDirectory={item.isDirectory}
-                                  size={18}
+                                  size={miniIconPx}
                                 />
                               </div>
-                              <span className="live-mini-label">{item.name}</span>
+                              {(appearance.labelLines > 0 || appearance.viewMode === 'list') && (
+                                <span className="live-mini-label">{item.name}</span>
+                              )}
                             </div>
                           ))}
-                          {g.items.length > 12 && (
-                            <span className="live-mini-more">+{g.items.length - 12}</span>
+                          {sortedItems.length > 12 && (
+                            <span className="live-mini-more">+{sortedItems.length - 12}</span>
                           )}
                         </>
                       )}

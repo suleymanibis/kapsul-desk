@@ -5,10 +5,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type {
   AppLanguage,
+  DesktopGroupAppearanceFields,
   DesktopGroupItem,
   DesktopGroupKind,
   DesktopGroupProfileSlot,
   DesktopGroupTemplateId,
+  DesktopGroupUpdatePatch,
   DesktopGroupWindow,
   DesktopTodoItem,
   DesktopWeatherConfig,
@@ -16,6 +18,12 @@ import type {
   SemanticDesktopGroup,
   SystemDesktopIconId,
 } from '../../shared/types';
+import {
+  extractAppearanceForProfile,
+  GROUP_SHARED_STYLE_KEYS,
+  resolveGroupAppearance,
+  sanitizeGroupAppearancePatch,
+} from '../../shared/groupAppearance';
 import {
   DESKTOP_GROUP_COLORS,
   DESKTOP_GROUP_TEMPLATES,
@@ -825,7 +833,7 @@ export async function createDesktopGroup(params: {
   securityAnswer?: string;
   workArea: { x: number; y: number; width: number; height: number };
   lang?: AppLanguage;
-}): Promise<{ group: DesktopGroupWindow; groups: DesktopGroupWindow[]; recoveryKey?: string }> {
+} & DesktopGroupAppearanceFields): Promise<{ group: DesktopGroupWindow; groups: DesktopGroupWindow[]; recoveryKey?: string }> {
   let created!: DesktopGroupWindow;
   let generatedKey: string | undefined;
   const kind: DesktopGroupKind =
@@ -917,6 +925,7 @@ export async function createDesktopGroup(params: {
       height: coords.height,
       color,
       bgOpacity: Math.max(0.15, Math.min(0.95, Number(params.bgOpacity) || 0.72)),
+      ...sanitizeGroupAppearancePatch(params),
       blurEnabled: params.blurEnabled !== false,
       locked: false,
       collapsed: false,
@@ -1077,12 +1086,7 @@ export async function updateWeatherConfigInDesktopGroup(
 
 export async function updateDesktopGroupProps(
   groupId: string,
-  patch: Partial<
-    Pick<
-      DesktopGroupWindow,
-      'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed' | 'matchGroups'
-    >
-  >,
+  patch: DesktopGroupUpdatePatch,
   workArea?: LayoutWorkArea
 ): Promise<DesktopGroupWindow[]> {
   const bounds: LayoutWorkArea = {
@@ -1098,6 +1102,7 @@ export async function updateDesktopGroupProps(
     const isResize = patch.width !== undefined || patch.height !== undefined;
     const isCollapseToggle = patch.collapsed !== undefined && patch.collapsed !== target.collapsed;
     const now = new Date().toISOString();
+    const appearancePatch = sanitizeGroupAppearancePatch(patch);
 
     let nextList = prev.map((g) => {
       if (g.id !== groupId) return g;
@@ -1109,7 +1114,7 @@ export async function updateDesktopGroupProps(
           patch.bgOpacity !== undefined && Number.isFinite(patch.bgOpacity)
             ? Math.max(0.15, Math.min(0.95, Number(patch.bgOpacity)))
             : g.bgOpacity,
-        blurEnabled: patch.blurEnabled !== undefined ? Boolean(patch.blurEnabled) : g.blurEnabled,
+        ...appearancePatch,
         matchGroups: Array.isArray(patch.matchGroups) ? [...patch.matchGroups] : g.matchGroups,
         locked: patch.locked !== undefined ? Boolean(patch.locked) : g.locked,
         collapsed: patch.collapsed !== undefined ? Boolean(patch.collapsed) : g.collapsed,
@@ -1162,6 +1167,105 @@ export async function updateDesktopGroupProps(
 
     return nextList;
   });
+}
+
+/**
+ * Copies the shared visual appearance settings from one source group to all other desktop groups
+ * (preserving each group's unique title, accent color, header icon, position, size, and items).
+ */
+export async function applyDesktopGroupStyleToAll(sourceGroupId: string): Promise<{
+  groups: DesktopGroupWindow[];
+  updatedCount: number;
+  previousByGroupId: Record<string, DesktopGroupUpdatePatch>;
+  appliedPatch: DesktopGroupUpdatePatch;
+}> {
+  const previousByGroupId: Record<string, DesktopGroupUpdatePatch> = {};
+  let appliedPatch: DesktopGroupUpdatePatch = {};
+  let updatedCount = 0;
+
+  const groups = await updateDesktopGroups((prev) => {
+    const source = prev.find((g) => g.id === sourceGroupId);
+    if (!source) return prev;
+    const resolved = resolveGroupAppearance(source);
+    const sharedPatch: DesktopGroupUpdatePatch = {
+      bgOpacity: source.bgOpacity,
+      surfaceTheme: resolved.surfaceTheme,
+      blurEnabled: resolved.blurEnabled,
+      blurStrength: resolved.blurStrength,
+      cornerRadius: resolved.cornerRadius,
+      borderStyle: resolved.borderStyle,
+      shadowStyle: resolved.shadowStyle,
+      headerStyle: resolved.headerStyle,
+      titleAlign: resolved.titleAlign,
+      showItemCount: resolved.showItemCount,
+      viewMode: resolved.viewMode,
+      iconSize: resolved.iconSize,
+      labelLines: resolved.labelLines,
+      sortOrder: resolved.sortOrder,
+    };
+    appliedPatch = sharedPatch;
+    const now = new Date().toISOString();
+
+    return prev.map((g) => {
+      if (g.id === sourceGroupId) return g;
+      const beforeResolved = resolveGroupAppearance(g);
+      const beforeSnap: DesktopGroupUpdatePatch = {
+        bgOpacity: g.bgOpacity,
+        surfaceTheme: beforeResolved.surfaceTheme,
+        blurEnabled: beforeResolved.blurEnabled,
+        blurStrength: beforeResolved.blurStrength,
+        cornerRadius: beforeResolved.cornerRadius,
+        borderStyle: beforeResolved.borderStyle,
+        shadowStyle: beforeResolved.shadowStyle,
+        headerStyle: beforeResolved.headerStyle,
+        titleAlign: beforeResolved.titleAlign,
+        showItemCount: beforeResolved.showItemCount,
+        viewMode: beforeResolved.viewMode,
+        iconSize: beforeResolved.iconSize,
+        labelLines: beforeResolved.labelLines,
+        sortOrder: beforeResolved.sortOrder,
+      };
+      let changed = false;
+      for (const k of GROUP_SHARED_STYLE_KEYS) {
+        if ((beforeSnap as Record<string, unknown>)[k] !== (sharedPatch as Record<string, unknown>)[k]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return g;
+      previousByGroupId[g.id] = beforeSnap;
+      updatedCount++;
+      return {
+        ...g,
+        ...sharedPatch,
+        updatedAt: now,
+      };
+    });
+  });
+
+  return { groups, updatedCount, previousByGroupId, appliedPatch };
+}
+
+export async function restoreDesktopGroupStylesBatch(
+  patchesByGroupId: Record<string, DesktopGroupUpdatePatch>
+): Promise<DesktopGroupWindow[]> {
+  const now = new Date().toISOString();
+  return updateDesktopGroups((prev) =>
+    prev.map((g) => {
+      const patch = patchesByGroupId[g.id];
+      if (!patch) return g;
+      const appearancePatch = sanitizeGroupAppearancePatch(patch);
+      return {
+        ...g,
+        bgOpacity:
+          patch.bgOpacity !== undefined && Number.isFinite(patch.bgOpacity)
+            ? Math.max(0.15, Math.min(0.95, Number(patch.bgOpacity)))
+            : g.bgOpacity,
+        ...appearancePatch,
+        updatedAt: now,
+      };
+    })
+  );
 }
 
 /**
@@ -1558,7 +1662,16 @@ export async function moveItemBetweenDesktopGroups(params: {
       const without = srcGroup.items.filter((i) => i.id !== params.itemId);
       const idx = Math.max(0, Math.min(without.length, params.targetIndex ?? 0));
       without.splice(idx, 0, movedItem);
-      return prev.map((g) => (g.id === srcGroup.id ? { ...g, items: without, updatedAt: now } : g));
+      return prev.map((g) =>
+        g.id === srcGroup.id
+          ? {
+              ...g,
+              items: without,
+              ...(g.sortOrder && g.sortOrder !== 'manual' ? { sortOrder: 'manual' as const } : {}),
+              updatedAt: now,
+            }
+          : g
+      );
     }
 
     return prev.map((g) => {
@@ -1943,7 +2056,7 @@ export function buildGroupProfileSlotsFromGroups(
         kind,
         color: g.color,
         bgOpacity: g.bgOpacity,
-        blurEnabled: g.blurEnabled !== false,
+        ...extractAppearanceForProfile(g),
         ...(g.locked ? { locked: true } : {}),
         ...(g.collapsed ? { collapsed: true } : {}),
         xPct: Math.round(((g.anchorX ?? g.x) / safeW) * 1000) / 10,
@@ -2096,6 +2209,7 @@ export async function applyDesktopGroupProfile(params: {
       height: Math.max(160, Math.round((slot.hPct / 100) * params.workArea.height)),
       color: slot.color,
       bgOpacity: slot.bgOpacity,
+      ...sanitizeGroupAppearancePatch(slot),
       blurEnabled: slot.blurEnabled !== false,
       locked: Boolean(slot.locked),
       collapsed: Boolean(slot.collapsed),

@@ -19,11 +19,13 @@ import type {
   BulkRenameResult,
   CustomFolderRule,
   DesktopAnalyzeResult,
+  DesktopGroupAppearanceFields,
   DesktopGroupKind,
   DesktopGroupProfileSlot,
   DesktopGroupRect,
   DesktopGroupsState,
   DesktopGroupTemplateId,
+  DesktopGroupUpdatePatch,
   DesktopGroupWindow,
   DesktopItem,
   DesktopPatternId,
@@ -214,22 +216,23 @@ const kapsulApi = {
       height?: number;
       color?: string;
       bgOpacity?: number;
-      blurEnabled?: boolean;
       matchGroups?: SemanticDesktopGroup[];
       password?: string;
       securityQuestion?: string;
       securityAnswer?: string;
-    }): Promise<{ group: DesktopGroupWindow; groups: DesktopGroupWindow[]; recoveryKey?: string }> =>
-      ipcRenderer.invoke('groups:create', params),
+    } & DesktopGroupAppearanceFields): Promise<{
+      group: DesktopGroupWindow;
+      groups: DesktopGroupWindow[];
+      recoveryKey?: string;
+    }> => ipcRenderer.invoke('groups:create', params),
     update: (
       groupId: string,
-      patch: Partial<
-        Pick<
-          DesktopGroupWindow,
-          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed' | 'matchGroups'
-        >
-      >
+      patch: DesktopGroupUpdatePatch
     ): Promise<DesktopGroupWindow[]> => ipcRenderer.invoke('groups:update', groupId, patch),
+    applyStyleToAll: (
+      sourceGroupId: string
+    ): Promise<{ updatedCount: number; groups: DesktopGroupWindow[] }> =>
+      ipcRenderer.invoke('groups:applyStyleToAll', sourceGroupId),
     addItems: (
       groupId: string,
       filePaths: string[]

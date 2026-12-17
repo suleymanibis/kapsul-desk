@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AppWindow,
+  ArrowUpDown,
   Check,
   CheckSquare,
   ChevronDown,
@@ -10,8 +11,11 @@ import {
   Folder,
   FolderOpen,
   KeyRound,
+  LayoutGrid,
+  List,
   Lock,
   Monitor,
+  Paintbrush,
   Palette,
   Pencil,
   Pin,
@@ -25,15 +29,26 @@ import {
   Upload,
 } from 'lucide-react';
 import { TodoWidgetBody, WeatherWidgetBody } from './DesktopGroupWidgets';
+import { GroupHeaderIconGlyph } from './GroupHeaderIconGlyph';
 import { SystemIconGlyph } from './LiveDesktopPreview';
+import { getLocaleTag } from '../i18n';
 import type {
   ActiveWallpaperInfo,
   AppLanguage,
   DesktopGroupItem,
+  DesktopGroupLabelLines,
   DesktopGroupRect,
+  DesktopGroupSortOrder,
+  DesktopGroupSurfaceTheme,
   DesktopGroupWindow,
 } from '@shared/types';
 import { DESKTOP_GROUP_COLORS } from '@shared/groupTemplates';
+import {
+  parseHexRgb,
+  resolveGroupAppearance,
+  rgbaFromHex,
+  sortDesktopGroupItems,
+} from '@shared/groupAppearance';
 import {
   LAYOUT_EDGE_MARGIN,
   LAYOUT_GRID_SIZE,
@@ -109,6 +124,16 @@ const UI: Record<
     ctxShowInFolder: string;
     ctxReturnToDesktop: string;
     ctxRemoveFromGroup: string;
+    themeDark: string;
+    themeLight: string;
+    themeTinted: string;
+    viewGrid: string;
+    viewList: string;
+    labelsOff: string;
+    sortLabels: Record<DesktopGroupSortOrder, string>;
+    ctxSwitchToList: string;
+    ctxSwitchToGrid: string;
+    ctxApplyStyleAll: string;
   }
 > = {
   tr: {
@@ -171,6 +196,22 @@ const UI: Record<
     ctxShowInFolder: 'Klasörde Göster',
     ctxReturnToDesktop: 'Masaüstüne Geri Koy',
     ctxRemoveFromGroup: 'Gruptan Kaldır',
+    themeDark: 'Koyu',
+    themeLight: 'Açık',
+    themeTinted: 'Renkli',
+    viewGrid: 'Izgara',
+    viewList: 'Liste',
+    labelsOff: 'Gizli',
+    sortLabels: {
+      manual: 'Manuel',
+      'name-asc': 'A→Z',
+      'name-desc': 'Z→A',
+      type: 'Tür',
+      recent: 'Yeni',
+    },
+    ctxSwitchToList: 'Liste Görünümüne Geç',
+    ctxSwitchToGrid: 'Izgara Görünümüne Geç',
+    ctxApplyStyleAll: 'Stili Tüm Gruplara Uygula',
   },
   en: {
     defaultSecQuestion: 'What was the name of your first pet?',
@@ -232,6 +273,22 @@ const UI: Record<
     ctxShowInFolder: 'Show in Folder',
     ctxReturnToDesktop: 'Return to Desktop',
     ctxRemoveFromGroup: 'Remove from Group',
+    themeDark: 'Dark',
+    themeLight: 'Light',
+    themeTinted: 'Tinted',
+    viewGrid: 'Grid',
+    viewList: 'List',
+    labelsOff: 'Off',
+    sortLabels: {
+      manual: 'Manual',
+      'name-asc': 'A→Z',
+      'name-desc': 'Z→A',
+      type: 'Type',
+      recent: 'New',
+    },
+    ctxSwitchToList: 'Switch to List View',
+    ctxSwitchToGrid: 'Switch to Grid View',
+    ctxApplyStyleAll: 'Apply Style to All Groups',
   },
   de: {
     defaultSecQuestion: 'Wie hieß dein erstes Haustier?',
@@ -293,6 +350,22 @@ const UI: Record<
     ctxShowInFolder: 'Im Ordner anzeigen',
     ctxReturnToDesktop: 'Zurück auf den Desktop',
     ctxRemoveFromGroup: 'Aus Gruppe entfernen',
+    themeDark: 'Dunkel',
+    themeLight: 'Hell',
+    themeTinted: 'Getönt',
+    viewGrid: 'Raster',
+    viewList: 'Liste',
+    labelsOff: 'Aus',
+    sortLabels: {
+      manual: 'Manuell',
+      'name-asc': 'A→Z',
+      'name-desc': 'Z→A',
+      type: 'Typ',
+      recent: 'Neu',
+    },
+    ctxSwitchToList: 'Zur Listenansicht wechseln',
+    ctxSwitchToGrid: 'Zur Rasteransicht wechseln',
+    ctxApplyStyleAll: 'Stil auf alle Gruppen anwenden',
   },
   es: {
     defaultSecQuestion: '¿Cómo se llamaba tu primera mascota?',
@@ -354,6 +427,22 @@ const UI: Record<
     ctxShowInFolder: 'Mostrar en carpeta',
     ctxReturnToDesktop: 'Devolver al escritorio',
     ctxRemoveFromGroup: 'Quitar del grupo',
+    themeDark: 'Oscuro',
+    themeLight: 'Claro',
+    themeTinted: 'Tintado',
+    viewGrid: 'Cuadrícula',
+    viewList: 'Lista',
+    labelsOff: 'Oculto',
+    sortLabels: {
+      manual: 'Manual',
+      'name-asc': 'A→Z',
+      'name-desc': 'Z→A',
+      type: 'Tipo',
+      recent: 'Nuevo',
+    },
+    ctxSwitchToList: 'Cambiar a vista de lista',
+    ctxSwitchToGrid: 'Cambiar a cuadrícula',
+    ctxApplyStyleAll: 'Aplicar estilo a todos los grupos',
   },
   fr: {
     defaultSecQuestion: 'Quel était le nom de votre premier animal ?',
@@ -415,6 +504,22 @@ const UI: Record<
     ctxShowInFolder: 'Afficher dans le dossier',
     ctxReturnToDesktop: 'Remettre sur le bureau',
     ctxRemoveFromGroup: 'Retirer du groupe',
+    themeDark: 'Sombre',
+    themeLight: 'Clair',
+    themeTinted: 'Teinté',
+    viewGrid: 'Grille',
+    viewList: 'Liste',
+    labelsOff: 'Masqué',
+    sortLabels: {
+      manual: 'Manuel',
+      'name-asc': 'A→Z',
+      'name-desc': 'Z→A',
+      type: 'Type',
+      recent: 'Récent',
+    },
+    ctxSwitchToList: 'Passer en vue liste',
+    ctxSwitchToGrid: 'Passer en vue grille',
+    ctxApplyStyleAll: 'Appliquer le style à tous les groupes',
   },
   pt: {
     defaultSecQuestion: 'Qual era o nome do seu primeiro animal de estimação?',
@@ -476,23 +581,57 @@ const UI: Record<
     ctxShowInFolder: 'Mostrar na pasta',
     ctxReturnToDesktop: 'Devolver à Área de Trabalho',
     ctxRemoveFromGroup: 'Remover do grupo',
+    themeDark: 'Escuro',
+    themeLight: 'Claro',
+    themeTinted: 'Colorido',
+    viewGrid: 'Grade',
+    viewList: 'Lista',
+    labelsOff: 'Oculto',
+    sortLabels: {
+      manual: 'Manual',
+      'name-asc': 'A→Z',
+      'name-desc': 'Z→A',
+      type: 'Tipo',
+      recent: 'Novo',
+    },
+    ctxSwitchToList: 'Mudar para lista',
+    ctxSwitchToGrid: 'Mudar para grade',
+    ctxApplyStyleAll: 'Aplicar estilo a todos os grupos',
   },
 };
 
-function parseHexRgb(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
-  if (!m) return [18, 20, 26];
-  return [
-    parseInt(m[1].slice(0, 2), 16),
-    parseInt(m[1].slice(2, 4), 16),
-    parseInt(m[1].slice(4, 6), 16),
-  ];
-}
+const SORT_CYCLE_ORDER: DesktopGroupSortOrder[] = [
+  'manual',
+  'name-asc',
+  'name-desc',
+  'type',
+  'recent',
+];
 
-function buildSolidFrostedStyle(solidHex: string, bgOpacity: number): CSSProperties {
+function buildSolidFrostedStyle(
+  solidHex: string,
+  bgOpacity: number,
+  surfaceTheme: DesktopGroupSurfaceTheme,
+  accentHex: string
+): CSSProperties {
+  const clamped = Math.max(0.2, Math.min(0.94, bgOpacity));
+  if (surfaceTheme === 'light') {
+    const a1 = Math.min(0.92, Math.max(0.56, clamped * 0.92)).toFixed(2);
+    const a2 = Math.min(0.88, Math.max(0.48, clamped * 0.84)).toFixed(2);
+    return {
+      background: `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.92) 0%, rgba(244, 245, 249, ${a1}) 58%, rgba(232, 235, 242, ${a2}) 100%)`,
+    };
+  }
+  if (surfaceTheme === 'tinted') {
+    const [ar, ag, ab] = parseHexRgb(accentHex);
+    const tintA = Math.min(0.52, Math.max(0.24, clamped * 0.48)).toFixed(2);
+    const baseA = Math.min(0.86, Math.max(0.42, clamped * 0.82)).toFixed(2);
+    return {
+      background: `radial-gradient(130% 110% at 12% 0%, rgba(${ar}, ${ag}, ${ab}, ${tintA}) 0%, rgba(16, 18, 24, ${baseA}) 65%, rgba(10, 11, 16, ${baseA}) 100%)`,
+    };
+  }
   const [r, g, b] = parseHexRgb(solidHex);
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  const clamped = Math.max(0.2, Math.min(0.92, bgOpacity));
   if (lum < 0.35) {
     const lr = Math.min(255, r + 34);
     const lg = Math.min(255, g + 36);
@@ -514,13 +653,17 @@ function buildSolidFrostedStyle(solidHex: string, bgOpacity: number): CSSPropert
   };
 }
 
-function readableHeaderAccent(hex: string): string {
+function readableHeaderAccent(hex: string, lightSurface = false): string {
   const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
-  if (!m) return '#d4d4d8';
+  if (!m) return lightSurface ? '#27272a' : '#d4d4d8';
   const r = parseInt(m[1].slice(0, 2), 16);
   const g = parseInt(m[1].slice(2, 4), 16);
   const b = parseInt(m[1].slice(4, 6), 16);
-  return 0.299 * r + 0.587 * g + 0.114 * b < 85 ? '#d4d4d8' : `#${m[1]}`;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lightSurface) {
+    return lum > 185 ? '#3f3f46' : `#${m[1]}`;
+  }
+  return lum < 85 ? '#d4d4d8' : `#${m[1]}`;
 }
 
 interface DragInteraction {
@@ -827,7 +970,7 @@ export function DesktopOverlayApp() {
         y: g.y,
         width: g.width,
         height: g.collapsed ? HEADER_HEIGHT : g.height,
-        radius: 12,
+        radius: resolveGroupAppearance(g).cornerRadius,
       }));
       if (itemMenu) {
         rects.push({
@@ -844,8 +987,8 @@ export function DesktopOverlayApp() {
           id: '__grp_ctx_menu',
           x: groupMenu.x,
           y: groupMenu.y,
-          width: 224,
-          height: 264,
+          width: 236,
+          height: 336,
           radius: 10,
         });
       }
@@ -1306,28 +1449,86 @@ export function DesktopOverlayApp() {
                 ? (group.hiddenItemCount ?? 0)
                 : group.items.length;
         const effectiveHeight = group.collapsed ? HEADER_HEIGHT : group.height;
-        const useSmoothBlur = group.blurEnabled !== false;
+        const appearance = resolveGroupAppearance(group);
+        const useSmoothBlur = appearance.blurEnabled;
+        const isLightSurface = appearance.surfaceTheme === 'light';
+        const isTintedSurface = appearance.surfaceTheme === 'tinted';
         const isSolidBackground = Boolean(
           wallpaperInfo?.isSolidColor ||
             (!wallpaperUrl && !wallpaperInfo) ||
             (wallpaperUrl && wallpaperUrl.startsWith('data:image/svg+xml'))
         );
         const solidBgHex = wallpaperInfo?.solidColorHex || '#0b0c10';
+        const [ar, ag, ab] = parseHexRgb(group.color);
+
+        const nonBlurBg = isLightSurface
+          ? `rgba(246, 247, 250, ${group.bgOpacity})`
+          : isTintedSurface
+            ? `linear-gradient(155deg, rgba(${ar}, ${ag}, ${ab}, ${Math.min(0.42, Math.max(0.18, group.bgOpacity * 0.44)).toFixed(2)}) 0%, rgba(12, 13, 18, ${group.bgOpacity}) 74%)`
+            : `rgba(10, 10, 12, ${group.bgOpacity})`;
+
+        const borderColorStyle =
+          appearance.borderStyle === 'none'
+            ? 'transparent'
+            : appearance.borderStyle === 'accent'
+              ? rgbaFromHex(group.color, isLightSurface ? 0.55 : 0.48)
+              : undefined;
+
+        const boxShadowStyle =
+          appearance.shadowStyle === 'none'
+            ? 'none'
+            : appearance.shadowStyle === 'deep'
+              ? isLightSurface
+                ? 'inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(15, 15, 20, 0.08), 0 14px 36px rgba(0, 0, 0, 0.34)'
+                : 'inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.56)'
+              : isLightSurface
+                ? 'inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 8px 24px rgba(0, 0, 0, 0.16)'
+                : '0 8px 24px rgba(0, 0, 0, 0.34)';
+
+        const blurTintStyle: CSSProperties = isLightSurface
+          ? {
+              backgroundColor: `rgba(246, 247, 251, ${Math.min(0.84, Math.max(0.38, group.bgOpacity * 0.8)).toFixed(2)})`,
+            }
+          : isTintedSurface
+            ? {
+                background: `linear-gradient(155deg, rgba(${ar}, ${ag}, ${ab}, ${Math.min(0.36, Math.max(0.16, group.bgOpacity * 0.36)).toFixed(2)}) 0%, rgba(10, 11, 16, ${Math.min(0.68, Math.max(0.22, group.bgOpacity * 0.58)).toFixed(2)}) 78%)`,
+              }
+            : {
+                backgroundColor: `rgba(10, 11, 15, ${Math.min(0.62, Math.max(0.16, group.bgOpacity * 0.52)).toFixed(2)})`,
+              };
+
+        const sortedItems =
+          !isWidget && !isVaultLocked
+            ? sortDesktopGroupItems(group.items, appearance.sortOrder, getLocaleTag(lang))
+            : group.items;
+
+        const systemGlyphSize =
+          appearance.viewMode === 'list'
+            ? appearance.iconSize === 'sm'
+              ? 16
+              : appearance.iconSize === 'lg'
+                ? 24
+                : 20
+            : appearance.iconSize === 'sm'
+              ? 24
+              : appearance.iconSize === 'lg'
+                ? 40
+                : 32;
 
         return (
           <section
             key={group.id}
-            className={`dg-window ${useSmoothBlur ? 'has-blur' : ''} ${useSmoothBlur && isSolidBackground ? 'has-solid-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''}`}
+            className={`dg-window theme-${appearance.surfaceTheme} border-${appearance.borderStyle} shadow-${appearance.shadowStyle} header-${appearance.headerStyle} ${appearance.titleAlign === 'center' ? 'title-center' : ''} ${useSmoothBlur ? 'has-blur' : ''} ${useSmoothBlur && isSolidBackground ? 'has-solid-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''} ${isEditing ? 'is-editing' : ''}`}
             style={
               {
                 left: group.x,
                 top: group.y,
                 width: group.width,
                 height: effectiveHeight,
-                backgroundColor: useSmoothBlur
-                  ? 'transparent'
-                  : `rgba(10, 10, 12, ${group.bgOpacity})`,
-                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.34)',
+                borderRadius: appearance.cornerRadius,
+                background: useSmoothBlur ? 'transparent' : nonBlurBg,
+                ...(borderColorStyle ? { borderColor: borderColorStyle } : {}),
+                boxShadow: boxShadowStyle,
                 '--dg-accent': group.color,
               } as CSSProperties
             }
@@ -1343,8 +1544,8 @@ export function DesktopOverlayApp() {
               e.preventDefault();
               e.stopPropagation();
               setItemMenu(null);
-              const mx = Math.min(window.innerWidth - 230, e.clientX);
-              const my = Math.min(window.innerHeight - 270, e.clientY);
+              const mx = Math.min(window.innerWidth - 242, e.clientX);
+              const my = Math.min(window.innerHeight - 342, e.clientY);
               setGroupMenu({ group, x: mx, y: my });
             }}
           >
@@ -1363,19 +1564,20 @@ export function DesktopOverlayApp() {
                         width: viewport.screenW,
                         height: viewport.screenH,
                         objectFit: wallpaperInfo?.objectFit || 'cover',
+                        filter: `blur(${appearance.blurStrength}px) saturate(1.26) brightness(${isLightSurface ? 1.12 : 1.06})`,
                       }}
                     />
-                    <div
-                      className="dg-blur-tint"
-                      style={{
-                        backgroundColor: `rgba(10, 11, 15, ${Math.min(0.62, Math.max(0.16, group.bgOpacity * 0.52)).toFixed(2)})`,
-                      }}
-                    />
+                    <div className="dg-blur-tint" style={blurTintStyle} />
                   </>
                 ) : (
                   <div
                     className="dg-blur-solid-glass"
-                    style={buildSolidFrostedStyle(solidBgHex, group.bgOpacity)}
+                    style={buildSolidFrostedStyle(
+                      solidBgHex,
+                      group.bgOpacity,
+                      appearance.surfaceTheme,
+                      group.color
+                    )}
                   />
                 )}
                 <div className="dg-blur-grain" />
@@ -1395,17 +1597,25 @@ export function DesktopOverlayApp() {
               {group.kind === 'todo' ? (
                 <CheckSquare
                   size={12}
-                  color={readableHeaderAccent(group.color)}
+                  color={readableHeaderAccent(group.color, isLightSurface)}
                   style={{ flexShrink: 0 }}
                 />
               ) : group.kind === 'weather' ? (
                 <CloudSun
                   size={12.5}
-                  color={readableHeaderAccent(group.color)}
+                  color={readableHeaderAccent(group.color, isLightSurface)}
                   style={{ flexShrink: 0 }}
                 />
               ) : (
-                <span className="dg-accent-dot" style={{ background: group.color }} />
+                <GroupHeaderIconGlyph
+                  icon={appearance.headerIcon}
+                  color={
+                    appearance.headerIcon === 'dot'
+                      ? group.color
+                      : readableHeaderAccent(group.color, isLightSurface)
+                  }
+                  size={12.5}
+                />
               )}
 
               {group.passwordProtected && (
@@ -1457,7 +1667,9 @@ export function DesktopOverlayApp() {
                 </span>
               )}
 
-              {visibleCount !== null && <span className="dg-count">{visibleCount}</span>}
+              {appearance.showItemCount && visibleCount !== null && (
+                <span className="dg-count">{visibleCount}</span>
+              )}
 
               <div className="dg-actions">
                 {group.passwordProtected && !isVaultLocked && (
@@ -1655,6 +1867,110 @@ export function DesktopOverlayApp() {
                     </button>
                   )}
                 </div>
+
+                {/* Quick Surface Theme & Corner Radius Row */}
+                <div className="dg-quick-row">
+                  <div className="dg-seg-mini">
+                    {(['dark', 'light', 'tinted'] as const).map((themeVal) => (
+                      <button
+                        key={themeVal}
+                        type="button"
+                        className={appearance.surfaceTheme === themeVal ? 'active' : ''}
+                        onClick={() =>
+                          void window.kapsul.groups.update(group.id, { surfaceTheme: themeVal })
+                        }
+                      >
+                        {themeVal === 'dark'
+                          ? ui.themeDark
+                          : themeVal === 'light'
+                            ? ui.themeLight
+                            : ui.themeTinted}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="dg-seg-mini">
+                    {([0, 8, 12, 18] as const).map((rad) => (
+                      <button
+                        key={rad}
+                        type="button"
+                        className={appearance.cornerRadius === rad ? 'active' : ''}
+                        onClick={() =>
+                          void window.kapsul.groups.update(group.id, { cornerRadius: rad })
+                        }
+                      >
+                        {rad}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick View Mode, Icon Size, Labels & Sort Row (File groups) */}
+                {!isWidget && !isVaultLocked && (
+                  <div className="dg-quick-row">
+                    <div className="dg-seg-mini">
+                      <button
+                        type="button"
+                        className={appearance.viewMode === 'grid' ? 'active' : ''}
+                        title={ui.viewGrid}
+                        onClick={() =>
+                          void window.kapsul.groups.update(group.id, { viewMode: 'grid' })
+                        }
+                      >
+                        <LayoutGrid size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className={appearance.viewMode === 'list' ? 'active' : ''}
+                        title={ui.viewList}
+                        onClick={() =>
+                          void window.kapsul.groups.update(group.id, { viewMode: 'list' })
+                        }
+                      >
+                        <List size={11} />
+                      </button>
+                    </div>
+                    <div className="dg-seg-mini">
+                      {(['sm', 'md', 'lg'] as const).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          className={appearance.iconSize === sz ? 'active' : ''}
+                          onClick={() =>
+                            void window.kapsul.groups.update(group.id, { iconSize: sz })
+                          }
+                        >
+                          {sz === 'sm' ? 'S' : sz === 'md' ? 'M' : 'L'}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="dg-seg-mini">
+                      {([2, 1, 0] as DesktopGroupLabelLines[]).map((lines) => (
+                        <button
+                          key={lines}
+                          type="button"
+                          className={appearance.labelLines === lines ? 'active' : ''}
+                          onClick={() =>
+                            void window.kapsul.groups.update(group.id, { labelLines: lines })
+                          }
+                        >
+                          {lines === 0 ? ui.labelsOff : `${lines}L`}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className={`dg-quick-chip ${appearance.sortOrder !== 'manual' ? 'active' : ''}`}
+                      onClick={() => {
+                        const idx = SORT_CYCLE_ORDER.indexOf(appearance.sortOrder);
+                        const nextSort = SORT_CYCLE_ORDER[(idx + 1) % SORT_CYCLE_ORDER.length];
+                        void window.kapsul.groups.update(group.id, { sortOrder: nextSort });
+                      }}
+                    >
+                      <ArrowUpDown size={10} />
+                      <span>{ui.sortLabels[appearance.sortOrder]}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1950,12 +2266,18 @@ export function DesktopOverlayApp() {
                       <span>{ui.emptyDropHint}</span>
                     </div>
                   ) : (
-                    <div className="dg-grid">
-                      {group.items.map((item, idx) => {
+                    <div
+                      className={`dg-grid view-${appearance.viewMode} size-${appearance.iconSize} labels-${appearance.labelLines}`}
+                    >
+                      {sortedItems.map((item, idx) => {
                         const iconSrc = icons[item.currentPath];
                         const isItemDragging = draggingItemId === item.id;
                         const isDropBefore = dropBeforeItemId === item.id && draggingItemId !== item.id;
                         const isRemoving = removingItemIds.has(item.id);
+                        const rawIndex =
+                          appearance.sortOrder === 'manual'
+                            ? idx
+                            : Math.max(0, group.items.findIndex((x) => x.id === item.id));
                         return (
                           <button
                             key={item.id}
@@ -1991,7 +2313,7 @@ export function DesktopOverlayApp() {
                                 if (dropHighlightGroupId !== group.id) setDropHighlightGroupId(group.id);
                               }
                             }}
-                            onDrop={(e) => void handleGroupDrop(e, group.id, idx)}
+                            onDrop={(e) => void handleGroupDrop(e, group.id, rawIndex)}
                             onDoubleClick={() => void window.kapsul.groups.openItem(item.currentPath)}
                             onContextMenu={(e) => {
                               e.preventDefault();
@@ -2004,16 +2326,21 @@ export function DesktopOverlayApp() {
                           >
                             <div className="dg-item-glyph">
                               {item.storageMode === 'system' && item.systemIconId ? (
-                                <SystemIconGlyph id={item.systemIconId} size={32} />
+                                <SystemIconGlyph id={item.systemIconId} size={systemGlyphSize} />
                               ) : iconSrc ? (
                                 <img src={iconSrc} alt="" draggable={false} />
                               ) : item.isDirectory ? (
-                                <Folder size={26} color="#c49a5c" />
+                                <Folder size={Math.max(16, systemGlyphSize - 6)} color="#c49a5c" />
                               ) : (
-                                <AppWindow size={24} color="#a1a1aa" />
+                                <AppWindow
+                                  size={Math.max(15, systemGlyphSize - 8)}
+                                  color={isLightSurface ? '#52525b' : '#a1a1aa'}
+                                />
                               )}
                             </div>
-                            <span className="dg-item-label">{item.name}</span>
+                            {(appearance.labelLines > 0 || appearance.viewMode === 'list') && (
+                              <span className="dg-item-label">{item.name}</span>
+                            )}
                           </button>
                         );
                       })}
@@ -2039,7 +2366,7 @@ export function DesktopOverlayApp() {
       {groupMenu && (
         <div
           className="dg-ctx-menu"
-          style={{ left: groupMenu.x, top: groupMenu.y, width: 220 }}
+          style={{ left: groupMenu.x, top: groupMenu.y, width: 232 }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -2106,6 +2433,42 @@ export function DesktopOverlayApp() {
             >
               <Monitor size={12} />
               {ui.ctxPullSystemIcons}
+            </button>
+          )}
+          {!groupMenu.group.isPasswordLocked &&
+            groupMenu.group.kind !== 'todo' &&
+            groupMenu.group.kind !== 'weather' && (
+            <button
+              type="button"
+              onClick={() => {
+                const target = groupMenu.group;
+                const nextView =
+                  resolveGroupAppearance(target).viewMode === 'list' ? 'grid' : 'list';
+                setGroupMenu(null);
+                void window.kapsul.groups.update(target.id, { viewMode: nextView });
+              }}
+            >
+              {resolveGroupAppearance(groupMenu.group).viewMode === 'list' ? (
+                <LayoutGrid size={12} />
+              ) : (
+                <List size={12} />
+              )}
+              {resolveGroupAppearance(groupMenu.group).viewMode === 'list'
+                ? ui.ctxSwitchToGrid
+                : ui.ctxSwitchToList}
+            </button>
+          )}
+          {groups.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = groupMenu.group.id;
+                setGroupMenu(null);
+                void window.kapsul.groups.applyStyleToAll(targetId);
+              }}
+            >
+              <Paintbrush size={12} />
+              {ui.ctxApplyStyleAll}
             </button>
           )}
           <button

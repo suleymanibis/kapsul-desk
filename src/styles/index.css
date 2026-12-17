@@ -9430,3 +9430,676 @@ body.kapsul-overlay-mode #root {
   color: var(--ink-primary);
   transform: translate(1px, -1px);
 }
+
+
+/* ==========================================================================
+   v1.9.14 — Desktop Capsule Group Personalization & Display Controls
+   ========================================================================== */
+
+/* Overlay Window: Border, Header & Alignment Variants */
+.dg-window.border-none {
+  border-color: transparent !important;
+}
+
+.dg-window.border-none:hover {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.dg-window.theme-light.border-none:hover {
+  border-color: rgba(15, 15, 20, 0.16) !important;
+}
+
+.dg-window.header-minimal .dg-header {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+.dg-window.header-minimal .dg-header::before {
+  display: none;
+}
+
+.dg-window.header-auto-hide:not(.collapsed):not(:hover):not(.has-drawer):not(.dragging):not(.is-editing) .dg-header {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+.dg-window.header-auto-hide:not(.collapsed):not(:hover):not(.has-drawer):not(.dragging):not(.is-editing) .dg-header::before {
+  opacity: 0;
+}
+
+.dg-window.header-auto-hide:not(.collapsed):not(:hover):not(.has-drawer):not(.dragging):not(.is-editing) .dg-header > * {
+  opacity: 0.16;
+  transition: opacity 0.18s ease;
+}
+
+.dg-window.header-auto-hide .dg-header > * {
+  transition: opacity 0.18s ease;
+}
+
+.dg-window.title-center .dg-title {
+  text-align: center;
+}
+
+/* Overlay Window: Light Frosted Surface Theme */
+.dg-window.theme-light {
+  border-color: rgba(15, 15, 20, 0.14);
+}
+
+.dg-window.theme-light:hover {
+  border-color: rgba(15, 15, 20, 0.24);
+}
+
+.dg-window.theme-light .dg-header {
+  background: rgba(255, 255, 255, 0.26);
+  border-bottom-color: rgba(15, 15, 20, 0.08);
+}
+
+.dg-window.theme-light .dg-title {
+  color: #141418;
+}
+
+.dg-window.theme-light .dg-title-input {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 15, 20, 0.22);
+  color: #141418;
+}
+
+.dg-window.theme-light .dg-count {
+  color: rgba(20, 20, 24, 0.65);
+  background: rgba(15, 15, 20, 0.07);
+}
+
+.dg-window.theme-light .dg-vault-chip {
+  background: rgba(15, 15, 20, 0.08);
+  color: #27272a;
+}
+
+.dg-window.theme-light .dg-icon-btn {
+  color: rgba(20, 20, 24, 0.68);
+}
+
+.dg-window.theme-light .dg-icon-btn:hover,
+.dg-window.theme-light .dg-icon-btn.active {
+  background: rgba(15, 15, 20, 0.1);
+  color: #09090b;
+}
+
+.dg-window.theme-light .dg-item {
+  color: #141418;
+}
+
+.dg-window.theme-light .dg-item:hover {
+  background: rgba(15, 15, 20, 0.07);
+  border-color: rgba(15, 15, 20, 0.12);
+}
+
+.dg-window.theme-light .dg-item.drop-before::before {
+  background: #18181b;
+}
+
+.dg-window.theme-light .dg-item-label {
+  color: #141418;
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.65);
+}
+
+.dg-window.theme-light .dg-empty {
+  border-color: rgba(15, 15, 20, 0.15);
+  color: rgba(20, 20, 24, 0.56);
+}
+
+.dg-window.theme-light .dg-body::-webkit-scrollbar-thumb {
+  background: rgba(15, 15, 20, 0.22);
+}
+
+.dg-window.theme-light .dg-resize-handle {
+  background: linear-gradient(
+    135deg,
+    transparent 48%,
+    rgba(20, 20, 24, 0.42) 48%,
+    rgba(20, 20, 24, 0.42) 56%,
+    transparent 56%,
+    transparent 72%,
+    rgba(20, 20, 24, 0.42) 72%,
+    rgba(20, 20, 24, 0.42) 80%,
+    transparent 80%
+  );
+}
+
+.dg-window.theme-light .dg-locked-icon {
+  border-color: rgba(15, 15, 20, 0.14);
+  background: rgba(15, 15, 20, 0.06);
+  color: #18181b;
+}
+
+.dg-window.theme-light .dg-locked-meta,
+.dg-window.theme-light .dg-forgot-link {
+  color: rgba(20, 20, 24, 0.72);
+}
+
+.dg-window.theme-light .dg-forgot-link:hover {
+  color: #09090b;
+}
+
+.dg-window.theme-light .dg-pwd-input {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(15, 15, 20, 0.18);
+  color: #141418;
+}
+
+.dg-window.theme-light .dg-pwd-btn {
+  background: #18181b;
+  color: #ffffff;
+  border-color: rgba(15, 15, 20, 0.2);
+}
+
+.dg-window.theme-light .dg-pwd-btn.ghost {
+  background: transparent;
+  color: #27272a;
+}
+
+.dg-window.theme-light .dg-todo-tabs,
+.dg-window.theme-light .dg-todo-row,
+.dg-window.theme-light .dg-weather-stats,
+.dg-window.theme-light .dg-weather-day {
+  background: rgba(15, 15, 20, 0.055);
+  border-color: rgba(15, 15, 20, 0.1);
+}
+
+.dg-window.theme-light .dg-todo-tab {
+  color: rgba(20, 20, 24, 0.68);
+}
+
+.dg-window.theme-light .dg-todo-tab.active {
+  background: rgba(15, 15, 20, 0.12);
+  color: #09090b;
+}
+
+.dg-window.theme-light .dg-todo-text,
+.dg-window.theme-light .dg-weather-temp,
+.dg-window.theme-light .dg-weather-cond,
+.dg-window.theme-light .dg-weather-loc {
+  color: #141418;
+}
+
+.dg-window.theme-light .dg-todo-due,
+.dg-window.theme-light .dg-weather-sub,
+.dg-window.theme-light .dg-weather-stat,
+.dg-window.theme-light .dg-weather-day-name,
+.dg-window.theme-light .dg-weather-day-temp {
+  color: rgba(20, 20, 24, 0.68);
+}
+
+.dg-window.theme-light .dg-todo-date-pill {
+  background: rgba(15, 15, 20, 0.05);
+  border-color: rgba(15, 15, 20, 0.12);
+  color: rgba(20, 20, 24, 0.75);
+}
+
+.dg-window.theme-light .dg-todo-date-pill.active {
+  background: #18181b;
+  color: #ffffff;
+}
+
+.dg-window.theme-light .dg-todo-check {
+  border-color: rgba(15, 15, 20, 0.28);
+}
+
+.dg-window.theme-light .dg-todo-check.checked {
+  background: #18181b;
+  border-color: #18181b;
+  color: #ffffff;
+}
+
+/* Overlay Window: Grid Density, List View & Label Lines */
+.dg-grid.size-sm {
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  gap: 4px 3px;
+}
+
+.dg-grid.size-sm .dg-item {
+  padding: 5px 3px 4px;
+  gap: 3px;
+}
+
+.dg-grid.size-sm .dg-item-glyph {
+  width: 26px;
+  height: 26px;
+}
+
+.dg-grid.size-sm .dg-item-glyph img {
+  width: 22px;
+  height: 22px;
+}
+
+.dg-grid.size-sm .dg-item-label {
+  font-size: 10px;
+}
+
+.dg-grid.size-lg {
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px 6px;
+}
+
+.dg-grid.size-lg .dg-item {
+  padding: 8px 5px 7px;
+  gap: 6px;
+}
+
+.dg-grid.size-lg .dg-item-glyph {
+  width: 44px;
+  height: 44px;
+}
+
+.dg-grid.size-lg .dg-item-glyph img {
+  width: 40px;
+  height: 40px;
+}
+
+.dg-grid.size-lg .dg-item-label {
+  font-size: 11.5px;
+}
+
+.dg-grid.labels-1 .dg-item-label {
+  -webkit-line-clamp: 1;
+}
+
+.dg-grid.labels-0:not(.view-list) {
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 5px;
+}
+
+.dg-grid.labels-0.size-sm:not(.view-list) {
+  grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+}
+
+.dg-grid.labels-0.size-lg:not(.view-list) {
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+}
+
+.dg-grid.labels-0:not(.view-list) .dg-item {
+  padding: 6px;
+  gap: 0;
+}
+
+.dg-grid.view-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dg-grid.view-list .dg-item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 4px 7px;
+  width: 100%;
+  border-radius: 7px;
+}
+
+.dg-grid.view-list .dg-item:hover {
+  transform: none;
+}
+
+.dg-grid.view-list .dg-item-glyph {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.dg-grid.view-list .dg-item-glyph img {
+  width: 20px;
+  height: 20px;
+}
+
+.dg-grid.view-list.size-sm .dg-item {
+  padding: 3px 6px;
+  gap: 6px;
+}
+
+.dg-grid.view-list.size-sm .dg-item-glyph {
+  width: 18px;
+  height: 18px;
+}
+
+.dg-grid.view-list.size-sm .dg-item-glyph img {
+  width: 16px;
+  height: 16px;
+}
+
+.dg-grid.view-list.size-lg .dg-item {
+  padding: 6px 8px;
+  gap: 10px;
+}
+
+.dg-grid.view-list.size-lg .dg-item-glyph {
+  width: 28px;
+  height: 28px;
+}
+
+.dg-grid.view-list.size-lg .dg-item-glyph img {
+  width: 26px;
+  height: 26px;
+}
+
+.dg-grid.view-list .dg-item-label {
+  text-align: left;
+  -webkit-line-clamp: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+  font-size: 11.5px;
+}
+
+.dg-grid.view-list .dg-item.drop-before::before {
+  left: 6px;
+  right: 6px;
+  top: -2px;
+  bottom: auto;
+  width: auto;
+  height: 2px;
+}
+
+/* Overlay Inline Quick Style Drawer Upgrades */
+.dg-style-bar {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.dg-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dg-seg-mini {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  padding: 1px;
+  gap: 1px;
+}
+
+.dg-seg-mini button {
+  height: 20px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: rgba(244, 244, 245, 0.72);
+  font-size: 10px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.dg-seg-mini button:hover {
+  color: #ffffff;
+}
+
+.dg-seg-mini button.active {
+  background: #f4f4f5;
+  color: #09090b;
+  font-weight: 600;
+}
+
+.dg-quick-chip {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(244, 244, 245, 0.8);
+  font-size: 10px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.dg-quick-chip.active,
+.dg-quick-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+/* Studio Inspector Personalization Controls */
+.desk-subtab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.desk-subtab-bar button {
+  height: 27px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.desk-subtab-bar button:hover {
+  color: var(--ink-primary);
+}
+
+.desk-subtab-bar button.active {
+  background: var(--bg-card);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.desk-style-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.desk-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.desk-preset-chip {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.desk-preset-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.desk-preset-chip.active {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--bg-root);
+  font-weight: 600;
+}
+
+.desk-seg-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  margin-top: 2px;
+}
+
+.desk-seg-group button {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.desk-seg-group button:hover {
+  color: var(--ink-primary);
+}
+
+.desk-seg-group button.active {
+  background: var(--ink-primary);
+  color: var(--bg-root);
+  font-weight: 600;
+}
+
+.desk-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.desk-icon-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.desk-icon-pick-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.desk-icon-pick-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.desk-icon-pick-btn.active {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--bg-root);
+}
+
+.desk-style-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+/* Live Desktop Preview Mirrors of Group Personalization */
+.live-group-win.theme-light .live-group-win-head {
+  background: rgba(255, 255, 255, 0.45);
+  border-bottom-color: rgba(15, 15, 20, 0.1);
+}
+
+.live-group-win.theme-light .live-group-win-title,
+.live-group-win.theme-light .live-mini-label {
+  color: #141418;
+  text-shadow: none;
+}
+
+.live-group-win.theme-light .live-group-win-count,
+.live-group-win.theme-light .live-group-win-empty,
+.live-group-win.theme-light .live-group-locked {
+  color: rgba(20, 20, 24, 0.65);
+}
+
+.live-group-win.header-minimal .live-group-win-head,
+.live-group-win.header-auto-hide .live-group-win-head {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+.live-group-win.header-auto-hide:not(:hover):not(.selected) .live-group-win-head {
+  opacity: 0.35;
+}
+
+.live-group-win.title-center .live-group-win-title {
+  text-align: center;
+}
+
+.live-group-win-body.view-list {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.live-group-win-body.view-list .live-mini-icon {
+  width: 100%;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+}
+
+.live-group-win-body.view-list .live-mini-label {
+  text-align: left;
+  -webkit-line-clamp: 1;
+}
+
+.live-group-win-body.size-sm .live-mini-icon {
+  width: 36px;
+}
+
+.live-group-win-body.size-lg .live-mini-icon {
+  width: 54px;
+}
+
+.live-group-win-body.labels-0:not(.view-list) .live-mini-icon {
+  width: 28px;
+}
+
+.live-group-win-body.labels-1 .live-mini-label {
+  -webkit-line-clamp: 1;
+}

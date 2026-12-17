@@ -16,28 +16,28 @@ kapsul-desk/
 │     ├─ Dosya & Temizlik:   folderOrganizer, folderWatcher, subfolderManager, moveExecutor,
 │     │                      junkCleaner, diskAnalyzer, categorizer, shortcutResolver
 │     └─ Çekirdek:           storageService, backupService, undoRedoManager, appUpdater, windowsPaths
-├─ shared/                    # types.ts, categories.ts, groupLayoutEngine.ts, groupTemplates.ts,
-│                             # zonePatterns.ts, appHelpers.ts, wingetMatch.ts
+├─ shared/                    # types.ts, categories.ts, groupAppearance.ts, groupLayoutEngine.ts,
+│                             # groupTemplates.ts, zonePatterns.ts, appHelpers.ts, wingetMatch.ts
 ├─ src/
 │  ├─ App.tsx                 # Ana sekme yönlendirme, global Ctrl+Z/Y, toast, tur
-│  ├─ components/             # 25 React bileşeni (HomeHub, TitleBar, FloatingDock, DiskRail,
+│  ├─ components/             # 26 React bileşeni (HomeHub, TitleBar, FloatingDock, DiskRail,
 │  │                          # DesktopView, DesktopGroupsStudio, DesktopOverlayApp,
-│  │                          # DesktopGroupWidgets, DesktopZonesStudio, LiveDesktopPreview,
-│  │                          # AppsView, CleanerView, StartupView, UsageView, FolderOrganizerView,
-│  │                          # SubfolderManagerPanel, SettingsView, AboutView, CommandPalette,
-│  │                          # OnboardingTour, ConfirmModal...)
+│  │                          # DesktopGroupWidgets, GroupHeaderIconGlyph, DesktopZonesStudio,
+│  │                          # LiveDesktopPreview, AppsView, CleanerView, StartupView, UsageView,
+│  │                          # FolderOrganizerView, SubfolderManagerPanel, SettingsView, AboutView,
+│  │                          # CommandPalette, OnboardingTour, ConfirmModal...)
 │  ├─ i18n/                   # index.tsx, types.ts, locales/{de,es,fr,pt}.ts
 │  ├─ styles/index.css        # Tek merkezli Dark/Light monokrom tasarım sistemi
 │  └─ utils/format.ts         # Boyut, süre, tarih ve Türkçe güvenli arama
 ├─ build/                     # icon.ico, icon.png, appx/appxmanifest.xml, store-assets/
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
-└─ tests/core.test.ts         # 80 birim ve regresyon testi
+└─ tests/core.test.ts         # 83 birim ve regresyon testi
 ```
 
 ## Veri Modelleri (`state.json` + `shared/types.ts`)
 - `PersistedUserData` (`%APPDATA%\kapsul-desk\kapsul-state\state.json`, atomik yazım):
   - `settings: AppSettings` — dil (`tr|en|de|es|fr|pt`), tema (`dark|light|system`), oto-izleyiciler, anti-scramble, grup ayarları, PC çalışma süresi bildirimleri, `onboardingCompleted`, güncelleme tercihleri.
-  - `desktopGroups: DesktopGroupWindow[]` — konum/boyut, tür (`files|todo|weather`), renk/opaklık/bulanıklık, öğeler (`DesktopGroupItem[]`), görevler (`DesktopTodoItem[]`), hava yapılandırması, `scrypt` şifre + kurtarma hash'leri (renderer'a asla gönderilmez).
+  - `desktopGroups: DesktopGroupWindow[]` — konum/boyut, tür (`files|todo|weather`), renk/opaklık/bulanıklık ve gelişmiş görünüm ayarları (`surfaceTheme`, `blurStrength`, `cornerRadius`, `borderStyle`, `shadowStyle`, `headerStyle`, `titleAlign`, `headerIcon`, `showItemCount`, `viewMode`, `iconSize`, `labelLines`, `sortOrder`), öğeler (`DesktopGroupItem[]`), görevler (`DesktopTodoItem[]`), hava yapılandırması, `scrypt` şifre + kurtarma hash'leri (renderer'a asla gönderilmez).
   - `savedGroupProfiles: NamedDesktopGroupProfile[]` & `savedZoneProfiles: NamedZoneProfile[]`
   - `customFolderRules: CustomFolderRule[]` — uzantı, glob/regex ad kalıbı, yaş (gün), boyut (MB).
   - `categoryOverrides`, `favoriteAppIds`, `palettePinnedApps`, `history: HistoryTransaction[]`, `zoneSnapshots: DesktopZoneSnapshot[]`.
@@ -45,7 +45,7 @@ kapsul-desk/
 ## Temel IPC Kanalları (`window.kapsul`)
 - **Pencere & Sistem:** `window:{minimize,maximize,close,isMaximized}` · `system:{getTelemetry,openExternal}` · `about:getInfo`
 - **Uygulamalar & WinGet:** `apps:{scan,getIcons,launch,openFolder,setCategory,toggleFavorite,uninstall,scanLeftovers,cleanLeftovers}` · `winget:{availability,check,upgrade,upgradeAll,cancel}` (+ `winget:progress` event)
-- **Masaüstü Grupları & Widget:** `groups:{getState,create,update,delete,refresh,addItems,addSystemIcons,removeItem,dropOutToDesktop,moveItem,restoreAll,setPassword,recoverPassword,emergencyResetLegacy,removePassword,unlock,lock,applyTemplate,listProfiles,saveProfile,deleteProfile,applyProfile,todoAdd,todoToggle,todoDelete,weatherUpdateConfig,weatherFetch,weatherSearchCities,getWallpaper,getWallpaperInfo,openItem,showItemInFolder}` · send: `groups:{syncRegions,setInteractiveMode,setFocusable,sendToBottom}` · events: `groups:{changed,wallpaper-changed,wallpaper-info-changed}`
+- **Masaüstü Grupları & Widget:** `groups:{getState,create,update,applyStyleToAll,delete,refresh,addItems,addSystemIcons,removeItem,dropOutToDesktop,moveItem,restoreAll,setPassword,recoverPassword,emergencyResetLegacy,removePassword,unlock,lock,applyTemplate,listProfiles,saveProfile,deleteProfile,applyProfile,todoAdd,todoToggle,todoDelete,weatherUpdateConfig,weatherFetch,weatherSearchCities,getWallpaper,getWallpaperInfo,openItem,showItemInFolder}` · send: `groups:{syncRegions,setInteractiveMode,setFocusable,sendToBottom}` · events: `groups:{changed,wallpaper-changed,wallpaper-info-changed}`
 - **Bölgeler & Masaüstü:** `zones:{readState,plan,apply,snapshots,getActiveProfile,listProfiles,saveProfile,deleteProfile,applyProfile,restore,pickImage}` · `desktop:{analyze,plan,apply}`
 - **Klasör & Geçmiş:** `folder:{pick,stats,plan,apply,getRules,saveRules,openPath}` · `subfolder:{list,previewBulkRename,renameBatch,create,move,autoGroupPlan}` · `history:{list,undo,redo}` · `actions:{status,undo,redo}`
 - **Temizlik & Disk:** `junk:{scan,cancel,clean}` (+ `junk:progress`) · `disk:{analyze,trashFiles,scanNodeModules,cleanNodeModules}`

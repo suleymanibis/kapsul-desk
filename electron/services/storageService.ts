@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { sanitizeGroupAppearancePatch } from '../../shared/groupAppearance';
 import type {
   ActiveZoneProfile,
   AppCategoryId,
@@ -539,7 +540,7 @@ export async function saveNamedGroupProfile(input: {
       kind,
       color: /^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#6b8cae',
       bgOpacity: Math.max(0.15, Math.min(0.95, Number(g.bgOpacity) || 0.72)),
-      ...(g.blurEnabled !== undefined ? { blurEnabled: Boolean(g.blurEnabled) } : {}),
+      ...sanitizeGroupAppearancePatch(g),
       ...(g.locked ? { locked: true } : {}),
       ...(g.collapsed ? { collapsed: true } : {}),
       xPct: Math.max(0, Math.min(92, Number(g.xPct) || 2)),

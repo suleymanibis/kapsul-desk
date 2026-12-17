@@ -15,6 +15,7 @@ import {
   ZoneVisualStyle,
   ZoneWallpaperTheme,
 } from '../../shared/types';
+import { sanitizeGroupAppearancePatch } from '../../shared/groupAppearance';
 import { DEFAULT_SETTINGS, type PersistedUserData } from './storageService';
 
 const VALID_CATEGORIES = new Set<AppCategoryId>([
@@ -504,7 +505,7 @@ export function parseAndValidateBackup(
             typeof rawSlot.bgOpacity === 'number' && Number.isFinite(rawSlot.bgOpacity)
               ? Math.max(0.15, Math.min(0.95, rawSlot.bgOpacity))
               : 0.72,
-          ...(typeof rawSlot.blurEnabled === 'boolean' ? { blurEnabled: rawSlot.blurEnabled } : {}),
+          ...sanitizeGroupAppearancePatch(rawSlot),
           ...(rawSlot.locked === true ? { locked: true } : {}),
           ...(rawSlot.collapsed === true ? { collapsed: true } : {}),
           xPct: Math.max(0, Math.min(92, Number(rawSlot.xPct) || 2)),

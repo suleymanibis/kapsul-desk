@@ -13,10 +13,12 @@ import type {
   BackupImportResult,
   BulkRenameOptions,
   CustomFolderRule,
+  DesktopGroupAppearanceFields,
   DesktopGroupKind,
   DesktopGroupProfileSlot,
   DesktopGroupRect,
   DesktopGroupTemplateId,
+  DesktopGroupUpdatePatch,
   DesktopGroupWindow,
   DesktopItem,
   DesktopPatternId,
@@ -38,6 +40,10 @@ import type {
   ZonePatternId,
   ZoneVisualStyle,
 } from '../shared/types';
+import {
+  GROUP_APPEARANCE_KEYS,
+  resolveGroupAppearance,
+} from '../shared/groupAppearance';
 import { scanInstalledApps } from './services/appScanner';
 import { uninstallApplication } from './services/appUninstaller';
 import { getFileIconsBatch } from './services/iconService';
@@ -60,6 +66,7 @@ import {
   addSystemIconsToDesktopGroup,
   addTodoToDesktopGroup,
   applyDesktopGroupProfile,
+  applyDesktopGroupStyleToAll,
   applyDesktopGroupTemplate,
   buildGroupProfileSlotsFromGroups,
   createDesktopGroup,
@@ -77,6 +84,7 @@ import {
   removeDesktopGroupPassword,
   removeItemFromDesktopGroup,
   restoreAllVaultedDesktopItems,
+  restoreDesktopGroupStylesBatch,
   sanitizeDesktopGroupsForRenderer,
   setDesktopGroupPassword,
   toggleTodoInDesktopGroup,
@@ -516,6 +524,7 @@ const MAIN_TEXT: Record<
     profileNotFound: string;
     createGroupPrefix: string;
     updateGroupPrefix: string;
+    applyStyleAllPrefix: string;
     moveItemPrefix: string;
     groupProfileNotFound: string;
     lockedGroupError: string;
@@ -532,6 +541,7 @@ const MAIN_TEXT: Record<
     profileNotFound: 'Kayıtlı masaüstü profili bulunamadı.',
     createGroupPrefix: 'Grup oluştur',
     updateGroupPrefix: 'Grubu düzenle',
+    applyStyleAllPrefix: 'Stili tüm gruplara uygula',
     moveItemPrefix: 'Öğe taşı',
     groupProfileNotFound: 'Grup profili bulunamadı.',
     lockedGroupError: 'Bu grup şifre ile kilitli. Önce kilidi açın.',
@@ -547,6 +557,7 @@ const MAIN_TEXT: Record<
     profileNotFound: 'Saved desktop profile not found.',
     createGroupPrefix: 'Create group',
     updateGroupPrefix: 'Update group',
+    applyStyleAllPrefix: 'Apply style to all groups',
     moveItemPrefix: 'Move item',
     groupProfileNotFound: 'Group profile not found.',
     lockedGroupError: 'This group is password-locked. Unlock it first.',
@@ -562,6 +573,7 @@ const MAIN_TEXT: Record<
     profileNotFound: 'Gespeichertes Desktop-Profil nicht gefunden.',
     createGroupPrefix: 'Gruppe erstellen',
     updateGroupPrefix: 'Gruppe bearbeiten',
+    applyStyleAllPrefix: 'Stil auf alle Gruppen anwenden',
     moveItemPrefix: 'Element verschieben',
     groupProfileNotFound: 'Gruppenprofil nicht gefunden.',
     lockedGroupError: 'Diese Gruppe ist passwortgeschützt. Entsperre sie zuerst.',
@@ -577,6 +589,7 @@ const MAIN_TEXT: Record<
     profileNotFound: 'No se encontró el perfil de escritorio guardado.',
     createGroupPrefix: 'Crear grupo',
     updateGroupPrefix: 'Actualizar grupo',
+    applyStyleAllPrefix: 'Aplicar estilo a todos los grupos',
     moveItemPrefix: 'Mover elemento',
     groupProfileNotFound: 'No se encontró el perfil de grupo.',
     lockedGroupError: 'Este grupo está protegido con contraseña. Desbloquéalo primero.',
@@ -592,6 +605,7 @@ const MAIN_TEXT: Record<
     profileNotFound: 'Profil de bureau enregistré introuvable.',
     createGroupPrefix: 'Créer un groupe',
     updateGroupPrefix: 'Modifier le groupe',
+    applyStyleAllPrefix: 'Appliquer le style à tous les groupes',
     moveItemPrefix: 'Déplacer un élément',
     groupProfileNotFound: 'Profil de groupe introuvable.',
     lockedGroupError: 'Ce groupe est protégé par mot de passe. Déverrouillez-le d’abord.',
@@ -607,6 +621,7 @@ const MAIN_TEXT: Record<
     profileNotFound: 'Perfil da área de trabalho salvo não encontrado.',
     createGroupPrefix: 'Criar grupo',
     updateGroupPrefix: 'Atualizar grupo',
+    applyStyleAllPrefix: 'Aplicar estilo a todos os grupos',
     moveItemPrefix: 'Mover item',
     groupProfileNotFound: 'Perfil de grupo não encontrado.',
     lockedGroupError: 'Este grupo está protegido por senha. Desbloqueie-o primeiro.',
@@ -1382,12 +1397,11 @@ function registerIpcHandlers(): void {
         height?: number;
         color?: string;
         bgOpacity?: number;
-        blurEnabled?: boolean;
         matchGroups?: SemanticDesktopGroup[];
         password?: string;
         securityQuestion?: string;
         securityAnswer?: string;
-      }
+      } & DesktopGroupAppearanceFields
     ) => {
       const res = await createDesktopGroup({
         ...(params ?? {}),
@@ -1452,35 +1466,18 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle(
     'groups:update',
-    async (
-      _event,
-      groupId: string,
-      patch: Partial<
-        Pick<
-          DesktopGroupWindow,
-          'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed' | 'matchGroups'
-        >
-      >
-    ) => {
+    async (_event, groupId: string, patch: DesktopGroupUpdatePatch) => {
       const beforeGroups = await listDesktopGroups();
       const beforeGroup = beforeGroups.find((g) => g.id === groupId);
       const wa = getPrimaryWorkArea();
       const groups = await updateDesktopGroupProps(groupId, patch, wa);
       const afterGroup = groups.find((g) => g.id === groupId);
       if (beforeGroup && afterGroup) {
-        const beforePatch: Partial<
-          Pick<
-            DesktopGroupWindow,
-            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed'
-          >
-        > = {};
-        const afterPatch: Partial<
-          Pick<
-            DesktopGroupWindow,
-            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed'
-          >
-        > = {};
-        const keys = [
+        const beforePatch: DesktopGroupUpdatePatch = {};
+        const afterPatch: DesktopGroupUpdatePatch = {};
+        const beforeResolved = resolveGroupAppearance(beforeGroup);
+        const afterResolved = resolveGroupAppearance(afterGroup);
+        const coreKeys = [
           'title',
           'x',
           'y',
@@ -1488,15 +1485,21 @@ function registerIpcHandlers(): void {
           'height',
           'color',
           'bgOpacity',
-          'blurEnabled',
           'locked',
           'collapsed',
         ] as const;
         let changed = false;
-        for (const k of keys) {
+        for (const k of coreKeys) {
           if (patch[k] !== undefined && beforeGroup[k] !== afterGroup[k]) {
             (beforePatch as Record<string, unknown>)[k] = beforeGroup[k];
             (afterPatch as Record<string, unknown>)[k] = afterGroup[k];
+            changed = true;
+          }
+        }
+        for (const k of GROUP_APPEARANCE_KEYS) {
+          if (patch[k] !== undefined && beforeResolved[k] !== afterResolved[k]) {
+            (beforePatch as Record<string, unknown>)[k] = beforeResolved[k];
+            (afterPatch as Record<string, unknown>)[k] = afterResolved[k];
             changed = true;
           }
         }
@@ -1520,6 +1523,37 @@ function registerIpcHandlers(): void {
       return sanitizeDesktopGroupsForRenderer(groups);
     }
   );
+  ipcMain.handle('groups:applyStyleToAll', async (_event, sourceGroupId: string) => {
+    const res = await applyDesktopGroupStyleToAll(sourceGroupId);
+    if (res.updatedCount > 0) {
+      const sourceTitle = res.groups.find((g) => g.id === sourceGroupId)?.title || '';
+      const beforeMap = res.previousByGroupId;
+      const redoMap: Record<string, DesktopGroupUpdatePatch> = {};
+      for (const gid of Object.keys(beforeMap)) {
+        redoMap[gid] = res.appliedPatch;
+      }
+      undoRedoManager.push({
+        id: `grp-style-all-${sourceGroupId}-${Date.now()}`,
+        label: sourceTitle
+          ? `${mt().applyStyleAllPrefix}: ${sourceTitle}`
+          : mt().applyStyleAllPrefix,
+        undo: async () => {
+          await restoreDesktopGroupStylesBatch(beforeMap);
+          await broadcastDesktopGroupsState();
+        },
+        redo: async () => {
+          await restoreDesktopGroupStylesBatch(redoMap);
+          await broadcastDesktopGroupsState();
+        },
+      });
+      broadcastUndoRedoStatus();
+    }
+    await broadcastDesktopGroupsState();
+    return {
+      updatedCount: res.updatedCount,
+      groups: sanitizeDesktopGroupsForRenderer(res.groups),
+    };
+  });
   ipcMain.handle('groups:addItems', async (_event, groupId: string, filePaths: string[]) => {
     const res = await addItemsToDesktopGroup(groupId, filePaths);
     await broadcastDesktopGroupsState();
