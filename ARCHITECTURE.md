@@ -20,11 +20,12 @@ kapsul-desk/
 │                             # zonePatterns.ts, appHelpers.ts, wingetMatch.ts
 ├─ src/
 │  ├─ App.tsx                 # Ana sekme yönlendirme, global Ctrl+Z/Y, toast, tur
-│  ├─ components/             # 24 React bileşeni (HomeHub, TitleBar, FloatingDock, DesktopView,
-│  │                          # DesktopGroupsStudio, DesktopOverlayApp, DesktopGroupWidgets,
-│  │                          # DesktopZonesStudio, LiveDesktopPreview, AppsView, CleanerView,
-│  │                          # StartupView, UsageView, FolderOrganizerView, SubfolderManagerPanel,
-│  │                          # SettingsView, AboutView, CommandPalette, OnboardingTour, ConfirmModal...)
+│  ├─ components/             # 25 React bileşeni (HomeHub, TitleBar, FloatingDock, DiskRail,
+│  │                          # DesktopView, DesktopGroupsStudio, DesktopOverlayApp,
+│  │                          # DesktopGroupWidgets, DesktopZonesStudio, LiveDesktopPreview,
+│  │                          # AppsView, CleanerView, StartupView, UsageView, FolderOrganizerView,
+│  │                          # SubfolderManagerPanel, SettingsView, AboutView, CommandPalette,
+│  │                          # OnboardingTour, ConfirmModal...)
 │  ├─ i18n/                   # index.tsx, types.ts, locales/{de,es,fr,pt}.ts
 │  ├─ styles/index.css        # Tek merkezli Dark/Light monokrom tasarım sistemi
 │  └─ utils/format.ts         # Boyut, süre, tarih ve Türkçe güvenli arama

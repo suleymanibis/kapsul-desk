@@ -12,7 +12,7 @@
 ## Neyi Neden Yapmadık / Değiştirmemeliyiz
 - **Monokrom Temayı Bozma:** Dark `#070708` / `#FFFFFF` ve karşılığı Light tema sabit kalmalı; neon parıltı veya yapay renk geçişi ekleme.
 - **Rubber-Band Overscroll Ekleme:** Kullanıcı isteğiyle bilinçli olarak kaldırıldı; geri getirme.
-- **Sol Kenar Çubuğu Ekleme:** Ana menü (kare simgeli deck) + alt `FloatingDock` düzenini koru.
+- **Sol Navigasyon Çubuğu Ekleme (Yalnızca Disk Paneli):** Ana menü (kare simgeli deck) + alt `FloatingDock` navigasyon düzenini koru; sol kenarda yalnızca tüm sekmelerde görünen daraltılabilir, sade `DiskRail` (canlı disk durum paneli) bulunur.
 - **`AppUserModelId` Değiştirme / Dev ile Karıştırma:** `electron/main.ts` üst satırında (hazır olmadan önce) dev için `com.kapsul.desk.dev`, kurulu sürüm için `com.kapsul.desk` atanır; Store MSIX (`process.windowsStore`) için dokunulmaz. Bunu bozmak Windows 11 görev çubuğunda Electron atom ikonuna geri döndürür.
 - **Cross-Process `WM_SETICON` Kullanma:** Dış prosesten (`powershell.exe`) `LoadImageW` ile yaratılan `HICON` süreç kapanınca ölür (`WM_BIG=copyfail`). Pencere ikonu in-process Electron `icon`/`setIcon` + hibrit 32-bit DIB+PNG `build/icon.ico` ile atanır; `windowIconService.ts` yalnızca COM `IShellLinkW` + 24-byte `PROPVARIANT` `IPropertyStore` ile Start Menu `Kapsul.lnk` AUMID eşitlemesi ve bayat `Electron.lnk` temizliği yapar.
 - **Güncelleyici WriteStream Güvenliği (`appUpdater.ts`):** `createWriteStream` oluşturulduğu an kalıcı `error` listener eklenir ve abort/stall anında `safelyDestroyWriteStream` ile `close` beklenir; aksi halde aktif `fs.write` callback'i `ERR_STREAM_DESTROYED` uncaught exception fırlatır.

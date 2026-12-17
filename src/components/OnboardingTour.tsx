@@ -54,6 +54,38 @@ const TOUR_STEPS: TourStep[] = [
     },
   },
   {
+    id: 'disks',
+    targetTab: 'home',
+    selector: '[data-tour="disk-rail"]',
+    preferredPlacement: 'right',
+    copy: {
+      tr: {
+        title: 'Canlı Disk Durum Paneli',
+        body: 'Bilgisayarındaki tüm sürücülerin doluluk ve boş alan durumunu her sekmede sol panelden takip et. Herhangi bir diske tıklayıp Gezginde açabilir veya paneli daraltabilirsin.',
+      },
+      en: {
+        title: 'Live Drives Panel',
+        body: 'Monitor capacity and free space for every drive right from the left panel on any tab. Click a drive to open it in Explorer, or collapse the panel anytime.',
+      },
+      de: {
+        title: 'Live-Laufwerksleiste',
+        body: 'Behalte Belegung und freien Speicher aller Laufwerke in jedem Tab links im Blick. Klicke auf ein Laufwerk für den Explorer oder klappe die Leiste bei Bedarf ein.',
+      },
+      es: {
+        title: 'Panel en vivo de discos',
+        body: 'Consulta el espacio libre y usado de todas tus unidades en el panel izquierdo desde cualquier pestaña. Haz clic para abrir en el Explorador o contráelo cuando quieras.',
+      },
+      fr: {
+        title: 'Panneau des disques en direct',
+        body: 'Suivez l’espace libre et occupé de tous vos lecteurs dans le panneau gauche sur chaque onglet. Cliquez sur un disque pour l’ouvrir dans l’Explorateur ou réduisez le panneau.',
+      },
+      pt: {
+        title: 'Painel ao vivo de discos',
+        body: 'Acompanhe o espaço livre e usado de todas as unidades no painel esquerdo em qualquer aba. Clique em um disco para abrir no Explorador ou recolha o painel quando quiser.',
+      },
+    },
+  },
+  {
     id: 'palette',
     targetTab: 'home',
     selector: '[data-tour="palette-trigger"]',
@@ -92,28 +124,28 @@ const TOUR_STEPS: TourStep[] = [
     preferredPlacement: 'bottom',
     copy: {
       tr: {
-        title: 'Masaüstü Grupları & Widgetlar',
-        body: 'Şeffaf cam grup pencereleri, Yapılacaklar ve Hava Durumu widgetları ekle; özel düzen profilleri kaydet veya duvar kağıdı bölgeleriyle ikonlarını hizala.',
+        title: 'Masaüstü Grupları, Bölgeler & Klasörle',
+        body: 'Üst şeritten cam grup pencereleri ve Yapılacaklar/Hava Durumu widgetları ekle; sağdaki Grup, Düzenler ve Ayarlar sekmelerinden şablon, özel profil ve görünümü sade biçimde yönet.',
       },
       en: {
-        title: 'Desktop Groups & Widgets',
-        body: 'Add frosted desktop group windows, To-Do and Weather widgets, save custom layout profiles, or align icons into wallpaper zones.',
+        title: 'Desktop Groups, Zones & Folders',
+        body: 'Add frosted group windows and To-Do/Weather widgets from the top bar, and manage templates, custom profiles, and options cleanly inside the right inspector tabs.',
       },
       de: {
-        title: 'Desktop-Gruppen & Widgets',
-        body: 'Erstelle transparente Gruppenfenster, Aufgaben- und Wetter-Widgets, speichere eigene Profile oder richte Symbole in Zonen aus.',
+        title: 'Desktop-Gruppen, Zonen & Ordner',
+        body: 'Erstelle Gruppenfenster sowie Aufgaben-/Wetter-Widgets oben und verwalte Vorlagen, eigene Profile und Optionen übersichtlich in den rechten Inspektor-Tabs.',
       },
       es: {
-        title: 'Grupos de escritorio y widgets',
-        body: 'Añade ventanas de grupo translúcidas, widgets de tareas y clima, guarda perfiles propios o alinea iconos en zonas del fondo.',
+        title: 'Grupos, zonas y carpetas del escritorio',
+        body: 'Añade ventanas de grupo y widgets de tareas o clima desde la barra superior, y gestiona plantillas, perfiles y opciones en las pestañas del panel derecho.',
       },
       fr: {
-        title: 'Groupes de bureau et widgets',
-        body: 'Ajoutez des fenêtres de groupe floutées, des widgets tâches et météo, enregistrez vos profils ou alignez les icônes par zones.',
+        title: 'Groupes, zones et dossiers du bureau',
+        body: 'Ajoutez des groupes floutés et widgets Tâches/Météo depuis la barre supérieure, et gérez modèles, profils et options dans les onglets du panneau droit.',
       },
       pt: {
-        title: 'Grupos e widgets da área de trabalho',
-        body: 'Adicione janelas de grupo com desfoque, widgets de tarefas e clima, salve perfis personalizados ou alinhe ícones em zonas.',
+        title: 'Grupos, zonas e pastas na Área de Trabalho',
+        body: 'Adicione janelas de grupo e widgets de Tarefas/Clima pela barra superior e gerencie modelos, perfis e opções nas abas organizadas do inspetor à direita.',
       },
     },
   },
@@ -125,27 +157,27 @@ const TOUR_STEPS: TourStep[] = [
     copy: {
       tr: {
         title: 'Klasör Düzenleyici & Oto-Gözcü',
-        body: 'İndirilenler gibi dağınık klasörleri kurallarına göre otomatik düzenle. Taşıma işlemlerinin tamamı tek tıkla geri alınabilir.',
+        body: 'Hedef klasörü seçip Dosyaları Düzenle, Alt Klasörler, Oto-Gözcü ve Geçmiş sekmeleriyle çalış. Tıklanabilir önizleme kartları ve tek tıkla geri alma her zaman hazır.',
       },
       en: {
         title: 'Folder Organizer & Auto-Watch',
-        body: 'Organize messy folders like Downloads automatically using smart categories or custom rules. Every move is reversible in one click.',
+        body: 'Pick a target folder and switch cleanly across Organize Files, Subfolders, Auto-Watch, and History tabs — with clickable bucket filters and one-click undo.',
       },
       de: {
         title: 'Ordner-Organizer & Auto-Überwachung',
-        body: 'Sortiere Ordner wie Downloads automatisch nach Kategorien oder eigenen Regeln. Jede Verschiebung lässt sich mit einem Klick rückgängig machen.',
+        body: 'Wähle einen Zielordner und arbeite übersichtlich in den Tabs Dateien sortieren, Unterordner, Auto-Überwachung und Verlauf — inklusive 1-Klick-Rückgängig.',
       },
       es: {
         title: 'Organizador de carpetas y observador',
-        body: 'Ordena carpetas como Descargas automáticamente con categorías o reglas propias. Cada movimiento se puede deshacer en un clic.',
+        body: 'Elige una carpeta y trabaja en las pestañas Organizar archivos, Subcarpetas, Vigilancia automática e Historial, con filtros interactivos y deshacer en un clic.',
       },
       fr: {
         title: 'Organiseur de dossiers et surveillance',
-        body: 'Triez automatiquement vos dossiers comme Téléchargements selon des catégories ou règles. Chaque déplacement est réversible en un clic.',
+        body: 'Choisissez un dossier cible et utilisez les onglets Trier, Sous-dossiers, Surveillance auto et Historique — avec filtres interactifs et annulation en un clic.',
       },
       pt: {
         title: 'Organizador de pastas e monitor',
-        body: 'Organize pastas como Downloads automaticamente por categorias ou regras personalizadas. Cada ação pode ser desfeita em um clique.',
+        body: 'Escolha uma pasta e navegue pelas abas Organizar arquivos, Subpastas, Monitoramento e Histórico — com filtros interativos e desfazer em um clique.',
       },
     },
   },
@@ -284,28 +316,28 @@ const TOUR_STEPS: TourStep[] = [
     preferredPlacement: 'bottom',
     copy: {
       tr: {
-        title: 'Geri Al (Ctrl+Z) & Hatırlatmalar',
-        body: 'Ctrl+Z / Ctrl+Y ile son işlemlerini geri al veya yinele. Ayarlar bölümünden bilgisayar açık kalma bildirimlerini ve yedeklemeyi yönetebilirsin.',
+        title: 'Geri Al (Ctrl+Z) & Kategorili Ayarlar',
+        body: 'Ctrl+Z / Ctrl+Y ile son işlemlerini geri al veya yinele. Ayarlar sekmesindeki 5 kategori ve anlık arama ile otomasyon, hatırlatma ve yedekleri hızla bul.',
       },
       en: {
-        title: 'Undo (Ctrl+Z) & Uptime Alerts',
-        body: 'Press Ctrl+Z / Ctrl+Y to undo or redo recent actions. Configure PC uptime notifications and JSON backups in Settings.',
+        title: 'Undo (Ctrl+Z) & Categorized Settings',
+        body: 'Press Ctrl+Z / Ctrl+Y to undo or redo actions. Use the 5 clean Settings categories and instant search to configure automation, uptime alerts, and JSON backups.',
       },
       de: {
-        title: 'Rückgängig (Strg+Z) & Laufzeit-Hinweise',
-        body: 'Nutze Strg+Z / Strg+Y zum Rückgängigmachen oder Wiederholen. Konfiguriere PC-Laufzeit-Benachrichtigungen und Backups in den Einstellungen.',
+        title: 'Rückgängig (Strg+Z) & Kategorisierte Einstellungen',
+        body: 'Nutze Strg+Z / Strg+Y für Aktionen. Finde Automatisierung, Laufzeit-Hinweise und JSON-Backups blitzschnell über die 5 Kategorien und Sofortsuche.',
       },
       es: {
-        title: 'Deshacer (Ctrl+Z) y avisos de uso',
-        body: 'Usa Ctrl+Z / Ctrl+Y para deshacer o rehacer acciones. Configura recordatorios de tiempo activo y copias JSON en Ajustes.',
+        title: 'Deshacer (Ctrl+Z) y Ajustes por categoría',
+        body: 'Usa Ctrl+Z / Ctrl+Y para deshacer o rehacer. Encuentra automatización, avisos de uso y copias JSON con las 5 categorías y la búsqueda instantánea.',
       },
       fr: {
-        title: 'Annuler (Ctrl+Z) et rappels',
-        body: 'Utilisez Ctrl+Z / Ctrl+Y pour annuler ou rétablir. Configurez les rappels de durée d’activité et sauvegardes JSON dans les Paramètres.',
+        title: 'Annuler (Ctrl+Z) et Paramètres classés',
+        body: 'Utilisez Ctrl+Z / Ctrl+Y pour annuler ou rétablir. Retrouvez automatisation, rappels et sauvegardes JSON via les 5 catégories et la recherche instantanée.',
       },
       pt: {
-        title: 'Desfazer (Ctrl+Z) e lembretes',
-        body: 'Use Ctrl+Z / Ctrl+Y para desfazer ou refazer ações. Configure lembretes de tempo ligado e backups JSON em Configurações.',
+        title: 'Desfazer (Ctrl+Z) e Configurações organizadas',
+        body: 'Use Ctrl+Z / Ctrl+Y para desfazer ou refazer. Encontre automação, alertas de uso e backups JSON com as 5 categorias e a busca instantânea.',
       },
     },
   },
@@ -314,8 +346,9 @@ const TOUR_STEPS: TourStep[] = [
 interface BubblePos {
   top: number;
   left: number;
-  arrowSide: 'top' | 'bottom';
+  arrowSide: 'top' | 'bottom' | 'left';
   arrowLeft: number;
+  arrowTop: number;
   rect: { top: number; left: number; width: number; height: number } | null;
 }
 
@@ -340,6 +373,7 @@ export function OnboardingTour({
     left: 120,
     arrowSide: 'top',
     arrowLeft: 170,
+    arrowTop: 48,
     rect: null,
   });
 
@@ -377,12 +411,35 @@ export function OnboardingTour({
           left: Math.max(margin, Math.round((vw - bubbleW) / 2)),
           arrowSide: 'top',
           arrowLeft: Math.round(bubbleW / 2),
+          arrowTop: 48,
           rect: null,
         });
         return;
       }
 
       const r = el.getBoundingClientRect();
+
+      if (step.preferredPlacement === 'right' && vw - r.right >= bubbleW + margin + 18) {
+        const left = Math.round(r.right + 14);
+        const targetAnchorY = Math.min(r.top + 110, r.top + r.height / 2);
+        const top = Math.max(margin + 46, Math.min(vh - bubbleH - margin, Math.round(targetAnchorY - 48)));
+        const arrowTop = Math.max(24, Math.min(bubbleH - 24, Math.round(targetAnchorY - top)));
+        setPos({
+          top,
+          left,
+          arrowSide: 'left',
+          arrowLeft: 0,
+          arrowTop,
+          rect: {
+            top: Math.max(0, Math.round(r.top - 2)),
+            left: Math.max(0, Math.round(r.left - 2)),
+            width: Math.round(r.width + 4),
+            height: Math.round(r.height + 4),
+          },
+        });
+        return;
+      }
+
       const targetCenterX = r.left + r.width / 2;
       const left = Math.max(margin, Math.min(vw - bubbleW - margin, Math.round(targetCenterX - bubbleW / 2)));
       const arrowLeft = Math.max(24, Math.min(bubbleW - 24, Math.round(targetCenterX - left)));
@@ -403,6 +460,7 @@ export function OnboardingTour({
         left,
         arrowSide: placeAbove ? 'bottom' : 'top',
         arrowLeft,
+        arrowTop: 48,
         rect: {
           top: Math.max(0, Math.round(r.top - 4)),
           left: Math.max(0, Math.round(r.left - 4)),
@@ -467,6 +525,7 @@ export function OnboardingTour({
           top: pos.top,
           left: pos.left,
           ['--tour-arrow-left' as string]: `${pos.arrowLeft}px`,
+          ['--tour-arrow-top' as string]: `${pos.arrowTop}px`,
         }}
       >
         <div className="tour-bubble-head">

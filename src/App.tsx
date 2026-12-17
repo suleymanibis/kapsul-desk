@@ -28,6 +28,7 @@ import { I18nProvider } from './i18n';
 import { TitleBar, type ActiveTab } from './components/TitleBar';
 import { HomeHub } from './components/HomeHub';
 import { FloatingDock } from './components/FloatingDock';
+import { DiskRail } from './components/DiskRail';
 import { AppsView } from './components/AppsView';
 import { DesktopView } from './components/DesktopView';
 import { FolderOrganizerView } from './components/FolderOrganizerView';
@@ -594,6 +595,14 @@ export function App() {
   const uninstallPollTimerRef = useRef<number | null>(null);
   const uninstallCheckBusyRef = useRef(false);
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
+  const [diskRailCollapsed, setDiskRailCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kapsul:diskRailCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [settings, setSettings] = useState<AppSettings>(INITIAL_SETTINGS);
   const [watchStatus, setWatchStatus] = useState<AutoWatchStatus | null>(null);
   const [folderWatchStatus, setFolderWatchStatus] = useState<FolderAutoWatchStatus | null>(null);
@@ -687,14 +696,38 @@ export function App() {
     }
   }, []);
 
-  const loadTelemetry = useCallback(async () => {
+  const loadTelemetry = useCallback(async (forceRefresh = false) => {
+    setTelemetryLoading(true);
     try {
-      const t = await window.kapsul.system.getTelemetry();
+      const t = await window.kapsul.system.getTelemetry(forceRefresh);
       setTelemetry(t);
     } catch {
       // ignore
+    } finally {
+      setTelemetryLoading(false);
     }
   }, []);
+
+  const handleToggleDiskRail = useCallback(() => {
+    setDiskRailCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('kapsul:diskRailCollapsed', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadTelemetry(true);
+      }
+    }, 45_000);
+    return () => window.clearInterval(timer);
+  }, [loadTelemetry]);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -1518,7 +1551,18 @@ export function App() {
           onStartTour={() => setTourOpen(true)}
         />
 
-        <div className="workspace-body">
+        <div className={`workspace-body ${diskRailCollapsed ? 'disk-rail-collapsed' : ''}`}>
+          <DiskRail
+            drives={telemetry?.drives ?? []}
+            loading={telemetryLoading}
+            collapsed={diskRailCollapsed}
+            onToggleCollapse={handleToggleDiskRail}
+            onRefresh={() => loadTelemetry(true)}
+            onOpenDrive={(mount) => {
+              void window.kapsul.folder.openPath(mount);
+            }}
+          />
+
           <main className="stage" ref={stageRef}>
             <div className="stage-inner" key={activeTab}>
               {updateState && (

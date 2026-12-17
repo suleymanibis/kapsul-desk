@@ -394,7 +394,7 @@ export function DesktopView({
       ) : (
         <div className="desk-mode-stack">
           {/* Compact 1-Row Pattern Selector + Actions */}
-          <div className="desk-template-bar">
+          <div className="desk-v2-topbar">
             <div className="desk-template-pills">
               {DESKTOP_PATTERNS.map((pat) => {
                 const pt = patText[pat.id];
@@ -476,38 +476,50 @@ export function DesktopView({
                   </div>
                 </div>
 
-                <div className="desk-guard-block" style={{ gap: 9 }}>
+                <div className="desk-guard-block" style={{ gap: 8 }}>
                   <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
                     {ui.orgOptions}
                   </span>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={options.keepShortcutsLoose}
-                      onChange={(e) =>
-                        setOptions({ ...options, keepShortcutsLoose: e.target.checked })
+                  <div className="desk-v2-switch-row">
+                    <span className="desk-v2-switch-label">{t('optKeepShortcuts')}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={options.keepShortcutsLoose}
+                      className={`toggle-switch ${options.keepShortcutsLoose ? 'on' : ''}`}
+                      onClick={() =>
+                        setOptions({ ...options, keepShortcutsLoose: !options.keepShortcutsLoose })
                       }
-                    />
-                    {t('optKeepShortcuts')}
-                  </label>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={options.includeExistingFolders}
-                      onChange={(e) =>
-                        setOptions({ ...options, includeExistingFolders: e.target.checked })
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
+                  <div className="desk-v2-switch-row">
+                    <span className="desk-v2-switch-label">{t('optIncludeFolders')}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={options.includeExistingFolders}
+                      className={`toggle-switch ${options.includeExistingFolders ? 'on' : ''}`}
+                      onClick={() =>
+                        setOptions({ ...options, includeExistingFolders: !options.includeExistingFolders })
                       }
-                    />
-                    {t('optIncludeFolders')}
-                  </label>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={options.prefixNumbers}
-                      onChange={(e) => setOptions({ ...options, prefixNumbers: e.target.checked })}
-                    />
-                    {t('optPrefixNumbers')}
-                  </label>
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
+                  <div className="desk-v2-switch-row">
+                    <span className="desk-v2-switch-label">{t('optPrefixNumbers')}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={options.prefixNumbers}
+                      className={`toggle-switch ${options.prefixNumbers ? 'on' : ''}`}
+                      onClick={() => setOptions({ ...options, prefixNumbers: !options.prefixNumbers })}
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
                 </div>
 
                 <p style={{ margin: 0, fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>

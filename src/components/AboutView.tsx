@@ -1,55 +1,175 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
+  ArrowUpRight,
   Download,
   ExternalLink,
   FolderTree,
-  Globe,
   LayoutGrid,
   MonitorCog,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type { AppLanguage, RuntimeAboutInfo, UpdateState } from '@shared/types';
 import { useI18n } from '../i18n';
 
-const UI: Record<
-  AppLanguage,
-  {
-    subtitle: string;
-    updateInStore: string;
-    openSource: string;
-  }
-> = {
+interface AboutViewUi {
+  subtitle: string;
+  updateInStore: string;
+  openSource: string;
+  systemHeading: string;
+  versionLabel: string;
+  runtimeLabel: string;
+  privacyLabel: string;
+  privacyValue: string;
+  modDesktopTitle: string;
+  modDesktopDesc: string;
+  modFolderTitle: string;
+  modFolderDesc: string;
+  modAppsTitle: string;
+  modAppsDesc: string;
+  modCleanerTitle: string;
+  modCleanerDesc: string;
+  modHealthTitle: string;
+  modHealthDesc: string;
+  modPrivacyTitle: string;
+  modPrivacyDesc: string;
+}
+
+const UI: Record<AppLanguage, AboutViewUi> = {
   tr: {
     subtitle: 'Windows Masaüstü Komuta Merkezi',
     updateInStore: "Store'da Güncelle",
     openSource: 'Açık Kaynak',
+    systemHeading: 'Uygulama Bilgileri',
+    versionLabel: 'Sürüm',
+    runtimeLabel: 'Altyapı',
+    privacyLabel: 'Gizlilik',
+    privacyValue: 'Yerel çalışır · Telemetri yok',
+    modDesktopTitle: 'Masaüstü Grupları & Bölgeler',
+    modDesktopDesc: 'Cam grup pencereleri, widgetlar ve görsel ikon bölgeleri.',
+    modFolderTitle: 'Klasör Düzenleyici',
+    modFolderDesc: 'Akıllı kurallar, alt klasör yönetimi ve oto-gözcü.',
+    modAppsTitle: 'Uygulamalar & WinGet',
+    modAppsDesc: 'Tek tık güncelleme, favoriler ve kaldırma sonrası artık tarama.',
+    modCleanerTitle: 'Güvenli Temizlik',
+    modCleanerDesc: 'Geri Dönüşüm Kutusu güvencesiyle önbellek ve çift dosya temizliği.',
+    modHealthTitle: 'Başlangıç & Sistem Sağlığı',
+    modHealthDesc: 'Açılış uygulamaları, canlı kaynak ve tüm disk durum takibi.',
+    modPrivacyTitle: 'Yerel & Açık Kaynak',
+    modPrivacyDesc: 'Hesap, reklam veya arka plan veri toplama olmadan tamamen cihazında.',
   },
   en: {
     subtitle: 'Windows Desktop Command Center',
     updateInStore: 'Update in Store',
     openSource: 'Open Source',
+    systemHeading: 'Application Info',
+    versionLabel: 'Version',
+    runtimeLabel: 'Runtime',
+    privacyLabel: 'Privacy',
+    privacyValue: '100% local · Zero telemetry',
+    modDesktopTitle: 'Desktop Groups & Zones',
+    modDesktopDesc: 'Frosted group windows, widgets, and visual icon zones.',
+    modFolderTitle: 'Folder Organizer',
+    modFolderDesc: 'Smart rules, subfolder tools, and automatic folder watching.',
+    modAppsTitle: 'Apps & WinGet',
+    modAppsDesc: 'One-click updates, favorites, and post-uninstall leftover scan.',
+    modCleanerTitle: 'Safe Disk Cleaner',
+    modCleanerDesc: 'Recycle Bin-first cache cleanup and duplicate file analysis.',
+    modHealthTitle: 'Startup & System Health',
+    modHealthDesc: 'Startup control, live telemetry, and full drive status monitoring.',
+    modPrivacyTitle: 'Local & Open Source',
+    modPrivacyDesc: 'No accounts, ads, or analytics — everything stays on your PC.',
   },
   de: {
     subtitle: 'Windows-Desktop-Kontrollzentrum',
     updateInStore: 'Im Store aktualisieren',
     openSource: 'Open Source',
+    systemHeading: 'App-Informationen',
+    versionLabel: 'Version',
+    runtimeLabel: 'Laufzeit',
+    privacyLabel: 'Datenschutz',
+    privacyValue: '100 % lokal · Keine Telemetrie',
+    modDesktopTitle: 'Desktop-Gruppen & Zonen',
+    modDesktopDesc: 'Transparente Gruppenfenster, Widgets und visuelle Symbolzonen.',
+    modFolderTitle: 'Ordner-Organizer',
+    modFolderDesc: 'Regeln, Unterordner-Werkzeuge und automatische Überwachung.',
+    modAppsTitle: 'Apps & WinGet',
+    modAppsDesc: 'Updates mit einem Klick, Favoriten und Restdaten-Prüfung.',
+    modCleanerTitle: 'Sichere Bereinigung',
+    modCleanerDesc: 'Papierkorb-geschützte Cache-Bereinigung und Duplikat-Analyse.',
+    modHealthTitle: 'Autostart & Systemzustand',
+    modHealthDesc: 'Autostart-Steuerung, Live-Ressourcen und alle Laufwerke im Blick.',
+    modPrivacyTitle: 'Lokal & Open Source',
+    modPrivacyDesc: 'Kein Konto, keine Werbung, keine Telemetrie — alles bleibt lokal.',
   },
   es: {
     subtitle: 'Centro de control de escritorio para Windows',
     updateInStore: 'Actualizar en la Store',
     openSource: 'Código abierto',
+    systemHeading: 'Información de la app',
+    versionLabel: 'Versión',
+    runtimeLabel: 'Entorno',
+    privacyLabel: 'Privacidad',
+    privacyValue: '100 % local · Sin telemetría',
+    modDesktopTitle: 'Grupos y zonas de escritorio',
+    modDesktopDesc: 'Ventanas translúcidas, widgets y zonas visuales de iconos.',
+    modFolderTitle: 'Organizador de carpetas',
+    modFolderDesc: 'Reglas inteligentes, subcarpetas y vigilancia automática.',
+    modAppsTitle: 'Apps y WinGet',
+    modAppsDesc: 'Actualizaciones en un clic, favoritos y escaneo de restos.',
+    modCleanerTitle: 'Limpieza segura',
+    modCleanerDesc: 'Limpieza con Papelera de reciclaje y detección de duplicados.',
+    modHealthTitle: 'Inicio y salud del sistema',
+    modHealthDesc: 'Apps de inicio, métricas en vivo y estado de todos los discos.',
+    modPrivacyTitle: 'Local y código abierto',
+    modPrivacyDesc: 'Sin cuentas, anuncios ni rastreo: todo se ejecuta en tu PC.',
   },
   fr: {
     subtitle: 'Centre de commande du bureau Windows',
     updateInStore: 'Mettre à jour dans le Store',
     openSource: 'Open source',
+    systemHeading: 'Informations',
+    versionLabel: 'Version',
+    runtimeLabel: 'Moteur',
+    privacyLabel: 'Confidentialité',
+    privacyValue: '100 % local · Zéro télémétrie',
+    modDesktopTitle: 'Groupes et zones du bureau',
+    modDesktopDesc: 'Fenêtres floutées, widgets et zones visuelles d’icônes.',
+    modFolderTitle: 'Organiseur de dossiers',
+    modFolderDesc: 'Règles intelligentes, sous-dossiers et surveillance automatique.',
+    modAppsTitle: 'Applications et WinGet',
+    modAppsDesc: 'Mises à jour en un clic, favoris et analyse des résidus.',
+    modCleanerTitle: 'Nettoyage sécurisé',
+    modCleanerDesc: 'Nettoyage via la Corbeille et détection de doublons.',
+    modHealthTitle: 'Démarrage et santé système',
+    modHealthDesc: 'Programmes au démarrage, ressources en direct et état des disques.',
+    modPrivacyTitle: 'Local et open source',
+    modPrivacyDesc: 'Sans compte, publicité ni suivi — tout reste sur votre PC.',
   },
   pt: {
     subtitle: 'Central de comando da Área de Trabalho do Windows',
     updateInStore: 'Atualizar na Store',
     openSource: 'Código aberto',
+    systemHeading: 'Informações do app',
+    versionLabel: 'Versão',
+    runtimeLabel: 'Ambiente',
+    privacyLabel: 'Privacidade',
+    privacyValue: '100% local · Sem telemetria',
+    modDesktopTitle: 'Grupos e zonas da Área de Trabalho',
+    modDesktopDesc: 'Janelas translúcidas, widgets e zonas visuais de ícones.',
+    modFolderTitle: 'Organizador de pastas',
+    modFolderDesc: 'Regras inteligentes, subpastas e monitoramento automático.',
+    modAppsTitle: 'Apps e WinGet',
+    modAppsDesc: 'Atualizações em um clique, favoritos e verificação de sobras.',
+    modCleanerTitle: 'Limpeza segura',
+    modCleanerDesc: 'Limpeza via Lixeira e análise de arquivos duplicados.',
+    modHealthTitle: 'Inicialização e saúde',
+    modHealthDesc: 'Apps de inicialização, recursos ao vivo e status de todos os discos.',
+    modPrivacyTitle: 'Local e código aberto',
+    modPrivacyDesc: 'Sem conta, anúncios ou rastreamento — tudo fica no seu PC.',
   },
 };
 
@@ -80,8 +200,69 @@ export function AboutView({
     void window.kapsul.system.openExternal(url);
   };
 
+  const versionText = `v${info?.appVersion || __APP_VERSION__}`;
+
+  const updateStatusText = !updateState
+    ? ''
+    : updateState.status === 'checking'
+      ? t('updateCheckingBtn')
+      : updateState.status === 'available' && updateState.release
+        ? `${t('updateStatusAvailable')} · v${updateState.release.version}`
+        : updateState.status === 'downloading'
+          ? `${t('updateStatusDownloading')} ${updateState.percent}%`
+          : updateState.status === 'downloaded' && updateState.release
+            ? `${t('updateStatusDownloaded')} · v${updateState.release.version}`
+            : updateState.status === 'up-to-date' && updateState.pendingStoreVersion
+              ? `v${updateState.pendingStoreVersion} · ${t('updateStorePendingPill')}`
+              : updateState.status === 'up-to-date'
+                ? t('updateStatusUpToDate')
+                : updateState.status === 'error'
+                  ? `${t('updateStatusError')}${updateState.errorMessage ? `: ${updateState.errorMessage}` : ''}`
+                  : '';
+
+  const updateTone =
+    updateState?.status === 'available' || updateState?.status === 'downloaded'
+      ? 'info'
+      : updateState?.status === 'up-to-date'
+        ? 'safe'
+        : updateState?.status === 'error'
+          ? 'danger'
+          : 'neutral';
+
+  const capabilities = [
+    { icon: MonitorCog, title: ui.modDesktopTitle, desc: ui.modDesktopDesc },
+    { icon: FolderTree, title: ui.modFolderTitle, desc: ui.modFolderDesc },
+    { icon: LayoutGrid, title: ui.modAppsTitle, desc: ui.modAppsDesc },
+    { icon: Trash2, title: ui.modCleanerTitle, desc: ui.modCleanerDesc },
+    { icon: Activity, title: ui.modHealthTitle, desc: ui.modHealthDesc },
+    { icon: ShieldCheck, title: ui.modPrivacyTitle, desc: ui.modPrivacyDesc },
+  ];
+
+  const links = [
+    {
+      label: t('aboutAppPage'),
+      host: 'suleymanibis.dev/apps/kapsul',
+      url: 'https://suleymanibis.dev/apps/kapsul',
+    },
+    {
+      label: t('aboutGithub'),
+      host: 'github.com/suleymanibis/kapsul-desk',
+      url: 'https://github.com/suleymanibis/kapsul-desk',
+    },
+    {
+      label: t('aboutReleases'),
+      host: 'github.com/.../releases',
+      url: 'https://github.com/suleymanibis/kapsul-desk/releases',
+    },
+    {
+      label: t('aboutPortfolio'),
+      host: 'suleymanibis.dev',
+      url: 'https://suleymanibis.dev',
+    },
+  ];
+
   return (
-    <div>
+    <div className="about-v2-shell">
       <div className="page-header">
         <div className="page-title-block">
           <h1>{t('aboutHeading')}</h1>
@@ -89,200 +270,173 @@ export function AboutView({
         </div>
       </div>
 
-      {/* Brand Hero */}
-      <div className="panel about-hero">
-        <div className="about-hero-left">
-          <div className="brand-mark" style={{ width: 52, height: 52, borderRadius: 14 }}>
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+      {/* Compact Brand & Update Hero */}
+      <div className="about-v2-hero">
+        <div className="about-v2-hero-id">
+          <div className="brand-mark about-v2-logo">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
               <rect x="3" y="3" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.95" />
               <rect x="13" y="3" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.65" />
               <rect x="3" y="13" width="8" height="8" rx="2.5" fill="currentColor" opacity="0.65" />
               <rect x="13" y="13" width="8" height="8" rx="4" fill="currentColor" />
             </svg>
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 24 }}>
-                KAPSÜL
-              </h2>
-              <span className="pattern-tag">v{info?.appVersion || __APP_VERSION__}</span>
+          <div className="about-v2-brand-copy">
+            <div className="about-v2-brand-row">
+              <h2>KAPSÜL</h2>
+              <span className="pattern-tag mono">{versionText}</span>
             </div>
-            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 4 }}>
-              {ui.subtitle}
-            </div>
-            {updateState && (
-              <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
-                {updateState.status === 'checking'
-                  ? t('updateCheckingBtn')
-                  : updateState.status === 'available' && updateState.release
-                    ? `${t('updateStatusAvailable')} · v${updateState.release.version}`
-                    : updateState.status === 'downloading'
-                      ? `${t('updateStatusDownloading')} ${updateState.percent}%`
-                      : updateState.status === 'downloaded' && updateState.release
-                        ? `${t('updateStatusDownloaded')} · v${updateState.release.version}`
-                        : updateState.status === 'up-to-date' && updateState.pendingStoreVersion
-                          ? `v${updateState.pendingStoreVersion} · ${t('updateStorePendingPill')}`
-                          : updateState.status === 'up-to-date'
-                            ? t('updateStatusUpToDate')
-                            : updateState.status === 'error'
-                              ? `${t('updateStatusError')}${updateState.errorMessage ? `: ${updateState.errorMessage}` : ''}`
-                              : ''}
+            <div className="about-v2-subtitle">{ui.subtitle}</div>
+            {updateStatusText && (
+              <div className={`about-v2-update-status ${updateTone}`}>
+                <span className="about-v2-status-dot" />
+                <span className="mono">{updateStatusText}</span>
               </div>
             )}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+
+        <div className="about-v2-hero-actions">
           {updateState?.status === 'available' && updateState.release ? (
             <>
               {updateState.installMode === 'store' ? (
                 <button
+                  type="button"
                   className="btn btn-sm btn-primary"
                   onClick={() => openUrl('ms-windows-store://pdp/?productid=9NHKP673L85Z')}
                 >
                   <ExternalLink size={13} />
-                  {ui.updateInStore}
+                  <span>{ui.updateInStore}</span>
                   <span className="btn-count">v{updateState.release.version}</span>
                 </button>
               ) : updateState.release.downloadUrl ? (
-                <button className="btn btn-sm btn-primary" onClick={() => void onDownloadUpdate()}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void onDownloadUpdate()}
+                >
                   <Download size={13} />
-                  {t('updateNowBtn')}
+                  <span>{t('updateNowBtn')}</span>
                   <span className="btn-count">v{updateState.release.version}</span>
                 </button>
               ) : (
                 <button
+                  type="button"
                   className="btn btn-sm btn-primary"
                   onClick={() => openUrl(updateState.release!.releaseUrl)}
                 >
                   <ExternalLink size={13} />
-                  {t('updateOpenReleaseBtn')}
+                  <span>{t('updateOpenReleaseBtn')}</span>
                 </button>
               )}
-              <button className="btn btn-sm" onClick={onOpenUpdateModal}>
+              <button type="button" className="btn btn-sm" onClick={onOpenUpdateModal}>
                 {t('updateDetailsBtn')}
               </button>
             </>
           ) : updateState?.status === 'downloaded' && updateState.release ? (
-            <button className="btn btn-sm btn-primary" onClick={() => void onInstallUpdate()}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => void onInstallUpdate()}
+            >
               <RotateCcw size={13} />
-              {t('updateInstallRestartBtn')}
+              <span>{t('updateInstallRestartBtn')}</span>
               <span className="btn-count">v{updateState.release.version}</span>
             </button>
           ) : (
             <button
-              className="btn btn-sm"
+              type="button"
+              className="btn btn-sm btn-primary"
               disabled={updateState?.status === 'checking' || updateState?.status === 'downloading'}
               onClick={() => void onCheckUpdates()}
             >
               <RefreshCw size={13} className={updateState?.status === 'checking' ? 'spin' : ''} />
-              {updateState?.status === 'checking' ? t('updateCheckingBtn') : t('updateCheckBtn')}
+              <span>
+                {updateState?.status === 'checking' ? t('updateCheckingBtn') : t('updateCheckBtn')}
+              </span>
             </button>
           )}
-          <button
-            className="btn btn-sm btn-primary"
-            onClick={() => openUrl('https://suleymanibis.dev/apps/kapsul')}
-          >
-            <Globe size={13} />
-            suleymanibis.dev
-          </button>
-          <button
-            className="btn btn-sm"
-            onClick={() => openUrl('https://github.com/suleymanibis/kapsul-desk')}
-          >
-            <ExternalLink size={13} />
-            GitHub
-          </button>
         </div>
       </div>
 
-      {/* Metadata Strip */}
-      <div className="kpi-strip">
-        <div className="kpi-card">
-          <span className="kpi-label">{t('aboutDeveloper')}</span>
-          <span className="kpi-value" style={{ fontSize: 18 }}>
-            Süleyman İbiş
-          </span>
-          <span className="kpi-sub">suleymanibis.dev</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{t('aboutLicense')}</span>
-          <span className="kpi-value" style={{ fontSize: 18 }}>
-            MIT
-          </span>
-          <span className="kpi-sub">{ui.openSource}</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Electron / Chrome</span>
-          <span className="kpi-value mono" style={{ fontSize: 16 }}>
-            {info ? `v${info.electronVersion}` : '—'}
-          </span>
-          <span className="kpi-sub mono">
-            {info ? `Chromium ${info.chromeVersion.split('.')[0]}` : '—'}
-          </span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Node.js</span>
-          <span className="kpi-value mono" style={{ fontSize: 16 }}>
-            {info ? `v${info.nodeVersion}` : '—'}
-          </span>
-          <span className="kpi-sub">Win32 IFolderView2 COM</span>
-        </div>
-      </div>
+      {/* Balanced 2-Column Content Grid */}
+      <div className="about-v2-grid">
+        <section className="about-v2-card">
+          <div className="about-v2-card-head">
+            <h3>{t('aboutCapabilities')}</h3>
+          </div>
+          <div className="about-v2-cap-list">
+            {capabilities.map((cap) => {
+              const Icon = cap.icon;
+              return (
+                <div key={cap.title} className="about-v2-cap-item">
+                  <span className="about-v2-cap-icon">
+                    <Icon size={15} />
+                  </span>
+                  <div className="about-v2-cap-copy">
+                    <strong>{cap.title}</strong>
+                    <span>{cap.desc}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
-      {/* Core Modules */}
-      <div className="panel">
-        <div className="panel-head">
-          <h3>{t('aboutCapabilities')}</h3>
-        </div>
-        <div className="about-modules-grid">
-          <div className="about-mod-card">
-            <LayoutGrid size={18} color="#38bdf8" />
-            <strong>{t('titleApps')}</strong>
-            <span>{t('appsDesc')}</span>
-          </div>
-          <div className="about-mod-card">
-            <MonitorCog size={18} color="#f59e0b" />
-            <strong>{t('titleDesktop')}</strong>
-            <span>{t('desktopDescZones')}</span>
-          </div>
-          <div className="about-mod-card">
-            <FolderTree size={18} color="#34d399" />
-            <strong>{t('titleFolder')}</strong>
-            <span>{t('folderDesc')}</span>
-          </div>
-          <div className="about-mod-card">
-            <Trash2 size={18} color="#f43f5e" />
-            <strong>{t('titleCleaner')}</strong>
-            <span>{t('cleanerDesc')}</span>
-          </div>
-        </div>
-      </div>
+        <div className="about-v2-side-col">
+          <section className="about-v2-card">
+            <div className="about-v2-card-head">
+              <h3>{ui.systemHeading}</h3>
+            </div>
+            <dl className="about-v2-spec-list">
+              <div className="about-v2-spec-row">
+                <dt>{t('aboutDeveloper')}</dt>
+                <dd>Süleyman İbiş</dd>
+              </div>
+              <div className="about-v2-spec-row">
+                <dt>{t('aboutLicense')}</dt>
+                <dd>MIT · {ui.openSource}</dd>
+              </div>
+              <div className="about-v2-spec-row">
+                <dt>{ui.versionLabel}</dt>
+                <dd className="mono">{versionText}</dd>
+              </div>
+              <div className="about-v2-spec-row">
+                <dt>{ui.runtimeLabel}</dt>
+                <dd className="mono">
+                  {info
+                    ? `Electron ${info.electronVersion} · Chrome ${info.chromeVersion.split('.')[0]} · Node ${info.nodeVersion}`
+                    : '—'}
+                </dd>
+              </div>
+              <div className="about-v2-spec-row">
+                <dt>{ui.privacyLabel}</dt>
+                <dd>{ui.privacyValue}</dd>
+              </div>
+            </dl>
+          </section>
 
-      {/* Links */}
-      <div className="panel">
-        <div className="panel-head">
-          <h3>{t('aboutLinks')}</h3>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn btn-sm" onClick={() => openUrl('https://suleymanibis.dev')}>
-            <ExternalLink size={13} />
-            {t('aboutPortfolio')}
-          </button>
-          <button className="btn btn-sm" onClick={() => openUrl('https://suleymanibis.dev/apps/kapsul')}>
-            <ExternalLink size={13} />
-            {t('aboutAppPage')}
-          </button>
-          <button className="btn btn-sm" onClick={() => openUrl('https://github.com/suleymanibis/kapsul-desk')}>
-            <ExternalLink size={13} />
-            {t('aboutGithub')}
-          </button>
-          <button
-            className="btn btn-sm"
-            onClick={() => openUrl('https://github.com/suleymanibis/kapsul-desk/releases')}
-          >
-            <ExternalLink size={13} />
-            {t('aboutReleases')}
-          </button>
+          <section className="about-v2-card">
+            <div className="about-v2-card-head">
+              <h3>{t('aboutLinks')}</h3>
+            </div>
+            <div className="about-v2-link-list">
+              {links.map((item) => (
+                <button
+                  key={item.url}
+                  type="button"
+                  className="about-v2-link-row"
+                  onClick={() => openUrl(item.url)}
+                >
+                  <div className="about-v2-link-copy">
+                    <strong>{item.label}</strong>
+                    <span className="mono">{item.host}</span>
+                  </div>
+                  <ArrowUpRight size={14} className="about-v2-link-arrow" />
+                </button>
+              ))}
+            </div>
+          </section>
         </div>
       </div>
     </div>

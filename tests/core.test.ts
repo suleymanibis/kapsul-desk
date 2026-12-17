@@ -3233,6 +3233,11 @@ describe('Kapsül v1.8.1 rich rules, PC health summary, Turkish search & shortcu
     expect(tel.totalMemBytes).toBeGreaterThan(0);
     expect(tel.hostname.length).toBeGreaterThan(0);
     expect(tel.uptimeSeconds).toBeGreaterThanOrEqual(0);
+    expect(Array.isArray(tel.drives)).toBe(true);
+    expect(tel.drives.length).toBeGreaterThan(0);
+    expect(tel.drives[0].totalBytes).toBeGreaterThan(0);
+    expect(tel.drives[0].usedPct).toBeGreaterThanOrEqual(0);
+    expect(tel.drives[0].usedPct).toBeLessThanOrEqual(100);
   });
 });
 

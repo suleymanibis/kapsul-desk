@@ -91,7 +91,8 @@ const kapsulApi = {
     },
   },
   system: {
-    getTelemetry: (): Promise<SystemTelemetry> => ipcRenderer.invoke('system:getTelemetry'),
+    getTelemetry: (forceRefresh?: boolean): Promise<SystemTelemetry> =>
+      ipcRenderer.invoke('system:getTelemetry', forceRefresh),
     openExternal: (url: string): Promise<void> => ipcRenderer.invoke('system:openExternal', url),
   },
   apps: {

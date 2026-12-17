@@ -649,7 +649,7 @@ export function DesktopZonesStudio({
       )}
 
       {/* Compact 1-Row Pattern Picker + Primary Action */}
-      <div className="desk-template-bar">
+      <div className="desk-v2-topbar">
         <div className="desk-template-pills">
           {localizedPatterns.map((pat) => (
             <button
@@ -853,39 +853,55 @@ export function DesktopZonesStudio({
                   />
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={style.applyWallpaper}
-                      onChange={(e) => setStyle({ ...style, applyWallpaper: e.target.checked })}
-                    />
-                    {t('optApplyWp')}
-                  </label>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={style.applyIconPositions}
-                      onChange={(e) => setStyle({ ...style, applyIconPositions: e.target.checked })}
-                    />
-                    {t('optApplyIcons')}
-                  </label>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={style.showSubtitles}
-                      onChange={(e) => setStyle({ ...style, showSubtitles: e.target.checked })}
-                    />
-                    {t('optShowSubtitles')}
-                  </label>
-                  <label className="toggle-label">
-                    <input
-                      type="checkbox"
-                      checked={style.showGridOverlay}
-                      onChange={(e) => setStyle({ ...style, showGridOverlay: e.target.checked })}
-                    />
-                    {t('optShowGrid')}
-                  </label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="desk-v2-switch-row">
+                    <span className="desk-v2-switch-label">{t('optApplyWp')}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={style.applyWallpaper}
+                      className={`toggle-switch ${style.applyWallpaper ? 'on' : ''}`}
+                      onClick={() => setStyle({ ...style, applyWallpaper: !style.applyWallpaper })}
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
+                  <div className="desk-v2-switch-row">
+                    <span className="desk-v2-switch-label">{t('optApplyIcons')}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={style.applyIconPositions}
+                      className={`toggle-switch ${style.applyIconPositions ? 'on' : ''}`}
+                      onClick={() => setStyle({ ...style, applyIconPositions: !style.applyIconPositions })}
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
+                  <div className="desk-v2-switch-row">
+                    <span className="desk-v2-switch-label">{t('optShowSubtitles')}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={style.showSubtitles}
+                      className={`toggle-switch ${style.showSubtitles ? 'on' : ''}`}
+                      onClick={() => setStyle({ ...style, showSubtitles: !style.showSubtitles })}
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
+                  <div className="desk-v2-switch-row">
+                    <span className="desk-v2-switch-label">{t('optShowGrid')}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={style.showGridOverlay}
+                      className={`toggle-switch ${style.showGridOverlay ? 'on' : ''}`}
+                      onClick={() => setStyle({ ...style, showGridOverlay: !style.showGridOverlay })}
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
                 </div>
               </>
             )}
@@ -981,14 +997,15 @@ export function DesktopZonesStudio({
                       <Radar size={14} color={settings.autoWatchDesktop ? 'var(--status-safe)' : 'var(--ink-muted)'} />
                       {t('autoWatchBarTitle')}
                     </span>
-                    <label className="toggle-label">
-                      <input
-                        type="checkbox"
-                        checked={settings.autoWatchDesktop}
-                        onChange={(e) => void onUpdateSettings({ autoWatchDesktop: e.target.checked })}
-                      />
-                      {settings.autoWatchDesktop ? t('onLabel') : t('offLabel')}
-                    </label>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.autoWatchDesktop}
+                      className={`toggle-switch ${settings.autoWatchDesktop ? 'on' : ''}`}
+                      onClick={() => void onUpdateSettings({ autoWatchDesktop: !settings.autoWatchDesktop })}
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
                   </div>
                   <p className="desk-guard-desc">{ui.autoWatchDesc}</p>
                 </div>
@@ -999,14 +1016,17 @@ export function DesktopZonesStudio({
                       <Lock size={14} color={settings.antiScrambleDesktop ? 'var(--status-info)' : 'var(--ink-muted)'} />
                       {t('secAntiScramble')}
                     </span>
-                    <label className="toggle-label">
-                      <input
-                        type="checkbox"
-                        checked={settings.antiScrambleDesktop}
-                        onChange={(e) => void onUpdateSettings({ antiScrambleDesktop: e.target.checked })}
-                      />
-                      {settings.antiScrambleDesktop ? t('onLabel') : t('offLabel')}
-                    </label>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.antiScrambleDesktop}
+                      className={`toggle-switch ${settings.antiScrambleDesktop ? 'on' : ''}`}
+                      onClick={() =>
+                        void onUpdateSettings({ antiScrambleDesktop: !settings.antiScrambleDesktop })
+                      }
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
                   </div>
                   <p className="desk-guard-desc">{t('secAntiScrambleDesc')}</p>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>

@@ -1090,7 +1090,9 @@ function registerIpcHandlers(): void {
   );
 
   // System telemetry
-  ipcMain.handle('system:getTelemetry', async () => getSystemTelemetry());
+  ipcMain.handle('system:getTelemetry', async (_event, forceRefresh?: boolean) =>
+    getSystemTelemetry(Boolean(forceRefresh))
+  );
 
   // Installed apps
   ipcMain.handle('apps:scan', async () => {

@@ -20,6 +20,7 @@ import {
   Save,
   Shield,
   ShieldOff,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlock,
@@ -269,6 +270,18 @@ const UI: Record<
     kindTodo: string;
     kindWeather: string;
     saveProfileBtn: string;
+    tabGroup: string;
+    tabLayouts: string;
+    tabOptions: string;
+    addWidgetMenu: string;
+    templatesHeading: string;
+    desktopRightClickDesc: string;
+    snapToGridDesc: string;
+    autoPopulateDesc: string;
+    restoreAllDesc: string;
+    browseLayoutsBtn: string;
+    activeLabel: string;
+    inactiveLabel: string;
   }
 > = {
   tr: {
@@ -369,6 +382,18 @@ const UI: Record<
     kindTodo: 'Yapılacaklar',
     kindWeather: 'Hava Durumu',
     saveProfileBtn: 'Profili Kaydet',
+    tabGroup: 'Grup',
+    tabLayouts: 'Düzenler',
+    tabOptions: 'Ayarlar',
+    addWidgetMenu: 'Widget / Gizli',
+    templatesHeading: 'Hazır Şablonlar',
+    desktopRightClickDesc: 'Masaüstü sağ tık menüsüne tek satırlı Kapsül alt menüsü ekler.',
+    snapToGridDesc: 'Grup pencerelerini 24px ızgaraya hizalar. Serbest taşıma için Alt tuşunu basılı tut.',
+    autoPopulateDesc: 'Şablon veya özel profil uygularken masaüstü ikonlarını otomatik gruplara yerleştirir.',
+    restoreAllDesc: 'Kapsül kasasındaki tüm öğeleri orijinal masaüstü konumlarına güvenle geri koyar.',
+    browseLayoutsBtn: 'Şablonlara Göz At',
+    activeLabel: 'Açık',
+    inactiveLabel: 'Kapalı',
   },
   en: {
     defaultPrivateTitle: 'Private Vault',
@@ -468,6 +493,18 @@ const UI: Record<
     kindTodo: 'To-Do Widget',
     kindWeather: 'Weather Widget',
     saveProfileBtn: 'Save Profile',
+    tabGroup: 'Group',
+    tabLayouts: 'Layouts',
+    tabOptions: 'Options',
+    addWidgetMenu: 'Widget / Vault',
+    templatesHeading: 'Preset Templates',
+    desktopRightClickDesc: 'Adds a clean Kapsül submenu to the Windows desktop right-click menu.',
+    snapToGridDesc: 'Aligns group windows to a 24px grid. Hold Alt while dragging for free placement.',
+    autoPopulateDesc: 'Automatically routes desktop icons into groups when applying a template or profile.',
+    restoreAllDesc: 'Safely returns all vaulted items back to their original desktop locations.',
+    browseLayoutsBtn: 'Browse Templates',
+    activeLabel: 'Active',
+    inactiveLabel: 'Off',
   },
   de: {
     defaultPrivateTitle: 'Privater Tresor',
@@ -567,6 +604,18 @@ const UI: Record<
     kindTodo: 'Aufgaben-Widget',
     kindWeather: 'Wetter-Widget',
     saveProfileBtn: 'Profil speichern',
+    tabGroup: 'Gruppe',
+    tabLayouts: 'Layouts',
+    tabOptions: 'Optionen',
+    addWidgetMenu: 'Widget / Tresor',
+    templatesHeading: 'Vorlagen',
+    desktopRightClickDesc: 'Fügt dem Windows-Desktop-Kontextmenü ein kompaktes Kapsül-Untermenü hinzu.',
+    snapToGridDesc: 'Richtet Gruppenfenster am 24px-Raster aus. Halte Alt beim Ziehen für freie Positionierung.',
+    autoPopulateDesc: 'Sortiert Desktop-Symbole beim Anwenden einer Vorlage oder eines Profils automatisch ein.',
+    restoreAllDesc: 'Legt alle gespeicherten Elemente sicher an ihren ursprünglichen Desktop-Platz zurück.',
+    browseLayoutsBtn: 'Vorlagen ansehen',
+    activeLabel: 'Aktiv',
+    inactiveLabel: 'Aus',
   },
   es: {
     defaultPrivateTitle: 'Bóveda privada',
@@ -666,6 +715,18 @@ const UI: Record<
     kindTodo: 'Widget de tareas',
     kindWeather: 'Widget de clima',
     saveProfileBtn: 'Guardar perfil',
+    tabGroup: 'Grupo',
+    tabLayouts: 'Diseños',
+    tabOptions: 'Opciones',
+    addWidgetMenu: 'Widget / Privado',
+    templatesHeading: 'Plantillas',
+    desktopRightClickDesc: 'Añade un submenú compacto de Kapsül al menú contextual del escritorio.',
+    snapToGridDesc: 'Alinea ventanas a una cuadrícula de 24px. Mantén Alt al arrastrar para mover libremente.',
+    autoPopulateDesc: 'Coloca automáticamente los iconos del escritorio en grupos al aplicar una plantilla o perfil.',
+    restoreAllDesc: 'Devuelve de forma segura todos los elementos guardados a su posición original en el escritorio.',
+    browseLayoutsBtn: 'Ver plantillas',
+    activeLabel: 'Activo',
+    inactiveLabel: 'Apagado',
   },
   fr: {
     defaultPrivateTitle: 'Coffre privé',
@@ -765,6 +826,18 @@ const UI: Record<
     kindTodo: 'Widget Tâches',
     kindWeather: 'Widget Météo',
     saveProfileBtn: 'Enregistrer le profil',
+    tabGroup: 'Groupe',
+    tabLayouts: 'Dispositions',
+    tabOptions: 'Options',
+    addWidgetMenu: 'Widget / Coffre',
+    templatesHeading: 'Modèles',
+    desktopRightClickDesc: 'Ajoute un sous-menu Kapsül discret au menu contextuel du bureau Windows.',
+    snapToGridDesc: 'Aligne les fenêtres sur une grille de 24px. Maintenez Alt en glissant pour placer librement.',
+    autoPopulateDesc: 'Range automatiquement les icônes du bureau dans les groupes lors de l’application d’un modèle.',
+    restoreAllDesc: 'Remet en toute sécurité tous les éléments rangés à leur emplacement d’origine sur le bureau.',
+    browseLayoutsBtn: 'Voir les modèles',
+    activeLabel: 'Actif',
+    inactiveLabel: 'Désactivé',
   },
   pt: {
     defaultPrivateTitle: 'Cofre privado',
@@ -864,6 +937,18 @@ const UI: Record<
     kindTodo: 'Widget de tarefas',
     kindWeather: 'Widget de clima',
     saveProfileBtn: 'Salvar perfil',
+    tabGroup: 'Grupo',
+    tabLayouts: 'Layouts',
+    tabOptions: 'Opções',
+    addWidgetMenu: 'Widget / Cofre',
+    templatesHeading: 'Modelos prontos',
+    desktopRightClickDesc: 'Adiciona um submenu compacto do Kapsül ao menu de contexto da Área de Trabalho.',
+    snapToGridDesc: 'Alinha janelas à grade de 24px. Segure Alt ao arrastar para posicionar livremente.',
+    autoPopulateDesc: 'Organiza automaticamente os ícones da Área de Trabalho ao aplicar um modelo ou perfil.',
+    restoreAllDesc: 'Devolve com segurança todos os itens guardados ao local original na Área de Trabalho.',
+    browseLayoutsBtn: 'Ver modelos',
+    activeLabel: 'Ativo',
+    inactiveLabel: 'Desligado',
   },
 };
 
@@ -883,6 +968,9 @@ export function DesktopGroupsStudio({
     groups: [],
   });
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'group' | 'layouts' | 'options'>('group');
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
   const [hoverTemplateId, setHoverTemplateId] = useState<DesktopGroupTemplateId | null>(null);
   const [autoPopulate, setAutoPopulate] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -953,6 +1041,24 @@ export function DesktopGroupsStudio({
       setSelectedGroupId(state.groups[0].id);
     }
   }, [state.groups, selectedGroupId]);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAddMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [addMenuOpen]);
 
   useEffect(() => {
     if (!pwdModal) return;
@@ -1317,49 +1423,34 @@ export function DesktopGroupsStudio({
 
   return (
     <div className="desk-mode-stack">
-      {/* Slim Action & Toggle Strip */}
-      <div className="desk-control-bar">
-        <div className="desk-control-left">
-          <label className="toggle-label" style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>
-            <input
-              type="checkbox"
-              checked={settings.desktopGroupsEnabled}
-              onChange={(e) =>
-                void onUpdateSettings({ desktopGroupsEnabled: e.target.checked })
-              }
-            />
-            {t('groupsEnableToggle')}
-          </label>
-          <span className="desk-bar-sep" />
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              checked={settings.desktopContextMenuEnabled}
-              onChange={(e) =>
-                void onUpdateSettings({ desktopContextMenuEnabled: e.target.checked })
-              }
-            />
-            <MousePointerClick size={13} />
-            {ui.desktopRightClick}
-          </label>
-          <span className="desk-bar-sep" />
-          <label
-            className="toggle-label"
-            title={ui.snapToGridTooltip}
+      {/* Single Clean Top Status & Action Bar */}
+      <div className="desk-v2-topbar">
+        <div className="desk-v2-topbar-left">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.desktopGroupsEnabled}
+            className={`toggle-switch ${settings.desktopGroupsEnabled ? 'on' : ''}`}
+            onClick={() =>
+              void onUpdateSettings({ desktopGroupsEnabled: !settings.desktopGroupsEnabled })
+            }
           >
-            <input
-              type="checkbox"
-              checked={settings.desktopGroupsGridSnap !== false}
-              onChange={(e) =>
-                void onUpdateSettings({ desktopGroupsGridSnap: e.target.checked })
-              }
-            />
-            <Grid2x2 size={13} />
-            {ui.snapToGrid}
-          </label>
+            <span className="toggle-switch-thumb" />
+          </button>
+          <div className="desk-v2-status-copy">
+            <strong>{t('groupsEnableToggle')}</strong>
+            <span className="desk-v2-status-meta">
+              <span className={`desk-v2-dot ${settings.desktopGroupsEnabled ? 'on' : ''}`} />
+              <span>{settings.desktopGroupsEnabled ? ui.activeLabel : ui.inactiveLabel}</span>
+              <span className="folder-stats-sep">·</span>
+              <span className="mono">
+                {fileGroupCount}/{MAX_DESKTOP_GROUPS}
+              </span>
+            </span>
+          </div>
         </div>
 
-        <div className="desk-control-right">
+        <div className="desk-v2-topbar-right">
           {totalVaulted > 0 && (
             <button
               type="button"
@@ -1372,162 +1463,96 @@ export function DesktopGroupsStudio({
               <span className="btn-count">{totalVaulted}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || hasTodoGroup}
-            onClick={() => void handleCreateGroup('todo')}
-            title={hasTodoGroup ? ui.limitTodoTitle : undefined}
-          >
-            <CheckSquare size={12} />
-            <span>{ui.todoBtn}</span>
-            <span className="btn-count">{hasTodoGroup ? '1/1' : '0/1'}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || hasWeatherGroup}
-            onClick={() => void handleCreateGroup('weather')}
-            title={hasWeatherGroup ? ui.limitWeatherTitle : undefined}
-          >
-            <CloudSun size={12} />
-            <span>{ui.weatherBtn}</span>
-            <span className="btn-count">{hasWeatherGroup ? '1/1' : '0/1'}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || isAtGroupLimit}
-            onClick={() => openPwdModal({ mode: 'create-private' })}
-          >
-            <Lock size={12} />
-            <span>{ui.privateBtn}</span>
-          </button>
+
+          <div className="desk-v2-add-menu" ref={addMenuRef}>
+            <button
+              type="button"
+              className={`btn btn-sm ${addMenuOpen ? 'active' : ''}`}
+              disabled={busy}
+              onClick={() => setAddMenuOpen((v) => !v)}
+            >
+              <Sparkles size={12} />
+              <span>{ui.addWidgetMenu}</span>
+              <ChevronDown size={12} />
+            </button>
+
+            {addMenuOpen && (
+              <div className="desk-v2-popover" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="desk-v2-popover-item"
+                  disabled={busy || hasTodoGroup}
+                  title={hasTodoGroup ? ui.limitTodoTitle : undefined}
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    void handleCreateGroup('todo');
+                  }}
+                >
+                  <CheckSquare size={14} />
+                  <span>{ui.todoBtn}</span>
+                  <span className="mono desk-v2-popover-meta">{hasTodoGroup ? '1/1' : '0/1'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="desk-v2-popover-item"
+                  disabled={busy || hasWeatherGroup}
+                  title={hasWeatherGroup ? ui.limitWeatherTitle : undefined}
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    void handleCreateGroup('weather');
+                  }}
+                >
+                  <CloudSun size={14} />
+                  <span>{ui.weatherBtn}</span>
+                  <span className="mono desk-v2-popover-meta">{hasWeatherGroup ? '1/1' : '0/1'}</span>
+                </button>
+                <div className="desk-v2-popover-sep" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="desk-v2-popover-item"
+                  disabled={busy || isAtGroupLimit}
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    openPwdModal({ mode: 'create-private' });
+                  }}
+                >
+                  <Lock size={14} />
+                  <span>{ui.privateBtn}</span>
+                  <span className="mono desk-v2-popover-meta">
+                    {fileGroupCount}/{MAX_DESKTOP_GROUPS}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             className="btn btn-sm btn-primary"
             disabled={busy || isAtGroupLimit}
-            onClick={() => void handleCreateGroup('files')}
+            onClick={() => {
+              setInspectorTab('group');
+              void handleCreateGroup('files');
+            }}
           >
             <Plus size={13} />
             <span>{t('groupsAddBtn')}</span>
-            <span className="btn-count">
-              {fileGroupCount}/{MAX_DESKTOP_GROUPS}
-            </span>
           </button>
         </div>
       </div>
 
-      {/* Compact 1-Row Template Strip (hover previews live inside the monitor) */}
-      <div className="desk-template-bar">
-        <div className="desk-template-pills">
-          {DESKTOP_GROUP_TEMPLATES.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              className="desk-template-pill"
-              disabled={busy}
-              onMouseEnter={() => setHoverTemplateId(tpl.id)}
-              onMouseLeave={() => setHoverTemplateId(null)}
-              onClick={() => void handleApplyTemplate(tpl.id)}
-              title={getGroupTemplateTagline(tpl, lang)}
-            >
-              <span className="desk-tpl-mini" aria-hidden="true">
-                {tpl.groups.map((g, idx) => (
-                  <span
-                    key={`${tpl.id}-${idx}`}
-                    style={{
-                      left: `${g.xPct}%`,
-                      top: `${g.yPct}%`,
-                      width: `${g.wPct}%`,
-                      height: `${g.hPct}%`,
-                      borderColor: g.color,
-                    }}
-                  />
-                ))}
-              </span>
-              <span>{getGroupTemplateName(tpl, lang)}</span>
-            </button>
-          ))}
-        </div>
-
-        <label className="toggle-label" style={{ fontSize: 11.5, flexShrink: 0 }}>
-          <input
-            type="checkbox"
-            checked={autoPopulate}
-            onChange={(e) => setAutoPopulate(e.target.checked)}
-          />
-          {t('groupsAutoPopulateOpt')}
-        </label>
-      </div>
-
-      {/* Custom Desktop Layout Profiles Bar */}
-      <div className="desk-template-bar" style={{ gap: 8 }}>
-        <div className="desk-template-pills" style={{ alignItems: 'center' }}>
-          <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)', marginRight: 2 }}>
-            {ui.myProfiles}:
-          </span>
-          {customProfiles.length === 0 ? (
-            <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              {ui.noSavedProfiles}
-            </span>
-          ) : (
-            customProfiles.map((prof) => (
-              <div key={prof.id} className="desk-profile-chip">
-                <button
-                  type="button"
-                  className="desk-profile-chip-apply"
-                  disabled={busy}
-                  onClick={() => void handleApplyCustomProfile(prof.id)}
-                  title={`${prof.name} (${prof.groups.length})`}
-                >
-                  <span>{prof.name}</span>
-                  <span className="mono" style={{ fontSize: 10.5, opacity: 0.7 }}>
-                    {prof.groups.length}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="desk-profile-chip-del"
-                  title={ui.deleteProfileTitle}
-                  onClick={() => void handleDeleteCustomProfile(prof.id, prof.name)}
-                >
-                  ×
-                </button>
-              </div>
-            ))
-          )}
-        </div>
-        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-          {state.groups.some((g) => !g.passwordProtected) && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={busy}
-              onClick={() => openCustomProfileModal(true)}
-            >
-              <Save size={12} />
-              <span>{ui.saveCurrent}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={() => openCustomProfileModal(false)}
-          >
-            <BookmarkPlus size={12} />
-            <span>{ui.newProfile}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Main 2-Column Live Preview + Focused Inspector Studio */}
+      {/* Main 2-Column Live Preview + Clean 3-Tab Inspector */}
       <div className="desk-studio-grid">
         <GroupsLivePreview
           groups={state.groups}
           selectedGroupId={selectedGroup?.id ?? null}
-          onSelectGroup={setSelectedGroupId}
+          onSelectGroup={(id) => {
+            setSelectedGroupId(id);
+            setInspectorTab('group');
+          }}
           previewTemplateId={hoverTemplateId}
           liveDesktop={liveDesktop}
           workArea={state.workArea}
@@ -1536,360 +1561,615 @@ export function DesktopGroupsStudio({
         />
 
         <div className="desk-inspector-card">
-          {state.groups.length === 0 ? (
-            <div className="desk-inspector-empty">
-              <Layers size={22} color="var(--ink-muted)" />
-              <div style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{t('groupsEmptyTitle')}</div>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{t('groupsEmptySub')}</div>
-            </div>
-          ) : (
-            <>
-              {/* Clean Group Selector Tabs */}
-              <div className="desk-group-tabs">
-                {state.groups.map((g) => {
-                  const active = g.id === selectedGroup?.id;
-                  const count = g.isPasswordLocked ? (g.hiddenItemCount ?? 0) : g.items.length;
-                  return (
-                    <button
-                      key={g.id}
-                      type="button"
-                      className={`desk-group-tab ${active ? 'active' : ''}`}
-                      onClick={() => setSelectedGroupId(g.id)}
-                    >
-                      <span className="cat-dot" style={{ background: g.color, width: 7, height: 7 }} />
-                      <span className="desk-group-tab-name">{g.title}</span>
-                      <span className="mono" style={{ fontSize: 10.5, opacity: 0.72 }}>
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
+          <div className="desk-inspector-tabs">
+            <button
+              type="button"
+              className={inspectorTab === 'group' ? 'active' : ''}
+              onClick={() => setInspectorTab('group')}
+            >
+              <Layers size={12} />
+              <span>{ui.tabGroup}</span>
+            </button>
+            <button
+              type="button"
+              className={inspectorTab === 'layouts' ? 'active' : ''}
+              onClick={() => setInspectorTab('layouts')}
+            >
+              <Sparkles size={12} />
+              <span>{ui.tabLayouts}</span>
+            </button>
+            <button
+              type="button"
+              className={inspectorTab === 'options' ? 'active' : ''}
+              onClick={() => setInspectorTab('options')}
+            >
+              <SlidersHorizontal size={12} />
+              <span>{ui.tabOptions}</span>
+            </button>
+          </div>
+
+          {inspectorTab === 'group' && (
+            state.groups.length === 0 ? (
+              <div className="desk-inspector-empty">
+                <Layers size={22} color="var(--ink-muted)" />
+                <div style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{t('groupsEmptyTitle')}</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{t('groupsEmptySub')}</div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={busy}
+                    onClick={() => void handleCreateGroup('files')}
+                  >
+                    <Plus size={12} />
+                    {t('groupsAddBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setInspectorTab('layouts')}
+                  >
+                    <Sparkles size={12} />
+                    {ui.browseLayoutsBtn}
+                  </button>
+                </div>
               </div>
-
-              {selectedGroup && (
-                <div className="desk-inspector-body">
-                  {/* Title + Dimensions */}
-                  <div className="desk-field-row">
-                    <label className="field-label" style={{ flex: 1 }}>
-                      <span>{ui.groupNameLabel}</span>
-                      <input
-                        className="text-input"
-                        value={titleDrafts[selectedGroup.id] ?? selectedGroup.title}
-                        maxLength={48}
-                        onChange={(e) =>
-                          setTitleDrafts((prev) => ({ ...prev, [selectedGroup.id]: e.target.value }))
-                        }
-                        onBlur={() => {
-                          const draft = (titleDrafts[selectedGroup.id] ?? selectedGroup.title).trim();
-                          setTitleDrafts((prev) => {
-                            const next = { ...prev };
-                            delete next[selectedGroup.id];
-                            return next;
-                          });
-                          if (draft && draft !== selectedGroup.title) {
-                            void window.kapsul.groups.update(selectedGroup.id, { title: draft });
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                        }}
-                      />
-                    </label>
-                  </div>
-
-                  {/* Color Swatches + Custom Color Picker */}
-                  <div className="field-label">
-                    <span>{t('accentColorLabel')}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
-                      {DESKTOP_GROUP_COLORS.map((hex) => (
-                        <button
-                          key={hex}
-                          type="button"
-                          className={`color-swatch ${selectedGroup.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
-                          style={{ background: hex, width: 18, height: 18 }}
-                          onClick={() =>
-                            void window.kapsul.groups.update(selectedGroup.id, { color: hex })
-                          }
-                          title={hex}
-                        />
-                      ))}
-                      <label
-                        className="dg-color-picker-btn"
-                        style={{ width: 20, height: 20 }}
-                        title={ui.chooseCustomColor}
+            ) : (
+              <>
+                <div className="desk-group-tabs">
+                  {state.groups.map((g) => {
+                    const active = g.id === selectedGroup?.id;
+                    const count = g.isPasswordLocked ? (g.hiddenItemCount ?? 0) : g.items.length;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        className={`desk-group-tab ${active ? 'active' : ''}`}
+                        onClick={() => setSelectedGroupId(g.id)}
                       >
+                        <span className="cat-dot" style={{ background: g.color, width: 7, height: 7 }} />
+                        <span className="desk-group-tab-name">{g.title}</span>
+                        <span className="mono" style={{ fontSize: 10.5, opacity: 0.72 }}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedGroup && (
+                  <div className="desk-inspector-body">
+                    {/* Title */}
+                    <div className="desk-field-row">
+                      <label className="field-label" style={{ flex: 1 }}>
+                        <span>{ui.groupNameLabel}</span>
                         <input
-                          type="color"
-                          value={
-                            colorDrafts[selectedGroup.id] ??
-                            (/^#[0-9a-f]{6}$/i.test(selectedGroup.color) ? selectedGroup.color : '#6b8cae')
+                          className="text-input"
+                          value={titleDrafts[selectedGroup.id] ?? selectedGroup.title}
+                          maxLength={48}
+                          onChange={(e) =>
+                            setTitleDrafts((prev) => ({ ...prev, [selectedGroup.id]: e.target.value }))
                           }
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            const gid = selectedGroup.id;
-                            setColorDrafts((prev) => ({ ...prev, [gid]: val }));
-                            if (colorCommitTimerRef.current !== null) {
-                              window.clearTimeout(colorCommitTimerRef.current);
+                          onBlur={() => {
+                            const draft = (titleDrafts[selectedGroup.id] ?? selectedGroup.title).trim();
+                            setTitleDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[selectedGroup.id];
+                              return next;
+                            });
+                            if (draft && draft !== selectedGroup.title) {
+                              void window.kapsul.groups.update(selectedGroup.id, { title: draft });
                             }
-                            colorCommitTimerRef.current = window.setTimeout(() => {
-                              colorCommitTimerRef.current = null;
-                              setColorDrafts((prev) => {
-                                const next = { ...prev };
-                                delete next[gid];
-                                return next;
-                              });
-                              void window.kapsul.groups.update(gid, { color: val });
-                            }, 140);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                           }}
                         />
                       </label>
                     </div>
-                  </div>
 
-                  {/* Opacity Slider */}
-                  <div className="slider-row">
-                    <div className="meter-label">
-                      <span>{t('panelOpacity')}</span>
-                      <strong className="mono">
-                        {Math.round((opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity) * 100)}%
-                      </strong>
+                    {/* Color Swatches + Custom Color Picker */}
+                    <div className="field-label">
+                      <span>{t('accentColorLabel')}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+                        {DESKTOP_GROUP_COLORS.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            className={`color-swatch ${selectedGroup.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
+                            style={{ background: hex, width: 18, height: 18 }}
+                            onClick={() =>
+                              void window.kapsul.groups.update(selectedGroup.id, { color: hex })
+                            }
+                            title={hex}
+                          />
+                        ))}
+                        <label
+                          className="dg-color-picker-btn"
+                          style={{ width: 20, height: 20 }}
+                          title={ui.chooseCustomColor}
+                        >
+                          <input
+                            type="color"
+                            value={
+                              colorDrafts[selectedGroup.id] ??
+                              (/^#[0-9a-f]{6}$/i.test(selectedGroup.color) ? selectedGroup.color : '#6b8cae')
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const gid = selectedGroup.id;
+                              setColorDrafts((prev) => ({ ...prev, [gid]: val }));
+                              if (colorCommitTimerRef.current !== null) {
+                                window.clearTimeout(colorCommitTimerRef.current);
+                              }
+                              colorCommitTimerRef.current = window.setTimeout(() => {
+                                colorCommitTimerRef.current = null;
+                                setColorDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[gid];
+                                  return next;
+                                });
+                                void window.kapsul.groups.update(gid, { color: val });
+                              }, 140);
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
-                    <input
-                      type="range"
-                      min={0.15}
-                      max={0.95}
-                      step={0.05}
-                      value={opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity}
-                      style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
-                      onChange={(e) =>
-                        setOpacityDrafts((prev) => ({
-                          ...prev,
-                          [selectedGroup.id]: Number(e.target.value),
-                        }))
-                      }
-                      onPointerUp={(e) => {
-                        const val = Number((e.target as HTMLInputElement).value);
-                        setOpacityDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[selectedGroup.id];
-                          return next;
-                        });
-                        void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
-                      }}
-                      onKeyUp={(e) => {
-                        const val = Number((e.target as HTMLInputElement).value);
-                        setOpacityDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[selectedGroup.id];
-                          return next;
-                        });
-                        void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
-                      }}
-                      onBlur={(e) => {
-                        const val = Number((e.target as HTMLInputElement).value);
-                        setOpacityDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[selectedGroup.id];
-                          return next;
-                        });
-                        void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
-                      }}
-                    />
-                  </div>
 
-                  {/* Smooth Blur Toggle */}
-                  <label className="toggle-label" style={{ fontSize: 12 }}>
-                    <input
-                      type="checkbox"
-                      checked={selectedGroup.blurEnabled !== false}
-                      onChange={(e) =>
-                        void window.kapsul.groups.update(selectedGroup.id, {
-                          blurEnabled: e.target.checked,
-                        })
-                      }
-                    />
-                    <Sparkles size={12} />
-                    <span>{ui.smoothGlassBlur}</span>
-                  </label>
+                    {/* Opacity Slider */}
+                    <div className="slider-row">
+                      <div className="meter-label">
+                        <span>{t('panelOpacity')}</span>
+                        <strong className="mono">
+                          {Math.round((opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity) * 100)}%
+                        </strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={0.95}
+                        step={0.05}
+                        value={opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity}
+                        style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
+                        onChange={(e) =>
+                          setOpacityDrafts((prev) => ({
+                            ...prev,
+                            [selectedGroup.id]: Number(e.target.value),
+                          }))
+                        }
+                        onPointerUp={(e) => {
+                          const val = Number((e.target as HTMLInputElement).value);
+                          setOpacityDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[selectedGroup.id];
+                            return next;
+                          });
+                          void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
+                        }}
+                        onKeyUp={(e) => {
+                          const val = Number((e.target as HTMLInputElement).value);
+                          setOpacityDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[selectedGroup.id];
+                            return next;
+                          });
+                          void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
+                        }}
+                        onBlur={(e) => {
+                          const val = Number((e.target as HTMLInputElement).value);
+                          setOpacityDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[selectedGroup.id];
+                            return next;
+                          });
+                          void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
+                        }}
+                      />
+                    </div>
 
-                  {/* Quick Actions Row */}
-                  <div className="desk-inspector-actions">
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${selectedGroup.locked ? 'btn-primary' : ''}`}
-                      onClick={() =>
-                        void window.kapsul.groups.update(selectedGroup.id, {
-                          locked: !selectedGroup.locked,
-                        })
-                      }
-                    >
-                      {selectedGroup.locked ? <Pin size={12} /> : <PinOff size={12} />}
-                      <span>{selectedGroup.locked ? ui.pinned : ui.pin}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() =>
-                        void window.kapsul.groups.update(selectedGroup.id, {
-                          collapsed: !selectedGroup.collapsed,
-                        })
-                      }
-                    >
-                      {selectedGroup.collapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-                      <span>
-                        {selectedGroup.collapsed ? ui.expand : ui.rollUp}
+                    {/* Smooth Blur Switch */}
+                    <div className="desk-v2-switch-row">
+                      <span className="desk-v2-switch-label">
+                        <Sparkles size={13} />
+                        <span>{ui.smoothGlassBlur}</span>
                       </span>
-                    </button>
-
-                    {selectedGroup.kind === 'todo' || selectedGroup.kind === 'weather' ? null : isSelectedLocked ? (
                       <button
                         type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => openPwdModal({ mode: 'unlock', group: selectedGroup })}
+                        role="switch"
+                        aria-checked={selectedGroup.blurEnabled !== false}
+                        className={`toggle-switch ${selectedGroup.blurEnabled !== false ? 'on' : ''}`}
+                        onClick={() =>
+                          void window.kapsul.groups.update(selectedGroup.id, {
+                            blurEnabled: selectedGroup.blurEnabled === false,
+                          })
+                        }
                       >
-                        <Unlock size={12} />
-                        <span>{ui.unlock}</span>
+                        <span className="toggle-switch-thumb" />
                       </button>
-                    ) : selectedGroup.passwordProtected ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => void window.kapsul.groups.lock(selectedGroup.id)}
-                        >
-                          <Lock size={12} />
-                          <span>{ui.lock}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          style={{ width: 28, height: 28 }}
-                          onClick={() => openPwdModal({ mode: 'remove', group: selectedGroup })}
-                          title={ui.removePasswordTitle}
-                        >
-                          <ShieldOff size={13} />
-                        </button>
-                      </>
-                    ) : (
+                    </div>
+
+                    {/* Quick Actions Row */}
+                    <div className="desk-inspector-actions">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${selectedGroup.locked ? 'btn-primary' : ''}`}
+                        onClick={() =>
+                          void window.kapsul.groups.update(selectedGroup.id, {
+                            locked: !selectedGroup.locked,
+                          })
+                        }
+                      >
+                        {selectedGroup.locked ? <Pin size={12} /> : <PinOff size={12} />}
+                        <span>{selectedGroup.locked ? ui.pinned : ui.pin}</span>
+                      </button>
+
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => openPwdModal({ mode: 'set', group: selectedGroup })}
-                        title={ui.addPasswordTitle}
+                        onClick={() =>
+                          void window.kapsul.groups.update(selectedGroup.id, {
+                            collapsed: !selectedGroup.collapsed,
+                          })
+                        }
                       >
-                        <KeyRound size={12} />
-                        <span>{ui.passwordBtn}</span>
+                        {selectedGroup.collapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+                        <span>
+                          {selectedGroup.collapsed ? ui.expand : ui.rollUp}
+                        </span>
+                      </button>
+
+                      {selectedGroup.kind === 'todo' || selectedGroup.kind === 'weather' ? null : isSelectedLocked ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => openPwdModal({ mode: 'unlock', group: selectedGroup })}
+                        >
+                          <Unlock size={12} />
+                          <span>{ui.unlock}</span>
+                        </button>
+                      ) : selectedGroup.passwordProtected ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => void window.kapsul.groups.lock(selectedGroup.id)}
+                          >
+                            <Lock size={12} />
+                            <span>{ui.lock}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ width: 28, height: 28 }}
+                            onClick={() => openPwdModal({ mode: 'remove', group: selectedGroup })}
+                            title={ui.removePasswordTitle}
+                          >
+                            <ShieldOff size={13} />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => openPwdModal({ mode: 'set', group: selectedGroup })}
+                          title={ui.addPasswordTitle}
+                        >
+                          <KeyRound size={12} />
+                          <span>{ui.passwordBtn}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        style={{ marginLeft: 'auto' }}
+                        disabled={isSelectedLocked}
+                        onClick={() => void handleDeleteGroup(selectedGroup)}
+                        title={t('groupsDeleteTitle')}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+
+                    {/* Selected Group Contents / Widget Summary */}
+                    <div className="desk-inspector-items">
+                      {selectedGroup.kind === 'todo' ? (
+                        <>
+                          <div className="desk-inspector-items-head">
+                            <span>{ui.todoWidgetLabel}</span>
+                            <span className="mono">{selectedGroup.todoItems?.length ?? 0}</span>
+                          </div>
+                          <div className="desk-locked-note">
+                            <CheckSquare size={14} />
+                            <span>{ui.todoWidgetDesc}</span>
+                          </div>
+                        </>
+                      ) : selectedGroup.kind === 'weather' ? (
+                        <>
+                          <div className="desk-inspector-items-head">
+                            <span>{ui.weatherWidgetLabel}</span>
+                            <span className="mono">
+                              {selectedGroup.weatherConfig?.mode === 'manual' && selectedGroup.weatherConfig?.city
+                                ? selectedGroup.weatherConfig.city
+                                : ui.autoIp}
+                            </span>
+                          </div>
+                          <div className="desk-locked-note">
+                            <CloudSun size={14} />
+                            <span>{ui.weatherWidgetDesc}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="desk-inspector-items-head">
+                            <span>{ui.itemsInGroup}</span>
+                            <span className="mono">
+                              {isSelectedLocked
+                                ? selectedGroup.hiddenItemCount ?? 0
+                                : selectedGroup.items.length}
+                            </span>
+                          </div>
+
+                          {isSelectedLocked ? (
+                            <div className="desk-locked-note" style={{ justifyContent: 'space-between' }}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <Shield size={14} />
+                                {ui.contentsLocked}
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => openPwdModal({ mode: 'recover', group: selectedGroup })}
+                              >
+                                {ui.forgotPassword}
+                              </button>
+                            </div>
+                          ) : selectedGroup.items.length === 0 ? (
+                            <div className="desk-locked-note">
+                              <span>{ui.emptyGroupDragHint}</span>
+                            </div>
+                          ) : (
+                            <div className="desk-item-chip-list">
+                              {selectedGroup.items.map((item) => (
+                                <div className="desk-item-chip" key={item.id} title={item.name}>
+                                  <DesktopItemIcon
+                                    iconUrl={
+                                      (item.currentPath && chipIcons[item.currentPath]) ||
+                                      (item.originalPath && chipIcons[item.originalPath]) ||
+                                      undefined
+                                    }
+                                    name={item.name}
+                                    parsingPath={item.currentPath || item.originalPath}
+                                    systemIconId={item.systemIconId}
+                                    isSystemIcon={item.storageMode === 'system'}
+                                    isDirectory={item.isDirectory}
+                                    size={15}
+                                  />
+                                  <span className="desk-item-chip-name">{item.name}</span>
+                                  <button
+                                    type="button"
+                                    className="desk-item-chip-rm"
+                                    title={ui.returnToDesktop}
+                                    onClick={() =>
+                                      void window.kapsul.groups.removeItem(selectedGroup.id, item.id)
+                                    }
+                                  >
+                                    <RotateCcw size={10} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )
+          )}
+
+          {inspectorTab === 'layouts' && (
+            <div className="desk-inspector-body">
+              <div className="desk-v2-section">
+                <div className="desk-v2-section-head">
+                  <span>{ui.templatesHeading}</span>
+                </div>
+                <div className="desk-v2-tpl-grid">
+                  {DESKTOP_GROUP_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      className="desk-v2-tpl-card"
+                      disabled={busy}
+                      onMouseEnter={() => setHoverTemplateId(tpl.id)}
+                      onMouseLeave={() => setHoverTemplateId(null)}
+                      onClick={() => void handleApplyTemplate(tpl.id)}
+                      title={getGroupTemplateTagline(tpl, lang)}
+                    >
+                      <span className="desk-tpl-mini" aria-hidden="true">
+                        {tpl.groups.map((g, idx) => (
+                          <span
+                            key={`${tpl.id}-${idx}`}
+                            style={{
+                              left: `${g.xPct}%`,
+                              top: `${g.yPct}%`,
+                              width: `${g.wPct}%`,
+                              height: `${g.hPct}%`,
+                              borderColor: g.color,
+                            }}
+                          />
+                        ))}
+                      </span>
+                      <span className="desk-v2-tpl-name">{getGroupTemplateName(tpl, lang)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="desk-v2-switch-row">
+                <span className="desk-v2-switch-label">{t('groupsAutoPopulateOpt')}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoPopulate}
+                  className={`toggle-switch ${autoPopulate ? 'on' : ''}`}
+                  onClick={() => setAutoPopulate((v) => !v)}
+                >
+                  <span className="toggle-switch-thumb" />
+                </button>
+              </div>
+
+              <div className="desk-v2-section">
+                <div className="desk-v2-section-head">
+                  <span>{ui.myProfiles}</span>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    {state.groups.some((g) => !g.passwordProtected) && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+                        disabled={busy}
+                        onClick={() => openCustomProfileModal(true)}
+                      >
+                        <Save size={11} />
+                        <span>{ui.saveCurrent}</span>
                       </button>
                     )}
-
                     <button
                       type="button"
-                      className="btn btn-sm btn-danger"
-                      style={{ marginLeft: 'auto' }}
-                      disabled={isSelectedLocked}
-                      onClick={() => void handleDeleteGroup(selectedGroup)}
-                      title={t('groupsDeleteTitle')}
+                      className="btn btn-sm"
+                      style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+                      disabled={busy}
+                      onClick={() => openCustomProfileModal(false)}
                     >
-                      <Trash2 size={12} />
+                      <BookmarkPlus size={11} />
+                      <span>{ui.newProfile}</span>
                     </button>
                   </div>
+                </div>
 
-                  {/* Selected Group Contents / Widget Summary */}
-                  <div className="desk-inspector-items">
-                    {selectedGroup.kind === 'todo' ? (
-                      <>
-                        <div className="desk-inspector-items-head">
-                          <span>{ui.todoWidgetLabel}</span>
-                          <span className="mono">{selectedGroup.todoItems?.length ?? 0}</span>
-                        </div>
-                        <div className="desk-locked-note">
-                          <CheckSquare size={14} />
-                          <span>{ui.todoWidgetDesc}</span>
-                        </div>
-                      </>
-                    ) : selectedGroup.kind === 'weather' ? (
-                      <>
-                        <div className="desk-inspector-items-head">
-                          <span>{ui.weatherWidgetLabel}</span>
-                          <span className="mono">
-                            {selectedGroup.weatherConfig?.mode === 'manual' && selectedGroup.weatherConfig?.city
-                              ? selectedGroup.weatherConfig.city
-                              : ui.autoIp}
-                          </span>
-                        </div>
-                        <div className="desk-locked-note">
-                          <CloudSun size={14} />
-                          <span>{ui.weatherWidgetDesc}</span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="desk-inspector-items-head">
-                          <span>{ui.itemsInGroup}</span>
-                          <span className="mono">
-                            {isSelectedLocked
-                              ? selectedGroup.hiddenItemCount ?? 0
-                              : selectedGroup.items.length}
-                          </span>
-                        </div>
-
-                        {isSelectedLocked ? (
-                          <div className="desk-locked-note" style={{ justifyContent: 'space-between' }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                              <Shield size={14} />
-                              {ui.contentsLocked}
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => openPwdModal({ mode: 'recover', group: selectedGroup })}
-                            >
-                              {ui.forgotPassword}
-                            </button>
-                          </div>
-                        ) : selectedGroup.items.length === 0 ? (
-                          <div className="desk-locked-note">
-                            <span>{ui.emptyGroupDragHint}</span>
-                          </div>
-                        ) : (
-                          <div className="desk-item-chip-list">
-                            {selectedGroup.items.map((item) => (
-                              <div className="desk-item-chip" key={item.id} title={item.name}>
-                                <DesktopItemIcon
-                                  iconUrl={
-                                    (item.currentPath && chipIcons[item.currentPath]) ||
-                                    (item.originalPath && chipIcons[item.originalPath]) ||
-                                    undefined
-                                  }
-                                  name={item.name}
-                                  parsingPath={item.currentPath || item.originalPath}
-                                  systemIconId={item.systemIconId}
-                                  isSystemIcon={item.storageMode === 'system'}
-                                  isDirectory={item.isDirectory}
-                                  size={15}
-                                />
-                                <span className="desk-item-chip-name">{item.name}</span>
-                                <button
-                                  type="button"
-                                  className="desk-item-chip-rm"
-                                  title={ui.returnToDesktop}
-                                  onClick={() =>
-                                    void window.kapsul.groups.removeItem(selectedGroup.id, item.id)
-                                  }
-                                >
-                                  <RotateCcw size={10} />
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    )}
+                {customProfiles.length === 0 ? (
+                  <div className="desk-locked-note">{ui.noSavedProfiles}</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {customProfiles.map((prof) => (
+                      <div key={prof.id} className="desk-profile-row">
+                        <button
+                          type="button"
+                          className="desk-profile-name"
+                          disabled={busy}
+                          onClick={() => void handleApplyCustomProfile(prof.id)}
+                          title={`${prof.name} (${prof.groups.length})`}
+                        >
+                          <span>{prof.name}</span>
+                        </button>
+                        <span className="nav-badge mono">{prof.groups.length}</span>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 24, height: 24 }}
+                          title={ui.deleteProfileTitle}
+                          onClick={() => void handleDeleteCustomProfile(prof.id, prof.name)}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    ))}
                   </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {inspectorTab === 'options' && (
+            <div className="desk-inspector-body">
+              <div className="desk-guard-block">
+                <div className="desk-guard-head">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                    <MousePointerClick size={13} />
+                    {ui.desktopRightClick}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.desktopContextMenuEnabled}
+                    className={`toggle-switch ${settings.desktopContextMenuEnabled ? 'on' : ''}`}
+                    onClick={() =>
+                      void onUpdateSettings({
+                        desktopContextMenuEnabled: !settings.desktopContextMenuEnabled,
+                      })
+                    }
+                  >
+                    <span className="toggle-switch-thumb" />
+                  </button>
+                </div>
+                <p className="desk-guard-desc">{ui.desktopRightClickDesc}</p>
+              </div>
+
+              <div className="desk-guard-block">
+                <div className="desk-guard-head">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                    <Grid2x2 size={13} />
+                    {ui.snapToGrid}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.desktopGroupsGridSnap !== false}
+                    className={`toggle-switch ${settings.desktopGroupsGridSnap !== false ? 'on' : ''}`}
+                    onClick={() =>
+                      void onUpdateSettings({
+                        desktopGroupsGridSnap: settings.desktopGroupsGridSnap === false,
+                      })
+                    }
+                  >
+                    <span className="toggle-switch-thumb" />
+                  </button>
+                </div>
+                <p className="desk-guard-desc">{ui.snapToGridDesc}</p>
+              </div>
+
+              <div className="desk-guard-block">
+                <div className="desk-guard-head">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                    <Sparkles size={13} />
+                    {t('groupsAutoPopulateOpt')}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoPopulate}
+                    className={`toggle-switch ${autoPopulate ? 'on' : ''}`}
+                    onClick={() => setAutoPopulate((v) => !v)}
+                  >
+                    <span className="toggle-switch-thumb" />
+                  </button>
+                </div>
+                <p className="desk-guard-desc">{ui.autoPopulateDesc}</p>
+              </div>
+
+              {totalVaulted > 0 && (
+                <div className="desk-guard-block">
+                  <div className="desk-guard-head">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                      <RotateCcw size={13} />
+                      {t('groupsRestoreAllBtn')}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => void handleRestoreAll()}
+                    >
+                      <span>{totalVaulted}</span>
+                    </button>
+                  </div>
+                  <p className="desk-guard-desc">{ui.restoreAllDesc}</p>
                 </div>
               )}
-            </>
+            </div>
           )}
         </div>
       </div>

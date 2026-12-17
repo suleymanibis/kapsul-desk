@@ -357,6 +357,21 @@ export interface UsageSnapshot {
   trackingActive: boolean;
 }
 
+export type SystemDriveType = 'fixed' | 'removable' | 'network' | 'cdrom' | 'other';
+
+export interface SystemDriveInfo {
+  letter: string;
+  mount: string;
+  label: string;
+  driveType: SystemDriveType;
+  fileSystem?: string;
+  totalBytes: number;
+  freeBytes: number;
+  usedBytes: number;
+  usedPct: number;
+  isSystem: boolean;
+}
+
 export interface SystemTelemetry {
   hostname: string;
   username: string;
@@ -366,6 +381,7 @@ export interface SystemTelemetry {
   freeMemBytes: number;
   diskFreeBytes: number;
   diskTotalBytes: number;
+  drives: SystemDriveInfo[];
   quickPaths: {
     desktop: string;
     downloads: string;
