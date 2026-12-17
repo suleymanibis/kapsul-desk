@@ -12,7 +12,7 @@
 - `shared/` — Ortak tipler (`types.ts`), şablonlar, kategori/layout motoru.
 - `src/` — React UI (`components/`, `i18n/`, `styles/index.css`, `utils/format.ts`).
 - `build/` — İkonlar (`icon.ico`, `icon.png`) ve Store manifest (`appx/appxmanifest.xml`).
-- `tests/` — Vitest regresyon paketi (`core.test.ts`, 78 test).
+- `tests/` — Vitest regresyon paketi (`core.test.ts`, 80 test).
 
 ## Token Tasarrufu & Çalışma Kuralları
 - **Gereksiz dosya okuma:** Önce `ARCHITECTURE.md` ve `STATE.md` dosyalarına bak; büyük dosyaların tamamı yerine `Select-String` / satır aralığı (`StartLine`/`EndLine`) ile sadece ilgili bölümü oku.

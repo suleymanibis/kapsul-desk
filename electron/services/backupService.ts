@@ -152,7 +152,14 @@ export function buildPortableBackup(data: PersistedUserData, appVersion: string)
     savedGroupProfiles: (data.savedGroupProfiles ?? []).map((p) => ({
       id: p.id,
       name: p.name,
-      groups: p.groups.map((g) => ({ ...g, matchGroups: [...g.matchGroups] })),
+      groups: p.groups.map((g) => ({
+        ...g,
+        matchGroups: [...g.matchGroups],
+        ...(Array.isArray(g.pinnedItemKeys) && g.pinnedItemKeys.length > 0
+          ? { pinnedItemKeys: [...g.pinnedItemKeys] }
+          : {}),
+        ...(g.weatherConfig ? { weatherConfig: { ...g.weatherConfig } } : {}),
+      })),
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
     })),
@@ -459,6 +466,33 @@ export function parseAndValidateBackup(
                 typeof g === 'string' && VALID_SEMANTIC_GROUPS.has(g as SemanticDesktopGroup)
             )
           : [];
+        const pinnedItemKeys = Array.isArray(rawSlot.pinnedItemKeys)
+          ? Array.from(
+              new Set(
+                rawSlot.pinnedItemKeys
+                  .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+                  .map((k) => k.trim().toLowerCase())
+              )
+            ).slice(0, 200)
+          : undefined;
+        const rawWeather = isRecord(rawSlot.weatherConfig) ? rawSlot.weatherConfig : null;
+        const weatherConfig =
+          kind === 'weather' && rawWeather
+            ? {
+                mode: rawWeather.mode === 'manual' ? ('manual' as const) : ('auto' as const),
+                city: typeof rawWeather.city === 'string' ? rawWeather.city.trim().slice(0, 80) : '',
+                ...(typeof rawWeather.country === 'string' && rawWeather.country.trim()
+                  ? { country: rawWeather.country.trim().slice(0, 60) }
+                  : {}),
+                ...(typeof rawWeather.latitude === 'number' && Number.isFinite(rawWeather.latitude)
+                  ? { latitude: rawWeather.latitude }
+                  : {}),
+                ...(typeof rawWeather.longitude === 'number' && Number.isFinite(rawWeather.longitude)
+                  ? { longitude: rawWeather.longitude }
+                  : {}),
+                unit: rawWeather.unit === 'f' ? ('f' as const) : ('c' as const),
+              }
+            : undefined;
         slots.push({
           title,
           kind,
@@ -470,12 +504,17 @@ export function parseAndValidateBackup(
             typeof rawSlot.bgOpacity === 'number' && Number.isFinite(rawSlot.bgOpacity)
               ? Math.max(0.15, Math.min(0.95, rawSlot.bgOpacity))
               : 0.72,
+          ...(typeof rawSlot.blurEnabled === 'boolean' ? { blurEnabled: rawSlot.blurEnabled } : {}),
+          ...(rawSlot.locked === true ? { locked: true } : {}),
+          ...(rawSlot.collapsed === true ? { collapsed: true } : {}),
           xPct: Math.max(0, Math.min(92, Number(rawSlot.xPct) || 2)),
           yPct: Math.max(0, Math.min(92, Number(rawSlot.yPct) || 3)),
           wPct: Math.max(12, Math.min(96, Number(rawSlot.wPct) || 28)),
           hPct: Math.max(14, Math.min(96, Number(rawSlot.hPct) || 40)),
           matchGroups,
           isFallback: rawSlot.isFallback ? true : undefined,
+          ...(pinnedItemKeys && pinnedItemKeys.length > 0 ? { pinnedItemKeys } : {}),
+          ...(weatherConfig ? { weatherConfig } : {}),
         });
       }
       if (slots.length === 0) continue;

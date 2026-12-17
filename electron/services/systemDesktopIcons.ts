@@ -197,6 +197,7 @@ $cs = @'
 using System;
 using System.Runtime.InteropServices;
 public static class KapsulShellNotify {
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("shell32.dll")]
     public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -204,11 +205,23 @@ public static class KapsulShellNotify {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")]
     public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
     public static void RefreshDesktop() {
         SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
         IntPtr progman = FindWindow("Progman", null);
         IntPtr defView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (defView == IntPtr.Zero) {
+            EnumWindows((hWnd, lParam) => {
+                IntPtr child = FindWindowEx(hWnd, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (child != IntPtr.Zero) {
+                    defView = child;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
         if (defView != IntPtr.Zero) {
             IntPtr r;
             SendMessageTimeout(defView, 0x0111 /* WM_COMMAND */, new IntPtr(0x7103), IntPtr.Zero, 2, 500, out r);

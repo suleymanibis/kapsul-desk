@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BookmarkPlus,
@@ -54,6 +54,7 @@ interface DesktopGroupsStudioProps {
   liveDesktop: LiveDesktopState | null;
   wallpaperUrl?: string | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onDesktopMutated?: () => void;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
@@ -871,6 +872,7 @@ export function DesktopGroupsStudio({
   liveDesktop,
   wallpaperUrl,
   onUpdateSettings,
+  onDesktopMutated,
   onToast,
 }: DesktopGroupsStudioProps) {
   const { lang, t } = useI18n();
@@ -886,6 +888,16 @@ export function DesktopGroupsStudio({
   const [busy, setBusy] = useState(false);
   const [titleDrafts, setTitleDrafts] = useState<Record<string, string>>({});
   const [opacityDrafts, setOpacityDrafts] = useState<Record<string, number>>({});
+  const [colorDrafts, setColorDrafts] = useState<Record<string, string>>({});
+  const colorCommitTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (colorCommitTimerRef.current !== null) {
+        window.clearTimeout(colorCommitTimerRef.current);
+      }
+    };
+  }, []);
   const [pwdModal, setPwdModal] = useState<PasswordModalState | null>(null);
   const [modalTitle, setModalTitle] = useState('');
   const [modalCurrentPwd, setModalCurrentPwd] = useState('');
@@ -1142,23 +1154,51 @@ export function DesktopGroupsStudio({
   const openCustomProfileModal = (captureCurrent: boolean) => {
     setProfileNameDraft(ui.defaultLayoutName);
     if (captureCurrent && state.groups.some((g) => !g.passwordProtected)) {
-      const sw = liveDesktop?.workArea.width || 1920;
-      const sh = liveDesktop?.workArea.height || 1032;
+      const sw = state.workArea?.width || liveDesktop?.workArea.width || 1920;
+      const sh = state.workArea?.height || liveDesktop?.workArea.height || 1032;
       setProfileBuilderSlots(
         state.groups
           .filter((g) => !g.passwordProtected)
-          .map((g) => ({
-            title: g.title,
-            kind: g.kind ?? 'files',
-            color: g.color,
-            bgOpacity: g.bgOpacity,
-            xPct: Math.round((g.x / sw) * 1000) / 10,
-            yPct: Math.round((g.y / sh) * 1000) / 10,
-            wPct: Math.round((g.width / sw) * 1000) / 10,
-            hPct: Math.round((g.height / sh) * 1000) / 10,
-            matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
-            isFallback: g.isFallback,
-          }))
+          .map((g) => {
+            const kind = g.kind ?? 'files';
+            const pinnedItemKeys =
+              kind === 'files'
+                ? Array.from(
+                    new Set(
+                      g.items
+                        .map((it) => {
+                          if (it.storageMode === 'system' && it.systemIconId) {
+                            return `system:${it.systemIconId.toLowerCase()}`;
+                          }
+                          const raw = it.originalPath || it.currentPath || it.name || '';
+                          const parts = raw.split(/[\\/]/);
+                          const base = (parts[parts.length - 1] || '').trim();
+                          return base ? base.toLowerCase() : null;
+                        })
+                        .filter((k): k is string => Boolean(k))
+                    )
+                  ).slice(0, 200)
+                : undefined;
+            return {
+              title: g.title,
+              kind,
+              color: g.color,
+              bgOpacity: g.bgOpacity,
+              blurEnabled: g.blurEnabled !== false,
+              ...(g.locked ? { locked: true } : {}),
+              ...(g.collapsed ? { collapsed: true } : {}),
+              xPct: Math.round(((g.anchorX ?? g.x) / sw) * 1000) / 10,
+              yPct: Math.round(((g.anchorY ?? g.y) / sh) * 1000) / 10,
+              wPct: Math.round((g.width / sw) * 1000) / 10,
+              hPct: Math.round((g.height / sh) * 1000) / 10,
+              matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
+              isFallback: g.isFallback,
+              ...(pinnedItemKeys && pinnedItemKeys.length > 0 ? { pinnedItemKeys } : {}),
+              ...(kind === 'weather' && g.weatherConfig
+                ? { weatherConfig: { ...g.weatherConfig } }
+                : {}),
+            };
+          })
       );
     } else {
       setProfileBuilderSlots([
@@ -1214,6 +1254,7 @@ export function DesktopGroupsStudio({
     try {
       const res = await window.kapsul.groups.applyProfile(profileId, autoPopulate);
       if (res.groups[0]) setSelectedGroupId(res.groups[0].id);
+      onDesktopMutated?.();
       onToast(ui.toastAppliedProfile(res.profileName, res.groups.length, res.populatedCount));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
@@ -1238,6 +1279,7 @@ export function DesktopGroupsStudio({
       const res = await window.kapsul.groups.applyTemplate(templateId, autoPopulate);
       setHoverTemplateId(null);
       if (res.groups[0]) setSelectedGroupId(res.groups[0].id);
+      onDesktopMutated?.();
       onToast(ui.toastAppliedTemplate(res.groups.length, res.populatedCount));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Template failed.', true);
@@ -1250,6 +1292,7 @@ export function DesktopGroupsStudio({
     setBusy(true);
     try {
       const res = await window.kapsul.groups.restoreAll(false);
+      onDesktopMutated?.();
       onToast(ui.toastRestoredAll(res.restoredCount));
     } finally {
       setBusy(false);
@@ -1263,6 +1306,7 @@ export function DesktopGroupsStudio({
     }
     try {
       const res = await window.kapsul.groups.delete(group.id);
+      onDesktopMutated?.();
       onToast(ui.toastDeletedGroup(group.title, res.restoredCount));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Error', true);
@@ -1486,6 +1530,7 @@ export function DesktopGroupsStudio({
           onSelectGroup={setSelectedGroupId}
           previewTemplateId={hoverTemplateId}
           liveDesktop={liveDesktop}
+          workArea={state.workArea}
           wallpaperUrl={wallpaperUrl}
           enabled={settings.desktopGroupsEnabled}
         />
@@ -1575,12 +1620,27 @@ export function DesktopGroupsStudio({
                       >
                         <input
                           type="color"
-                          value={/^#[0-9a-f]{6}$/i.test(selectedGroup.color) ? selectedGroup.color : '#6b8cae'}
-                          onChange={(e) =>
-                            void window.kapsul.groups.update(selectedGroup.id, {
-                              color: e.target.value,
-                            })
+                          value={
+                            colorDrafts[selectedGroup.id] ??
+                            (/^#[0-9a-f]{6}$/i.test(selectedGroup.color) ? selectedGroup.color : '#6b8cae')
                           }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const gid = selectedGroup.id;
+                            setColorDrafts((prev) => ({ ...prev, [gid]: val }));
+                            if (colorCommitTimerRef.current !== null) {
+                              window.clearTimeout(colorCommitTimerRef.current);
+                            }
+                            colorCommitTimerRef.current = window.setTimeout(() => {
+                              colorCommitTimerRef.current = null;
+                              setColorDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[gid];
+                                return next;
+                              });
+                              void window.kapsul.groups.update(gid, { color: val });
+                            }, 140);
+                          }}
                         />
                       </label>
                     </div>
@@ -2175,6 +2235,20 @@ export function DesktopGroupsStudio({
                           )
                         }
                       />
+                      <button
+                        type="button"
+                        className={`icon-btn ${slot.locked ? 'active' : ''}`}
+                        onClick={() =>
+                          setProfileBuilderSlots((prev) =>
+                            prev.map((s, i) =>
+                              i === idx ? { ...s, locked: s.locked ? undefined : true } : s
+                            )
+                          )
+                        }
+                        title={slot.locked ? ui.pinned : ui.pin}
+                      >
+                        {slot.locked ? <Pin size={13} /> : <PinOff size={13} />}
+                      </button>
                       <button
                         type="button"
                         className="icon-btn"

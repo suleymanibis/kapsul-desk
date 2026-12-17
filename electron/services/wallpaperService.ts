@@ -20,19 +20,27 @@ let regPollTimer: NodeJS.Timeout | null = null;
 let lastRegSignature: string | null = null;
 let pollInFlight = false;
 
-async function queryRegValue(keyPath: string, valueName: string): Promise<string> {
+async function queryRegKeyValues(
+  keyPath: string,
+  valueNames: string[]
+): Promise<Record<string, string>> {
+  const result: Record<string, string> = {};
+  for (const name of valueNames) result[name] = '';
   try {
-    const { stdout } = await execFileAsync(
-      'reg.exe',
-      ['query', keyPath, '/v', valueName],
-      { timeout: 3000, windowsHide: true }
-    );
-    const re = new RegExp(`${valueName}\\s+REG_(?:SZ|EXPAND_SZ|DWORD|BINARY)\\s*(.*)`, 'i');
-    const m = re.exec(stdout);
-    return m?.[1]?.trim() || '';
+    const { stdout } = await execFileAsync('reg.exe', ['query', keyPath], {
+      timeout: 3000,
+      windowsHide: true,
+      maxBuffer: 1024 * 1024,
+    });
+    for (const name of valueNames) {
+      const re = new RegExp(`^\\s*${name}\\s+REG_(?:SZ|EXPAND_SZ|DWORD|BINARY)\\s*(.*)$`, 'im');
+      const m = re.exec(stdout);
+      if (m) result[name] = m[1].trim();
+    }
   } catch {
-    return '';
+    // key unreadable
   }
+  return result;
 }
 
 export function parseWindowsRgbToHex(rgbString: string): string | null {
@@ -138,14 +146,18 @@ async function decodeImageFileToJpegDataUrl(filePath: string, maxWidth = 1440): 
 }
 
 async function readQuickRegistrySignature(): Promise<string> {
-  const [bgTypeRaw, regWallpaper, regColor, regStyle, regTile] = await Promise.all([
-    queryRegValue('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Wallpapers', 'BackgroundType'),
-    queryRegValue('HKCU\\Control Panel\\Desktop', 'WallPaper'),
-    queryRegValue('HKCU\\Control Panel\\Colors', 'Background'),
-    queryRegValue('HKCU\\Control Panel\\Desktop', 'WallpaperStyle'),
-    queryRegValue('HKCU\\Control Panel\\Desktop', 'TileWallpaper'),
+  const [wpKey, deskKey, colorKey] = await Promise.all([
+    queryRegKeyValues('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Wallpapers', [
+      'BackgroundType',
+    ]),
+    queryRegKeyValues('HKCU\\Control Panel\\Desktop', [
+      'WallPaper',
+      'WallpaperStyle',
+      'TileWallpaper',
+    ]),
+    queryRegKeyValues('HKCU\\Control Panel\\Colors', ['Background']),
   ]);
-  return `${bgTypeRaw}|${regWallpaper}|${regColor}|${regStyle}|${regTile}`;
+  return `${wpKey.BackgroundType}|${deskKey.WallPaper}|${colorKey.Background}|${deskKey.WallpaperStyle}|${deskKey.TileWallpaper}`;
 }
 
 export function invalidateWallpaperCache(): void {
@@ -153,14 +165,24 @@ export function invalidateWallpaperCache(): void {
 }
 
 export async function getActiveWallpaperInfo(force = false, maxWidth = 1440): Promise<ActiveWallpaperInfo> {
-  const [bgTypeRaw, regWallpaper, regStyle, regTile, regColor, regTic] = await Promise.all([
-    queryRegValue('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Wallpapers', 'BackgroundType'),
-    queryRegValue('HKCU\\Control Panel\\Desktop', 'WallPaper'),
-    queryRegValue('HKCU\\Control Panel\\Desktop', 'WallpaperStyle'),
-    queryRegValue('HKCU\\Control Panel\\Desktop', 'TileWallpaper'),
-    queryRegValue('HKCU\\Control Panel\\Colors', 'Background'),
-    queryRegValue('HKCU\\Control Panel\\Desktop', 'TranscodedImageCache'),
+  const [wpKey, deskKey, colorKey] = await Promise.all([
+    queryRegKeyValues('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Wallpapers', [
+      'BackgroundType',
+    ]),
+    queryRegKeyValues('HKCU\\Control Panel\\Desktop', [
+      'WallPaper',
+      'WallpaperStyle',
+      'TileWallpaper',
+      'TranscodedImageCache',
+    ]),
+    queryRegKeyValues('HKCU\\Control Panel\\Colors', ['Background']),
   ]);
+  const bgTypeRaw = wpKey.BackgroundType;
+  const regWallpaper = deskKey.WallPaper;
+  const regStyle = deskKey.WallpaperStyle;
+  const regTile = deskKey.TileWallpaper;
+  const regColor = colorKey.Background;
+  const regTic = deskKey.TranscodedImageCache;
 
   lastRegSignature = `${bgTypeRaw}|${regWallpaper}|${regColor}|${regStyle}|${regTile}`;
 

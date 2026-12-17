@@ -172,6 +172,8 @@ public static class KapsulOverlayWin32 {
     static IntPtr _desktopHostHwnd = IntPtr.Zero;
     static WinEventDelegate _hookDelegate;
     static uint _pumpThreadId = 0;
+    static readonly object _winLock = new object();
+    static int _repinGen = 0;
 
     static string GetWindowClass(IntPtr h) {
         if (h == IntPtr.Zero) return "";
@@ -247,141 +249,151 @@ public static class KapsulOverlayWin32 {
     }
 
     static void SetNoActivateStyle(bool noActivate) {
-        if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
-        EnsureDesktopOwner();
-        long exStyle = GetWindowLongPtr64(_targetHwnd, GWL_EXSTYLE).ToInt64();
-        exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW & ~WS_EX_TOPMOST;
-        if (noActivate) {
-            exStyle |= WS_EX_NOACTIVATE;
-        } else {
-            exStyle &= ~WS_EX_NOACTIVATE;
+        lock (_winLock) {
+            if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
+            EnsureDesktopOwner();
+            long exStyle = GetWindowLongPtr64(_targetHwnd, GWL_EXSTYLE).ToInt64();
+            exStyle = (exStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW & ~WS_EX_TOPMOST;
+            if (noActivate) {
+                exStyle |= WS_EX_NOACTIVATE;
+            } else {
+                exStyle &= ~WS_EX_NOACTIVATE;
+            }
+            SetWindowLongPtr64(_targetHwnd, GWL_EXSTYLE, new IntPtr(exStyle));
+            PinToBottom();
         }
-        SetWindowLongPtr64(_targetHwnd, GWL_EXSTYLE, new IntPtr(exStyle));
-        PinToBottom();
     }
 
     static void PinToBottom() {
-        if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
-        EnsureDesktopOwner();
-        if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
-            ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
-        }
-
-        // Walk top-level Z-order (top -> bottom) to determine two exact facts:
-        // 1. bottomNormalApp: lowest visible, non-minimized, non-topmost application window.
-        // 2. desktopRaisedAboveApps: true ONLY during Win+D / Show Desktop when Windows raises
-        //    Progman/WorkerW above all normal app windows.
-        IntPtr bottomNormalApp = IntPtr.Zero;
-        int targetOrder = -1;
-        int desktopOrder = -1;
-        int lastAppOrder = -1;
-        int firstAppOrder = -1;
-        int idx = 0;
-
-        EnumWindows((hWnd, lParam) => {
-            if (hWnd == _targetHwnd) {
-                targetOrder = idx;
-            } else if (hWnd == _desktopHostHwnd) {
-                desktopOrder = idx;
-            } else if (IsNormalVisibleAppWindow(hWnd)) {
-                if (firstAppOrder < 0) firstAppOrder = idx;
-                lastAppOrder = idx;
-                bottomNormalApp = hWnd;
+        lock (_winLock) {
+            if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
+            EnsureDesktopOwner();
+            if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
+                ShowWindow(_targetHwnd, 4); // SW_SHOWNOACTIVATE
             }
-            idx++;
-            return true;
-        }, IntPtr.Zero);
 
-        bool desktopRaisedAboveApps =
-            desktopOrder >= 0 && (firstAppOrder < 0 || desktopOrder < firstAppOrder);
+            // Walk top-level Z-order (top -> bottom) to determine two exact facts:
+            // 1. bottomNormalApp: lowest visible, non-minimized, non-topmost application window.
+            // 2. desktopRaisedAboveApps: true ONLY during Win+D / Show Desktop when Windows raises
+            //    Progman/WorkerW above all normal app windows.
+            IntPtr bottomNormalApp = IntPtr.Zero;
+            int targetOrder = -1;
+            int desktopOrder = -1;
+            int lastAppOrder = -1;
+            int firstAppOrder = -1;
+            int idx = 0;
 
-        // Case 1: Normal state — at least one normal app window is visible above the Desktop.
-        // Insert strictly AFTER bottomNormalApp so desktop groups can NEVER appear above ANY
-        // application window (including during screenshots, Snipping Tool, or Kapsul focus changes).
-        if (bottomNormalApp != IntPtr.Zero && !desktopRaisedAboveApps) {
-            if (targetOrder >= 0 && lastAppOrder >= 0 && targetOrder > lastAppOrder && (desktopOrder < 0 || targetOrder < desktopOrder)) {
+            EnumWindows((hWnd, lParam) => {
+                if (hWnd == _targetHwnd) {
+                    targetOrder = idx;
+                } else if (hWnd == _desktopHostHwnd) {
+                    desktopOrder = idx;
+                } else if (IsNormalVisibleAppWindow(hWnd)) {
+                    if (firstAppOrder < 0) firstAppOrder = idx;
+                    lastAppOrder = idx;
+                    bottomNormalApp = hWnd;
+                }
+                idx++;
+                return true;
+            }, IntPtr.Zero);
+
+            bool desktopRaisedAboveApps =
+                desktopOrder >= 0 && (firstAppOrder < 0 || desktopOrder < firstAppOrder);
+
+            // Case 1: Normal state — at least one normal app window is visible above the Desktop.
+            // Insert strictly AFTER bottomNormalApp so desktop groups can NEVER appear above ANY
+            // application window (including during screenshots, Snipping Tool, or Kapsul focus changes).
+            if (bottomNormalApp != IntPtr.Zero && !desktopRaisedAboveApps) {
+                if (targetOrder >= 0 && lastAppOrder >= 0 && targetOrder > lastAppOrder && (desktopOrder < 0 || targetOrder < desktopOrder)) {
+                    return;
+                }
+                SetWindowPos(_targetHwnd, bottomNormalApp, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 return;
             }
-            SetWindowPos(_targetHwnd, bottomNormalApp, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            return;
-        }
 
-        // Case 2: Genuine Show Desktop / Win+D (no normal apps above Desktop shell host).
-        // Position strictly directly above _desktopHostHwnd so groups remain visible on bare Desktop.
-        if (_desktopHostHwnd != IntPtr.Zero && IsWindow(_desktopHostHwnd)) {
-            IntPtr aboveHost = GetWindow(_desktopHostHwnd, GW_HWNDPREV);
-            if (aboveHost == _targetHwnd) {
-                return;
-            }
-            // Never insert directly after a topmost window unless genuinely in Show Desktop with no non-topmost peer
-            if (aboveHost != IntPtr.Zero) {
-                long aboveEx = GetWindowLongPtr64(aboveHost, GWL_EXSTYLE).ToInt64();
-                if ((aboveEx & WS_EX_TOPMOST) == 0) {
-                    SetWindowPos(_targetHwnd, aboveHost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            // Case 2: Genuine Show Desktop / Win+D (no normal apps above Desktop shell host).
+            // Position strictly directly above _desktopHostHwnd so groups remain visible on bare Desktop.
+            if (_desktopHostHwnd != IntPtr.Zero && IsWindow(_desktopHostHwnd)) {
+                IntPtr aboveHost = GetWindow(_desktopHostHwnd, GW_HWNDPREV);
+                if (aboveHost == _targetHwnd) {
+                    return;
+                }
+                // Never insert directly after a topmost window unless genuinely in Show Desktop with no non-topmost peer
+                if (aboveHost != IntPtr.Zero) {
+                    long aboveEx = GetWindowLongPtr64(aboveHost, GWL_EXSTYLE).ToInt64();
+                    if ((aboveEx & WS_EX_TOPMOST) == 0) {
+                        SetWindowPos(_targetHwnd, aboveHost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        return;
+                    }
+                }
+                if (desktopRaisedAboveApps) {
+                    SetWindowPos(_targetHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     return;
                 }
             }
-            if (desktopRaisedAboveApps) {
-                SetWindowPos(_targetHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                return;
-            }
+            SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        SetWindowPos(_targetHwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
     static void ScheduleDelayedRepin(int delayMs) {
+        int gen = Interlocked.Increment(ref _repinGen);
         ThreadPool.QueueUserWorkItem(_ => {
             Thread.Sleep(delayMs);
-            if (_targetHwnd != IntPtr.Zero && IsWindow(_targetHwnd)) {
-                EnsureDesktopOwner();
-                if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
-                    ShowWindow(_targetHwnd, 4);
+            if (Volatile.Read(ref _repinGen) != gen) return;
+            lock (_winLock) {
+                if (_targetHwnd != IntPtr.Zero && IsWindow(_targetHwnd)) {
+                    EnsureDesktopOwner();
+                    if (IsIconic(_targetHwnd) || !IsWindowVisible(_targetHwnd)) {
+                        ShowWindow(_targetHwnd, 4);
+                    }
+                    PinToBottom();
                 }
-                PinToBottom();
             }
         });
     }
 
     static void ApplyRegionSpec(string spec) {
-        if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
-        if (spec == "FULL") {
-            SetWindowRgn(_targetHwnd, IntPtr.Zero, true);
-            PinToBottom();
-            return;
-        }
-        if (spec == "EMPTY" || string.IsNullOrWhiteSpace(spec)) {
-            IntPtr empty = CreateRectRgn(0, 0, 0, 0);
-            if (SetWindowRgn(_targetHwnd, empty, true) == 0) {
-                DeleteObject(empty);
+        lock (_winLock) {
+            if (_targetHwnd == IntPtr.Zero || !IsWindow(_targetHwnd)) return;
+            if (spec == "FULL") {
+                SetWindowRgn(_targetHwnd, IntPtr.Zero, true);
+                PinToBottom();
+                return;
             }
-            return;
-        }
+            if (spec == "EMPTY" || string.IsNullOrWhiteSpace(spec)) {
+                IntPtr empty = CreateRectRgn(0, 0, 0, 0);
+                if (SetWindowRgn(_targetHwnd, empty, true) == 0) {
+                    DeleteObject(empty);
+                }
+                return;
+            }
 
-        IntPtr combined = CreateRectRgn(0, 0, 0, 0);
-        string[] parts = spec.Split(';');
-        foreach (string part in parts) {
-            if (string.IsNullOrWhiteSpace(part)) continue;
-            string[] nums = part.Split(',');
-            if (nums.Length < 4) continue;
-            int x, y, w, h, rad = 14;
-            if (!int.TryParse(nums[0], out x)) continue;
-            if (!int.TryParse(nums[1], out y)) continue;
-            if (!int.TryParse(nums[2], out w)) continue;
-            if (!int.TryParse(nums[3], out h)) continue;
-            if (nums.Length >= 5) int.TryParse(nums[4], out rad);
-            if (w <= 0 || h <= 0) continue;
+            IntPtr combined = CreateRectRgn(0, 0, 0, 0);
+            string[] parts = spec.Split(';');
+            foreach (string part in parts) {
+                if (string.IsNullOrWhiteSpace(part)) continue;
+                string[] nums = part.Split(',');
+                if (nums.Length < 4) continue;
+                int x, y, w, h, rad = 14;
+                if (!int.TryParse(nums[0], out x)) continue;
+                if (!int.TryParse(nums[1], out y)) continue;
+                if (!int.TryParse(nums[2], out w)) continue;
+                if (!int.TryParse(nums[3], out h)) continue;
+                if (nums.Length >= 5) int.TryParse(nums[4], out rad);
+                if (w <= 0 || h <= 0) continue;
 
-            IntPtr box = rad > 0
-                ? CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, rad * 2, rad * 2)
-                : CreateRectRgn(x, y, x + w, y + h);
-            CombineRgn(combined, combined, box, RGN_OR);
-            DeleteObject(box);
+                IntPtr box = rad > 0
+                    ? CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, rad * 2, rad * 2)
+                    : CreateRectRgn(x, y, x + w, y + h);
+                CombineRgn(combined, combined, box, RGN_OR);
+                DeleteObject(box);
+            }
+            // OS takes ownership of 'combined' only when SetWindowRgn returns non-zero
+            if (SetWindowRgn(_targetHwnd, combined, true) == 0) {
+                DeleteObject(combined);
+            }
+            PinToBottom();
         }
-        // OS takes ownership of 'combined' only when SetWindowRgn returns non-zero
-        if (SetWindowRgn(_targetHwnd, combined, true) == 0) {
-            DeleteObject(combined);
-        }
-        PinToBottom();
     }
 
     public static void Run(long hwndLong) {

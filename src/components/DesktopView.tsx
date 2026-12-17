@@ -217,11 +217,11 @@ export function DesktopView({
   const [applying, setApplying] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  // Load active Windows wallpaper immediately (fast nativeImage path) and watch for live changes
+  // Load active Windows wallpaper immediately (warm cached nativeImage path) and watch for live changes
   useEffect(() => {
     let cancelled = false;
     window.kapsul.groups
-      .getWallpaper?.(true)
+      .getWallpaper?.(false)
       .then((url) => {
         if (!cancelled && url) setLiveWallpaperUrl(url);
       })
@@ -376,6 +376,9 @@ export function DesktopView({
           liveDesktop={liveDesktop}
           wallpaperUrl={liveWallpaperUrl || liveDesktop?.wallpaperPreviewDataUrl || null}
           onUpdateSettings={onUpdateSettings}
+          onDesktopMutated={() => {
+            void onRefresh();
+          }}
           onToast={onApplyComplete}
         />
       ) : subMode === 'zones' ? (

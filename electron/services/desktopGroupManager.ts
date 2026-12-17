@@ -46,7 +46,38 @@ export const MAX_TODO_GROUPS = 1;
 export const MAX_WEATHER_GROUPS = 1;
 export const GROUP_HEADER_HEIGHT = 36;
 const IGNORED_DESKTOP_NAMES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
+const IGNORED_DESKTOP_TEMP_RE =
+  /^~\$|(\.tmp|\.crdownload|\.part|\.partial|\.opdownload|\.download|\.aria2|\.!qb|~)$/i;
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export const GROUP_TITLE_MATCHERS: Array<{ pattern: RegExp; groups: SemanticDesktopGroup[] }> = [
+  { pattern: /(geliştirme|dev|ide|kod|yazılım|terminal|code)/i, groups: ['dev'] },
+  { pattern: /(oyun|game|steam|arena)/i, groups: ['games'] },
+  { pattern: /(belge|doc|klasör|folder|proje|project)/i, groups: ['documents', 'folders'] },
+  { pattern: /(medya|media|video|müzik|music|foto|photo|tasarım|creative)/i, groups: ['media', 'creative'] },
+  { pattern: /(tarayıcı|browser|iletişim|sohbet|comm|stream|yayın)/i, groups: ['browsers', 'communication'] },
+  {
+    pattern: /(uygulama|app|hızlı|quick|araç|tool|sistem|system)/i,
+    groups: ['utilities', 'productivity', 'security', 'browsers', 'communication', 'system', 'other'],
+  },
+];
+
+export const FALLBACK_GROUP_TITLE_RE = /(gelen|inbox|diğer|other|misc|belge|dosya|file)/i;
+
+export function buildDesktopItemProfileKey(
+  item: Pick<DesktopGroupItem, 'storageMode' | 'systemIconId' | 'originalPath' | 'currentPath' | 'name'>
+): string | null {
+  if (item.storageMode === 'system' && item.systemIconId) {
+    return `system:${item.systemIconId.toLowerCase()}`;
+  }
+  const base = path.basename(item.originalPath || item.currentPath || item.name || '').trim();
+  return base ? base.toLowerCase() : null;
+}
+
+export function buildElevatedPowerShellCommand(scriptFile: string): string {
+  const safe = scriptFile.replace(/'/g, "''");
+  return `Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${safe}"' -Verb RunAs -Wait`;
+}
 
 // Runtime-only set of unlocked password-protected group IDs (always resets locked on app boot)
 const unlockedGroupIds = new Set<string>();
@@ -181,6 +212,7 @@ const GROUP_MGR_TEXT: Record<
     maxTodoGroups: string;
     maxWeatherGroups: string;
     maxFileGroups: (max: number) => string;
+    cannotDeleteLocked: string;
   }
 > = {
   tr: {
@@ -200,6 +232,7 @@ const GROUP_MGR_TEXT: Record<
     maxTodoGroups: 'Masaüstünde en fazla 1 Yapılacaklar grubu eklenebilir.',
     maxWeatherGroups: 'Masaüstünde en fazla 1 Hava Durumu grubu eklenebilir.',
     maxFileGroups: (max) => `Masaüstünde en fazla ${max} grup penceresi oluşturulabilir.`,
+    cannotDeleteLocked: 'Şifreli grup kilitliyken silinemez. Önce şifreyi açın.',
   },
   en: {
     pwdLength: 'Password must be between 3 and 64 characters.',
@@ -218,6 +251,7 @@ const GROUP_MGR_TEXT: Record<
     maxTodoGroups: 'Only one To-Do List group can be added.',
     maxWeatherGroups: 'Only one Weather group can be added.',
     maxFileGroups: (max) => `Maximum ${max} desktop group windows allowed.`,
+    cannotDeleteLocked: 'Unlock this password-protected group before deleting it.',
   },
   de: {
     pwdLength: 'Das Passwort muss zwischen 3 und 64 Zeichen lang sein.',
@@ -236,6 +270,7 @@ const GROUP_MGR_TEXT: Record<
     maxTodoGroups: 'Es kann nur eine Aufgabenlisten-Gruppe hinzugefügt werden.',
     maxWeatherGroups: 'Es kann nur eine Wetter-Gruppe hinzugefügt werden.',
     maxFileGroups: (max) => `Maximal ${max} Desktop-Gruppenfenster erlaubt.`,
+    cannotDeleteLocked: 'Entsperre diese passwortgeschützte Gruppe vor dem Löschen.',
   },
   es: {
     pwdLength: 'La contraseña debe tener entre 3 y 64 caracteres.',
@@ -254,6 +289,7 @@ const GROUP_MGR_TEXT: Record<
     maxTodoGroups: 'Solo se puede agregar un grupo de lista de tareas.',
     maxWeatherGroups: 'Solo se puede agregar un grupo de clima.',
     maxFileGroups: (max) => `Se permiten como máximo ${max} ventanas de grupo en el escritorio.`,
+    cannotDeleteLocked: 'Desbloquea este grupo protegido con contraseña antes de eliminarlo.',
   },
   fr: {
     pwdLength: 'Le mot de passe doit contenir entre 3 et 64 caractères.',
@@ -272,6 +308,7 @@ const GROUP_MGR_TEXT: Record<
     maxTodoGroups: 'Un seul groupe de liste de tâches peut être ajouté.',
     maxWeatherGroups: 'Un seul groupe météo peut être ajouté.',
     maxFileGroups: (max) => `Maximum ${max} fenêtres de groupe sur le bureau.`,
+    cannotDeleteLocked: 'Déverrouillez ce groupe protégé par mot de passe avant de le supprimer.',
   },
   pt: {
     pwdLength: 'A senha deve ter entre 3 e 64 caracteres.',
@@ -290,6 +327,7 @@ const GROUP_MGR_TEXT: Record<
     maxTodoGroups: 'Só é possível adicionar um grupo de lista de tarefas.',
     maxWeatherGroups: 'Só é possível adicionar um grupo de clima.',
     maxFileGroups: (max) => `Máximo de ${max} janelas de grupo na área de trabalho.`,
+    cannotDeleteLocked: 'Desbloqueie este grupo protegido por senha antes de excluí-lo.',
   },
 };
 
@@ -695,6 +733,12 @@ foreach ($it in @($items)) {
     New-Item -ItemType Directory -Path $destDir -Force | Out-Null
   }
   Move-Item -LiteralPath $it.src -Destination $it.dest -Force
+  if ((Test-Path -LiteralPath $it.src) -and -not (Test-Path -LiteralPath $it.dest)) {
+    Copy-Item -LiteralPath $it.src -Destination $it.dest -Recurse -Force
+    if (Test-Path -LiteralPath $it.dest) {
+      Remove-Item -LiteralPath $it.src -Recurse -Force
+    }
+  }
 }
 `;
   await fs.writeFile(scriptFile, `\uFEFF${childScript}`, 'utf-8');
@@ -708,7 +752,7 @@ foreach ($it in @($items)) {
         '-ExecutionPolicy',
         'Bypass',
         '-Command',
-        `Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File','${scriptFile.replace(/'/g, "''")}') -Verb RunAs -Wait`,
+        buildElevatedPowerShellCommand(scriptFile),
       ],
       { timeout: 45000, windowsHide: true }
     );
@@ -1162,6 +1206,7 @@ export async function addItemsToDesktopGroup(
     publicDesktopOverride?: string;
     insertAtStart?: boolean;
     allowElevatedPublicMove?: boolean;
+    expandOnAdd?: boolean;
   }
 ): Promise<{
   addedCount: number;
@@ -1173,6 +1218,7 @@ export async function addItemsToDesktopGroup(
   const publicDesktop = options?.publicDesktopOverride ?? desktopPaths.publicDesktop;
   const insertAtStart = options?.insertAtStart !== false;
   const allowElevatedPublicMove = options?.allowElevatedPublicMove !== false;
+  const expandOnAdd = options?.expandOnAdd !== false;
   const vaultRoot = path.join(getDesktopVaultDir(), groupId);
 
   let addedCount = 0;
@@ -1185,8 +1231,14 @@ export async function addItemsToDesktopGroup(
     const existingKeys = new Set<string>();
     for (const g of prev) {
       for (const it of g.items) {
-        existingKeys.add(normalizePathKey(it.currentPath));
-        existingKeys.add(normalizePathKey(it.originalPath));
+        if (it.currentPath) {
+          existingKeys.add(normalizePathKey(it.currentPath));
+        }
+        // Only deduplicate originalPath for in-place reference items; vaulted items have moved
+        // off Desktop so a brand-new Desktop file with the same name must never be skipped.
+        if (it.storageMode === 'reference' && it.originalPath) {
+          existingKeys.add(normalizePathKey(it.originalPath));
+        }
       }
     }
 
@@ -1216,7 +1268,7 @@ export async function addItemsToDesktopGroup(
 
       let stat;
       try {
-        stat = await fs.stat(resolved);
+        stat = await fs.stat(resolved).catch(() => fs.lstat(resolved));
       } catch {
         skippedCount++;
         continue;
@@ -1298,7 +1350,7 @@ export async function addItemsToDesktopGroup(
         ...g,
         // Drop snaps automatically to Slot #1 (first position in grid)
         items: insertAtStart ? [...newlyAdded, ...g.items] : [...g.items, ...newlyAdded],
-        collapsed: false,
+        collapsed: expandOnAdd ? false : g.collapsed,
         updatedAt: now,
       };
     });
@@ -1314,11 +1366,17 @@ export async function addItemsToDesktopGroup(
 export async function addSystemIconsToDesktopGroup(
   groupId: string,
   iconIds: SystemDesktopIconId[],
-  options?: { lang?: AppLanguage; hideOnDesktop?: boolean; insertAtStart?: boolean }
+  options?: {
+    lang?: AppLanguage;
+    hideOnDesktop?: boolean;
+    insertAtStart?: boolean;
+    expandOnAdd?: boolean;
+  }
 ): Promise<{ addedCount: number; groups: DesktopGroupWindow[] }> {
   const lang = options?.lang ?? 'tr';
   const hideOnDesktop = options?.hideOnDesktop !== false;
   const insertAtStart = options?.insertAtStart !== false;
+  const expandOnAdd = options?.expandOnAdd !== false;
   const addedIds: SystemDesktopIconId[] = [];
 
   const groups = await updateDesktopGroups((prev) => {
@@ -1361,7 +1419,7 @@ export async function addSystemIconsToDesktopGroup(
         ? {
             ...g,
             items: insertAtStart ? [...newlyAdded, ...g.items] : [...g.items, ...newlyAdded],
-            collapsed: false,
+            collapsed: expandOnAdd ? false : g.collapsed,
             updatedAt: now,
           }
         : g
@@ -1378,28 +1436,36 @@ export async function addSystemIconsToDesktopGroup(
 /**
  * Prunes broken external reference items whose files were deleted outside Kapsül.
  * Vaulted and Windows system items are never pruned blindly.
+ * Avoids writing state.json when nothing changed.
  */
 export async function refreshDesktopGroups(): Promise<DesktopGroupWindow[]> {
-  return updateDesktopGroups(async (prev) => {
-    const next: DesktopGroupWindow[] = [];
-    for (const g of prev) {
-      const validItems: DesktopGroupItem[] = [];
-      for (const item of g.items) {
-        if (item.storageMode === 'system' || item.storageMode === 'vaulted') {
-          validItems.push(item);
-          continue;
+  const current = await listDesktopGroups();
+  const prunedIdsByGroup = new Map<string, Set<string>>();
+  for (const g of current) {
+    for (const item of g.items) {
+      if (item.storageMode === 'system' || item.storageMode === 'vaulted') continue;
+      if (!(await pathExists(item.currentPath))) {
+        let set = prunedIdsByGroup.get(g.id);
+        if (!set) {
+          set = new Set<string>();
+          prunedIdsByGroup.set(g.id, set);
         }
-        if (await pathExists(item.currentPath)) {
-          validItems.push(item);
-        }
+        set.add(item.id);
       }
-      next.push(
-        validItems.length !== g.items.length
-          ? { ...g, items: validItems, updatedAt: new Date().toISOString() }
-          : g
-      );
     }
-    return next;
+  }
+  if (prunedIdsByGroup.size === 0) return current;
+
+  return updateDesktopGroups((prev) => {
+    const now = new Date().toISOString();
+    return prev.map((g) => {
+      const dead = prunedIdsByGroup.get(g.id);
+      if (!dead || dead.size === 0) return g;
+      const validItems = g.items.filter((it) => !dead.has(it.id));
+      return validItems.length !== g.items.length
+        ? { ...g, items: validItems, updatedAt: now }
+        : g;
+    });
   });
 }
 
@@ -1516,7 +1582,7 @@ export async function moveItemBetweenDesktopGroups(params: {
  */
 export async function deleteDesktopGroup(
   groupId: string,
-  options?: { syncSystemRegistry?: boolean }
+  options?: { syncSystemRegistry?: boolean; lang?: AppLanguage }
 ): Promise<{ restoredCount: number; groups: DesktopGroupWindow[] }> {
   let restoredCount = 0;
   const systemIdsToRestore: SystemDesktopIconId[] = [];
@@ -1524,7 +1590,7 @@ export async function deleteDesktopGroup(
     const target = prev.find((g) => g.id === groupId);
     if (!target) return prev;
     if (isGroupPasswordLocked(target)) {
-      throw new Error('Şifreli grup kilitliyken silinemez. Önce şifreyi açın.');
+      throw new Error(gmt(options?.lang).cannotDeleteLocked);
     }
     unlockedGroupIds.delete(groupId);
 
@@ -1561,13 +1627,15 @@ export async function deleteDesktopGroup(
 export async function restoreAllVaultedDesktopItems(options?: {
   clearGroups?: boolean;
   syncSystemRegistry?: boolean;
+  /** When true, preserves ALL password-protected groups (even currently unlocked ones) so private items never leak onto Desktop */
+  preservePrivateGroups?: boolean;
 }): Promise<{ restoredCount: number; groups: DesktopGroupWindow[] }> {
   let restoredCount = 0;
   const systemIdsToRestore: SystemDesktopIconId[] = [];
   const groups = await updateDesktopGroups(async (prev) => {
     const nextGroups: DesktopGroupWindow[] = [];
     for (const g of prev) {
-      if (isGroupPasswordLocked(g)) {
+      if (isGroupPasswordLocked(g) || (options?.preservePrivateGroups && g.passwordProtected)) {
         nextGroups.push(g);
         continue;
       }
@@ -1617,6 +1685,37 @@ interface PopulatableGroupSlot {
   group: DesktopGroupWindow;
   matchGroups: SemanticDesktopGroup[];
   isFallback?: boolean;
+  pinnedItemKeys?: string[];
+}
+
+function matchPopulatableSlot(
+  sem: SemanticDesktopGroup,
+  fileSlots: PopulatableGroupSlot[],
+  appFallbackSlot: PopulatableGroupSlot,
+  fallbackSlot: PopulatableGroupSlot
+): PopulatableGroupSlot {
+  const direct = fileSlots.find((s) => s.matchGroups.includes(sem));
+  if (direct) return direct;
+
+  // Title keyword heuristic for custom-named profile groups whose matchGroups were left empty
+  let titleMatched: PopulatableGroupSlot | null = null;
+  let bestTitleScore = 0;
+  for (const s of fileSlots) {
+    let score = 0;
+    for (const rule of GROUP_TITLE_MATCHERS) {
+      if (rule.pattern.test(s.group.title) && rule.groups.includes(sem)) {
+        score += 10;
+      }
+    }
+    if (score > bestTitleScore) {
+      bestTitleScore = score;
+      titleMatched = s;
+    }
+  }
+  if (titleMatched) return titleMatched;
+
+  // Uncategorized apps/shortcuts ('other') prefer an application group instead of a Docs/Folders fallback
+  return sem === 'other' ? appFallbackSlot : fallbackSlot;
 }
 
 async function populateDesktopItemsIntoGroups(params: {
@@ -1643,6 +1742,17 @@ async function populateDesktopItemsIntoGroups(params: {
   const storedData = await loadUserData();
   const categoryOverrides = storedData.categoryOverrides ?? {};
 
+  // Build exact pinned-item lookup (from saved custom profile slots) so manually placed icons return home
+  const pinnedSlotByKey = new Map<string, PopulatableGroupSlot>();
+  for (const slot of fileSlots) {
+    for (const rawKey of slot.pinnedItemKeys ?? []) {
+      const k = rawKey.trim().toLowerCase();
+      if (k && !pinnedSlotByKey.has(k)) {
+        pinnedSlotByKey.set(k, slot);
+      }
+    }
+  }
+
   const rawEntries: Array<{ name: string; fullPath: string; isDirectory: boolean }> = [];
   const lnkPaths: string[] = [];
   const urlPaths: string[] = [];
@@ -1651,11 +1761,16 @@ async function populateDesktopItemsIntoGroups(params: {
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
-        if (IGNORED_DESKTOP_NAMES.has(entry.name.toLowerCase()) || entry.name.startsWith('.')) {
+        const lower = entry.name.toLowerCase();
+        if (IGNORED_DESKTOP_NAMES.has(lower) || IGNORED_DESKTOP_TEMP_RE.test(entry.name)) {
           continue;
         }
         const fullPath = path.join(dir, entry.name);
-        const isDir = entry.isDirectory();
+        let isDir = entry.isDirectory();
+        if (!isDir && entry.isSymbolicLink()) {
+          const st = await fs.stat(fullPath).catch(() => null);
+          if (st?.isDirectory()) isDir = true;
+        }
         rawEntries.push({ name: entry.name, fullPath, isDirectory: isDir });
         if (!isDir) {
           const ext = path.extname(entry.name).toLowerCase();
@@ -1681,7 +1796,9 @@ async function populateDesktopItemsIntoGroups(params: {
 
   const buckets = new Map<string, string[]>();
   const fallbackSlot =
-    fileSlots.find((s) => s.isFallback) ?? fileSlots[fileSlots.length - 1];
+    fileSlots.find((s) => s.isFallback) ??
+    fileSlots.find((s) => FALLBACK_GROUP_TITLE_RE.test(s.group.title)) ??
+    fileSlots[fileSlots.length - 1];
   const appFallbackSlot =
     fileSlots.find(
       (s) =>
@@ -1691,19 +1808,20 @@ async function populateDesktopItemsIntoGroups(params: {
     ) ?? fallbackSlot;
 
   for (const entry of rawEntries) {
-    const shortcutTarget = lnkTargets.get(entry.fullPath) ?? urlTargets.get(entry.fullPath);
-    const sem = classifyDesktopIcon({
-      name: entry.name,
-      parsingPath: entry.fullPath,
-      isDirectory: entry.isDirectory,
-      shortcutTarget,
-      categoryOverrides,
-    });
-
-    let matchedSlot = fileSlots.find((s) => s.matchGroups.includes(sem));
-    if (!matchedSlot) {
-      // Uncategorized apps/shortcuts ('other') prefer an application group instead of a Docs/Folders fallback
-      matchedSlot = sem === 'other' ? appFallbackSlot : fallbackSlot;
+    const pinnedSlot = pinnedSlotByKey.get(entry.name.toLowerCase());
+    let matchedSlot: PopulatableGroupSlot;
+    if (pinnedSlot) {
+      matchedSlot = pinnedSlot;
+    } else {
+      const shortcutTarget = lnkTargets.get(entry.fullPath) ?? urlTargets.get(entry.fullPath);
+      const sem = classifyDesktopIcon({
+        name: entry.name,
+        parsingPath: entry.fullPath,
+        isDirectory: entry.isDirectory,
+        shortcutTarget,
+        categoryOverrides,
+      });
+      matchedSlot = matchPopulatableSlot(sem, fileSlots, appFallbackSlot, fallbackSlot);
     }
     const targetId = matchedSlot.group.id;
     const list = buckets.get(targetId) ?? [];
@@ -1718,6 +1836,7 @@ async function populateDesktopItemsIntoGroups(params: {
       publicDesktopOverride: params.userDesktopOverride ? '' : desktopPaths.publicDesktop,
       insertAtStart: false,
       allowElevatedPublicMove: false,
+      expandOnAdd: false,
     });
     populatedCount += res.addedCount;
   }
@@ -1768,15 +1887,31 @@ async function populateDesktopItemsIntoGroups(params: {
     (params.userDesktopOverride ? [] : await readVisibleSystemDesktopIcons());
 
   if (visibleSystemIcons.length > 0) {
-    const sysSlot =
+    const defaultSysSlot =
       fileSlots.find((s) => s.matchGroups.includes('system')) ?? fallbackSlot;
-    if (sysSlot) {
-      const sysRes = await addSystemIconsToDesktopGroup(sysSlot.group.id, visibleSystemIcons, {
+    const sysByGroup = new Map<string, SystemDesktopIconId[]>();
+    for (const sysId of visibleSystemIcons) {
+      const slot = pinnedSlotByKey.get(`system:${sysId.toLowerCase()}`) ?? defaultSysSlot;
+      if (!slot) continue;
+      const list = sysByGroup.get(slot.group.id) ?? [];
+      list.push(sysId);
+      sysByGroup.set(slot.group.id, list);
+    }
+    const allHiddenSys: SystemDesktopIconId[] = [];
+    for (const [gId, ids] of sysByGroup.entries()) {
+      const sysRes = await addSystemIconsToDesktopGroup(gId, ids, {
         lang: params.lang,
-        hideOnDesktop: !params.userDesktopOverride,
+        hideOnDesktop: false,
         insertAtStart: false,
+        expandOnAdd: false,
       });
-      populatedCount += sysRes.addedCount;
+      if (sysRes.addedCount > 0) {
+        populatedCount += sysRes.addedCount;
+        allHiddenSys.push(...ids);
+      }
+    }
+    if (allHiddenSys.length > 0 && !params.userDesktopOverride) {
+      await setSystemDesktopIconsHidden(allHiddenSys, true);
     }
   }
 
@@ -1791,18 +1926,36 @@ export function buildGroupProfileSlotsFromGroups(
   const safeH = Math.max(300, workArea.height || 1032);
   return groups
     .filter((g) => !g.passwordProtected)
-    .map((g) => ({
-      title: g.title,
-      kind: g.kind ?? 'files',
-      color: g.color,
-      bgOpacity: g.bgOpacity,
-      xPct: Math.round(((g.anchorX ?? g.x) / safeW) * 1000) / 10,
-      yPct: Math.round(((g.anchorY ?? g.y) / safeH) * 1000) / 10,
-      wPct: Math.round((g.width / safeW) * 1000) / 10,
-      hPct: Math.round((g.height / safeH) * 1000) / 10,
-      matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
-      isFallback: g.isFallback ? true : undefined,
-    }));
+    .map((g) => {
+      const kind = g.kind ?? 'files';
+      const pinnedItemKeys =
+        kind === 'files'
+          ? Array.from(
+              new Set(
+                g.items
+                  .map((it) => buildDesktopItemProfileKey(it))
+                  .filter((k): k is string => Boolean(k))
+              )
+            ).slice(0, 200)
+          : undefined;
+      return {
+        title: g.title,
+        kind,
+        color: g.color,
+        bgOpacity: g.bgOpacity,
+        blurEnabled: g.blurEnabled !== false,
+        ...(g.locked ? { locked: true } : {}),
+        ...(g.collapsed ? { collapsed: true } : {}),
+        xPct: Math.round(((g.anchorX ?? g.x) / safeW) * 1000) / 10,
+        yPct: Math.round(((g.anchorY ?? g.y) / safeH) * 1000) / 10,
+        wPct: Math.round((g.width / safeW) * 1000) / 10,
+        hPct: Math.round((g.height / safeH) * 1000) / 10,
+        matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
+        isFallback: g.isFallback ? true : undefined,
+        ...(pinnedItemKeys && pinnedItemKeys.length > 0 ? { pinnedItemKeys } : {}),
+        ...(kind === 'weather' && g.weatherConfig ? { weatherConfig: { ...g.weatherConfig } } : {}),
+      };
+    });
 }
 
 /**
@@ -1825,14 +1978,15 @@ export async function applyDesktopGroupTemplate(params: {
   const tpl =
     DESKTOP_GROUP_TEMPLATES.find((t) => t.id === params.templateId) ?? DESKTOP_GROUP_TEMPLATES[0];
 
-  // Restore any existing unlocked vaulted items & hidden system icons before replacing groups
+  // Restore non-private vaulted items & hidden system icons while keeping all private groups safe
   await restoreAllVaultedDesktopItems({
     clearGroups: true,
     syncSystemRegistry: !params.userDesktopOverride,
+    preservePrivateGroups: true,
   });
 
-  const preservedLocked = (await listDesktopGroups()).filter((g) => isGroupPasswordLocked(g));
-  const preservedFileCount = preservedLocked.filter((g) => !isWidgetGroup(g)).length;
+  const preservedPrivate = (await listDesktopGroups()).filter((g) => Boolean(g.passwordProtected));
+  const preservedFileCount = preservedPrivate.filter((g) => !isWidgetGroup(g)).length;
   const allowedNewSlots = Math.max(0, MAX_DESKTOP_GROUPS - preservedFileCount);
 
   const now = new Date().toISOString();
@@ -1867,7 +2021,7 @@ export async function applyDesktopGroupTemplate(params: {
 
   await updateDesktopGroups(() =>
     resolveDesktopGroupReflow(
-      [...preservedLocked, ...createdGroups],
+      [...preservedPrivate, ...createdGroups],
       { width: params.workArea.width, height: params.workArea.height }
     )
   );
@@ -1903,12 +2057,13 @@ export async function applyDesktopGroupProfile(params: {
   await restoreAllVaultedDesktopItems({
     clearGroups: true,
     syncSystemRegistry: !params.userDesktopOverride,
+    preservePrivateGroups: true,
   });
 
-  const preservedLocked = (await listDesktopGroups()).filter((g) => isGroupPasswordLocked(g));
-  let fileSlotsUsed = preservedLocked.filter((g) => !isWidgetGroup(g)).length;
-  let todoUsed = preservedLocked.filter((g) => g.kind === 'todo').length;
-  let weatherUsed = preservedLocked.filter((g) => g.kind === 'weather').length;
+  const preservedPrivate = (await listDesktopGroups()).filter((g) => Boolean(g.passwordProtected));
+  let fileSlotsUsed = preservedPrivate.filter((g) => !isWidgetGroup(g)).length;
+  let todoUsed = preservedPrivate.filter((g) => g.kind === 'todo').length;
+  let weatherUsed = preservedPrivate.filter((g) => g.kind === 'weather').length;
 
   const now = new Date().toISOString();
   const slotPairs: PopulatableGroupSlot[] = [];
@@ -1941,15 +2096,19 @@ export async function applyDesktopGroupProfile(params: {
       height: Math.max(160, Math.round((slot.hPct / 100) * params.workArea.height)),
       color: slot.color,
       bgOpacity: slot.bgOpacity,
-      blurEnabled: true,
-      locked: false,
-      collapsed: false,
+      blurEnabled: slot.blurEnabled !== false,
+      locked: Boolean(slot.locked),
+      collapsed: Boolean(slot.collapsed),
       matchGroups: kind === 'files' ? [...slot.matchGroups] : undefined,
       isFallback: kind === 'files' && slot.isFallback ? true : undefined,
       items: [],
       ...(kind === 'todo' ? { todoItems: [] } : {}),
       ...(kind === 'weather'
-        ? { weatherConfig: { mode: 'auto' as const, city: '', unit: 'c' as const } }
+        ? {
+            weatherConfig: slot.weatherConfig
+              ? { ...slot.weatherConfig }
+              : { mode: 'auto' as const, city: '', unit: 'c' as const },
+          }
         : {}),
       createdAt: now,
       updatedAt: now,
@@ -1958,13 +2117,14 @@ export async function applyDesktopGroupProfile(params: {
       group,
       matchGroups: slot.matchGroups,
       isFallback: slot.isFallback,
+      pinnedItemKeys: kind === 'files' ? slot.pinnedItemKeys : undefined,
     });
   });
 
   const createdGroups = slotPairs.map((s) => s.group);
   await updateDesktopGroups(() =>
     resolveDesktopGroupReflow(
-      [...preservedLocked, ...createdGroups],
+      [...preservedPrivate, ...createdGroups],
       { width: params.workArea.width, height: params.workArea.height }
     )
   );

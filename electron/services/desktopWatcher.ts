@@ -3,28 +3,18 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import type { AutoWatchEvent, AutoWatchStatus, DesktopGroupWindow, SemanticDesktopGroup } from '../../shared/types';
+import type { AutoWatchEvent, AutoWatchStatus, DesktopGroupWindow } from '../../shared/types';
 import { ZONE_PATTERNS } from '../../shared/zonePatterns';
 import { positionSpecificIcons, readLiveDesktopState } from './desktopZoneEngine';
 import { classifyDesktopIcon, findFreeSlotInZone, isIconInsideZone, pickZoneForIcon } from './zonePlanner';
-import { addItemsToDesktopGroup } from './desktopGroupManager';
+import {
+  addItemsToDesktopGroup,
+  FALLBACK_GROUP_TITLE_RE,
+  GROUP_TITLE_MATCHERS,
+} from './desktopGroupManager';
 import { appendAutoWatchEventsBatch, loadUserData } from './storageService';
 import { getKnownWindowsPaths } from './windowsPaths';
 import { readUrlShortcutTarget, resolveShortcutTargetsBatch } from './shortcutResolver';
-
-const GROUP_TITLE_MATCHERS: Array<{ pattern: RegExp; groups: SemanticDesktopGroup[] }> = [
-  { pattern: /(geliştirme|dev|ide|kod|yazılım|terminal|code)/i, groups: ['dev'] },
-  { pattern: /(oyun|game|steam|arena)/i, groups: ['games'] },
-  { pattern: /(belge|doc|klasör|folder|proje|project)/i, groups: ['documents', 'folders'] },
-  { pattern: /(medya|media|video|müzik|music|foto|photo|tasarım|creative)/i, groups: ['media', 'creative'] },
-  { pattern: /(tarayıcı|browser|iletişim|sohbet|comm|stream|yayın)/i, groups: ['browsers', 'communication'] },
-  {
-    pattern: /(uygulama|app|hızlı|quick|araç|tool|sistem|system)/i,
-    groups: ['utilities', 'productivity', 'security', 'browsers', 'communication', 'system', 'other'],
-  },
-];
-
-const FALLBACK_GROUP_TITLE_RE = /(gelen|inbox|diğer|other|misc|belge|dosya|file)/i;
 
 /**
  * Selects the best unlocked, non-private file Desktop Group window for a newly arrived Desktop item.
@@ -107,6 +97,7 @@ class DesktopAutoWatcher {
   private debounceTimer: NodeJS.Timeout | null = null;
   private startupReconcileTimer: NodeJS.Timeout | null = null;
   private processing = false;
+  private suspendCount = 0;
   private listeners = new Set<EventListener>();
   private groupsChangedListeners = new Set<() => void>();
   private desktopDir = path.join(os.homedir(), 'Desktop');
@@ -124,6 +115,43 @@ class DesktopAutoWatcher {
   public onGroupsChanged(listener: () => void): () => void {
     this.groupsChangedListeners.add(listener);
     return () => this.groupsChangedListeners.delete(listener);
+  }
+
+  /**
+   * Temporarily pauses auto-watch processing during bulk desktop operations (e.g. profile/template
+   * switches or restore-all) so restored files do not race with profile population.
+   */
+  public suspend(): void {
+    this.suspendCount += 1;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+    this.pendingItems.clear();
+  }
+
+  public isSuspended(): boolean {
+    return this.suspendCount > 0;
+  }
+
+  public async resume(): Promise<void> {
+    if (this.suspendCount <= 0) return;
+    this.suspendCount -= 1;
+    if (this.suspendCount > 0) return;
+    this.pendingItems.clear();
+    if (this.watchers.length === 0) return;
+    // Re-snapshot current desktop entries so files intentionally left on Desktop stay known
+    this.knownPaths.clear();
+    for (const dir of this.getWatchedDirectories()) {
+      try {
+        const existing = await fsp.readdir(dir);
+        for (const name of existing) {
+          this.knownPaths.add(path.join(dir, name).toLowerCase());
+        }
+      } catch {
+        // skip unreadable directory
+      }
+    }
   }
 
   /**
@@ -184,7 +212,7 @@ class DesktopAutoWatcher {
 
       try {
         const w = fs.watch(dir, { persistent: false }, (_eventType, filename) => {
-          if (!filename) return;
+          if (!filename || this.suspendCount > 0) return;
           const name = String(filename);
           if (IGNORED_TEMP_RE.test(name)) return;
 
@@ -370,7 +398,7 @@ class DesktopAutoWatcher {
   }
 
   private async flushPending(): Promise<void> {
-    if (this.processing || this.pendingItems.size === 0) return;
+    if (this.processing || this.suspendCount > 0 || this.pendingItems.size === 0) return;
     this.processing = true;
 
     const batch = Array.from(this.pendingItems.entries());

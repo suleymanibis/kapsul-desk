@@ -22,4 +22,5 @@
   - Store `.appx` paketi imzasız üretilir (`CSC_IDENTITY_AUTO_DISCOVERY=false`), imzalamayı Microsoft Store yapar.
 - **Sürümleme:** SemVer `X.Y.Z` (3 parça) kullan; Store 4. parça `.0` otomatik eklenir.
 - **6 Dil Zorunluluğu (`tr|en|de|es|fr|pt`):** Bileşenlerde ve servislerde 2-dilli `isEn` / `lang !== 'tr'` / `lang === 'en'` ternaries kullanma; tüm yeni metinleri `src/i18n/locales/*.ts` veya strict `Record<AppLanguage, ...>` sözlükleriyle 6 dilde yaz ve sıralama/tarih/büyük harf işlemlerinde `getLocaleTag(lang)` kullan.
+- **Grup Profili & İzleyici Güvenliği:** `DesktopGroupsState.workArea` her zaman Electron DIP biriminde paylaşılır (Win32 fiziksel piksellerle karıştırılmaz). Profil/şablon geçişleri ve toplu geri yüklemeler `desktopAutoWatcher.suspend()`/`resume()` ile sarmalanır; profil/şablon uygularken tüm `passwordProtected` (kilitli veya açık) gizli gruplar korunur.
 - **Gizlilik / Telemetri:** Hesap, reklam veya kullanım telemetrisi ekleme; tüm analizler yerel çalışır.

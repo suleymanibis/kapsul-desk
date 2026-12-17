@@ -409,7 +409,14 @@ export async function applyImportedBackup(payload: KapsulBackupPayload): Promise
     if (Array.isArray(payload.savedGroupProfiles)) {
       data.savedGroupProfiles = payload.savedGroupProfiles.map((p) => ({
         ...p,
-        groups: p.groups.map((g) => ({ ...g, matchGroups: [...g.matchGroups] })),
+        groups: p.groups.map((g) => ({
+          ...g,
+          matchGroups: [...g.matchGroups],
+          ...(Array.isArray(g.pinnedItemKeys) && g.pinnedItemKeys.length > 0
+            ? { pinnedItemKeys: [...g.pinnedItemKeys] }
+            : {}),
+          ...(g.weatherConfig ? { weatherConfig: { ...g.weatherConfig } } : {}),
+        })),
       }));
     }
     return data;
@@ -499,18 +506,52 @@ export async function saveNamedGroupProfile(input: {
   if (!Array.isArray(input.groups) || input.groups.length === 0) {
     throw new Error('Profilde en az bir grup bulunmalıdır.');
   }
-  const clonedGroups: DesktopGroupProfileSlot[] = input.groups.slice(0, 7).map((g) => ({
-    title: (g.title || 'Grup').trim().slice(0, 48) || 'Grup',
-    kind: g.kind === 'todo' || g.kind === 'weather' ? g.kind : 'files',
-    color: /^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#6b8cae',
-    bgOpacity: Math.max(0.15, Math.min(0.95, Number(g.bgOpacity) || 0.72)),
-    xPct: Math.max(0, Math.min(92, Number(g.xPct) || 2)),
-    yPct: Math.max(0, Math.min(92, Number(g.yPct) || 3)),
-    wPct: Math.max(12, Math.min(96, Number(g.wPct) || 28)),
-    hPct: Math.max(14, Math.min(96, Number(g.hPct) || 40)),
-    matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
-    isFallback: g.isFallback ? true : undefined,
-  }));
+  const clonedGroups: DesktopGroupProfileSlot[] = input.groups.slice(0, 7).map((g) => {
+    const kind = g.kind === 'todo' || g.kind === 'weather' ? g.kind : 'files';
+    const pinnedItemKeys = Array.isArray(g.pinnedItemKeys)
+      ? Array.from(
+          new Set(
+            g.pinnedItemKeys
+              .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+              .map((k) => k.trim().toLowerCase())
+          )
+        ).slice(0, 200)
+      : undefined;
+    const weatherConfig =
+      kind === 'weather' && g.weatherConfig
+        ? {
+            mode: g.weatherConfig.mode === 'manual' ? ('manual' as const) : ('auto' as const),
+            city: (g.weatherConfig.city || '').trim().slice(0, 80),
+            ...(g.weatherConfig.country
+              ? { country: g.weatherConfig.country.trim().slice(0, 60) }
+              : {}),
+            ...(Number.isFinite(g.weatherConfig.latitude)
+              ? { latitude: g.weatherConfig.latitude }
+              : {}),
+            ...(Number.isFinite(g.weatherConfig.longitude)
+              ? { longitude: g.weatherConfig.longitude }
+              : {}),
+            unit: g.weatherConfig.unit === 'f' ? ('f' as const) : ('c' as const),
+          }
+        : undefined;
+    return {
+      title: (g.title || 'Grup').trim().slice(0, 48) || 'Grup',
+      kind,
+      color: /^#[0-9a-f]{6}$/i.test(g.color || '') ? g.color : '#6b8cae',
+      bgOpacity: Math.max(0.15, Math.min(0.95, Number(g.bgOpacity) || 0.72)),
+      ...(g.blurEnabled !== undefined ? { blurEnabled: Boolean(g.blurEnabled) } : {}),
+      ...(g.locked ? { locked: true } : {}),
+      ...(g.collapsed ? { collapsed: true } : {}),
+      xPct: Math.max(0, Math.min(92, Number(g.xPct) || 2)),
+      yPct: Math.max(0, Math.min(92, Number(g.yPct) || 3)),
+      wPct: Math.max(12, Math.min(96, Number(g.wPct) || 28)),
+      hPct: Math.max(14, Math.min(96, Number(g.hPct) || 40)),
+      matchGroups: Array.isArray(g.matchGroups) ? [...g.matchGroups] : [],
+      isFallback: g.isFallback ? true : undefined,
+      ...(pinnedItemKeys && pinnedItemKeys.length > 0 ? { pinnedItemKeys } : {}),
+      ...(weatherConfig ? { weatherConfig } : {}),
+    };
+  });
 
   return mutateUserData((data) => {
     const now = new Date().toISOString();

@@ -333,6 +333,7 @@ async function broadcastDesktopGroupsState(): Promise<void> {
     enabled: data.settings.desktopGroupsEnabled,
     contextMenuEnabled: data.settings.desktopContextMenuEnabled,
     groups: safeGroups,
+    workArea: getPrimaryWorkArea(),
   };
   safeSend('groups:changed', state);
   safeSendToOverlay('groups:changed', state);
@@ -835,12 +836,17 @@ function updateTrayMenu(): void {
       submenu: cachedSavedGroupProfiles.map((p) => ({
         label: p.name,
         click: async () => {
-          await applyDesktopGroupProfile({
-            profile: p,
-            workArea: getPrimaryWorkArea(),
-            lang: currentLanguage,
-            autoPopulateDesktop: true,
-          });
+          desktopAutoWatcher.suspend();
+          try {
+            await applyDesktopGroupProfile({
+              profile: p,
+              workArea: getPrimaryWorkArea(),
+              lang: currentLanguage,
+              autoPopulateDesktop: true,
+            });
+          } finally {
+            await desktopAutoWatcher.resume();
+          }
           if (!currentDesktopGroupsEnabled) {
             currentDesktopGroupsEnabled = true;
             await updateAppSettings({ desktopGroupsEnabled: true });
@@ -1358,6 +1364,7 @@ function registerIpcHandlers(): void {
       enabled: data.settings.desktopGroupsEnabled,
       contextMenuEnabled: data.settings.desktopContextMenuEnabled,
       groups: sanitizeDesktopGroupsForRenderer(data.desktopGroups),
+      workArea: getPrimaryWorkArea(),
     };
   });
   ipcMain.handle(
@@ -1398,7 +1405,7 @@ function registerIpcHandlers(): void {
                 desktopAutoWatcher.markKnownPath(it.originalPath);
               }
             }
-            await deleteDesktopGroup(createdId);
+            await deleteDesktopGroup(createdId, { lang: currentLanguage });
             await broadcastDesktopGroupsState();
           },
           redo: async () => {
@@ -1462,13 +1469,13 @@ function registerIpcHandlers(): void {
         const beforePatch: Partial<
           Pick<
             DesktopGroupWindow,
-            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed'
           >
         > = {};
         const afterPatch: Partial<
           Pick<
             DesktopGroupWindow,
-            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'locked' | 'collapsed'
+            'title' | 'x' | 'y' | 'width' | 'height' | 'color' | 'bgOpacity' | 'blurEnabled' | 'locked' | 'collapsed'
           >
         > = {};
         const keys = [
@@ -1479,6 +1486,7 @@ function registerIpcHandlers(): void {
           'height',
           'color',
           'bgOpacity',
+          'blurEnabled',
           'locked',
           'collapsed',
         ] as const;
@@ -1621,28 +1629,38 @@ function registerIpcHandlers(): void {
     }
   );
   ipcMain.handle('groups:delete', async (_event, groupId: string) => {
-    const target = (await listDesktopGroups()).find((g) => g.id === groupId);
-    for (const it of target?.items ?? []) {
-      if (it.storageMode === 'vaulted' && it.originalPath) {
-        desktopAutoWatcher.markKnownPath(it.originalPath);
-      }
-    }
-    const res = await deleteDesktopGroup(groupId);
-    await broadcastDesktopGroupsState();
-    return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
-  });
-  ipcMain.handle('groups:restoreAll', async (_event, clearGroups?: boolean) => {
-    const existingGroups = await listDesktopGroups();
-    for (const g of existingGroups) {
-      for (const it of g.items) {
+    desktopAutoWatcher.suspend();
+    try {
+      const target = (await listDesktopGroups()).find((g) => g.id === groupId);
+      for (const it of target?.items ?? []) {
         if (it.storageMode === 'vaulted' && it.originalPath) {
           desktopAutoWatcher.markKnownPath(it.originalPath);
         }
       }
+      const res = await deleteDesktopGroup(groupId, { lang: currentLanguage });
+      await broadcastDesktopGroupsState();
+      return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+    } finally {
+      await desktopAutoWatcher.resume();
     }
-    const res = await restoreAllVaultedDesktopItems({ clearGroups: Boolean(clearGroups) });
-    await broadcastDesktopGroupsState();
-    return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+  });
+  ipcMain.handle('groups:restoreAll', async (_event, clearGroups?: boolean) => {
+    desktopAutoWatcher.suspend();
+    try {
+      const existingGroups = await listDesktopGroups();
+      for (const g of existingGroups) {
+        for (const it of g.items) {
+          if (it.storageMode === 'vaulted' && it.originalPath) {
+            desktopAutoWatcher.markKnownPath(it.originalPath);
+          }
+        }
+      }
+      const res = await restoreAllVaultedDesktopItems({ clearGroups: Boolean(clearGroups) });
+      await broadcastDesktopGroupsState();
+      return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
+    } finally {
+      await desktopAutoWatcher.resume();
+    }
   });
   ipcMain.handle(
     'groups:setPassword',
@@ -1753,12 +1771,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'groups:applyTemplate',
     async (_event, templateId: DesktopGroupTemplateId, autoPopulateDesktop = true) => {
-      const res = await applyDesktopGroupTemplate({
-        templateId,
-        workArea: getPrimaryWorkArea(),
-        lang: currentLanguage,
-        autoPopulateDesktop,
-      });
+      desktopAutoWatcher.suspend();
+      let res: { groups: DesktopGroupWindow[]; populatedCount: number };
+      try {
+        res = await applyDesktopGroupTemplate({
+          templateId,
+          workArea: getPrimaryWorkArea(),
+          lang: currentLanguage,
+          autoPopulateDesktop,
+        });
+      } finally {
+        await desktopAutoWatcher.resume();
+      }
       if (!currentDesktopGroupsEnabled) {
         currentDesktopGroupsEnabled = true;
         await updateAppSettings({ desktopGroupsEnabled: true });
@@ -1815,12 +1839,18 @@ function registerIpcHandlers(): void {
       if (!target) {
         throw new Error(mt().groupProfileNotFound);
       }
-      const res = await applyDesktopGroupProfile({
-        profile: target,
-        workArea: getPrimaryWorkArea(),
-        lang: currentLanguage,
-        autoPopulateDesktop,
-      });
+      desktopAutoWatcher.suspend();
+      let res: { groups: DesktopGroupWindow[]; populatedCount: number };
+      try {
+        res = await applyDesktopGroupProfile({
+          profile: target,
+          workArea: getPrimaryWorkArea(),
+          lang: currentLanguage,
+          autoPopulateDesktop,
+        });
+      } finally {
+        await desktopAutoWatcher.resume();
+      }
       if (!currentDesktopGroupsEnabled) {
         currentDesktopGroupsEnabled = true;
         await updateAppSettings({ desktopGroupsEnabled: true });

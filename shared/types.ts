@@ -897,12 +897,19 @@ export interface DesktopGroupProfileSlot {
   kind?: DesktopGroupKind;
   color: string;
   bgOpacity: number;
+  blurEnabled?: boolean;
+  locked?: boolean;
+  collapsed?: boolean;
   xPct: number;
   yPct: number;
   wPct: number;
   hPct: number;
   matchGroups: SemanticDesktopGroup[];
   isFallback?: boolean;
+  /** Optional saved desktop item keys (lowercase filename or system:<id>) to restore manual placement */
+  pinnedItemKeys?: string[];
+  /** Preserved location & unit settings for 'weather' widget slots */
+  weatherConfig?: DesktopWeatherConfig;
 }
 
 export interface NamedDesktopGroupProfile {
@@ -1024,6 +1031,8 @@ export interface DesktopGroupsState {
   enabled: boolean;
   contextMenuEnabled: boolean;
   groups: DesktopGroupWindow[];
+  /** Primary display workArea in Electron DIPs so preview & profile capture match overlay coords 1:1 */
+  workArea?: { x: number; y: number; width: number; height: number };
 }
 
 export interface ActiveWallpaperInfo {

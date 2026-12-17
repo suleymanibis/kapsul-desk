@@ -385,6 +385,7 @@ interface GroupsLivePreviewProps {
   onSelectGroup: (groupId: string) => void;
   previewTemplateId?: DesktopGroupTemplateId | null;
   liveDesktop: LiveDesktopState | null;
+  workArea?: { x: number; y: number; width: number; height: number };
   wallpaperUrl?: string | null;
   enabled: boolean;
 }
@@ -395,6 +396,7 @@ export function GroupsLivePreview({
   onSelectGroup,
   previewTemplateId,
   liveDesktop,
+  workArea,
   wallpaperUrl,
   enabled,
 }: GroupsLivePreviewProps) {
@@ -403,6 +405,9 @@ export function GroupsLivePreview({
 
   const screenW = liveDesktop?.screenWidth || 1920;
   const screenH = liveDesktop?.screenHeight || 1080;
+  const layoutW = workArea?.width || liveDesktop?.workArea.width || screenW;
+  const layoutH = workArea?.height || liveDesktop?.workArea.height || screenH;
+  const fileGroupCount = groups.filter((g) => !g.kind || g.kind === 'files').length;
 
   // Hydrate icons for ALL items inside every group AND loose desktop icons
   const allIconPaths = useMemo(() => {
@@ -491,7 +496,7 @@ export function GroupsLivePreview({
           </span>
           <span>·</span>
           <span>
-            {groups.length}/5 {ui.groupsUnit}
+            {fileGroupCount}/5 {ui.groupsUnit}
           </span>
           {!enabled && (
             <span className="risk-pill review" style={{ marginLeft: 4 }}>
@@ -562,12 +567,12 @@ export function GroupsLivePreview({
           ) : (
             groups.map((g) => {
               const isSelected = g.id === selectedGroupId;
-              const leftPct = Math.max(0, Math.min(92, (g.x / screenW) * 100));
-              const topPct = Math.max(0, Math.min(88, (g.y / screenH) * 100));
-              const widthPct = Math.max(14, Math.min(100 - leftPct, (g.width / screenW) * 100));
+              const leftPct = Math.max(0, Math.min(92, (g.x / layoutW) * 100));
+              const topPct = Math.max(0, Math.min(88, (g.y / layoutH) * 100));
+              const widthPct = Math.max(14, Math.min(100 - leftPct, (g.width / layoutW) * 100));
               const heightPct = g.collapsed
                 ? 8
-                : Math.max(14, Math.min(96 - topPct, (g.height / screenH) * 100));
+                : Math.max(14, Math.min(96 - topPct, (g.height / layoutH) * 100));
               const isVaultLocked = Boolean(g.isPasswordLocked);
               const count =
                 g.kind === 'todo'

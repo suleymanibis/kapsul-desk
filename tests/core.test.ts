@@ -43,7 +43,7 @@ import {
   MAX_WATCHED_FOLDERS,
   normalizeWatchedFolderPaths,
 } from '../electron/services/folderWatcher';
-import { IGNORED_TEMP_RE, pickDesktopGroupForItem } from '../electron/services/desktopWatcher';
+import { desktopAutoWatcher, IGNORED_TEMP_RE, pickDesktopGroupForItem } from '../electron/services/desktopWatcher';
 import { getKnownWindowsPaths } from '../electron/services/windowsPaths';
 import { getSystemTelemetry } from '../electron/services/systemInfo';
 import { extractProcessCandidates } from '../electron/services/windowActivator';
@@ -55,6 +55,8 @@ import {
   addTodoToDesktopGroup,
   applyDesktopGroupProfile,
   applyDesktopGroupTemplate,
+  buildDesktopItemProfileKey,
+  buildElevatedPowerShellCommand,
   buildGroupProfileSlotsFromGroups,
   createDesktopGroup,
   deleteDesktopGroup,
@@ -3735,5 +3737,176 @@ describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup
     expect(outStream.destroyed).toBe(true);
     await fs.rm(tmpFile, { force: true });
     await expect(fs.access(tmpFile)).rejects.toThrow();
+  });
+
+  it('preserves pinned/collapsed/blur/weather state and exact manual item placements across custom profile save, backup, and apply', async () => {
+    const wa = { x: 0, y: 0, width: 1536, height: 816 };
+    const fakeDesk = path.join(tmpRoot, 'custom-prof-desk');
+    await fs.mkdir(fakeDesk, { recursive: true });
+    await fs.writeFile(path.join(fakeDesk, 'AlphaNote.txt'), 'a', 'utf-8');
+    await fs.writeFile(path.join(fakeDesk, '.env'), 'SECRET=1', 'utf-8');
+    await fs.writeFile(path.join(fakeDesk, 'MyCustomApp.lnk'), 'lnk', 'utf-8');
+    await fs.writeFile(path.join(fakeDesk, 'desktop.ini'), 'ignore', 'utf-8');
+
+    const g1 = await createDesktopGroup({
+      title: 'Sabit Projeler',
+      matchGroups: ['documents'],
+      blurEnabled: false,
+      workArea: wa,
+      lang: 'tr',
+    });
+    const g2 = await createDesktopGroup({
+      title: 'Araçlar',
+      matchGroups: [],
+      workArea: wa,
+      lang: 'tr',
+    });
+    const gw = await createDesktopGroup({ kind: 'weather', workArea: wa, lang: 'tr' });
+    await updateWeatherConfigInDesktopGroup(gw.group.id, {
+      mode: 'manual',
+      city: 'Istanbul',
+      country: 'Turkey',
+      latitude: 41.01,
+      longitude: 28.97,
+      unit: 'f',
+    });
+    await updateDesktopGroupProps(g1.group.id, { locked: true, collapsed: true }, wa);
+    await addItemsToDesktopGroup(g1.group.id, [path.join(fakeDesk, 'MyCustomApp.lnk')], {
+      userDesktopOverride: fakeDesk,
+      publicDesktopOverride: '',
+      expandOnAdd: false,
+    });
+    await addItemsToDesktopGroup(
+      g2.group.id,
+      [path.join(fakeDesk, 'AlphaNote.txt'), path.join(fakeDesk, '.env')],
+      {
+        userDesktopOverride: fakeDesk,
+        publicDesktopOverride: '',
+      }
+    );
+    await addSystemIconsToDesktopGroup(g1.group.id, ['recycle-bin'], {
+      lang: 'tr',
+      hideOnDesktop: false,
+      expandOnAdd: false,
+    });
+
+    const currentGroups = (await loadUserData()).desktopGroups;
+    const slots = buildGroupProfileSlotsFromGroups(currentGroups, wa);
+    const saved = await saveNamedGroupProfile({ name: 'Çalışma Düzenim', groups: slots });
+
+    // Backup round-trip must preserve locked, collapsed, blurEnabled, weatherConfig, and pinnedItemKeys
+    const backup = buildPortableBackup(await loadUserData(), '1.9.11');
+    const parsed = parseAndValidateBackup(JSON.stringify(backup));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      const impSlots = parsed.payload.savedGroupProfiles?.[0].groups ?? [];
+      const impG1 = impSlots.find((s) => s.title === 'Sabit Projeler')!;
+      const impGw = impSlots.find((s) => s.kind === 'weather')!;
+      expect(impG1.locked).toBe(true);
+      expect(impG1.collapsed).toBe(true);
+      expect(impG1.blurEnabled).toBe(false);
+      expect(impG1.pinnedItemKeys).toContain('mycustomapp.lnk');
+      expect(impG1.pinnedItemKeys).toContain('system:recycle-bin');
+      expect(impGw.weatherConfig?.city).toBe('Istanbul');
+      expect(impGw.weatherConfig?.unit).toBe('f');
+    }
+
+    // Activate custom profile -> ZERO icons remain outside groups & pinned/collapsed/blur/weather states survive
+    const applied = await applyDesktopGroupProfile({
+      profile: saved.profile,
+      workArea: wa,
+      lang: 'tr',
+      autoPopulateDesktop: true,
+      userDesktopOverride: fakeDesk,
+      systemIconsOverride: ['recycle-bin'],
+    });
+
+    const remainingOnDesk = (await fs.readdir(fakeDesk)).filter((n) => n !== 'desktop.ini');
+    expect(remainingOnDesk).toEqual([]);
+    expect(applied.populatedCount).toBe(4);
+
+    const restoredG1 = applied.groups.find((g) => g.title === 'Sabit Projeler')!;
+    const restoredG2 = applied.groups.find((g) => g.title === 'Araçlar')!;
+    const restoredGw = applied.groups.find((g) => g.kind === 'weather')!;
+    expect(restoredG1.locked).toBe(true);
+    expect(restoredG1.collapsed).toBe(true);
+    expect(restoredG1.blurEnabled).toBe(false);
+    expect(restoredG1.items.map((i) => buildDesktopItemProfileKey(i))).toContain('mycustomapp.lnk');
+    expect(restoredG1.items.map((i) => buildDesktopItemProfileKey(i))).toContain('system:recycle-bin');
+    expect(restoredG2.locked).toBe(false);
+    expect(restoredG2.items.map((i) => buildDesktopItemProfileKey(i))).toContain('.env');
+    expect(restoredGw.weatherConfig?.city).toBe('Istanbul');
+    expect(restoredGw.weatherConfig?.unit).toBe('f');
+  });
+
+  it('preserves unlocked private vault groups during profile switches, quotes elevated PS paths with spaces, and supports ref-counted watcher suspend', async () => {
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    const fakeDesk = path.join(tmpRoot, 'priv-prof-desk');
+    await fs.mkdir(fakeDesk, { recursive: true });
+    await fs.writeFile(path.join(fakeDesk, 'secret.txt'), 'top-secret', 'utf-8');
+
+    // Create a private group (auto-unlocked upon creation) and put secret.txt inside
+    const priv = await createDesktopGroup({
+      title: 'Özel Kasa',
+      password: 'mypwd',
+      workArea: wa,
+      lang: 'tr',
+    });
+    await addItemsToDesktopGroup(priv.group.id, [path.join(fakeDesk, 'secret.txt')], {
+      userDesktopOverride: fakeDesk,
+      publicDesktopOverride: '',
+    });
+
+    // Also put a brand-new desktop file with the SAME name (secret.txt) on Desktop
+    await fs.writeFile(path.join(fakeDesk, 'secret.txt'), 'public-copy', 'utf-8');
+    await fs.writeFile(path.join(fakeDesk, 'GameLauncher.url'), 'URL=steam://rungameid/570', 'utf-8');
+
+    const prof = await saveNamedGroupProfile({
+      name: 'Oyun Profili',
+      groups: [
+        {
+          title: 'Oyunlar',
+          kind: 'files',
+          color: '#6b8cae',
+          bgOpacity: 0.72,
+          locked: true,
+          xPct: 2,
+          yPct: 4,
+          wPct: 30,
+          hPct: 40,
+          matchGroups: [],
+        },
+      ],
+    });
+
+    const applied = await applyDesktopGroupProfile({
+      profile: prof.profile,
+      workArea: wa,
+      lang: 'tr',
+      autoPopulateDesktop: true,
+      userDesktopOverride: fakeDesk,
+      systemIconsOverride: [],
+    });
+
+    // Unlocked private group must survive untouched AND brand-new desktop files (even same filename!) must be captured
+    expect(applied.groups.some((g) => g.id === priv.group.id && g.passwordProtected)).toBe(true);
+    const gamesGrp = applied.groups.find((g) => g.title === 'Oyunlar')!;
+    expect(gamesGrp.locked).toBe(true);
+    expect(gamesGrp.items.length).toBe(2);
+    expect((await fs.readdir(fakeDesk)).length).toBe(0);
+
+    // Elevated PowerShell command must quote script paths containing spaces and apostrophes safely
+    const cmd = buildElevatedPowerShellCommand("C:\\Users\\Suleyman O'Ibis\\AppData\\Roaming\\kapsul.ps1");
+    expect(cmd).toContain('-File "C:\\Users\\Suleyman O\'\'Ibis\\AppData\\Roaming\\kapsul.ps1"');
+
+    // Ref-counted desktopAutoWatcher suspend/resume
+    expect(desktopAutoWatcher.isSuspended()).toBe(false);
+    desktopAutoWatcher.suspend();
+    desktopAutoWatcher.suspend();
+    expect(desktopAutoWatcher.isSuspended()).toBe(true);
+    await desktopAutoWatcher.resume();
+    expect(desktopAutoWatcher.isSuspended()).toBe(true);
+    await desktopAutoWatcher.resume();
+    expect(desktopAutoWatcher.isSuspended()).toBe(false);
   });
 });
