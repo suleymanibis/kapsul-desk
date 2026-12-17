@@ -8,6 +8,7 @@ import {
   FolderPlus,
   Pencil,
   Play,
+  Search,
   Sparkles,
   TextCursorInput,
   X,
@@ -41,7 +42,7 @@ const GROUP_COLORS: Record<SubfolderCategoryGroup, string> = {
   Diger: '#a3a8b8',
 };
 
-type ToolDrawer = 'none' | 'move' | 'bulk-rename' | 'auto-group';
+type ToolDrawer = 'none' | 'create' | 'move' | 'bulk-rename' | 'auto-group';
 
 interface SubfolderUi {
   readSubfoldersFailed: string;
@@ -382,6 +383,7 @@ export function SubfolderManagerPanel({
     try {
       await window.kapsul.subfolder.create(folderPath, trimmed);
       setNewFolderName('');
+      setDrawer('none');
       await loadSubfolders();
       await onChanged(ui.createdSubfolder(trimmed));
     } catch (err) {
@@ -506,30 +508,36 @@ export function SubfolderManagerPanel({
   const renameConflicts = renamePreview.filter((i) => i.conflict).length;
 
   return (
-    <div>
-      <div className="options-bar" style={{ justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+    <div className="folder-tab-stack">
+      <div className="folder-controls-card subfolder-toolbar">
+        <div className="settings-search-box folder-table-search">
+          <Search size={13} className="settings-search-icon" />
           <input
-            className="text-input"
-            style={{ width: 200 }}
-            placeholder={t('newSubfolderPlaceholder')}
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleCreateFolder();
-            }}
+            type="text"
+            className="settings-search-input"
+            placeholder={t('filterSubfoldersPlaceholder')}
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
           />
+          {filterText && (
+            <button
+              type="button"
+              className="settings-search-clear"
+              onClick={() => setFilterText('')}
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
           <button
-            className="btn btn-sm"
-            disabled={!newFolderName.trim() || busy}
-            onClick={handleCreateFolder}
+            className={`btn btn-sm ${drawer === 'create' ? 'btn-primary' : ''}`}
+            onClick={() => setDrawer(drawer === 'create' ? 'none' : 'create')}
           >
             <FolderPlus size={13} />
             {t('createBtn')}
           </button>
-        </div>
-
-        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
           <button
             className={`btn btn-sm ${drawer === 'move' ? 'btn-primary' : ''}`}
             disabled={selectedPaths.size === 0}
@@ -537,7 +545,7 @@ export function SubfolderManagerPanel({
           >
             <FolderInput size={13} />
             {t('moveToOtherBtn')}
-            <span className="btn-count">{selectedPaths.size}</span>
+            {selectedPaths.size > 0 && <span className="btn-count">{selectedPaths.size}</span>}
           </button>
           <button
             className={`btn btn-sm ${drawer === 'bulk-rename' ? 'btn-primary' : ''}`}
@@ -557,6 +565,42 @@ export function SubfolderManagerPanel({
           </button>
         </div>
       </div>
+
+      {drawer === 'create' && (
+        <div className="panel" style={{ borderColor: 'var(--border-strong)' }}>
+          <div className="panel-head">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <FolderPlus size={15} color="var(--ink-secondary)" />
+              <h3>{t('newSubfolderPlaceholder')}</h3>
+            </div>
+            <button className="icon-btn" onClick={() => setDrawer('none')}>
+              <X size={14} />
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              className="text-input"
+              style={{ flex: '1 1 240px', maxWidth: 360 }}
+              autoFocus
+              placeholder={t('newSubfolderPlaceholder')}
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleCreateFolder();
+                if (e.key === 'Escape') setDrawer('none');
+              }}
+            />
+            <button
+              className="btn btn-sm btn-primary"
+              disabled={!newFolderName.trim() || busy}
+              onClick={handleCreateFolder}
+            >
+              <FolderPlus size={13} />
+              {t('createBtn')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {drawer === 'move' && selectedPaths.size > 0 && (
         <div className="panel" style={{ borderColor: 'var(--accent-amber-border)' }}>
@@ -871,15 +915,15 @@ export function SubfolderManagerPanel({
         <div className="panel-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <h3>{t('subfoldersHeading')}</h3>
-            <span className="nav-badge">{subfolders.length}</span>
+            <span className="nav-badge mono">
+              {filterText.trim() ? `${filteredSubfolders.length} / ${subfolders.length}` : subfolders.length}
+            </span>
           </div>
-          <input
-            className="text-input"
-            style={{ width: 220 }}
-            placeholder={t('filterSubfoldersPlaceholder')}
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-          />
+          {selectedPaths.size > 0 && (
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+              {selectedPaths.size} / {subfolders.length}
+            </span>
+          )}
         </div>
 
         {loading ? (
