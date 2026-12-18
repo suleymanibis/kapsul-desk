@@ -221,6 +221,34 @@ export const FR_LOCALE: LocaleBundle = {
       badge: 'Régénérable',
       badgeTone: 'info',
     },
+    'app-caches': {
+      title: 'Caches des applications',
+      description:
+        'Caches de Discord, Spotify, VS Code, Slack et Teams. Vos sessions et paramètres restent intacts.',
+      badge: 'Régénérable',
+      badgeTone: 'info',
+    },
+    'windows-logs': {
+      title: 'Journaux système et apps',
+      description:
+        'Anciens fichiers .log tronqués ou nettoyés en toute sécurité sans perturber les services actifs.',
+      badge: 'Journaux',
+      badgeTone: 'neutral',
+    },
+    'sqlite-vacuum': {
+      title: 'Compactage SQLite (VACUUM)',
+      description:
+        'Récupère les pages libres des bases SQLite des navigateurs sans supprimer l’historique ni les favoris.',
+      badge: 'Sans perte',
+      badgeTone: 'info',
+    },
+    'explorer-mru': {
+      title: 'Historique Explorateur & MRU',
+      description:
+        'Clés de Registre RunMRU, TypedPaths, historique de recherche et raccourcis Récents de Windows.',
+      badge: 'Confidentialité / MRU',
+      badgeTone: 'review',
+    },
   },
 
   subfolderGroups: {

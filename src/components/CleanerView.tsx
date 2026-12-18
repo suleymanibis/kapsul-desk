@@ -19,6 +19,7 @@ import type {
   DiskAnalysisResult,
   AppLanguage,
   JunkCategoryId,
+  JunkCleanMode,
   JunkCleanProgress,
   JunkCleanResult,
   JunkScanResult,
@@ -60,7 +61,15 @@ interface CleanerUI {
   selectedItemsSummary: (selected: string, total: string) => string;
   lastCleanStats: (deleted: number, skipped: number, failed: number) => string;
   selectedCategoriesLabel: string;
-  confirmCleanDesc: (count: string, size: string, permanent: boolean) => ReactNode;
+  modeShredBtn: string;
+  modalShredTitle: string;
+  modalShredConfirm: string;
+  runningAppsWarn: (apps: string[]) => string;
+  shreddedWord: string;
+  vacuumedWord: string;
+  truncatedWord: string;
+  registryWord: string;
+  confirmCleanDesc: (count: string, size: string, mode: JunkCleanMode) => ReactNode;
   confirmNmDesc: (count: number, size: string, permanent: boolean) => ReactNode;
 }
 
@@ -99,12 +108,22 @@ const UI: Record<AppLanguage, CleanerUI> = {
     lastCleanStats: (deleted, skipped, failed) =>
       `${deleted} silindi · ${skipped} atlandı · ${failed} silinemedi`,
     selectedCategoriesLabel: 'Seçili kategoriler:',
-    confirmCleanDesc: (count, size, permanent) => (
+    modeShredBtn: 'Parçala (Shred)',
+    modalShredTitle: 'Güvenli Parçalama (Shred)',
+    modalShredConfirm: 'Güvenli Parçala',
+    runningAppsWarn: (apps) => `Açık uygulama: ${apps.join(', ')} (kilitli dosyalar atlanabilir)`,
+    shreddedWord: 'parçalandı',
+    vacuumedWord: 'SQLite sıkıştırıldı',
+    truncatedWord: 'sıfırlandı',
+    registryWord: 'kayıt defteri',
+    confirmCleanDesc: (count, size, mode) => (
       <>
-        Toplam <strong>{count}</strong> dosya (<strong>{size}</strong>){' '}
-        {permanent
-          ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
-          : 'Windows Geri Dönüşüm Kutusuna taşınacak.'}
+        Toplam <strong>{count}</strong> öğe (<strong>{size}</strong>){' '}
+        {mode === 'shred'
+          ? 'üzerine rastgele veri yazılarak güvenli biçimde parçalanacak. Bu işlem geri alınamaz.'
+          : mode === 'permanent'
+            ? 'kalıcı olarak silinecek. Bu işlem geri alınamaz.'
+            : 'Windows Geri Dönüşüm Kutusuna taşınacak (SQLite/Kayıt Defteri kuralları yerinde uygulanır).'}
       </>
     ),
     confirmNmDesc: (count, size, permanent) => (
@@ -149,12 +168,22 @@ const UI: Record<AppLanguage, CleanerUI> = {
     lastCleanStats: (deleted, skipped, failed) =>
       `${deleted} deleted · ${skipped} skipped · ${failed} unable to delete`,
     selectedCategoriesLabel: 'Selected categories:',
-    confirmCleanDesc: (count, size, permanent) => (
+    modeShredBtn: 'Shred',
+    modalShredTitle: 'Secure Shred Confirmation',
+    modalShredConfirm: 'Shred Permanently',
+    runningAppsWarn: (apps) => `Running: ${apps.join(', ')} (locked files may be skipped)`,
+    shreddedWord: 'shredded',
+    vacuumedWord: 'SQLite vacuumed',
+    truncatedWord: 'truncated',
+    registryWord: 'registry',
+    confirmCleanDesc: (count, size, mode) => (
       <>
-        <strong>{count}</strong> files totaling <strong>{size}</strong> will be{' '}
-        {permanent
-          ? 'permanently deleted. This cannot be undone.'
-          : 'moved to the Windows Recycle Bin.'}
+        <strong>{count}</strong> items totaling <strong>{size}</strong> will be{' '}
+        {mode === 'shred'
+          ? 'overwritten with random bytes and permanently shredded. This cannot be undone.'
+          : mode === 'permanent'
+            ? 'permanently deleted. This cannot be undone.'
+            : 'moved to the Windows Recycle Bin (SQLite/Registry rules apply in place).'}
       </>
     ),
     confirmNmDesc: (count, size, permanent) => (
@@ -202,12 +231,22 @@ const UI: Record<AppLanguage, CleanerUI> = {
     lastCleanStats: (deleted, skipped, failed) =>
       `${deleted} gelöscht · ${skipped} übersprungen · ${failed} nicht löschbar`,
     selectedCategoriesLabel: 'Ausgewählte Kategorien:',
-    confirmCleanDesc: (count, size, permanent) => (
+    modeShredBtn: 'Schreddern',
+    modalShredTitle: 'Sicher schreddern bestätigen',
+    modalShredConfirm: 'Dauerhaft schreddern',
+    runningAppsWarn: (apps) => `Aktiv: ${apps.join(', ')} (gesperrte Dateien werden ggf. übersprungen)`,
+    shreddedWord: 'geschreddert',
+    vacuumedWord: 'SQLite komprimiert',
+    truncatedWord: 'geleert',
+    registryWord: 'Registry',
+    confirmCleanDesc: (count, size, mode) => (
       <>
-        <strong>{count}</strong> Dateien mit insgesamt <strong>{size}</strong> werden{' '}
-        {permanent
-          ? 'dauerhaft gelöscht. Dies kann nicht rückgängig gemacht werden.'
-          : 'in den Windows-Papierkorb verschoben.'}
+        <strong>{count}</strong> Einträge mit insgesamt <strong>{size}</strong> werden{' '}
+        {mode === 'shred'
+          ? 'mit Zufallsdaten überschrieben und unwiderruflich geschreddert.'
+          : mode === 'permanent'
+            ? 'dauerhaft gelöscht. Dies kann nicht rückgängig gemacht werden.'
+            : 'in den Windows-Papierkorb verschoben (SQLite/Registry direkt ausgeführt).'}
       </>
     ),
     confirmNmDesc: (count, size, permanent) => (
@@ -255,14 +294,24 @@ const UI: Record<AppLanguage, CleanerUI> = {
     lastCleanStats: (deleted, skipped, failed) =>
       `${deleted} eliminados · ${skipped} omitidos · ${failed} no eliminados`,
     selectedCategoriesLabel: 'Categorías seleccionadas:',
-    confirmCleanDesc: (count, size, permanent) => (
+    modeShredBtn: 'Triturar',
+    modalShredTitle: 'Confirmar triturado seguro',
+    modalShredConfirm: 'Triturar permanentemente',
+    runningAppsWarn: (apps) => `En ejecución: ${apps.join(', ')} (archivos bloqueados se omitirán)`,
+    shreddedWord: 'triturados',
+    vacuumedWord: 'SQLite compactadas',
+    truncatedWord: 'truncados',
+    registryWord: 'registro',
+    confirmCleanDesc: (count, size, mode) => (
       <>
         Se{' '}
-        {permanent
-          ? 'eliminarán permanentemente'
-          : 'moverán a la Papelera de reciclaje de Windows'}{' '}
-        <strong>{count}</strong> archivos (<strong>{size}</strong>).
-        {permanent ? ' Esta acción no se puede deshacer.' : ''}
+        {mode === 'shred'
+          ? 'sobrescribirán con datos aleatorios y triturarán permanentemente'
+          : mode === 'permanent'
+            ? 'eliminarán permanentemente'
+            : 'moverán a la Papelera de reciclaje de Windows'}{' '}
+        <strong>{count}</strong> elementos (<strong>{size}</strong>).
+        {mode !== 'trash' ? ' Esta acción no se puede deshacer.' : ''}
       </>
     ),
     confirmNmDesc: (count, size, permanent) => (
@@ -313,12 +362,22 @@ const UI: Record<AppLanguage, CleanerUI> = {
     lastCleanStats: (deleted, skipped, failed) =>
       `${deleted} supprimés · ${skipped} ignorés · ${failed} non supprimés`,
     selectedCategoriesLabel: 'Catégories sélectionnées :',
-    confirmCleanDesc: (count, size, permanent) => (
+    modeShredBtn: 'Broyer',
+    modalShredTitle: 'Confirmer le broyage sécurisé',
+    modalShredConfirm: 'Broyer définitivement',
+    runningAppsWarn: (apps) => `En cours : ${apps.join(', ')} (fichiers verrouillés ignorés)`,
+    shreddedWord: 'broyés',
+    vacuumedWord: 'SQLite compactées',
+    truncatedWord: 'tronqués',
+    registryWord: 'registre',
+    confirmCleanDesc: (count, size, mode) => (
       <>
-        <strong>{count}</strong> fichiers totalisant <strong>{size}</strong> seront{' '}
-        {permanent
-          ? 'supprimés définitivement. Cette action est irréversible.'
-          : 'déplacés vers la Corbeille Windows.'}
+        <strong>{count}</strong> éléments totalisant <strong>{size}</strong> seront{' '}
+        {mode === 'shred'
+          ? 'écrasés par des données aléatoires puis broyés définitivement. Action irréversible.'
+          : mode === 'permanent'
+            ? 'supprimés définitivement. Cette action est irréversible.'
+            : 'déplacés vers la Corbeille Windows.'}
       </>
     ),
     confirmNmDesc: (count, size, permanent) => (
@@ -366,12 +425,22 @@ const UI: Record<AppLanguage, CleanerUI> = {
     lastCleanStats: (deleted, skipped, failed) =>
       `${deleted} excluídos · ${skipped} ignorados · ${failed} não excluídos`,
     selectedCategoriesLabel: 'Categorias selecionadas:',
-    confirmCleanDesc: (count, size, permanent) => (
+    modeShredBtn: 'Triturar',
+    modalShredTitle: 'Confirmar trituração segura',
+    modalShredConfirm: 'Triturar permanentemente',
+    runningAppsWarn: (apps) => `Em execução: ${apps.join(', ')} (arquivos em uso serão ignorados)`,
+    shreddedWord: 'triturados',
+    vacuumedWord: 'SQLite compactados',
+    truncatedWord: 'truncados',
+    registryWord: 'registro',
+    confirmCleanDesc: (count, size, mode) => (
       <>
-        <strong>{count}</strong> arquivos totalizando <strong>{size}</strong> serão{' '}
-        {permanent
-          ? 'excluídos permanentemente. Esta ação não pode ser desfeita.'
-          : 'movidos para a Lixeira do Windows.'}
+        <strong>{count}</strong> itens totalizando <strong>{size}</strong> serão{' '}
+        {mode === 'shred'
+          ? 'sobrescritos com bytes aleatórios e triturados permanentemente. Esta ação não pode ser desfeita.'
+          : mode === 'permanent'
+            ? 'excluídos permanentemente. Esta ação não pode ser desfeita.'
+            : 'movidos para a Lixeira do Windows.'}
       </>
     ),
     confirmNmDesc: (count, size, permanent) => (
@@ -435,8 +504,8 @@ export function CleanerView({
   const [selectedIds, setSelectedIds] = useState<Set<JunkCategoryId>>(new Set());
   const [excludedPaths, setExcludedPaths] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<JunkCategoryId>>(new Set());
-  // Recycle Bin is always the safe default (never pre-select Permanent deletion)
-  const [mode, setMode] = useState<'trash' | 'permanent'>('trash');
+  // Recycle Bin is always the safe default (never pre-select Permanent/Shred)
+  const [mode, setMode] = useState<JunkCleanMode>('trash');
   const [cleaning, setCleaning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<JunkCleanProgress | null>(null);
@@ -739,7 +808,7 @@ export function CleanerView({
     try {
       const res = await window.kapsul.disk.cleanNodeModules({
         paths: Array.from(selectedNmPaths),
-        mode,
+        mode: mode === 'trash' ? 'trash' : 'permanent',
       });
       onToast(
         ui.nmCleanedToast(res.cleanedCount, formatBytes(res.freedBytes)),
@@ -809,8 +878,23 @@ export function CleanerView({
                   GAMER
                 </span>
               )}
+              {cat.engineCommands?.includes('sqlite-vacuum') && (
+                <span className="risk-pill info">VACUUM</span>
+              )}
+              {cat.engineCommands?.includes('winreg-delete') && (
+                <span className="risk-pill neutral">REG</span>
+              )}
+              {cat.engineCommands?.includes('truncate') && (
+                <span className="risk-pill neutral">TRUNCATE</span>
+              )}
             </div>
             <div className="junk-desc">{localized.description}</div>
+
+            {cat.runningApps && cat.runningApps.length > 0 && (
+              <div className="mono" style={{ fontSize: 10.5, color: 'var(--status-warn-ink)', marginTop: 4 }}>
+                {ui.runningAppsWarn(cat.runningApps)}
+              </div>
+            )}
 
             {cat.breakdown && cat.breakdown.length > 0 && (
               <div className="breakdown-chips">
@@ -908,8 +992,13 @@ export function CleanerView({
                         <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>•</span>
                       )}
                     </span>
-                    <span className="junk-file-name" title={file.name}>
+                    <span className="junk-file-name" title={file.detail ? `${file.name} (${file.detail})` : file.name}>
                       {file.name}
+                      {file.detail && (
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--ink-muted)', marginLeft: 6 }}>
+                          {file.detail}
+                        </span>
+                      )}
                     </span>
                     <span className="junk-file-loc mono" title={file.path}>
                       {parentDir}
@@ -945,7 +1034,7 @@ export function CleanerView({
                 {loading ? t('scanning') : t('rescan')}
               </button>
               <button
-                className={mode === 'permanent' ? 'btn btn-danger' : 'btn btn-primary'}
+                className={mode !== 'trash' ? 'btn btn-danger' : 'btn btn-primary'}
                 disabled={cleaning || loading || selectedFileCount === 0}
                 onClick={() => setConfirmOpen(true)}
               >
@@ -953,9 +1042,11 @@ export function CleanerView({
                 <span>
                   {cleaning
                     ? t('cleaningBtn')
-                    : mode === 'permanent'
-                      ? t('modalPermConfirm')
-                      : t('cleanSelectedBtn')}
+                    : mode === 'shred'
+                      ? ui.modalShredConfirm
+                      : mode === 'permanent'
+                        ? t('modalPermConfirm')
+                        : t('cleanSelectedBtn')}
                 </span>
                 {!cleaning && selectedSizeBytes > 0 && (
                   <span className="btn-count">{formatBytes(selectedSizeBytes)}</span>
@@ -1054,6 +1145,38 @@ export function CleanerView({
             >
               {(lastResult.failedFiles ?? 0).toLocaleString(locale)} {ui.unableToDeleteWord}
             </span>
+            {(lastResult.shreddedFiles ?? 0) > 0 && (
+              <>
+                <span className="summary-dot">·</span>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                  {lastResult.shreddedFiles?.toLocaleString(locale)} {ui.shreddedWord}
+                </span>
+              </>
+            )}
+            {(lastResult.vacuumedDbs ?? 0) > 0 && (
+              <>
+                <span className="summary-dot">·</span>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                  {lastResult.vacuumedDbs?.toLocaleString(locale)} {ui.vacuumedWord}
+                </span>
+              </>
+            )}
+            {(lastResult.truncatedFiles ?? 0) > 0 && (
+              <>
+                <span className="summary-dot">·</span>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                  {lastResult.truncatedFiles?.toLocaleString(locale)} {ui.truncatedWord}
+                </span>
+              </>
+            )}
+            {(lastResult.registryCleaned ?? 0) > 0 && (
+              <>
+                <span className="summary-dot">·</span>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                  {lastResult.registryCleaned?.toLocaleString(locale)} {ui.registryWord}
+                </span>
+              </>
+            )}
           </div>
           <button
             type="button"
@@ -1212,6 +1335,13 @@ export function CleanerView({
                 onClick={() => setMode('permanent')}
               >
                 {t('modePermBtn')}
+              </button>
+              <button
+                className={mode === 'shred' ? 'active' : ''}
+                disabled={cleaning}
+                onClick={() => setMode('shred')}
+              >
+                {ui.modeShredBtn}
               </button>
             </div>
           </div>
@@ -1760,14 +1890,20 @@ export function CleanerView({
       {/* Detailed Confirmation Modal (Permanent deletion lists exact categories, file count, total size & "Permanently delete") */}
       <ConfirmModal
         open={confirmOpen}
-        title={mode === 'permanent' ? t('modalPermTitle') : t('modalCleanTitle')}
+        title={
+          mode === 'shred'
+            ? ui.modalShredTitle
+            : mode === 'permanent'
+              ? t('modalPermTitle')
+              : t('modalCleanTitle')
+        }
         description={
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div>
               {ui.confirmCleanDesc(
                 selectedFileCount.toLocaleString(locale),
                 formatBytes(selectedSizeBytes),
-                mode === 'permanent'
+                mode
               )}
             </div>
             <div className="confirm-cat-summary">
@@ -1792,8 +1928,14 @@ export function CleanerView({
             </div>
           </div>
         }
-        variant={mode === 'permanent' ? 'danger' : 'primary'}
-        confirmLabel={mode === 'permanent' ? t('modalPermConfirm') : t('modalCleanConfirm')}
+        variant={mode !== 'trash' ? 'danger' : 'primary'}
+        confirmLabel={
+          mode === 'shred'
+            ? ui.modalShredConfirm
+            : mode === 'permanent'
+              ? t('modalPermConfirm')
+              : t('modalCleanConfirm')
+        }
         cancelLabel={t('cancelBtn')}
         confirmIcon={<Trash2 size={13} />}
         onConfirm={() => void handleClean()}
@@ -1802,14 +1944,14 @@ export function CleanerView({
 
       <ConfirmModal
         open={nmConfirmOpen}
-        title={mode === 'permanent' ? t('modalPermTitle') : t('nmHeading')}
+        title={mode !== 'trash' ? t('modalPermTitle') : t('nmHeading')}
         description={ui.confirmNmDesc(
           selectedNmPaths.size,
           formatBytes(selectedNmBytes),
-          mode === 'permanent'
+          mode !== 'trash'
         )}
-        variant={mode === 'permanent' ? 'danger' : 'primary'}
-        confirmLabel={mode === 'permanent' ? t('modalPermConfirm') : t('nmCleanSelectedBtn')}
+        variant={mode !== 'trash' ? 'danger' : 'primary'}
+        confirmLabel={mode !== 'trash' ? t('modalPermConfirm') : t('nmCleanSelectedBtn')}
         cancelLabel={t('cancelBtn')}
         confirmIcon={<Trash2 size={13} />}
         onConfirm={() => void handleCleanNodeModules()}

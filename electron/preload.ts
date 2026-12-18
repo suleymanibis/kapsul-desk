@@ -42,6 +42,7 @@ import type {
   HistoryTransaction,
   InstalledApp,
   JunkCategoryId,
+  JunkCleanMode,
   JunkCleanProgress,
   JunkCleanResult,
   JunkScanResult,
@@ -442,12 +443,15 @@ const kapsulApi = {
     },
   },
   junk: {
-    scan: (): Promise<JunkScanResult> => ipcRenderer.invoke('junk:scan'),
+    scan: (options?: { whitelistPatterns?: string[] }): Promise<JunkScanResult> =>
+      ipcRenderer.invoke('junk:scan', options),
     cancel: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('junk:cancel'),
     clean: (payload: {
       categoryIds: JunkCategoryId[];
-      mode: 'trash' | 'permanent';
+      mode: JunkCleanMode;
       excludedPaths?: string[];
+      whitelistPatterns?: string[];
+      deferLockedToReboot?: boolean;
     }): Promise<JunkCleanResult> => ipcRenderer.invoke('junk:clean', payload),
     onProgress: (cb: (progress: JunkCleanProgress) => void): (() => void) => {
       const listener = (_event: Electron.IpcRendererEvent, p: JunkCleanProgress) => cb(p);

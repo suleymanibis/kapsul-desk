@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="build/cover.png" alt="Kapsül v1.9.5 — Windows Desktop Organizer" width="100%" />
+<img src="build/cover.png" alt="Kapsül v1.9.15 — Windows Desktop Organizer" width="100%" />
 
 # Kapsül
 
@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.5/Kapsul-Setup-1.9.5.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.5/Kapsul-1.9.5-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-Setup-1.9.15.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-1.9.15-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
@@ -19,15 +19,15 @@
 
 ## What Kapsül Does
 
-Kapsül is a free, open-source desktop tool for Windows 10 and 11. It works **100% offline** with no accounts, no ads, and no tracking.
+Kapsül is a free, open-source desktop utility for Windows 10 and 11. It works **100% locally** with no accounts, no ads, and no telemetry.
 
-- **Organize Your Desktop** — Group desktop shortcuts and folders into translucent floating windows (including password-locked private groups), or use lightweight wallpaper zones with saved layouts.
-- **Sort Folders Automatically** — Clean up Downloads, Documents, or any folder by file type, date, size, or custom rules. Watch up to 2 folders automatically while safely skipping unfinished browser downloads.
-- **Manage Installed Apps** — Pin your favorite apps to the top, see real size and last-used info, hide built-in Windows system tools, update apps with WinGet, and scan for leftover folders after uninstalling.
-- **Clean Disk Space Safely** — Clear temporary files and browser caches, find duplicate or large files, and clean old developer or game caches with Recycle Bin protection.
-- **Track System Health & Startup** — See a compact overview of freeable space, startup apps, live RAM/CPU/GPU usage, and hourly or daily app activity.
-- **Move Fast with Keyboard Shortcuts** — Open the Command Palette (`Ctrl+K` or `Alt+Space`) to launch apps or switch layouts, and undo/redo changes anytime with `Ctrl+Z` / `Ctrl+Y`.
-- **Clean Look** — Includes Dark and Light themes, plus full English and Turkish language support.
+- **Organize Your Desktop** — Group desktop shortcuts and folders into translucent floating capsule windows (up to 5 file groups plus To-Do and Weather widgets) with deep visual customization (surface themes, blur intensity, corner radius, borders, headers, grid/list view, live sorting, custom profiles, and `scrypt` password-locked private vaults) or wallpaper zones.
+- **Sort Folders Automatically** — Clean up Downloads, Documents, or any folder by file type, date, size, glob, or regex rules. Watch up to 2 folders automatically while safely skipping unfinished browser downloads.
+- **Manage Installed Apps** — Pin favorite apps to the top, inspect real size and usage history, filter out Windows system components, update apps via WinGet, and scan for leftovers after uninstalling.
+- **Declarative Command-Based Cleaner & Disk Analyzer** — Preview before cleaning across 14 categories (temp files, multi-profile browser & desktop app caches, log truncation, lossless SQLite `VACUUM` compaction, Explorer MRU history, developer & gamer caches), choose between **Recycle Bin** (safe default), **Permanent Delete**, or **Secure Shred**, detect running apps before cleaning, add custom JSON cleaner rules, and find duplicate/large files or stale `node_modules`.
+- **Track System Health, Drives & Startup** — Live collapsible left Drives Rail, compact health overview, startup manager with boot-impact estimates, live RAM/CPU/GPU stats, PC uptime alerts, and hourly/daily app activity.
+- **Move Fast with Keyboard Shortcuts** — Open the Command Palette (`Ctrl+K` or `Alt+Space`) to launch apps, switch group/zone profiles, or run quick actions, and undo/redo anytime with `Ctrl+Z` / `Ctrl+Y`.
+- **Clean Monochrome Look & 6 Languages** — Strict monochrome Dark and Light themes with full localization in **Turkish, English, German, Spanish, French, and Portuguese**.
 
 ---
 
@@ -54,7 +54,7 @@ Preview file changes before applying, build simple custom rules, and keep Downlo
 <img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Organizer" width="100%" />
 
 ### Cleaner & Disk Analysis
-Remove temporary files, find duplicate files, and clear optional developer or gamer caches.
+Preview and clean 14 structured categories including browser/app caches, log truncation, lossless SQLite `VACUUM`, Explorer MRU traces, Secure Shred mode, duplicate/large file analysis, and optional developer or gamer caches.
 
 <img src="screenshots/04-junk-cleaner.png" alt="Kapsül Cleaner" width="100%" />
 
@@ -70,13 +70,13 @@ Search and open any app, switch desktop profiles, or run quick actions without l
 
 ---
 
-## Download (v1.9.5)
+## Download (v1.9.15)
 
 | Option | Best For | Link |
 | :--- | :--- | :--- |
 | **Microsoft Store** | Automatic updates via Windows Store | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) |
-| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.5.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.5/Kapsul-Setup-1.9.5.exe) |
-| **Portable** | Run directly without installing | [Kapsul-1.9.5-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.5/Kapsul-1.9.5-Portable.exe) |
+| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.15.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-Setup-1.9.15.exe) |
+| **Portable** | Run directly without installing | [Kapsul-1.9.15-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-1.9.15-Portable.exe) |
 
 Or install using **WinGet**:
 
@@ -88,7 +88,7 @@ winget install 9NHKP673L85Z
 
 ## Build From Source
 
-Requires Node.js 20+ on Windows 10/11.
+Requires **Node.js 22+** on Windows 10/11 (Electron 45, React 19, TypeScript 5, Vite 6).
 
 ```powershell
 git clone https://github.com/suleymanibis/kapsul-desk.git
@@ -100,12 +100,15 @@ npm start
 Useful scripts:
 
 ```powershell
-npm run dev        # Run in development mode
-npm test           # Run tests (67 tests)
-npm run typecheck  # Check TypeScript types
-npm run dist:exe   # Build Installer and Portable .exe
-npm run dist:msix  # Build Microsoft Store .appx
+npm run dev        # Run in development mode (Vite + Electron)
+npm test           # Run unit and regression suite (84 tests)
+npm run typecheck  # Check renderer and main process TypeScript types
+npm run build      # Compile Electron TypeScript and Vite production bundle
+npm run dist:exe   # Build NSIS Installer and Portable .exe
+npm run dist:msix  # Build Microsoft Store .appx package
 ```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full folder map, data schema, and IPC surface, and [DECISIONS.md](DECISIONS.md) for architectural guardrails.
 
 ---
 

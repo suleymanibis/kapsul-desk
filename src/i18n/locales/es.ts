@@ -206,6 +206,30 @@ export const ES_LOCALE: LocaleBundle = {
       badge: 'Se puede regenerar',
       badgeTone: 'info',
     },
+    'app-caches': {
+      title: 'Cachés de aplicaciones',
+      description: 'Cachés de Discord, Spotify, VS Code, Slack y Teams. Tus sesiones y ajustes se conservan intactos.',
+      badge: 'Se puede regenerar',
+      badgeTone: 'info',
+    },
+    'windows-logs': {
+      title: 'Registros del sistema y apps',
+      description: 'Archivos .log antiguos truncados o eliminados de forma segura sin afectar procesos activos.',
+      badge: 'Registros',
+      badgeTone: 'neutral',
+    },
+    'sqlite-vacuum': {
+      title: 'Compactación SQLite (VACUUM)',
+      description: 'Recupera páginas libres en bases de datos SQLite de navegadores sin borrar historial ni marcadores.',
+      badge: 'Sin pérdida',
+      badgeTone: 'info',
+    },
+    'explorer-mru': {
+      title: 'Historial del Explorador y MRU',
+      description: 'Entradas del Registro RunMRU, TypedPaths, búsquedas y accesos directos de Archivos recientes.',
+      badge: 'Privacidad / MRU',
+      badgeTone: 'review',
+    },
   },
 
   subfolderGroups: {

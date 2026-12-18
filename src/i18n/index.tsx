@@ -321,9 +321,33 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'browser-cache': {
       title: 'Tarayıcı Önbellekleri',
-      description: 'Önbellek gerekirse yeniden oluşturulabilir. Yalnızca önbellek klasörleri taranır; oturum ve çerez klasörleri taranmaz.',
+      description: 'Chrome, Edge, Brave, Opera, Vivaldi ve Firefox önbellekleri. Oturum, şifre ve çerezler korunur.',
       badge: 'Yeniden oluşturulabilir',
       badgeTone: 'info',
+    },
+    'app-caches': {
+      title: 'Masaüstü Uygulama Önbellekleri',
+      description: 'Discord, Spotify, VS Code, Slack ve Teams disk/GPU önbellekleri. Oturum ve ayarlar korunur.',
+      badge: 'Yeniden oluşturulabilir',
+      badgeTone: 'info',
+    },
+    'windows-logs': {
+      title: 'Sistem ve Uygulama Günlükleri',
+      description: 'Eski .log dosyaları sıfırlanır (truncate) veya temizlenir; çalışan servislerin dosya tanıtıcıları bozulmaz.',
+      badge: 'Günlük dosyaları',
+      badgeTone: 'neutral',
+    },
+    'sqlite-vacuum': {
+      title: 'SQLite Veritabanı Sıkıştırma (VACUUM)',
+      description: 'Tarayıcı SQLite veritabanlarındaki boş sayfaları sıkıştırır. Geçmiş, yer imleri ve ayarlar silinmez.',
+      badge: 'Veri kayıpsız',
+      badgeTone: 'info',
+    },
+    'explorer-mru': {
+      title: 'Windows Gezgini Geçmişi ve MRU',
+      description: 'Çalıştır geçmişi (RunMRU), adres çubuğu, arama geçmişi kayıt defteri girdileri ve Son Kullanılan kısayollar.',
+      badge: 'Gizlilik / MRU',
+      badgeTone: 'review',
     },
     'recycle-bin': {
       title: 'Geri Dönüşüm Kutusu',
@@ -383,9 +407,33 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'browser-cache': {
       title: 'Browser Caches',
-      description: 'Cache can be regenerated if needed. Only cache folders are scanned; cookie and login databases are not scanned.',
+      description: 'Chrome, Edge, Brave, Opera, Vivaldi, and Firefox disk caches. Sessions, passwords, and cookies stay untouched.',
       badge: 'Can be regenerated',
       badgeTone: 'info',
+    },
+    'app-caches': {
+      title: 'Desktop App Caches',
+      description: 'Discord, Spotify, VS Code, Slack, and Teams cache & GPUCache folders. Accounts and settings stay intact.',
+      badge: 'Can be regenerated',
+      badgeTone: 'info',
+    },
+    'windows-logs': {
+      title: 'System & App Log Files',
+      description: 'Old .log files are safely truncated or removed without breaking active log handles.',
+      badge: 'Log files',
+      badgeTone: 'neutral',
+    },
+    'sqlite-vacuum': {
+      title: 'SQLite Database Compaction (VACUUM)',
+      description: 'Reclaims dead free pages inside browser SQLite databases. History, bookmarks, and logins are preserved.',
+      badge: 'Lossless',
+      badgeTone: 'info',
+    },
+    'explorer-mru': {
+      title: 'Explorer History & MRU Traces',
+      description: 'RunMRU, TypedPaths, Search history registry entries, and Windows Recent shortcuts.',
+      badge: 'Privacy / MRU',
+      badgeTone: 'review',
     },
     'recycle-bin': {
       title: 'Recycle Bin',

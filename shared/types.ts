@@ -206,20 +206,35 @@ export interface UndoResult {
   errors: Array<{ path: string; message: string }>;
 }
 
-// Junk Cleaner Types
+// Junk Cleaner Types (Declarative Command-Based Cleaning Engine)
 export type JunkCategoryId =
   | 'user-temp'
   | 'windows-temp'
   | 'recycle-bin'
   | 'browser-cache'
+  | 'app-caches'
+  | 'windows-logs'
   | 'thumbnail-cache'
   | 'crash-dumps'
+  | 'sqlite-vacuum'
+  | 'explorer-mru'
   | 'old-installers'
   | 'empty-folders'
   | 'dev-caches'
   | 'gamer-caches';
 
 export type JunkCategoryGroup = 'standard' | 'developer' | 'gamer';
+
+export type JunkCleanMode = 'trash' | 'permanent' | 'shred';
+
+export type JunkActionCommandKind =
+  | 'delete'
+  | 'truncate'
+  | 'json-prune'
+  | 'ini-prune'
+  | 'winreg-delete'
+  | 'sqlite-vacuum'
+  | 'empty-recycle-bin';
 
 export interface JunkSubBreakdown {
   label: string;
@@ -233,6 +248,8 @@ export interface JunkFileEntry {
   sizeBytes: number;
   modifiedAt: string;
   isDirectory?: boolean;
+  command?: JunkActionCommandKind;
+  detail?: string;
 }
 
 export interface JunkCategoryScan {
@@ -248,6 +265,8 @@ export interface JunkCategoryScan {
   allPaths: string[];
   breakdown?: JunkSubBreakdown[];
   accessNote?: string;
+  runningApps?: string[];
+  engineCommands?: JunkActionCommandKind[];
 }
 
 export interface JunkScanResult {
@@ -256,6 +275,8 @@ export interface JunkScanResult {
   totalFiles: number;
   scannedAt: string;
   durationMs: number;
+  engineVersion?: string;
+  customRulesLoaded?: number;
 }
 
 export interface JunkCleanResult {
@@ -263,14 +284,21 @@ export interface JunkCleanResult {
   skippedFiles: number;
   failedFiles: number;
   freedBytes: number;
-  mode: 'trash' | 'permanent';
+  mode: JunkCleanMode;
   cancelled?: boolean;
   durationMs: number;
   errors: Array<{ path: string; message: string }>;
+  shreddedFiles?: number;
+  vacuumedDbs?: number;
+  truncatedFiles?: number;
+  registryCleaned?: number;
+  structuredPruned?: number;
+  deferredToReboot?: number;
 }
 
 export interface JunkCleanProgress {
   activeCategoryId: JunkCategoryId;
+  activeCommand?: JunkActionCommandKind;
   processedFiles: number;
   totalFiles: number;
   percent: number;

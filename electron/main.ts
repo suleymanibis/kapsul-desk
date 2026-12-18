@@ -27,6 +27,7 @@ import type {
   FolderAnalyzeOptions,
   InstalledApp,
   JunkCategoryId,
+  JunkCleanMode,
   LiveDesktopState,
   NamedDesktopGroupProfile,
   NamedZoneProfile,
@@ -2154,9 +2155,9 @@ function registerIpcHandlers(): void {
     return res;
   });
 
-  // Junk Cleaner (Fast Parallel + Live Progress + Cancel)
-  ipcMain.handle('junk:scan', async () => {
-    const res = await scanJunkFiles();
+  // Junk Cleaner (Declarative Command-Based Cleaning Engine)
+  ipcMain.handle('junk:scan', async (_event, options?: { whitelistPatterns?: string[] }) => {
+    const res = await scanJunkFiles(options);
     lastJunkScanCache = res;
     return res;
   });
@@ -2170,14 +2171,18 @@ function registerIpcHandlers(): void {
       _event,
       payload: {
         categoryIds: JunkCategoryId[];
-        mode: 'trash' | 'permanent';
+        mode: JunkCleanMode;
         excludedPaths?: string[];
+        whitelistPatterns?: string[];
+        deferLockedToReboot?: boolean;
       }
     ) => {
       const res = await cleanSelectedJunk({
         categoryIds: payload.categoryIds,
         mode: payload.mode,
         excludedPaths: payload.excludedPaths,
+        whitelistPatterns: payload.whitelistPatterns,
+        deferLockedToReboot: payload.deferLockedToReboot,
         trashItemFn: (targetPath) => shell.trashItem(targetPath),
         onProgress: (progress) => {
           safeSend('junk:progress', progress);

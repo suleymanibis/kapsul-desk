@@ -125,7 +125,25 @@ import {
 } from '../shared/groupLayoutEngine';
 import type { DesktopGroupWindow } from '../shared/types';
 import { buildContextMenuCommand } from '../electron/services/desktopContextMenu';
-import { isProtectedPath, isSafeSteamRedistPath } from '../electron/services/junkCleaner';
+import {
+  isProtectedPath,
+  isProtectedRegistryPath,
+  isSafeSteamRedistPath,
+  matchesWhitelist,
+  inspectSqliteFreeSpace,
+  executeSqliteVacuum,
+  inspectJsonPrune,
+  executeJsonPrune,
+  pruneIniContent,
+  inspectIniPrune,
+  executeIniPrune,
+  executeTruncateFile,
+  executeShredFile,
+  discoverActionCommands,
+  loadCustomCleanerRules,
+  previewAllCleaners,
+  executeCleanerSelection,
+} from '../electron/services/junkCleaner';
 import { parseWingetUpgradeOutput, matchWingetUpgradeToApp } from '../electron/services/wingetUpdater';
 import {
   cleanLeftoverPaths,
@@ -3605,7 +3623,7 @@ describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup
         expect((bundle.strings as Record<string, string>)[k].trim().length).toBeGreaterThan(0);
       }
       expect(Object.keys(bundle.categories).length).toBe(9);
-      expect(Object.keys(bundle.junkCategories).length).toBe(10);
+      expect(Object.keys(bundle.junkCategories).length).toBe(14);
       expect(Object.keys(bundle.zonePatterns).length).toBe(5);
     }
 
@@ -4151,5 +4169,169 @@ describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup
     });
     const movedGrp = afterMove.find((g) => g.id === group.id)!;
     expect(movedGrp.sortOrder).toBe('manual');
+  });
+
+  it('enforces declarative cleaner registry allowlist, whitelist globs, regex/nregex discovery, truncate, shred, JSON/INI prune, SQLite VACUUM, and custom JSON rules', async () => {
+    // 1. Registry allowlist (default-deny)
+    expect(isProtectedRegistryPath('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU')).toBe(false);
+    expect(isProtectedRegistryPath('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\TypedPaths')).toBe(false);
+    expect(isProtectedRegistryPath('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run')).toBe(true);
+    expect(isProtectedRegistryPath('HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run')).toBe(true);
+
+    // 2. Whitelist matcher (exact, prefix, wildcards)
+    const wl = ['C:\\Users\\Demo\\keep.log', 'C:\\Users\\Demo\\ProtectedDir', '*\\important-*.tmp'];
+    expect(matchesWhitelist('C:\\Users\\Demo\\keep.log', wl)).toBe(true);
+    expect(matchesWhitelist('C:\\Users\\Demo\\ProtectedDir\\sub\\file.dat', wl)).toBe(true);
+    expect(matchesWhitelist('D:\\Temp\\important-session.tmp', wl)).toBe(true);
+    expect(matchesWhitelist('D:\\Temp\\junk-cache.tmp', wl)).toBe(false);
+
+    // 3. Declarative discovery with regex/nregex + truncate + shred + JSON/INI prune
+    const sandbox = path.join(tmpRoot, 'declarative-cleaner-test');
+    await fs.mkdir(sandbox, { recursive: true });
+    const logFile = path.join(sandbox, 'app.log');
+    const keepFile = path.join(sandbox, 'keep.log');
+    const shredFile = path.join(sandbox, 'secret-cache.bin');
+    const jsonFile = path.join(sandbox, 'prefs.json');
+    const iniFile = path.join(sandbox, 'history.ini');
+
+    await fs.writeFile(logFile, 'A'.repeat(2048), 'utf-8');
+    await fs.writeFile(keepFile, 'B'.repeat(512), 'utf-8');
+    await fs.writeFile(shredFile, 'TOP_SECRET_DATA_12345'.repeat(200), 'utf-8');
+    await fs.writeFile(
+      jsonFile,
+      JSON.stringify({ user: 'alice', telemetry: { events: [1, 2, 3] }, recent: ['a', 'b'] }, null, 2),
+      'utf-8'
+    );
+    await fs.writeFile(
+      iniFile,
+      '; header comment\r\n[General]\r\ntheme=dark\r\n[RecentFiles]\r\nfile1=secret.doc\r\nfile2=notes.txt\r\n[Window]\r\nwidth=1200\r\n',
+      'utf-8'
+    );
+
+    const discovered = await discoverActionCommands('windows-logs', {
+      search: 'walk.files',
+      command: 'truncate',
+      paths: [sandbox],
+      regex: /\.log$/i,
+      nregex: /^keep\.log$/i,
+    });
+    expect(discovered.commands.map((c) => c.name)).toEqual(['app.log']);
+
+    // Truncate preserves file existence with 0 bytes
+    const truncRes = await executeTruncateFile(logFile);
+    expect(truncRes.ok).toBe(true);
+    expect(truncRes.freedBytes).toBe(2048);
+    expect((await fs.stat(logFile)).size).toBe(0);
+
+    // Shred overwrites + obfuscates + deletes file completely
+    const shredRes = await executeShredFile(shredFile);
+    expect(shredRes.ok).toBe(true);
+    expect(shredRes.freedBytes).toBeGreaterThan(2000);
+    await expect(fs.access(shredFile)).rejects.toThrow();
+
+    // JSON selective prune removes only target keys, preserves sibling user data
+    const jsonPreview = await inspectJsonPrune(jsonFile, ['telemetry.events', 'recent']);
+    expect(jsonPreview.hasMatches).toBe(true);
+    expect(jsonPreview.matchedKeys).toEqual(['telemetry.events', 'recent']);
+    const jsonExec = await executeJsonPrune(jsonFile, ['telemetry.events', 'recent']);
+    expect(jsonExec.ok).toBe(true);
+    const updatedJson = JSON.parse(await fs.readFile(jsonFile, 'utf-8')) as Record<string, unknown>;
+    expect(updatedJson.user).toBe('alice');
+    expect('recent' in updatedJson).toBe(false);
+    expect((updatedJson.telemetry as Record<string, unknown>).events).toBeUndefined();
+
+    // INI selective prune removes entire [RecentFiles] section while keeping [General] & [Window]
+    const iniSample = pruneIniContent('[A]\nk1=1\nk2=2\n[B]\nx=9\n', 'A', 'k1');
+    expect(iniSample.changed).toBe(true);
+    expect(iniSample.content).toContain('k2=2');
+    expect(iniSample.content).not.toContain('k1=1');
+
+    const iniPreview = await inspectIniPrune(iniFile, 'RecentFiles');
+    expect(iniPreview.hasMatches).toBe(true);
+    const iniExec = await executeIniPrune(iniFile, 'RecentFiles');
+    expect(iniExec.ok).toBe(true);
+    const updatedIni = await fs.readFile(iniFile, 'utf-8');
+    expect(updatedIni).toContain('theme=dark');
+    expect(updatedIni).toContain('width=1200');
+    expect(updatedIni).not.toContain('secret.doc');
+
+    // 4. Real SQLite 3 header inspection + lossless VACUUM via native node:sqlite
+    const dbPath = path.join(sandbox, 'browser-history.sqlite');
+    const sqliteMod = await import('node:sqlite');
+    const db = new sqliteMod.DatabaseSync(dbPath);
+    db.exec('CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, payload TEXT);');
+    const insert = db.prepare('INSERT INTO urls (url, payload) VALUES (?, ?)');
+    const bigPayload = 'X'.repeat(2048);
+    for (let i = 0; i < 60; i++) {
+      insert.run(`https://example.com/${i}`, bigPayload);
+    }
+    // Keep 5 rows, delete 55 rows to create real free pages
+    db.exec('DELETE FROM urls WHERE id > 5;');
+    db.close();
+
+    const sqPreview = await inspectSqliteFreeSpace(dbPath);
+    expect(sqPreview.isValidSqlite).toBe(true);
+    expect(sqPreview.freelistPages).toBeGreaterThan(0);
+    expect(sqPreview.reclaimableBytes).toBeGreaterThan(4096);
+
+    const vacRes = await executeSqliteVacuum(dbPath);
+    expect(vacRes.ok).toBe(true);
+    expect(vacRes.freedBytes).toBeGreaterThan(4096);
+
+    // Verify all 5 surviving rows remain intact after VACUUM
+    const dbCheck = new sqliteMod.DatabaseSync(dbPath, { readOnly: true });
+    const countRow = dbCheck.prepare('SELECT COUNT(*) as cnt FROM urls').get() as { cnt: number };
+    dbCheck.close();
+    expect(countRow.cnt).toBe(5);
+
+    // 5. Custom JSON cleaner loader blocks protected paths and loads safe rules
+    const customDir = path.join(sandbox, 'custom-cleaners');
+    await fs.mkdir(customDir, { recursive: true });
+    await fs.writeFile(
+      path.join(customDir, 'user-rules.json'),
+      JSON.stringify([
+        { targetCategoryId: 'app-caches', label: 'MyCustomApp', search: 'walk.files', command: 'delete', path: sandbox, regex: '\\.bak$' },
+        { targetCategoryId: 'app-caches', label: 'BlockedSystem', search: 'walk.files', command: 'delete', path: 'C:\\Windows\\System32' },
+      ]),
+      'utf-8'
+    );
+    const customLoaded = await loadCustomCleanerRules(customDir);
+    expect(customLoaded.loadedCount).toBe(1);
+    expect(customLoaded.byCategory.get('app-caches')?.[0].label).toBe('MyCustomApp');
+
+    // 6. End-to-end Preview -> Execute pipeline with whitelist & shred mode
+    const disposable = path.join(sandbox, 'disposable.tmp');
+    const whitelisted = path.join(sandbox, 'whitelisted.tmp');
+    await fs.writeFile(disposable, 'DELETE_ME_BYTES', 'utf-8');
+    await fs.writeFile(whitelisted, 'KEEP_ME_BYTES', 'utf-8');
+
+    const scan = await previewAllCleaners({
+      whitelistPatterns: [whitelisted],
+      definitionsOverride: [
+        {
+          id: 'user-temp',
+          group: 'standard',
+          title: 'Test Temp',
+          description: 'Test',
+          risk: 'safe',
+          defaultSelected: true,
+          actions: [{ search: 'walk.files', command: 'delete', paths: [sandbox], regex: /\.tmp$/i }],
+        },
+      ],
+    });
+    expect(scan.totalFiles).toBe(1);
+    expect(scan.categories[0].sampleFiles[0].name).toBe('disposable.tmp');
+
+    const cleanRes = await executeCleanerSelection({
+      categoryIds: ['user-temp'],
+      mode: 'shred',
+      whitelistPatterns: [whitelisted],
+      trashItemFn: async () => {},
+    });
+    expect(cleanRes.cleanedFiles).toBe(1);
+    expect(cleanRes.shreddedFiles).toBe(1);
+    expect(cleanRes.freedBytes).toBeGreaterThan(0);
+    await expect(fs.access(disposable)).rejects.toThrow();
+    expect(await fs.readFile(whitelisted, 'utf-8')).toBe('KEEP_ME_BYTES');
   });
 });

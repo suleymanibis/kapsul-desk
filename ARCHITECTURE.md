@@ -6,7 +6,7 @@ kapsul-desk/
 ├─ electron/
 │  ├─ main.ts                 # Pencere yaşam döngüsü, Tray, IPC kayıtları, AUMID
 │  ├─ preload.ts              # contextBridge -> window.kapsul API tanımı
-│  └─ services/               # 37 modül:
+│  └─ services/               # 42 modül:
 │     ├─ Masaüstü & Gruplar: desktopGroupManager, desktopWindowBridge, desktopContextMenu,
 │     │                      desktopZoneEngine, desktopOrganizer, desktopWatcher, zonePlanner,
 │     │                      wallpaperService, systemDesktopIcons, antiScrambleGuard, weatherService
@@ -14,7 +14,8 @@ kapsul-desk/
 │     │                      startupManager, usageTracker, pcHealthService, systemInfo,
 │     │                      autoLaunchService, windowActivator, windowIconService, iconService, uptimeNotifier
 │     ├─ Dosya & Temizlik:   folderOrganizer, folderWatcher, subfolderManager, moveExecutor,
-│     │                      junkCleaner, diskAnalyzer, categorizer, shortcutResolver
+│     │                      junkCleaner (facade), cleaner/{cleanerTypes, cleanerSafety, cleanerActions,
+│     │                      cleanerDefinitions, cleanerWorker}, diskAnalyzer, categorizer, shortcutResolver
 │     └─ Çekirdek:           storageService, backupService, undoRedoManager, appUpdater, windowsPaths
 ├─ shared/                    # types.ts, categories.ts, groupAppearance.ts, groupLayoutEngine.ts,
 │                             # groupTemplates.ts, zonePatterns.ts, appHelpers.ts, wingetMatch.ts
@@ -31,7 +32,7 @@ kapsul-desk/
 │  └─ utils/format.ts         # Boyut, süre, tarih ve Türkçe güvenli arama
 ├─ build/                     # icon.ico, icon.png, appx/appxmanifest.xml, store-assets/
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
-└─ tests/core.test.ts         # 83 birim ve regresyon testi
+└─ tests/core.test.ts         # 84 birim ve regresyon testi
 ```
 
 ## Veri Modelleri (`state.json` + `shared/types.ts`)
@@ -48,7 +49,7 @@ kapsul-desk/
 - **Masaüstü Grupları & Widget:** `groups:{getState,create,update,applyStyleToAll,delete,refresh,addItems,addSystemIcons,removeItem,dropOutToDesktop,moveItem,restoreAll,setPassword,recoverPassword,emergencyResetLegacy,removePassword,unlock,lock,applyTemplate,listProfiles,saveProfile,deleteProfile,applyProfile,todoAdd,todoToggle,todoDelete,weatherUpdateConfig,weatherFetch,weatherSearchCities,getWallpaper,getWallpaperInfo,openItem,showItemInFolder}` · send: `groups:{syncRegions,setInteractiveMode,setFocusable,sendToBottom}` · events: `groups:{changed,wallpaper-changed,wallpaper-info-changed}`
 - **Bölgeler & Masaüstü:** `zones:{readState,plan,apply,snapshots,getActiveProfile,listProfiles,saveProfile,deleteProfile,applyProfile,restore,pickImage}` · `desktop:{analyze,plan,apply}`
 - **Klasör & Geçmiş:** `folder:{pick,stats,plan,apply,getRules,saveRules,openPath}` · `subfolder:{list,previewBulkRename,renameBatch,create,move,autoGroupPlan}` · `history:{list,undo,redo}` · `actions:{status,undo,redo}`
-- **Temizlik & Disk:** `junk:{scan,cancel,clean}` (+ `junk:progress`) · `disk:{analyze,trashFiles,scanNodeModules,cleanNodeModules}`
+- **Temizlik & Disk:** `junk:{scan,cancel,clean}` (`trash|permanent|shred`, whitelist, reboot erteleme + `junk:progress` event) · `disk:{analyze,trashFiles,scanNodeModules,cleanNodeModules}`
 - **Başlangıç, Sağlık & Ayarlar:** `startup:{list,toggle,add,remove,pickExe}` · `usage:{snapshot,sampleNow,reset}` · `health:getSummary` · `palette:{getPinnedApps,savePinnedApps}` · `settings:{get,update,getAutoLaunchStatus,openDataDir,resetOverrides,clearHistory}` · `uptime:{status,test}` · `backup:{exportJson,importJson}` · `updater:{getState,check,download,cancel,install,skip}`
 
 ## Dış HTTP Uç Noktaları (İsteğe Bağlı, Telemetri Yok)
