@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Download,
   ExternalLink,
+  FileDown,
   FolderTree,
   LayoutGrid,
   MonitorCog,
@@ -24,6 +25,11 @@ interface AboutViewUi {
   runtimeLabel: string;
   privacyLabel: string;
   privacyValue: string;
+  diagBtn: string;
+  diagBusy: string;
+  diagDesc: string;
+  diagSaved: (fileName: string) => string;
+  diagFailed: string;
   modDesktopTitle: string;
   modDesktopDesc: string;
   modFolderTitle: string;
@@ -47,7 +53,12 @@ const UI: Record<AppLanguage, AboutViewUi> = {
     versionLabel: 'Sürüm',
     runtimeLabel: 'Altyapı',
     privacyLabel: 'Gizlilik',
-    privacyValue: 'Yerel çalışır · Telemetri yok',
+    privacyValue: 'Yerel öncelikli · Telemetri yok',
+    diagBtn: 'Teşhis Bilgilerini Dışa Aktar',
+    diagBusy: 'Hazırlanıyor...',
+    diagDesc: 'Hata bildirimleri için kullanıcı adı/dosya yolu içermeyen JSON rapor.',
+    diagSaved: (fileName) => `Kaydedildi: ${fileName}`,
+    diagFailed: 'Teşhis raporu kaydedilemedi.',
     modDesktopTitle: 'Masaüstü Grupları & Bölgeler',
     modDesktopDesc: 'Cam grup pencereleri, widgetlar ve görsel ikon bölgeleri.',
     modFolderTitle: 'Klasör Düzenleyici',
@@ -69,7 +80,12 @@ const UI: Record<AppLanguage, AboutViewUi> = {
     versionLabel: 'Version',
     runtimeLabel: 'Runtime',
     privacyLabel: 'Privacy',
-    privacyValue: '100% local · Zero telemetry',
+    privacyValue: 'Local-first · Zero telemetry',
+    diagBtn: 'Export Diagnostics',
+    diagBusy: 'Exporting...',
+    diagDesc: 'Privacy-safe JSON report (no usernames or personal paths) for bug reports.',
+    diagSaved: (fileName) => `Saved: ${fileName}`,
+    diagFailed: 'Failed to export diagnostics.',
     modDesktopTitle: 'Desktop Groups & Zones',
     modDesktopDesc: 'Frosted group windows, widgets, and visual icon zones.',
     modFolderTitle: 'Folder Organizer',
@@ -91,7 +107,12 @@ const UI: Record<AppLanguage, AboutViewUi> = {
     versionLabel: 'Version',
     runtimeLabel: 'Laufzeit',
     privacyLabel: 'Datenschutz',
-    privacyValue: '100 % lokal · Keine Telemetrie',
+    privacyValue: 'Lokal zuerst · Keine Telemetrie',
+    diagBtn: 'Diagnose exportieren',
+    diagBusy: 'Wird erstellt...',
+    diagDesc: 'Datenschutzfreundlicher JSON-Bericht (ohne Benutzernamen/Pfade) für Fehlerberichte.',
+    diagSaved: (fileName) => `Gespeichert: ${fileName}`,
+    diagFailed: 'Diagnosebericht konnte nicht gespeichert werden.',
     modDesktopTitle: 'Desktop-Gruppen & Zonen',
     modDesktopDesc: 'Transparente Gruppenfenster, Widgets und visuelle Symbolzonen.',
     modFolderTitle: 'Ordner-Organizer',
@@ -113,7 +134,12 @@ const UI: Record<AppLanguage, AboutViewUi> = {
     versionLabel: 'Versión',
     runtimeLabel: 'Entorno',
     privacyLabel: 'Privacidad',
-    privacyValue: '100 % local · Sin telemetría',
+    privacyValue: 'Local primero · Sin telemetría',
+    diagBtn: 'Exportar diagnóstico',
+    diagBusy: 'Exportando...',
+    diagDesc: 'Informe JSON sin datos personales ni rutas para adjuntar en reportes de errores.',
+    diagSaved: (fileName) => `Guardado: ${fileName}`,
+    diagFailed: 'No se pudo exportar el diagnóstico.',
     modDesktopTitle: 'Grupos y zonas de escritorio',
     modDesktopDesc: 'Ventanas translúcidas, widgets y zonas visuales de iconos.',
     modFolderTitle: 'Organizador de carpetas',
@@ -135,7 +161,12 @@ const UI: Record<AppLanguage, AboutViewUi> = {
     versionLabel: 'Version',
     runtimeLabel: 'Moteur',
     privacyLabel: 'Confidentialité',
-    privacyValue: '100 % local · Zéro télémétrie',
+    privacyValue: 'Local d’abord · Zéro télémétrie',
+    diagBtn: 'Exporter le diagnostic',
+    diagBusy: 'Export...',
+    diagDesc: 'Rapport JSON sans nom d’utilisateur ni chemin personnel pour les rapports de bogue.',
+    diagSaved: (fileName) => `Enregistré : ${fileName}`,
+    diagFailed: 'Échec de l’export du diagnostic.',
     modDesktopTitle: 'Groupes et zones du bureau',
     modDesktopDesc: 'Fenêtres floutées, widgets et zones visuelles d’icônes.',
     modFolderTitle: 'Organiseur de dossiers',
@@ -157,7 +188,12 @@ const UI: Record<AppLanguage, AboutViewUi> = {
     versionLabel: 'Versão',
     runtimeLabel: 'Ambiente',
     privacyLabel: 'Privacidade',
-    privacyValue: '100% local · Sem telemetria',
+    privacyValue: 'Local primeiro · Sem telemetria',
+    diagBtn: 'Exportar diagnóstico',
+    diagBusy: 'Exportando...',
+    diagDesc: 'Relatório JSON sem nomes de usuário ou caminhos pessoais para relatos de erro.',
+    diagSaved: (fileName) => `Salvo: ${fileName}`,
+    diagFailed: 'Falha ao exportar diagnóstico.',
     modDesktopTitle: 'Grupos e zonas da Área de Trabalho',
     modDesktopDesc: 'Janelas translúcidas, widgets e zonas visuais de ícones.',
     modFolderTitle: 'Organizador de pastas',
@@ -191,10 +227,32 @@ export function AboutView({
   const { lang, t } = useI18n();
   const ui = UI[lang];
   const [info, setInfo] = useState<RuntimeAboutInfo | null>(null);
+  const [exportingDiag, setExportingDiag] = useState(false);
+  const [diagNotice, setDiagNotice] = useState<string | null>(null);
 
   useEffect(() => {
     window.kapsul.about.getInfo().then(setInfo).catch(() => {});
   }, []);
+
+  const handleExportDiagnostics = async () => {
+    setExportingDiag(true);
+    setDiagNotice(null);
+    try {
+      const res = await window.kapsul.about.exportDiagnostics();
+      if (!res.canceled) {
+        if (res.error) {
+          setDiagNotice(ui.diagFailed);
+        } else if (res.filePath) {
+          const leaf = res.filePath.split(/[\\/]/).pop() || res.filePath;
+          setDiagNotice(ui.diagSaved(leaf));
+        }
+      }
+    } catch {
+      setDiagNotice(ui.diagFailed);
+    } finally {
+      setExportingDiag(false);
+    }
+  };
 
   const openUrl = (url: string) => {
     void window.kapsul.system.openExternal(url);
@@ -414,6 +472,30 @@ export function AboutView({
                 <dd>{ui.privacyValue}</dd>
               </div>
             </dl>
+            <div
+              style={{
+                marginTop: 12,
+                paddingTop: 12,
+                borderTop: '1px solid var(--border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={exportingDiag}
+                onClick={() => void handleExportDiagnostics()}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                <FileDown size={13} />
+                <span>{exportingDiag ? ui.diagBusy : ui.diagBtn}</span>
+              </button>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', lineHeight: 1.4 }}>
+                {diagNotice ?? ui.diagDesc}
+              </span>
+            </div>
           </section>
 
           <section className="about-v2-card">

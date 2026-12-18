@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { ApplyPlanResult, HistoryTransaction, PlannedMove, RedoResult, UndoResult } from '../../shared/types';
 import { appendHistoryTransaction, loadUserData, updateHistoryTransactionState } from './storageService';
+import { isProtectedPath } from './cleaner/cleanerSafety';
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -34,7 +35,7 @@ async function safeMove(from: string, to: string): Promise<void> {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === 'EXDEV') {
-      await fs.cp(from, to, { recursive: true });
+      await fs.cp(from, to, { recursive: true, verbatimSymlinks: true });
       await fs.rm(from, { recursive: true, force: true });
     } else {
       throw err;
@@ -56,6 +57,23 @@ export async function applyPlannedMoves(params: {
 
   for (const move of activeMoves) {
     try {
+      if (isProtectedPath(move.sourcePath) || isProtectedPath(move.targetDir)) {
+        errors.push({ path: move.sourcePath, message: 'Korumalı sistem yolu atlandı.' });
+        continue;
+      }
+
+      let srcStat;
+      try {
+        srcStat = await fs.lstat(move.sourcePath);
+      } catch {
+        errors.push({ path: move.sourcePath, message: 'Kaynak dosya bulunamadı.' });
+        continue;
+      }
+      if (srcStat.isSymbolicLink()) {
+        errors.push({ path: move.sourcePath, message: 'Sembolik bağ/junction güvenlik nedeniyle atlandı.' });
+        continue;
+      }
+
       // Ensure target directory hierarchy and track newly created directories
       const rel = path.relative(params.rootPath, move.targetDir);
       if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
@@ -71,11 +89,6 @@ export async function applyPlannedMoves(params: {
       } else if (!(await pathExists(move.targetDir))) {
         await fs.mkdir(move.targetDir, { recursive: true });
         createdDirsSet.add(move.targetDir);
-      }
-
-      if (!(await pathExists(move.sourcePath))) {
-        errors.push({ path: move.sourcePath, message: 'Kaynak dosya bulunamadı.' });
-        continue;
       }
 
       const finalTarget = await resolveCollisionPath(move.targetDir, move.fileName, Boolean(move.isDirectory));

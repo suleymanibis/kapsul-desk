@@ -1,50 +1,80 @@
 <div align="center">
 
-<img src="build/cover.png" alt="Kapsül v1.9.16 — Windows Desktop Organizer" width="100%" />
+<img src="build/cover.png" alt="Kapsül v1.9.17 — Windows Desktop Organizer" width="100%" />
 
 # Kapsül
 
-**Keep your Windows desktop, folders, apps, and disk clean — all from one simple, private app.**
+**Keep your Windows desktop, folders, apps, and disk clean — all from one local-first, zero-telemetry app.**
 
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Download-0078D4?style=for-the-badge&logo=microsoft&labelColor=070708)](https://apps.microsoft.com/detail/9NHKP673L85Z)
 [![Release](https://img.shields.io/github/v/release/suleymanibis/kapsul-desk?style=for-the-badge&color=ffffff&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-Setup-1.9.16.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-1.9.16-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-Setup-1.9.17.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-1.9.17-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
 
+</div>
+
+---
+
+## Quick Demo
+
+<div align="center">
+<img src="screenshots/kapsul-demo.gif" alt="Kapsül Walkthrough — Command Deck, Desktop Groups, Apps, Folder Organizer, Cleaner, System Health, and Command Palette" width="100%" />
 </div>
 
 ---
 
 ## What Kapsül Does
 
-Kapsül is a free, open-source desktop utility for Windows 10 and 11. It works **100% locally** with no accounts, no ads, and no telemetry.
+Kapsül is a free, open-source (MIT) desktop utility for Windows 10 and 11. It is built **local-first** with no accounts, no ads, and zero telemetry — every optional network call is documented transparently below.
 
 - **Organize Your Desktop** — Group desktop shortcuts and folders into translucent floating capsule windows (up to 5 file groups plus To-Do and Weather widgets) with deep visual customization (surface themes, blur intensity, corner radius, borders, headers, grid/list view, live sorting, custom profiles, and `scrypt` password-locked private vaults) or wallpaper zones.
 - **Sort Folders Automatically** — Clean up Downloads, Documents, or any folder by file type, date, size, glob, or regex rules. Watch up to 2 folders automatically while safely skipping unfinished browser downloads.
-- **Manage Installed Apps** — Pin favorite apps to the top, inspect real size and usage history, filter out Windows system components, update apps via WinGet, and scan for leftovers after uninstalling.
-- **Declarative Command-Based Cleaner & Disk Analyzer** — Preview before cleaning across 14 categories (temp files, multi-profile browser & desktop app caches, log truncation, lossless SQLite `VACUUM` compaction, Explorer MRU history, developer & gamer caches), choose between **Recycle Bin** (safe default), **Permanent Delete**, or **Secure Shred**, detect running apps before cleaning, add custom JSON cleaner rules, and find duplicate/large files or stale `node_modules`.
+- **Manage Installed Apps** — Pin favorite apps to the top, inspect real size and usage history, filter out Windows system components, update apps via WinGet on demand, and scan for leftovers after uninstalling.
+- **Declarative Command-Based Cleaner & Disk Analyzer** — Preview before cleaning across 14 categories (temp files, multi-profile browser & desktop app caches, log truncation, Explorer MRU history, developer & gamer caches, plus an **Advanced** section for browser SQLite `VACUUM` disabled by default). Defaults to **Recycle Bin**, with explicit confirmation for **Permanent Delete** and **Secure Shred** (including clear SSD/NVMe wear-leveling & TRIM disclosure), running-app detection, custom JSON cleaner rules, and duplicate/large file or stale `node_modules` analysis.
 - **Track System Health, Drives & Startup** — Live collapsible left Drives Rail, compact health overview, startup manager with boot-impact estimates, live RAM/CPU/GPU stats, PC uptime alerts, and hourly/daily app activity.
-- **Move Fast with Keyboard Shortcuts** — Open the Command Palette (`Ctrl+K` or `Alt+Space`) to launch apps, switch group/zone profiles, or run quick actions, and undo/redo anytime with `Ctrl+Z` / `Ctrl+Y`.
+- **Move Fast with Keyboard Shortcuts** — Open the Command Palette (`Ctrl+K` or `Alt+Space`) to launch apps, switch group/zone profiles, or run quick actions, and undo/redo file and vault operations anytime with `Ctrl+Z` / `Ctrl+Y`.
 - **Clean Monochrome Look & 6 Languages** — Strict monochrome Dark and Light themes with full localization in **Turkish, English, German, Spanish, French, and Portuguese**.
+
+---
+
+## Network & Privacy
+
+Kapsül collects **no analytics, crash reports, advertising IDs, or personal telemetry**. Core features (desktop groups, folder organization, cleanup, startup manager, usage monitor, and backup) work entirely offline. Only three **optional** features initiate outbound network traffic:
+
+| Feature | Destination(s) | When It Runs | Data Sent | How to Disable |
+| :--- | :--- | :--- | :--- | :--- |
+| **App Update Checker** | `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ release installer & `SHA256SUMS.txt` on download); `displaycatalog.mp.microsoft.com` (Store builds only) | On startup / manual check | Standard HTTPS GET headers only (no user/device ID) | Turn off **Settings → Updates → Automatic update checks** |
+| **Weather Widget** | `ipwho.is` (fallback `get.geojs.io/v1/ip/geo.json`), `geocoding-api.open-meteo.com`, `api.open-meteo.com` | Only if you explicitly add the Weather widget | Public IP (only in Auto-location mode), or searched city name & coordinates | Do not add the Weather widget (or delete it); use manual city mode to avoid IP lookup |
+| **WinGet App Updates** | Windows `winget.exe` configured package sources (Microsoft WinGet repo) | Only when you click **Check Updates** or **Upgrade** in Apps | Standard `winget` CLI queries | Never runs automatically; simply do not invoke WinGet checks |
+
+- **Privacy-Safe Bug Reports (No Telemetry):** Go to **About → Export Diagnostics** to save a local JSON report containing app/runtime versions, OS build, monitor resolutions/DPI scale factors, and feature counts — with **no usernames, personal file paths, password hashes, or installed app lists**.
+- See [PRIVACY.md](PRIVACY.md) for the full bilingual privacy policy and [SECURITY.md](SECURITY.md) for vulnerability reporting and SHA-256 verification.
+
+---
+
+## Development Transparency & Safety
+
+- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) are **manually reviewed line by line** and validated by automated real-filesystem regression tests (`tests/core.test.ts` + `tests/destructive.fs.test.ts`, **93 passing tests**).
+- **Destructive Safety Guardrails:**
+  - Protected path checks normalize Windows extended-length/device prefixes (`\\?\`, `\\.\`) and trailing dots/spaces, blocking system directories, user profile roots, and `.git` metadata.
+  - Symlinks and Windows NTFS junctions are never followed or mutated across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
+  - Custom regex/glob/JSON cleaner rules enforce ReDoS guards, absolute path checks, and prototype-pollution filtering.
+  - Operations touching application databases (`SQLite VACUUM`) live under an explicit **Advanced** section and stay **off by default**.
+  - **Secure Shred on SSD/NVMe:** Overwriting files does not guarantee irreversible physical erasure on SSD/NVMe drives due to wear-leveling and TRIM. Kapsül discloses this directly in the Cleaner UI and confirmation modal and recommends BitLocker full-disk encryption for sensitive data.
 
 ---
 
 ## Performance & System Footprint
 
-Kapsül is tuned to stay out of the way whether it is open on screen or sitting quietly in the Windows system tray (measured on Windows 10/11 x64, Task Manager Private Working Set):
+Measured on Windows 10/11 x64 (Task Manager Private Working Set):
 
 | Mode | Typical RAM (Private WS) | Idle CPU | Notes |
 | :--- | :--- | :--- | :--- |
 | **Background (System Tray)** | **~50–70 MB** | **~0.1%** | Zero renderer window on `--autostart`; hidden window automatically reclaimed after 30 s in tray. |
 | **Background + Desktop Groups** | **~160–175 MB** | **~1%** | Single shared transparent `#overlay` layer + event-driven Win32 `SetWinEventHook` bridge (no polling loops). |
 | **Active Window (Foreground)** | **~150–180 MB** | **< 1%** | ~1.0 s cold launch to first window; native `fs.statfs` drive checks and cached app scans. |
-
-How Kapsül keeps background overhead minimal:
-- **Zero idle renderer in tray** — Starting with `--autostart` skips creating the main window until opened, and closing to tray reclaims renderer and icon caches after 30 s (unless a clean or WinGet upgrade is active).
-- **Adaptive telemetry & sleep awareness** — Background usage sampling runs every 45 s without heavy GPU counters (switching to 20 s when open and 10 s with GPU stats only while viewing Usage), uses a pre-compiled native helper DLL to avoid repeated `csc.exe` spawns, and pauses completely on Windows sleep or lock screen (`powerMonitor`).
-- **On-demand watchers & zero startup disk crawls** — Wallpaper registry checks stop completely when the window is hidden and Desktop Groups are off, drive space refreshes use zero-spawn native `fs.statfs`, and disk/junk scans only run when requested.
 
 ---
 
@@ -66,12 +96,12 @@ Keep pinned apps at the top, sort by usage, size, or name, double-click to launc
 <img src="screenshots/01-apps-catalog.png" alt="Kapsül Applications" width="100%" />
 
 ### Folder Organizer
-Preview file changes before applying, build simple custom rules, and keep Downloads organized automatically.
+Preview file changes before applying, build custom glob/regex/age/size rules, and keep Downloads organized automatically.
 
 <img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Organizer" width="100%" />
 
 ### Cleaner & Disk Analysis
-Preview and clean 14 structured categories including browser/app caches, log truncation, lossless SQLite `VACUUM`, Explorer MRU traces, Secure Shred mode, duplicate/large file analysis, and optional developer or gamer caches.
+Preview and clean 14 structured categories with Recycle Bin default, SSD-aware Secure Shred warnings, Advanced SQLite `VACUUM` (off by default), duplicate/large file analysis, and optional developer or gamer caches.
 
 <img src="screenshots/04-junk-cleaner.png" alt="Kapsül Cleaner" width="100%" />
 
@@ -87,13 +117,14 @@ Search and open any app, switch desktop profiles, or run quick actions without l
 
 ---
 
-## Download (v1.9.16)
+## Download (v1.9.17)
 
 | Option | Best For | Link |
 | :--- | :--- | :--- |
 | **Microsoft Store** | Automatic updates via Windows Store | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) |
-| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.16.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-Setup-1.9.16.exe) |
-| **Portable** | Run directly without installing | [Kapsul-1.9.16-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-1.9.16-Portable.exe) |
+| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.17.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-Setup-1.9.17.exe) |
+| **Portable** | Run directly without installing | [Kapsul-1.9.17-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-1.9.17-Portable.exe) |
+| **Checksums** | SHA-256 verification | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/SHA256SUMS.txt) |
 
 Or install using **WinGet**:
 
@@ -103,9 +134,13 @@ winget install 9NHKP673L85Z
 
 ---
 
-## Build From Source
+## Tech Stack & Prerequisites
 
-Requires **Node.js 22+** on Windows 10/11 (Electron 45, React 19, TypeScript 5, Vite 6).
+- **Runtime & UI:** Electron 45, React 19, TypeScript 5, Vite 6, `lucide-react`
+- **Testing & Packaging:** Vitest 5, `electron-builder` 26 (NSIS, Portable, Microsoft Store `.appx`)
+- **Prerequisites:** Windows 10/11 (x64) and **Node.js 22+**
+
+## Build From Source
 
 ```powershell
 git clone https://github.com/suleymanibis/kapsul-desk.git
@@ -114,21 +149,27 @@ npm install
 npm start
 ```
 
-Useful scripts:
+### Available Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Start Vite dev server and Electron in development mode |
+| `npm run typecheck` | Run TypeScript checks for renderer and Electron main process |
+| `npm test` | Run Vitest unit & real-filesystem regression suite (`93` tests) |
+| `npm run build` | Compile Electron TypeScript and Vite production bundle |
+| `npm run dist:exe` | Build NSIS Installer and Portable `.exe` into `release/` |
+| `npm run dist:msix` | Build unsigned Microsoft Store `.appx` package into `release/` |
+
+Run a headless smoke test after building:
 
 ```powershell
-npm run dev        # Run in development mode (Vite + Electron)
-npm test           # Run unit and regression suite (87 tests)
-npm run typecheck  # Check renderer and main process TypeScript types
-npm run build      # Compile Electron TypeScript and Vite production bundle
-npm run dist:exe   # Build NSIS Installer and Portable .exe
-npm run dist:msix  # Build Microsoft Store .appx package
+$env:KAPSUL_SMOKE_TEST="1"; npx electron .
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full folder map, data schema, and IPC surface, and [DECISIONS.md](DECISIONS.md) for architectural guardrails.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the folder map, data schema, and IPC surface, [DECISIONS.md](DECISIONS.md) for architectural guardrails, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ---
 
 ## License
 
-Built by **[Süleyman İbiş](https://suleymanibis.dev)** · Open source under the **[MIT License](LICENSE)** · [Privacy Policy](PRIVACY.md)
+Built by **[Süleyman İbiş](https://suleymanibis.dev)** · Open source under the **[MIT License](LICENSE)** · [Privacy Policy](PRIVACY.md) · [Security Policy](SECURITY.md)

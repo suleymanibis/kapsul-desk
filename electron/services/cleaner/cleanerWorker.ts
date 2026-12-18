@@ -488,6 +488,13 @@ export async function executeCleanerSelection(
             while (cursor < safeDeleteCommands.length && !cancelRequested) {
               const item = safeDeleteCommands[cursor++];
               try {
+                const st = await fs.lstat(item.path);
+                if (st.isSymbolicLink()) {
+                  skippedFiles++;
+                  processedFiles++;
+                  emitProgress(catId, 'delete', item.name);
+                  continue;
+                }
                 if (item.isDirectory) {
                   await fs.rmdir(item.path);
                 } else {
@@ -523,19 +530,25 @@ export async function executeCleanerSelection(
             const rawChunk = safeDeleteCommands.slice(i, i + BATCH_SIZE);
             const chunk: CleanerCommandItem[] = [];
             for (const item of rawChunk) {
-              if (item.isDirectory) {
-                try {
+              try {
+                const st = await fs.lstat(item.path);
+                if (st.isSymbolicLink()) {
+                  skippedFiles++;
+                  processedFiles++;
+                  continue;
+                }
+                if (item.isDirectory) {
                   const contents = await fs.readdir(item.path);
                   if (contents.length > 0) {
                     skippedFiles++;
                     processedFiles++;
                     continue;
                   }
-                } catch {
-                  skippedFiles++;
-                  processedFiles++;
-                  continue;
                 }
+              } catch {
+                skippedFiles++;
+                processedFiles++;
+                continue;
               }
               chunk.push(item);
             }

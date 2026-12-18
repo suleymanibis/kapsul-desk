@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   HardDrive,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -64,6 +66,10 @@ interface CleanerUI {
   modeShredBtn: string;
   modalShredTitle: string;
   modalShredConfirm: string;
+  shredSsdWarning: string;
+  advancedSectionTitle: string;
+  advancedSectionDesc: string;
+  advancedSectionBadge: string;
   runningAppsWarn: (apps: string[]) => string;
   shreddedWord: string;
   vacuumedWord: string;
@@ -111,6 +117,12 @@ const UI: Record<AppLanguage, CleanerUI> = {
     modeShredBtn: 'Parçala (Shred)',
     modalShredTitle: 'Güvenli Parçalama (Shred)',
     modalShredConfirm: 'Güvenli Parçala',
+    shredSsdWarning:
+      'SSD / NVMe uyarısı: Üzerine yazma yöntemi, aşınma dengeleme (wear-leveling) ve TRIM nedeniyle SSD/NVMe disklerde fiziksel silinmeyi garanti etmez. Hassas veriler için BitLocker tam disk şifrelemesi önerilir.',
+    advancedSectionTitle: 'Gelişmiş (Veritabanı İşlemleri)',
+    advancedSectionDesc:
+      'Uygulama veritabanlarına dokunan işlemler varsayılan olarak kapalıdır. Çalıştırmadan önce ilgili uygulamaları kapatın.',
+    advancedSectionBadge: 'Varsayılan kapalı',
     runningAppsWarn: (apps) => `Açık uygulama: ${apps.join(', ')} (kilitli dosyalar atlanabilir)`,
     shreddedWord: 'parçalandı',
     vacuumedWord: 'SQLite sıkıştırıldı',
@@ -171,6 +183,12 @@ const UI: Record<AppLanguage, CleanerUI> = {
     modeShredBtn: 'Shred',
     modalShredTitle: 'Secure Shred Confirmation',
     modalShredConfirm: 'Shred Permanently',
+    shredSsdWarning:
+      'SSD / NVMe notice: Overwriting does not guarantee physical erasure on SSDs or NVMe drives due to wear-leveling and TRIM. Use full-disk encryption (BitLocker) for sensitive data.',
+    advancedSectionTitle: 'Advanced (Database Operations)',
+    advancedSectionDesc:
+      'Operations that modify application databases are off by default. Close related apps before running.',
+    advancedSectionBadge: 'Off by default',
     runningAppsWarn: (apps) => `Running: ${apps.join(', ')} (locked files may be skipped)`,
     shreddedWord: 'shredded',
     vacuumedWord: 'SQLite vacuumed',
@@ -234,6 +252,12 @@ const UI: Record<AppLanguage, CleanerUI> = {
     modeShredBtn: 'Schreddern',
     modalShredTitle: 'Sicher schreddern bestätigen',
     modalShredConfirm: 'Dauerhaft schreddern',
+    shredSsdWarning:
+      'SSD-/NVMe-Hinweis: Überschreiben garantiert auf SSDs/NVMe wegen Wear-Leveling und TRIM keine physische Löschung. Für sensible Daten wird Vollverschlüsselung (BitLocker) empfohlen.',
+    advancedSectionTitle: 'Erweitert (Datenbank-Aktionen)',
+    advancedSectionDesc:
+      'Vorgänge, die Anwendungsdatenbanken bearbeiten, sind standardmäßig deaktiviert. Schließen Sie betroffene Apps vorher.',
+    advancedSectionBadge: 'Standardmäßig aus',
     runningAppsWarn: (apps) => `Aktiv: ${apps.join(', ')} (gesperrte Dateien werden ggf. übersprungen)`,
     shreddedWord: 'geschreddert',
     vacuumedWord: 'SQLite komprimiert',
@@ -297,6 +321,12 @@ const UI: Record<AppLanguage, CleanerUI> = {
     modeShredBtn: 'Triturar',
     modalShredTitle: 'Confirmar triturado seguro',
     modalShredConfirm: 'Triturar permanentemente',
+    shredSsdWarning:
+      'Aviso SSD / NVMe: Sobrescribir no garantiza el borrado físico en discos SSD/NVMe por el wear-leveling y TRIM. Usa cifrado de disco completo (BitLocker) para datos sensibles.',
+    advancedSectionTitle: 'Avanzado (Bases de datos)',
+    advancedSectionDesc:
+      'Las operaciones que modifican bases de datos de aplicaciones están desactivadas por defecto. Cierra las apps antes de ejecutarlas.',
+    advancedSectionBadge: 'Desactivado por defecto',
     runningAppsWarn: (apps) => `En ejecución: ${apps.join(', ')} (archivos bloqueados se omitirán)`,
     shreddedWord: 'triturados',
     vacuumedWord: 'SQLite compactadas',
@@ -365,6 +395,12 @@ const UI: Record<AppLanguage, CleanerUI> = {
     modeShredBtn: 'Broyer',
     modalShredTitle: 'Confirmer le broyage sécurisé',
     modalShredConfirm: 'Broyer définitivement',
+    shredSsdWarning:
+      'Avertissement SSD / NVMe : L’écrasement ne garantit pas l’effacement physique sur SSD/NVMe en raison du wear-leveling et de TRIM. Utilisez le chiffrement intégral (BitLocker) pour les données sensibles.',
+    advancedSectionTitle: 'Avancé (Bases de données)',
+    advancedSectionDesc:
+      'Les opérations modifiant les bases de données d’applications sont désactivées par défaut. Fermez les applications concernées avant exécution.',
+    advancedSectionBadge: 'Désactivé par défaut',
     runningAppsWarn: (apps) => `En cours : ${apps.join(', ')} (fichiers verrouillés ignorés)`,
     shreddedWord: 'broyés',
     vacuumedWord: 'SQLite compactées',
@@ -428,6 +464,12 @@ const UI: Record<AppLanguage, CleanerUI> = {
     modeShredBtn: 'Triturar',
     modalShredTitle: 'Confirmar trituração segura',
     modalShredConfirm: 'Triturar permanentemente',
+    shredSsdWarning:
+      'Aviso SSD / NVMe: A sobrescrita não garante apagamento físico em SSDs/NVMe devido ao wear-leveling e TRIM. Use criptografia de disco completo (BitLocker) para dados sensíveis.',
+    advancedSectionTitle: 'Avançado (Bancos de dados)',
+    advancedSectionDesc:
+      'Operações que modificam bancos de dados de aplicativos ficam desativadas por padrão. Feche os aplicativos antes de executar.',
+    advancedSectionBadge: 'Desativado por padrão',
     runningAppsWarn: (apps) => `Em execução: ${apps.join(', ')} (arquivos em uso serão ignorados)`,
     shreddedWord: 'triturados',
     vacuumedWord: 'SQLite compactados',
@@ -504,6 +546,7 @@ export function CleanerView({
   const [selectedIds, setSelectedIds] = useState<Set<JunkCategoryId>>(new Set());
   const [excludedPaths, setExcludedPaths] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<JunkCategoryId>>(new Set());
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   // Recycle Bin is always the safe default (never pre-select Permanent/Shred)
   const [mode, setMode] = useState<JunkCleanMode>('trash');
   const [cleaning, setCleaning] = useState(false);
@@ -614,12 +657,19 @@ export function CleanerView({
     () => categories.filter((c) => !c.group || c.group === 'standard'),
     [categories]
   );
+  const advancedCategories = useMemo(
+    () => categories.filter((c) => c.group === 'advanced'),
+    [categories]
+  );
   const specialistCategories = useMemo(
     () => categories.filter((c) => c.group === 'developer' || c.group === 'gamer'),
     [categories]
   );
 
-  const visibleJunkCategories = activeSubTab === 'dev-gamer' ? specialistCategories : standardCategories;
+  const visibleJunkCategories =
+    activeSubTab === 'dev-gamer'
+      ? specialistCategories
+      : [...standardCategories, ...advancedCategories];
 
   const categoryEffectiveStats = (cat: JunkScanResult['categories'][number]) => {
     if (!selectedIds.has(cat.id)) {
@@ -1346,6 +1396,27 @@ export function CleanerView({
             </div>
           </div>
 
+          {mode === 'shred' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                padding: '10px 12px',
+                marginBottom: 12,
+                borderRadius: 10,
+                border: '1px solid var(--border-strong)',
+                background: 'var(--bg-surface)',
+                fontSize: 12,
+                color: 'var(--ink-secondary)',
+                lineHeight: 1.45,
+              }}
+            >
+              <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1, color: 'var(--ink-primary)' }} />
+              <span>{ui.shredSsdWarning}</span>
+            </div>
+          )}
+
           {!scanResult && !loading ? (
             <div className="empty-state">
               <Sparkles size={28} color="var(--accent-primary)" />
@@ -1360,7 +1431,50 @@ export function CleanerView({
               <div>{t('cleanerScanningMsg')}</div>
             </div>
           ) : (
-            <div className="junk-list">{standardCategories.map(renderCategoryCard)}</div>
+            <>
+              <div className="junk-list">{standardCategories.map(renderCategoryCard)}</div>
+
+              {advancedCategories.length > 0 && (
+                <div style={{ marginTop: 18 }}>
+                  <button
+                    type="button"
+                    onClick={() => setAdvancedOpen((v) => !v)}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '10px 14px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-surface)',
+                      color: 'var(--ink-primary)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      {advancedOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                      <SlidersHorizontal size={14} style={{ color: 'var(--ink-secondary)', flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{ui.advancedSectionTitle}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 1 }}>
+                          {ui.advancedSectionDesc}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="risk-pill">{ui.advancedSectionBadge}</span>
+                  </button>
+
+                  {advancedOpen && (
+                    <div className="junk-list" style={{ marginTop: 10 }}>
+                      {advancedCategories.map(renderCategoryCard)}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </>
       )}
@@ -1906,6 +2020,25 @@ export function CleanerView({
                 mode
               )}
             </div>
+            {mode === 'shred' && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border-strong)',
+                  background: 'var(--bg-surface)',
+                  fontSize: 11.5,
+                  color: 'var(--ink-secondary)',
+                  lineHeight: 1.45,
+                }}
+              >
+                <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1, color: 'var(--ink-primary)' }} />
+                <span>{ui.shredSsdWarning}</span>
+              </div>
+            )}
             <div className="confirm-cat-summary">
               <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 4 }}>
                 {ui.selectedCategoriesLabel}

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/suleymanibis/kapsul-desk/security/advisories/new
+    about: Privately report security issues according to SECURITY.md.
+  - name: Releases & SHA-256 Checksums
+    url: https://github.com/suleymanibis/kapsul-desk/releases
+    about: Download latest verified builds and view changelogs.

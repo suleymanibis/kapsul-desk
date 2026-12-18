@@ -6,7 +6,7 @@ kapsul-desk/
 ├─ electron/
 │  ├─ main.ts                 # Pencere yaşam döngüsü, Tray, IPC kayıtları, AUMID
 │  ├─ preload.ts              # contextBridge -> window.kapsul API tanımı
-│  └─ services/               # 42 modül:
+│  └─ services/               # 43 modül:
 │     ├─ Masaüstü & Gruplar: desktopGroupManager, desktopWindowBridge, desktopContextMenu,
 │     │                      desktopZoneEngine, desktopOrganizer, desktopWatcher, zonePlanner,
 │     │                      wallpaperService, systemDesktopIcons, antiScrambleGuard, weatherService
@@ -16,7 +16,8 @@ kapsul-desk/
 │     ├─ Dosya & Temizlik:   folderOrganizer, folderWatcher, subfolderManager, moveExecutor,
 │     │                      junkCleaner (facade), cleaner/{cleanerTypes, cleanerSafety, cleanerActions,
 │     │                      cleanerDefinitions, cleanerWorker}, diskAnalyzer, categorizer, shortcutResolver
-│     └─ Çekirdek:           storageService, backupService, undoRedoManager, appUpdater, windowsPaths
+│     └─ Çekirdek:           storageService, backupService, diagnosticsService, undoRedoManager,
+│                            appUpdater, windowsPaths
 ├─ shared/                    # types.ts, categories.ts, groupAppearance.ts, groupLayoutEngine.ts,
 │                             # groupTemplates.ts, zonePatterns.ts, appHelpers.ts, wingetMatch.ts
 ├─ src/
@@ -32,7 +33,7 @@ kapsul-desk/
 │  └─ utils/format.ts         # Boyut, süre, tarih ve Türkçe güvenli arama
 ├─ build/                     # icon.ico, icon.png, appx/appxmanifest.xml, store-assets/
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
-└─ tests/core.test.ts         # 87 birim ve regresyon testi
+└─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) = 93 test
 ```
 
 ## Veri Modelleri (`state.json` + `shared/types.ts`)
@@ -44,7 +45,7 @@ kapsul-desk/
   - `categoryOverrides`, `favoriteAppIds`, `palettePinnedApps`, `history: HistoryTransaction[]`, `zoneSnapshots: DesktopZoneSnapshot[]`.
 
 ## Temel IPC Kanalları (`window.kapsul`)
-- **Pencere & Sistem:** `window:{minimize,maximize,close,isMaximized}` · `system:{getTelemetry,openExternal}` · `about:getInfo`
+- **Pencere & Sistem:** `window:{minimize,maximize,close,isMaximized}` · `system:{getTelemetry,openExternal}` · `about:{getInfo,exportDiagnostics}`
 - **Uygulamalar & WinGet:** `apps:{scan,getIcons,launch,openFolder,setCategory,toggleFavorite,uninstall,scanLeftovers,cleanLeftovers}` · `winget:{availability,check,upgrade,upgradeAll,cancel}` (+ `winget:progress` event)
 - **Masaüstü Grupları & Widget:** `groups:{getState,create,update,applyStyleToAll,delete,refresh,addItems,addSystemIcons,removeItem,dropOutToDesktop,moveItem,restoreAll,setPassword,recoverPassword,emergencyResetLegacy,removePassword,unlock,lock,applyTemplate,listProfiles,saveProfile,deleteProfile,applyProfile,todoAdd,todoToggle,todoDelete,weatherUpdateConfig,weatherFetch,weatherSearchCities,getWallpaper,getWallpaperInfo,openItem,showItemInFolder}` · send: `groups:{syncRegions,setInteractiveMode,setFocusable,sendToBottom}` · events: `groups:{changed,wallpaper-changed,wallpaper-info-changed}`
 - **Bölgeler & Masaüstü:** `zones:{readState,plan,apply,snapshots,getActiveProfile,listProfiles,saveProfile,deleteProfile,applyProfile,restore,pickImage}` · `desktop:{analyze,plan,apply}`
@@ -52,6 +53,8 @@ kapsul-desk/
 - **Temizlik & Disk:** `junk:{scan,cancel,clean}` (`trash|permanent|shred`, whitelist, reboot erteleme + `junk:progress` event) · `disk:{analyze,trashFiles,scanNodeModules,cleanNodeModules}`
 - **Başlangıç, Sağlık & Ayarlar:** `startup:{list,toggle,add,remove,pickExe}` · `usage:{snapshot,sampleNow,reset}` · `health:getSummary` · `palette:{getPinnedApps,savePinnedApps}` · `settings:{get,update,getAutoLaunchStatus,openDataDir,resetOverrides,clearHistory}` · `uptime:{status,test}` · `backup:{exportJson,importJson}` · `updater:{getState,check,download,cancel,install,skip}`
 
-## Dış HTTP Uç Noktaları (İsteğe Bağlı, Telemetri Yok)
-- **GitHub Releases (Güncelleyici):** `GET https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ `SHA256SUMS.txt` doğrulama)
-- **Hava Durumu Widget (Yalnızca widget ekliyse):** `GET https://ipwho.is/` (yedek `https://get.geojs.io/v1/ip/geo.json`), `GET https://geocoding-api.open-meteo.com/v1/search`, `GET https://api.open-meteo.com/v1/forecast`
+## Dış HTTP Uç Noktaları & Ağ Erişimi (İsteğe Bağlı, Telemetri Yok)
+- **GitHub Releases (Güncelleyici, Ayarlar'dan kapatılabilir):** `GET https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ kullanıcı onaylı kurulum indirmesi & `SHA256SUMS.txt` doğrulama)
+- **Microsoft Store DisplayCatalog (Yalnızca Store sürümünde güncelleyici):** `GET https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...`
+- **Hava Durumu Widget (Yalnızca widget ekliyse):** `GET https://ipwho.is/` (yedek `https://get.geojs.io/v1/ip/geo.json`, yalnızca otomatik konumda), `GET https://geocoding-api.open-meteo.com/v1/search`, `GET https://api.open-meteo.com/v1/forecast`
+- **WinGet CLI (Yalnızca Uygulamalar sekmesinde kullanıcı tıklayınca):** Yerel `winget.exe` Microsoft WinGet paket kaynaklarına bağlanır.

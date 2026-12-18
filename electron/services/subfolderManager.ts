@@ -135,6 +135,7 @@ async function inspectSingleSubfolder(dirPath: string, name: string): Promise<Su
 
     for (const entry of entries) {
       if (visited >= MAX_ITEMS) break;
+      if (entry.isSymbolicLink()) continue;
       visited++;
       const lower = entry.name.toLowerCase();
 
@@ -200,7 +201,11 @@ export async function listSubfolders(parentDir: string): Promise<SubfolderEntry[
   }
 
   const dirs = entries.filter(
-    (e) => e.isDirectory() && !e.name.startsWith('.') && !SKIPPED_SUBFOLDER_NAMES.has(e.name.toLowerCase())
+    (e) =>
+      !e.isSymbolicLink() &&
+      e.isDirectory() &&
+      !e.name.startsWith('.') &&
+      !SKIPPED_SUBFOLDER_NAMES.has(e.name.toLowerCase())
   );
 
   const inspected = await Promise.all(

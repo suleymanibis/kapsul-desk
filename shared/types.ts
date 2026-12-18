@@ -223,7 +223,7 @@ export type JunkCategoryId =
   | 'dev-caches'
   | 'gamer-caches';
 
-export type JunkCategoryGroup = 'standard' | 'developer' | 'gamer';
+export type JunkCategoryGroup = 'standard' | 'advanced' | 'developer' | 'gamer';
 
 export type JunkCleanMode = 'trash' | 'permanent' | 'shred';
 
@@ -854,6 +854,13 @@ export interface RuntimeAboutInfo {
   nodeVersion: string;
   chromeVersion: string;
   dataDir: string;
+}
+
+export interface DiagnosticsExportResult {
+  canceled: boolean;
+  filePath?: string;
+  generatedAt?: string;
+  error?: string;
 }
 
 // Floating Desktop Group Windows (Fences-style Single-Overlay Architecture)

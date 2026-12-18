@@ -8,6 +8,7 @@ import type {
   PlannedMove,
 } from '../../shared/types';
 import { categorizeFileExtension, FILE_DOMAIN_COLORS, type FileDomainCategory } from './categorizer';
+import { isSafeRegexPattern } from './cleaner/cleanerSafety';
 
 const IGNORED_FILES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
 const IGNORED_DIRS = new Set(['.git', 'node_modules', '.vscode', '.idea', '__pycache__', '.venv']);
@@ -37,12 +38,15 @@ async function scanFilesInFolder(rootDir: string, includeSubfolders: boolean, ma
     }
 
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue; // Never follow symlinks or Windows junctions
       const lower = entry.name.toLowerCase();
       if (entry.name.startsWith('.') || IGNORED_FILES.has(lower)) continue;
       const fullPath = path.join(currentDir, entry.name);
 
       if (entry.isDirectory()) {
         if (IGNORED_DIRS.has(lower)) continue;
+        const dirStat = await fs.lstat(fullPath).catch(() => null);
+        if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
         folderCount++;
         if (includeSubfolders && depth < maxDepth) {
           await walk(fullPath, depth + 1);
@@ -53,7 +57,8 @@ async function scanFilesInFolder(rootDir: string, includeSubfolders: boolean, ma
       if (!entry.isFile()) continue;
 
       try {
-        const stat = await fs.stat(fullPath);
+        const stat = await fs.lstat(fullPath);
+        if (stat.isSymbolicLink() || !stat.isFile()) continue;
         const ext = path.extname(entry.name).toLowerCase().replace(/^\./, '');
         files.push({
           name: entry.name,
@@ -138,12 +143,13 @@ const MAX_NAME_PATTERN_LEN = 120;
 
 function matchesNamePattern(fileName: string, rawPattern: string): boolean {
   const pattern = rawPattern.trim();
-  if (!pattern || pattern.length > MAX_NAME_PATTERN_LEN) return false;
+  if (!pattern || pattern.length > MAX_NAME_PATTERN_LEN || pattern.includes('\0')) return false;
 
   const regexLiteral = /^\/(.+)\/([a-z]*)$/.exec(pattern);
   if (regexLiteral) {
     const [, body, rawFlags] = regexLiteral;
-    if (!body || body.length > MAX_NAME_PATTERN_LEN) return false;
+    if (!body || !isSafeRegexPattern(body, MAX_NAME_PATTERN_LEN)) return false;
+    if (/[^iu]/.test(rawFlags)) return false;
     try {
       const re = new RegExp(body, rawFlags);
       return re.test(fileName);
@@ -152,7 +158,8 @@ function matchesNamePattern(fileName: string, rawPattern: string): boolean {
     }
   }
 
-  const escapedGlob = pattern
+  const collapsed = pattern.replace(/\*+/g, '*');
+  const escapedGlob = collapsed
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.');

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { getDataDir } from '../storageService';
 import type { JunkCategoryId } from '../../../shared/types';
 import type { CleanerActionSpec, CleanerCommandItem } from './cleanerTypes';
-import { isProtectedPath, isProtectedRegistryPath } from './cleanerSafety';
+import { isProtectedPath, isProtectedRegistryPath, isSafeSteamRedistPath } from './cleanerSafety';
 
 const execFileAsync = promisify(execFile);
 
@@ -44,12 +44,19 @@ function passesRegexFilters(name: string, fullPath: string, spec: CleanerActionS
   return true;
 }
 
-function globToRegExp(glob: string): RegExp {
-  const escaped = glob
+function globToRegExp(glob: string): RegExp | null {
+  const trimmed = glob.trim();
+  if (!trimmed || trimmed.length > 200 || trimmed.includes('\0')) return null;
+  const collapsed = trimmed.replace(/\*+/g, '*');
+  const escaped = collapsed
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.');
-  return new RegExp(`^${escaped}$`, 'i');
+  try {
+    return new RegExp(`^${escaped}$`, 'i');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -62,6 +69,10 @@ export async function inspectSqliteFreeSpace(
 ): Promise<{ isValidSqlite: boolean; pageSize: number; freelistPages: number; reclaimableBytes: number; fileSize: number }> {
   let fh: fs.FileHandle | null = null;
   try {
+    const lstat = await fs.lstat(dbPath);
+    if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size < 100) {
+      return { isValidSqlite: false, pageSize: 0, freelistPages: 0, reclaimableBytes: 0, fileSize: lstat.size };
+    }
     fh = await fs.open(dbPath, 'r');
     const stat = await fh.stat();
     if (!stat.isFile() || stat.size < 100) {
@@ -100,6 +111,9 @@ export async function inspectSqliteFreeSpace(
 export async function executeSqliteVacuum(
   dbPath: string
 ): Promise<{ ok: boolean; freedBytes: number; skippedReason?: string; error?: string }> {
+  if (isProtectedPath(dbPath)) {
+    return { ok: false, freedBytes: 0, error: 'Protected path blocked.' };
+  }
   const sqlite = loadNodeSqlite();
   if (!sqlite) {
     return { ok: false, freedBytes: 0, skippedReason: 'SQLite engine unavailable' };
@@ -144,20 +158,23 @@ export async function executeSqliteVacuum(
   }
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * Selective JSON key pruning: deletes only specified dot-separated keys.
  */
 function deleteDotKey(obj: Record<string, unknown>, dotKey: string): boolean {
   const parts = dotKey.split('.').filter(Boolean);
-  if (parts.length === 0) return false;
+  if (parts.length === 0 || parts.some((p) => FORBIDDEN_JSON_KEYS.has(p))) return false;
   let curr: unknown = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     if (!curr || typeof curr !== 'object' || Array.isArray(curr)) return false;
+    if (!Object.prototype.hasOwnProperty.call(curr, parts[i])) return false;
     curr = (curr as Record<string, unknown>)[parts[i]];
   }
   if (!curr || typeof curr !== 'object' || Array.isArray(curr)) return false;
   const last = parts[parts.length - 1];
-  if (!(last in (curr as Record<string, unknown>))) return false;
+  if (!Object.prototype.hasOwnProperty.call(curr, last)) return false;
   delete (curr as Record<string, unknown>)[last];
   return true;
 }
@@ -167,8 +184,8 @@ export async function inspectJsonPrune(
   jsonKeys: string[]
 ): Promise<{ hasMatches: boolean; matchedKeys: string[]; estimatedFreedBytes: number; modifiedAt: string }> {
   try {
-    const stat = await fs.stat(filePath);
-    if (!stat.isFile() || stat.size > 16 * 1024 * 1024) {
+    const stat = await fs.lstat(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 16 * 1024 * 1024) {
       return { hasMatches: false, matchedKeys: [], estimatedFreedBytes: 0, modifiedAt: '' };
     }
     const raw = await fs.readFile(filePath, 'utf-8');
@@ -201,6 +218,9 @@ export async function executeJsonPrune(
   filePath: string,
   jsonKeys: string[]
 ): Promise<{ ok: boolean; freedBytes: number; error?: string }> {
+  if (isProtectedPath(filePath)) {
+    return { ok: false, freedBytes: 0, error: 'Protected path blocked.' };
+  }
   let tmpPath = '';
   try {
     const st = await fs.lstat(filePath);
@@ -299,8 +319,8 @@ export async function inspectIniPrune(
   keyName?: string
 ): Promise<{ hasMatches: boolean; estimatedFreedBytes: number; modifiedAt: string }> {
   try {
-    const stat = await fs.stat(filePath);
-    if (!stat.isFile() || stat.size > 4 * 1024 * 1024) {
+    const stat = await fs.lstat(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 4 * 1024 * 1024) {
       return { hasMatches: false, estimatedFreedBytes: 0, modifiedAt: '' };
     }
     const raw = await fs.readFile(filePath, 'utf-8');
@@ -320,6 +340,9 @@ export async function executeIniPrune(
   sectionName: string,
   keyName?: string
 ): Promise<{ ok: boolean; freedBytes: number; error?: string }> {
+  if (isProtectedPath(filePath)) {
+    return { ok: false, freedBytes: 0, error: 'Protected path blocked.' };
+  }
   let tmpPath = '';
   try {
     const st = await fs.lstat(filePath);
@@ -350,6 +373,9 @@ export async function executeIniPrune(
 export async function executeTruncateFile(
   filePath: string
 ): Promise<{ ok: boolean; freedBytes: number; skipped?: boolean; error?: string }> {
+  if (isProtectedPath(filePath)) {
+    return { ok: false, freedBytes: 0, error: 'Protected path blocked.' };
+  }
   let fh: fs.FileHandle | null = null;
   try {
     const stat = await fs.lstat(filePath);
@@ -382,12 +408,14 @@ export async function executeTruncateFile(
 export async function executeShredFile(
   filePath: string
 ): Promise<{ ok: boolean; freedBytes: number; skipped?: boolean; error?: string }> {
+  if (isProtectedPath(filePath) && !isSafeSteamRedistPath(filePath)) {
+    return { ok: false, freedBytes: 0, error: 'Protected path blocked.' };
+  }
   let fh: fs.FileHandle | null = null;
   try {
     const stat = await fs.lstat(filePath);
     if (stat.isSymbolicLink()) {
-      await fs.unlink(filePath);
-      return { ok: true, freedBytes: 0 };
+      return { ok: false, freedBytes: 0, skipped: true };
     }
     if (stat.isDirectory()) {
       await fs.rmdir(filePath);
@@ -807,8 +835,8 @@ export async function discoverActionCommands(
     }
 
     try {
-      const stat = await fs.stat(fullPath);
-      if (!stat.isFile()) return;
+      const stat = await fs.lstat(fullPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) return;
       if (minAgeMs > 0 && now - stat.mtimeMs < minAgeMs) return;
       if (spec.command === 'truncate' && stat.size === 0) return;
       commands.push({
@@ -831,6 +859,7 @@ export async function discoverActionCommands(
   if (spec.search === 'file') {
     await Promise.all(
       targetPaths.map(async (p) => {
+        if (isProtectedPath(p) && !(spec.allowSafeSteamRedist && isSafeSteamRedistPath(p))) return;
         await emitFileCommand(p, path.basename(p));
       })
     );
@@ -839,9 +868,13 @@ export async function discoverActionCommands(
 
   if (spec.search === 'glob') {
     const matcher = spec.globPattern ? globToRegExp(spec.globPattern) : null;
+    if (spec.globPattern && !matcher) return { commands, accessDenied };
     for (const root of targetPaths) {
+      if (isProtectedPath(root) && !(spec.allowSafeSteamRedist && isSafeSteamRedistPath(root))) continue;
       let dirEntries;
       try {
+        const rootStat = await fs.lstat(root);
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) continue;
         dirEntries = await fs.readdir(root, { withFileTypes: true });
       } catch (err) {
         const code = (err as NodeJS.ErrnoException)?.code;
@@ -859,8 +892,11 @@ export async function discoverActionCommands(
 
   if (spec.search === 'empty-dirs') {
     for (const root of targetPaths) {
+      if (isProtectedPath(root)) continue;
       let dirEntries;
       try {
+        const rootStat = await fs.lstat(root);
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) continue;
         dirEntries = await fs.readdir(root, { withFileTypes: true });
       } catch {
         continue;
@@ -870,9 +906,10 @@ export async function discoverActionCommands(
         const fullPath = path.join(root, entry.name);
         if (!passesRegexFilters(entry.name, fullPath, spec)) continue;
         try {
+          const entryStat = await fs.lstat(fullPath);
+          if (entryStat.isSymbolicLink() || !entryStat.isDirectory()) continue;
           const sub = await fs.readdir(fullPath);
           if (sub.length === 0) {
-            const stat = await fs.stat(fullPath);
             commands.push({
               id: makeCommandId(categoryId, spec.command, fullPath),
               categoryId,
@@ -880,7 +917,7 @@ export async function discoverActionCommands(
               path: fullPath,
               name: entry.name,
               sizeBytes: 0,
-              modifiedAt: stat.mtime.toISOString(),
+              modifiedAt: entryStat.mtime.toISOString(),
               isDirectory: true,
               label: spec.label,
             });
@@ -911,11 +948,13 @@ export async function discoverActionCommands(
       if (entry.isSymbolicLink()) continue; // Never follow junctions/symlinks
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        // Defense-in-depth: confirm with lstat that directory is not a Windows junction/reparse symlink
+        const dirStat = await fs.lstat(fullPath).catch(() => null);
+        if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
         if (depth < maxDepth) {
           await walk(fullPath, depth + 1);
         }
         if (includeDirs && passesRegexFilters(entry.name, fullPath, spec)) {
-          const stat = await fs.stat(fullPath).catch(() => null);
           commands.push({
             id: makeCommandId(categoryId, spec.command, fullPath),
             categoryId,
@@ -923,7 +962,7 @@ export async function discoverActionCommands(
             path: fullPath,
             name: entry.name,
             sizeBytes: 0,
-            modifiedAt: stat ? stat.mtime.toISOString() : '',
+            modifiedAt: dirStat.mtime.toISOString(),
             isDirectory: true,
             label: spec.label,
             allowSafeSteamRedist: spec.allowSafeSteamRedist,
@@ -937,6 +976,7 @@ export async function discoverActionCommands(
   };
 
   for (const root of targetPaths) {
+    if (isProtectedPath(root) && !(spec.allowSafeSteamRedist && isSafeSteamRedistPath(root))) continue;
     try {
       const st = await fs.lstat(root);
       if (st.isSymbolicLink() || !st.isDirectory()) continue;

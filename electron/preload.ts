@@ -33,6 +33,7 @@ import type {
   DesktopZoneDef,
   DesktopZoneRestoreResult,
   DesktopZoneSnapshot,
+  DiagnosticsExportResult,
   DiskAnalysisResult,
   DiskCleanResult,
   FolderAnalyzeOptions,
@@ -582,6 +583,8 @@ const kapsulApi = {
   },
   about: {
     getInfo: (): Promise<RuntimeAboutInfo> => ipcRenderer.invoke('about:getInfo'),
+    exportDiagnostics: (): Promise<DiagnosticsExportResult> =>
+      ipcRenderer.invoke('about:exportDiagnostics'),
   },
   updater: {
     getState: (): Promise<UpdateState> => ipcRenderer.invoke('updater:getState'),

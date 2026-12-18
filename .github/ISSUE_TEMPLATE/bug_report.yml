@@ -1,0 +1,66 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Kapsül (Windows 10/11).
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Kapsül! For security vulnerabilities, please use **Security → Advisories** instead of a public issue (see `SECURITY.md`).
+  - type: input
+    id: version
+    attributes:
+      label: Kapsül Version
+      placeholder: e.g. v1.9.17
+    validations:
+      required: true
+  - type: dropdown
+    id: install-type
+    attributes:
+      label: Installation Type
+      options:
+        - Microsoft Store (.appx / MSIX)
+        - Windows Installer (NSIS .exe)
+        - Portable (.exe)
+        - Built from source (npm run dev / npm start)
+    validations:
+      required: true
+  - type: input
+    id: os-info
+    attributes:
+      label: Windows Version & Display Setup
+      description: Include Windows 10/11 build, monitor count, and DPI scaling (e.g. 125% / 150%) if UI-related.
+      placeholder: e.g. Windows 11 24H2, 2 monitors (125% + 100%)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Kapsül and go to ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics JSON (Optional, Recommended)
+      description: Open **About → Export Diagnostics** to generate a privacy-safe JSON file (no usernames, file paths, or passwords) and paste or drag-and-drop it here.
+      render: json
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checks
+      options:
+        - label: I checked existing open issues to avoid duplicates.
+          required: true
+        - label: This is not a security vulnerability (security reports go via SECURITY.md).
+          required: true

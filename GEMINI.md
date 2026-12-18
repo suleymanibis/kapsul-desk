@@ -8,11 +8,11 @@
 - **Diller:** 6 dil tam destekli (`tr`, `en`, `de`, `es`, `fr`, `pt`) — `src/i18n/index.tsx` + `src/i18n/locales/{de,es,fr,pt}.ts`.
 
 ## Klasör Yapısı (Özet)
-- `electron/` — Main process (`main.ts`), IPC köprüsü (`preload.ts`) ve 42 Windows servis modülü (`services/` + `services/cleaner/`).
+- `electron/` — Main process (`main.ts`), IPC köprüsü (`preload.ts`) ve 43 Windows servis modülü (`services/` + `services/cleaner/`).
 - `shared/` — Ortak tipler (`types.ts`), şablonlar, kategori/layout motoru.
 - `src/` — React UI (`components/`, `i18n/`, `styles/index.css`, `utils/format.ts`).
 - `build/` — İkonlar (`icon.ico`, `icon.png`) ve Store manifest (`appx/appxmanifest.xml`).
-- `tests/` — Vitest regresyon paketi (`core.test.ts`, 87 test).
+- `tests/` — Vitest regresyon paketi (`core.test.ts` + `destructive.fs.test.ts`, 93 test).
 
 ## Token Tasarrufu & Çalışma Kuralları
 - **Gereksiz dosya okuma:** Önce `ARCHITECTURE.md` ve `STATE.md` dosyalarına bak; büyük dosyaların tamamı yerine `Select-String` / satır aralığı (`StartLine`/`EndLine`) ile sadece ilgili bölümü oku.

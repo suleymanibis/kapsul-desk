@@ -24,6 +24,7 @@ import type {
   DesktopPatternId,
   DesktopWeatherConfig,
   DesktopZoneDef,
+  DiagnosticsExportResult,
   FolderAnalyzeOptions,
   InstalledApp,
   JunkCategoryId,
@@ -48,6 +49,7 @@ import {
 import { invalidateAppScanCache, scanInstalledApps } from './services/appScanner';
 import { uninstallApplication } from './services/appUninstaller';
 import { clearIconCache, getFileIconsBatch } from './services/iconService';
+import { buildDiagnosticsReport } from './services/diagnosticsService';
 import { analyzeDesktop, buildDesktopPlan } from './services/desktopOrganizer';
 import {
   applyDesktopZoneLayout,
@@ -2932,6 +2934,56 @@ function registerIpcHandlers(): void {
     chromeVersion: process.versions.chrome,
     dataDir: getDataDir(),
   }));
+
+  ipcMain.handle('about:exportDiagnostics', async (): Promise<DiagnosticsExportResult> => {
+    try {
+      const userData = await loadUserData();
+      const primaryId = screen.getPrimaryDisplay().id;
+      const displays = screen.getAllDisplays().map((d) => ({
+        primary: d.id === primaryId,
+        width: d.bounds.width,
+        height: d.bounds.height,
+        workAreaWidth: d.workArea.width,
+        workAreaHeight: d.workArea.height,
+        scaleFactor: d.scaleFactor,
+        rotation: d.rotation,
+      }));
+      const report = buildDiagnosticsReport({
+        appVersion: app.getVersion(),
+        packaged: app.isPackaged,
+        userData,
+        updateState: appUpdater.getState(),
+        displays,
+      });
+
+      const dateTag = report.generatedAt.slice(0, 10);
+      const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const saveOpts: Electron.SaveDialogOptions = {
+        title: 'Export Diagnostics (JSON)',
+        defaultPath: path.join(app.getPath('desktop'), `kapsul-diagnostics-${dateTag}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      };
+      const picked = owner
+        ? await dialog.showSaveDialog(owner, saveOpts)
+        : await dialog.showSaveDialog(saveOpts);
+
+      if (picked.canceled || !picked.filePath) {
+        return { canceled: true };
+      }
+
+      await fs.writeFile(picked.filePath, `${JSON.stringify(report, null, 2)}\n`, 'utf-8');
+      return {
+        canceled: false,
+        filePath: picked.filePath,
+        generatedAt: report.generatedAt,
+      };
+    } catch (err) {
+      return {
+        canceled: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
 
   // Optional Auto-Updater (GitHub Releases, user-controlled)
   ipcMain.handle('updater:getState', async () => appUpdater.getState());

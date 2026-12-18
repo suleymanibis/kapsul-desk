@@ -5,7 +5,7 @@ import { getDataDir } from '../storageService';
 import { getKnownWindowsPaths } from '../windowsPaths';
 import type { JunkCategoryId } from '../../../shared/types';
 import type { CleanerActionSpec, CleanerRuleDefinition, CustomCleanerJsonRule } from './cleanerTypes';
-import { isProtectedPath } from './cleanerSafety';
+import { isProtectedPath, isSafeRegexPattern } from './cleanerSafety';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
@@ -210,8 +210,20 @@ export async function loadCustomCleanerRules(
 
       for (const rule of items) {
         if (!rule || typeof rule !== 'object' || typeof rule.path !== 'string') continue;
-        const expanded = expandEnvPath(rule.path).trim();
-        if (!expanded || isProtectedPath(expanded)) continue;
+        if (rule.path.includes('\0')) continue;
+        // Reject unknown %ENV% placeholders instead of collapsing them to empty strings
+        let hasUnknownEnv = false;
+        const expanded = rule.path
+          .replace(/%([A-Z0-9_]+)%/gi, (full, key: string) => {
+            const val = expandEnvPath(full);
+            if (!val) {
+              hasUnknownEnv = true;
+              return '';
+            }
+            return val;
+          })
+          .trim();
+        if (hasUnknownEnv || !expanded || !path.isAbsolute(expanded) || isProtectedPath(expanded)) continue;
         const targetCat: JunkCategoryId =
           rule.targetCategoryId && VALID_CATEGORIES.has(rule.targetCategoryId)
             ? rule.targetCategoryId
@@ -219,12 +231,30 @@ export async function loadCustomCleanerRules(
 
         let regex: RegExp | undefined;
         let nregex: RegExp | undefined;
-        try {
-          if (rule.regex) regex = new RegExp(rule.regex, 'i');
-          if (rule.nregex) nregex = new RegExp(rule.nregex, 'i');
-        } catch {
-          continue; // skip invalid regex safely
+        if (rule.regex !== undefined) {
+          if (typeof rule.regex !== 'string' || !isSafeRegexPattern(rule.regex)) continue;
+          regex = new RegExp(rule.regex, 'i');
         }
+        if (rule.nregex !== undefined) {
+          if (typeof rule.nregex !== 'string' || !isSafeRegexPattern(rule.nregex)) continue;
+          nregex = new RegExp(rule.nregex, 'i');
+        }
+
+        let globPattern: string | undefined;
+        if (typeof (rule as { globPattern?: unknown }).globPattern === 'string') {
+          const rawGlob = ((rule as { globPattern?: string }).globPattern ?? '').trim();
+          if (rawGlob.length > 120 || /[\\/\0]/.test(rawGlob)) continue;
+          if (rawGlob) globPattern = rawGlob;
+        }
+
+        const safeJsonKeys = Array.isArray(rule.jsonKeys)
+          ? rule.jsonKeys.filter(
+              (k): k is string =>
+                typeof k === 'string' &&
+                k.trim().length > 0 &&
+                !k.split('.').some((seg) => seg === '__proto__' || seg === 'constructor' || seg === 'prototype')
+            )
+          : undefined;
 
         const spec: CleanerActionSpec = {
           search: rule.search === 'file' || rule.search === 'glob' ? rule.search : 'walk.files',
@@ -236,14 +266,21 @@ export async function loadCustomCleanerRules(
               ? rule.command
               : 'delete',
           paths: [expanded],
+          globPattern,
           label: typeof rule.label === 'string' && rule.label.trim() ? rule.label.trim() : entry.name,
           regex,
           nregex,
-          minAgeMs: typeof rule.minAgeHours === 'number' && rule.minAgeHours > 0 ? rule.minAgeHours * 3600 * 1000 : undefined,
-          maxDepth: typeof rule.maxDepth === 'number' ? Math.max(1, Math.min(6, rule.maxDepth)) : 3,
-          jsonKeys: Array.isArray(rule.jsonKeys) ? rule.jsonKeys.filter((k) => typeof k === 'string') : undefined,
-          iniSection: typeof rule.iniSection === 'string' ? rule.iniSection : undefined,
-          iniKey: typeof rule.iniKey === 'string' ? rule.iniKey : undefined,
+          minAgeMs:
+            typeof rule.minAgeHours === 'number' && Number.isFinite(rule.minAgeHours) && rule.minAgeHours > 0
+              ? rule.minAgeHours * 3600 * 1000
+              : undefined,
+          maxDepth:
+            typeof rule.maxDepth === 'number' && Number.isFinite(rule.maxDepth)
+              ? Math.max(1, Math.min(6, Math.floor(rule.maxDepth)))
+              : 3,
+          jsonKeys: safeJsonKeys && safeJsonKeys.length > 0 ? safeJsonKeys : undefined,
+          iniSection: typeof rule.iniSection === 'string' && rule.iniSection.trim() ? rule.iniSection.trim() : undefined,
+          iniKey: typeof rule.iniKey === 'string' && rule.iniKey.trim() ? rule.iniKey.trim() : undefined,
         };
 
         const list = byCategory.get(targetCat) ?? [];
@@ -572,10 +609,10 @@ export async function buildCleanerDefinitions(): Promise<{
     },
     {
       id: 'sqlite-vacuum',
-      group: 'standard',
+      group: 'advanced',
       title: 'SQLite Veritabanı Sıkıştırma (VACUUM)',
-      description: 'Tarayıcı SQLite veritabanlarındaki boş sayfaları sıkıştırır. Geçmiş, yer imleri ve veriler silinmez.',
-      risk: 'safe',
+      description: 'Tarayıcı SQLite veritabanlarındaki boş sayfaları sıkıştırır. Varsayılan olarak kapalıdır; tarayıcı kapalıyken çalıştırın.',
+      risk: 'review',
       defaultSelected: false,
       runningProcesses: [
         { exe: 'chrome.exe', displayName: 'Chrome' },

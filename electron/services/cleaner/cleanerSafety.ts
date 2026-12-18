@@ -42,16 +42,39 @@ function getProtectedPrefixes(): string[] {
   );
 }
 
+function normalizeForProtectionCheck(targetPath: string): string {
+  let cleaned = targetPath.trim();
+  // Strip Windows extended-length and device prefixes (\\?\, \\.\, \\?\UNC\)
+  if (/^\\\\\?\\unc\\/i.test(cleaned)) {
+    cleaned = '\\\\' + cleaned.slice(8);
+  } else if (/^\\\\[?.]\\/.test(cleaned)) {
+    cleaned = cleaned.slice(4);
+  }
+  const resolved = path.resolve(cleaned).toLowerCase();
+  // Strip trailing separators, dots, and spaces (Windows path canonicalization quirks)
+  return resolved
+    .split('\\')
+    .map((seg, idx) => (idx === 0 ? seg : seg.replace(/[. ]+$/, '')))
+    .join('\\')
+    .replace(/[\\/]+$/, '');
+}
+
 export function isSafeSteamRedistPath(targetPath: string): boolean {
-  const normalized = path.resolve(targetPath).toLowerCase();
+  if (!targetPath || targetPath.includes('\0')) return false;
+  const normalized = normalizeForProtectionCheck(targetPath);
   return /\\steamapps\\common\\[^\\]+\\_commonredist(?:\\|$)/i.test(normalized);
 }
 
 export function isProtectedPath(targetPath: string): boolean {
-  const normalized = path.resolve(targetPath).toLowerCase().replace(/[\\/]+$/, '');
+  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) {
+    return true;
+  }
+  const normalized = normalizeForProtectionCheck(targetPath);
   const sysRoot = (process.env.SystemRoot || 'C:\\Windows').toLowerCase().replace(/[\\/]+$/, '');
-  if (/^[a-z]:$/.test(normalized)) return true;
-  if (normalized === os.homedir().toLowerCase().replace(/[\\/]+$/, '')) return true;
+  const homeDir = os.homedir().toLowerCase().replace(/[\\/]+$/, '');
+  const usersDir = path.dirname(homeDir).toLowerCase().replace(/[\\/]+$/, '');
+  if (!normalized || /^[a-z]:$/.test(normalized)) return true;
+  if (normalized === homeDir || normalized === usersDir) return true;
   if (normalized === sysRoot || normalized === 'c:\\windows') return true;
   if (normalized === `${sysRoot}\\explorer.exe` || normalized === 'c:\\windows\\explorer.exe') return true;
   if (normalized.includes('\\.git\\') || normalized.endsWith('\\.git')) return true;
@@ -61,6 +84,70 @@ export function isProtectedPath(targetPath: string): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Validates a user-supplied regex body to reject syntax errors and catastrophic
+ * backtracking (ReDoS) constructs such as nested quantifiers `(a+)+` or `(.*)*`.
+ */
+export function isSafeRegexPattern(pattern: string, maxLength = 160): boolean {
+  if (typeof pattern !== 'string') return false;
+  const trimmed = pattern.trim();
+  if (!trimmed || trimmed.length > maxLength || trimmed.includes('\0')) return false;
+
+  // Reject backreferences (\1 .. \9) which can cause exponential backtracking
+  if (/\\[1-9]/.test(trimmed)) return false;
+
+  // Reject directly stacked quantifiers (e.g. a++, a*+, a?*) outside char classes
+  if (/(?:^|[^\\])(?:[*+?]|\{\d+,\d*\})[*+]/.test(trimmed)) return false;
+
+  // Reject nested quantifiers inside a quantified group: ( ... +/*/{n,} ... )+/*/{n,}
+  let groupDepth = 0;
+  const groupHasQuantifier: boolean[] = [];
+  let inCharClass = false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (ch === '[') {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === ']' && inCharClass) {
+      inCharClass = false;
+      continue;
+    }
+    if (inCharClass) continue;
+
+    if (ch === '(') {
+      groupDepth++;
+      if (groupDepth > 6) return false;
+      groupHasQuantifier.push(false);
+    } else if (ch === ')') {
+      if (groupDepth === 0) return false;
+      const hadInnerQuantifier = groupHasQuantifier.pop() ?? false;
+      groupDepth--;
+      const next = trimmed[i + 1];
+      const groupIsQuantified = next === '+' || next === '*' || next === '{';
+      if (hadInnerQuantifier && groupIsQuantified) {
+        return false;
+      }
+      if (groupDepth > 0 && (hadInnerQuantifier || groupIsQuantified)) {
+        groupHasQuantifier[groupHasQuantifier.length - 1] = true;
+      }
+    } else if ((ch === '+' || ch === '*' || ch === '{') && groupDepth > 0) {
+      groupHasQuantifier[groupHasQuantifier.length - 1] = true;
+    }
+  }
+
+  try {
+    new RegExp(trimmed, 'i');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -93,18 +180,24 @@ export function matchesWhitelist(targetPath: string, whitelistPatterns: string[]
   const normalized = path.resolve(targetPath).toLowerCase().replace(/[\\/]+$/, '');
 
   for (const rawPattern of whitelistPatterns) {
+    if (typeof rawPattern !== 'string') continue;
     const trimmed = rawPattern.trim();
-    if (!trimmed) continue;
+    if (!trimmed || trimmed.length > 260 || trimmed.includes('\0')) continue;
 
     if (trimmed.includes('*') || trimmed.includes('?')) {
-      const escaped = trimmed
+      const collapsed = trimmed.replace(/\*+/g, '*');
+      const escaped = collapsed
         .toLowerCase()
         .replace(/[\\/]+/g, '\\')
         .replace(/[.+^${}()|[\]\\*?]/g, '\\$&')
         .replace(/\\\*/g, '.*')
         .replace(/\\\?/g, '.');
-      if (new RegExp(`^${escaped}$`, 'i').test(normalized)) {
-        return true;
+      try {
+        if (new RegExp(`^${escaped}$`, 'i').test(normalized)) {
+          return true;
+        }
+      } catch {
+        continue;
       }
       continue;
     }

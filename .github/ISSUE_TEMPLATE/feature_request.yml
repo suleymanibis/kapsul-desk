@@ -1,0 +1,24 @@
+name: Feature Request
+description: Suggest a new capability or UX improvement for Kapsül.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Workflow Need
+      description: Describe the desktop, folder, app, or cleanup workflow problem you want to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Explain how you envision this working while keeping Kapsül fast, local-first, and monochrome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional notes on workarounds or similar tools.
