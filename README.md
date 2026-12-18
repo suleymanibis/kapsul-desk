@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="build/cover.png" alt="Kapsül v1.9.15 — Windows Desktop Organizer" width="100%" />
+<img src="build/cover.png" alt="Kapsül v1.9.16 — Windows Desktop Organizer" width="100%" />
 
 # Kapsül
 
@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-Setup-1.9.15.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-1.9.15-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-Setup-1.9.16.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-1.9.16-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases)
 
 </div>
 
@@ -28,6 +28,23 @@ Kapsül is a free, open-source desktop utility for Windows 10 and 11. It works *
 - **Track System Health, Drives & Startup** — Live collapsible left Drives Rail, compact health overview, startup manager with boot-impact estimates, live RAM/CPU/GPU stats, PC uptime alerts, and hourly/daily app activity.
 - **Move Fast with Keyboard Shortcuts** — Open the Command Palette (`Ctrl+K` or `Alt+Space`) to launch apps, switch group/zone profiles, or run quick actions, and undo/redo anytime with `Ctrl+Z` / `Ctrl+Y`.
 - **Clean Monochrome Look & 6 Languages** — Strict monochrome Dark and Light themes with full localization in **Turkish, English, German, Spanish, French, and Portuguese**.
+
+---
+
+## Performance & System Footprint
+
+Kapsül is tuned to stay out of the way whether it is open on screen or sitting quietly in the Windows system tray (measured on Windows 10/11 x64, Task Manager Private Working Set):
+
+| Mode | Typical RAM (Private WS) | Idle CPU | Notes |
+| :--- | :--- | :--- | :--- |
+| **Background (System Tray)** | **~50–70 MB** | **~0.1%** | Zero renderer window on `--autostart`; hidden window automatically reclaimed after 30 s in tray. |
+| **Background + Desktop Groups** | **~160–175 MB** | **~1%** | Single shared transparent `#overlay` layer + event-driven Win32 `SetWinEventHook` bridge (no polling loops). |
+| **Active Window (Foreground)** | **~150–180 MB** | **< 1%** | ~1.0 s cold launch to first window; native `fs.statfs` drive checks and cached app scans. |
+
+How Kapsül keeps background overhead minimal:
+- **Zero idle renderer in tray** — Starting with `--autostart` skips creating the main window until opened, and closing to tray reclaims renderer and icon caches after 30 s (unless a clean or WinGet upgrade is active).
+- **Adaptive telemetry & sleep awareness** — Background usage sampling runs every 45 s without heavy GPU counters (switching to 20 s when open and 10 s with GPU stats only while viewing Usage), uses a pre-compiled native helper DLL to avoid repeated `csc.exe` spawns, and pauses completely on Windows sleep or lock screen (`powerMonitor`).
+- **On-demand watchers & zero startup disk crawls** — Wallpaper registry checks stop completely when the window is hidden and Desktop Groups are off, drive space refreshes use zero-spawn native `fs.statfs`, and disk/junk scans only run when requested.
 
 ---
 
@@ -70,13 +87,13 @@ Search and open any app, switch desktop profiles, or run quick actions without l
 
 ---
 
-## Download (v1.9.15)
+## Download (v1.9.16)
 
 | Option | Best For | Link |
 | :--- | :--- | :--- |
 | **Microsoft Store** | Automatic updates via Windows Store | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) |
-| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.15.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-Setup-1.9.15.exe) |
-| **Portable** | Run directly without installing | [Kapsul-1.9.15-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.15/Kapsul-1.9.15-Portable.exe) |
+| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.16.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-Setup-1.9.16.exe) |
+| **Portable** | Run directly without installing | [Kapsul-1.9.16-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.16/Kapsul-1.9.16-Portable.exe) |
 
 Or install using **WinGet**:
 
@@ -101,7 +118,7 @@ Useful scripts:
 
 ```powershell
 npm run dev        # Run in development mode (Vite + Electron)
-npm test           # Run unit and regression suite (84 tests)
+npm test           # Run unit and regression suite (87 tests)
 npm run typecheck  # Check renderer and main process TypeScript types
 npm run build      # Compile Electron TypeScript and Vite production bundle
 npm run dist:exe   # Build NSIS Installer and Portable .exe

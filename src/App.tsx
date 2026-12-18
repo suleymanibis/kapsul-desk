@@ -720,15 +720,6 @@ export function App() {
     });
   }, []);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadTelemetry(true);
-      }
-    }, 45_000);
-    return () => window.clearInterval(timer);
-  }, [loadTelemetry]);
-
   const loadProfiles = useCallback(async () => {
     try {
       const [zoneList, groupList] = await Promise.all([
@@ -777,13 +768,16 @@ export function App() {
           .filter((a) => a.iconPath)
           .map((a) => ({ id: a.id, iconPath: a.iconPath }));
 
-        const batchSize = 36;
+        const batchSize = 24;
         for (let i = 0; i < withIcons.length; i += batchSize) {
           if (reqId !== scanAppsReqRef.current) return res;
           const chunk = withIcons.slice(i, i + batchSize);
           const batchMap = await window.kapsul.apps.getIcons(chunk);
           if (reqId !== scanAppsReqRef.current) return res;
           setIcons((prev) => ({ ...prev, ...batchMap }));
+          if (i + batchSize < withIcons.length) {
+            await new Promise((r) => window.setTimeout(r, 25));
+          }
         }
         return res;
       } catch (err) {
@@ -931,7 +925,6 @@ export function App() {
     void loadHistory();
     void loadProfiles();
     void scanApps();
-    void analyzeDesktop();
     window.kapsul.updater.getState().then(setUpdateState).catch(() => {});
     window.kapsul.palette.getPinnedApps().then(setPalettePinnedIds).catch(() => {});
     window.kapsul.actions?.status().then(setUndoRedoStatus).catch(() => {});
@@ -997,7 +990,7 @@ export function App() {
       if (!document.hidden) {
         void loadTelemetry();
       }
-    }, 2000);
+    }, 5000);
 
     const onVisibilityChange = () => {
       if (!document.hidden) {
@@ -1006,13 +999,13 @@ export function App() {
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    // Preload real PC Health Summary shortly after launch so HomeHub never displays stale "Healthy"
+    // Preload PC Health Summary after initial render settles (uses cached app scan, zero startup junk disk walk)
     const initialHealthTimer = setTimeout(() => {
       if (!healthAutoLoadedRef.current) {
         healthAutoLoadedRef.current = true;
         void loadHealthSummary(false);
       }
-    }, 450);
+    }, 1200);
 
     return () => {
       clearInterval(telemetryInterval);
@@ -1029,6 +1022,12 @@ export function App() {
       unsubUptime?.();
     };
   }, [loadSettingsAndWatch, loadTelemetry, loadHistory, loadProfiles, loadHealthSummary, scanApps, analyzeDesktop, showToast]);
+
+  useEffect(() => {
+    if (activeTab === 'desktop' && !desktopData && !desktopLoading) {
+      void analyzeDesktop();
+    }
+  }, [activeTab, desktopData, desktopLoading, analyzeDesktop]);
 
   useEffect(() => {
     if (activeTab === 'usage' && !healthSummary && !healthLoading && !healthAutoLoadedRef.current) {

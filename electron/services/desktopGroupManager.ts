@@ -580,7 +580,8 @@ export async function emergencyResetLegacyLockedGroup(params: {
     for (const item of target.items) {
       if (item.storageMode === 'vaulted') {
         try {
-          if (await restoreVaultedItemToDesktop(item)) restoredCount++;
+          const restored = await restoreVaultedItemToDesktop(item);
+          if (restored.ok) restoredCount++;
         } catch {
           // continue
         }
@@ -1270,17 +1271,20 @@ export async function restoreDesktopGroupStylesBatch(
 
 /**
  * Restores a single vaulted item back to its original Desktop location (never loses files).
+ * Returns the exact destination path on disk (accounting for collision renames or Public Desktop fallback).
  */
-async function restoreVaultedItemToDesktop(item: DesktopGroupItem): Promise<boolean> {
-  if (item.storageMode !== 'vaulted') return true;
-  if (!(await pathExists(item.currentPath))) return false;
+async function restoreVaultedItemToDesktop(
+  item: DesktopGroupItem
+): Promise<{ ok: boolean; restoredPath?: string }> {
+  if (item.storageMode !== 'vaulted') return { ok: true, restoredPath: item.currentPath };
+  if (!(await pathExists(item.currentPath))) return { ok: false };
 
   const targetDir = path.dirname(item.originalPath);
   const fileName = path.basename(item.originalPath);
   const dest = await resolveNonCollidingPath(targetDir, fileName, item.isDirectory);
   try {
     await moveEntrySafely(item.currentPath, dest);
-    return true;
+    return { ok: true, restoredPath: dest };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     // If originalPath was in Public Desktop and non-elevated restore hits EPERM/EACCES,
@@ -1289,7 +1293,7 @@ async function restoreVaultedItemToDesktop(item: DesktopGroupItem): Promise<bool
       const userDesktop = getDesktopPaths().userDesktop;
       const fallbackDest = await resolveNonCollidingPath(userDesktop, fileName, item.isDirectory);
       await moveEntrySafely(item.currentPath, fallbackDest);
-      return true;
+      return { ok: true, restoredPath: fallbackDest };
     }
     throw err;
   }
@@ -1315,6 +1319,7 @@ export async function addItemsToDesktopGroup(
 ): Promise<{
   addedCount: number;
   skippedCount: number;
+  addedItems: DesktopGroupItem[];
   groups: DesktopGroupWindow[];
 }> {
   const desktopPaths = getDesktopPaths();
@@ -1327,6 +1332,7 @@ export async function addItemsToDesktopGroup(
 
   let addedCount = 0;
   let skippedCount = 0;
+  let addedItems: DesktopGroupItem[] = [];
 
   const groups = await updateDesktopGroups(async (prev) => {
     const targetGroup = prev.find((g) => g.id === groupId);
@@ -1446,6 +1452,7 @@ export async function addItemsToDesktopGroup(
     }
 
     if (newlyAdded.length === 0) return prev;
+    addedItems = newlyAdded.map((item) => ({ ...item }));
 
     const now = new Date().toISOString();
     return prev.map((g) => {
@@ -1460,7 +1467,7 @@ export async function addItemsToDesktopGroup(
     });
   });
 
-  return { addedCount, skippedCount, groups };
+  return { addedCount, skippedCount, addedItems, groups };
 }
 
 /**
@@ -1576,13 +1583,24 @@ export async function refreshDesktopGroups(): Promise<DesktopGroupWindow[]> {
 /**
  * Removes an item from a group; if it was vaulted off Desktop or a hidden Windows System Icon,
  * restores it right back to the Windows Desktop!
+ * Safety guarantee: if a vaulted file is temporarily locked and still sits in the vault, the item
+ * record is kept in the group so the file is NEVER orphaned.
  */
 export async function removeItemFromDesktopGroup(
   groupId: string,
   itemId: string,
   options?: { syncSystemRegistry?: boolean }
-): Promise<{ restoredToDesktop: boolean; groups: DesktopGroupWindow[] }> {
+): Promise<{
+  restoredToDesktop: boolean;
+  restoredPath?: string;
+  removedItem?: DesktopGroupItem;
+  failed?: boolean;
+  groups: DesktopGroupWindow[];
+}> {
   let restoredToDesktop = false;
+  let restoredPath: string | undefined;
+  let removedItem: DesktopGroupItem | undefined;
+  let failed = false;
   let restoredSystemId: SystemDesktopIconId | null = null;
   const groups = await updateDesktopGroups(async (prev) => {
     const group = prev.find((g) => g.id === groupId);
@@ -1591,15 +1609,25 @@ export async function removeItemFromDesktopGroup(
 
     if (item.storageMode === 'vaulted') {
       try {
-        restoredToDesktop = await restoreVaultedItemToDesktop(item);
+        const res = await restoreVaultedItemToDesktop(item);
+        restoredToDesktop = res.ok;
+        restoredPath = res.restoredPath;
       } catch {
         restoredToDesktop = false;
+      }
+      if (!restoredToDesktop && (await pathExists(item.currentPath))) {
+        // File is still locked inside vault — keep item reference intact so it is never stranded
+        failed = true;
+        return prev;
       }
     } else if (item.storageMode === 'system' && item.systemIconId) {
       restoredSystemId = item.systemIconId;
       restoredToDesktop = true;
+    } else {
+      restoredPath = item.currentPath;
     }
 
+    removedItem = { ...item };
     const now = new Date().toISOString();
     return prev.map((g) =>
       g.id === groupId
@@ -1612,7 +1640,7 @@ export async function removeItemFromDesktopGroup(
     await setSystemDesktopIconsHidden([restoredSystemId], false);
   }
 
-  return { restoredToDesktop, groups };
+  return { restoredToDesktop, restoredPath, removedItem, failed: failed || undefined, groups };
 }
 
 /**
@@ -1690,14 +1718,47 @@ export async function moveItemBetweenDesktopGroups(params: {
 }
 
 /**
+ * Re-inserts a previously deleted desktop group snapshot (without items; caller re-adds items)
+ * so Ctrl+Z on group deletion or clear-all preserves exact ID, coordinates, and appearance.
+ */
+export async function restoreDeletedDesktopGroupSnapshot(
+  snapshot: DesktopGroupWindow
+): Promise<DesktopGroupWindow[]> {
+  return updateDesktopGroups((prev) => {
+    if (prev.some((g) => g.id === snapshot.id)) return prev;
+    if (snapshot.passwordProtected) {
+      unlockedGroupIds.add(snapshot.id);
+    }
+    return [
+      ...prev,
+      {
+        ...snapshot,
+        items: [],
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+  });
+}
+
+/**
  * Deletes a group window and ALWAYS restores all vaulted items AND hidden Windows System Icons
- * back to the user's Desktop first.
+ * back to the user's Desktop first. If a vaulted file is locked and still exists in the vault,
+ * it is preserved inside the group so no user file is ever orphaned.
  */
 export async function deleteDesktopGroup(
   groupId: string,
   options?: { syncSystemRegistry?: boolean; lang?: AppLanguage }
-): Promise<{ restoredCount: number; groups: DesktopGroupWindow[] }> {
+): Promise<{
+  restoredCount: number;
+  failedCount: number;
+  restoredEntries: Array<{ item: DesktopGroupItem; restoredPath?: string }>;
+  deletedGroup?: DesktopGroupWindow;
+  groups: DesktopGroupWindow[];
+}> {
   let restoredCount = 0;
+  let failedCount = 0;
+  const restoredEntries: Array<{ item: DesktopGroupItem; restoredPath?: string }> = [];
+  let deletedGroup: DesktopGroupWindow | undefined;
   const systemIdsToRestore: SystemDesktopIconId[] = [];
   const groups = await updateDesktopGroups(async (prev) => {
     const target = prev.find((g) => g.id === groupId);
@@ -1705,20 +1766,47 @@ export async function deleteDesktopGroup(
     if (isGroupPasswordLocked(target)) {
       throw new Error(gmt(options?.lang).cannotDeleteLocked);
     }
-    unlockedGroupIds.delete(groupId);
+    const strandedItems: DesktopGroupItem[] = [];
 
     for (const item of target.items) {
       if (item.storageMode === 'vaulted') {
         try {
-          if (await restoreVaultedItemToDesktop(item)) restoredCount++;
+          const res = await restoreVaultedItemToDesktop(item);
+          if (res.ok) {
+            restoredCount++;
+            restoredEntries.push({ item: { ...item }, restoredPath: res.restoredPath });
+            continue;
+          }
         } catch {
-          // continue restoring remaining items
+          // fall through to stranded check
+        }
+        if (await pathExists(item.currentPath)) {
+          failedCount++;
+          strandedItems.push(item);
         }
       } else if (item.storageMode === 'system' && item.systemIconId) {
         systemIdsToRestore.push(item.systemIconId);
         restoredCount++;
+        restoredEntries.push({ item: { ...item } });
+      } else {
+        restoredEntries.push({ item: { ...item }, restoredPath: item.currentPath });
       }
     }
+
+    if (strandedItems.length > 0) {
+      const now = new Date().toISOString();
+      return prev.map((g) =>
+        g.id === groupId ? { ...g, items: strandedItems, updatedAt: now } : g
+      );
+    }
+
+    deletedGroup = {
+      ...target,
+      items: target.items.map((it) => ({ ...it })),
+      ...(target.todoItems ? { todoItems: target.todoItems.map((t) => ({ ...t })) } : {}),
+      ...(target.weatherConfig ? { weatherConfig: { ...target.weatherConfig } } : {}),
+    };
+    unlockedGroupIds.delete(groupId);
 
     // Remove empty vault folder for this group
     const groupVault = path.join(getDesktopVaultDir(), groupId);
@@ -1731,7 +1819,7 @@ export async function deleteDesktopGroup(
     await setSystemDesktopIconsHidden(systemIdsToRestore, false);
   }
 
-  return { restoredCount, groups };
+  return { restoredCount, failedCount, restoredEntries, deletedGroup, groups };
 }
 
 /**
@@ -1742,8 +1830,17 @@ export async function restoreAllVaultedDesktopItems(options?: {
   syncSystemRegistry?: boolean;
   /** When true, preserves ALL password-protected groups (even currently unlocked ones) so private items never leak onto Desktop */
   preservePrivateGroups?: boolean;
-}): Promise<{ restoredCount: number; groups: DesktopGroupWindow[] }> {
+}): Promise<{
+  restoredCount: number;
+  failedCount: number;
+  restoredEntries: Array<{ groupId: string; item: DesktopGroupItem; restoredPath?: string }>;
+  clearedGroups: DesktopGroupWindow[];
+  groups: DesktopGroupWindow[];
+}> {
   let restoredCount = 0;
+  let failedCount = 0;
+  const restoredEntries: Array<{ groupId: string; item: DesktopGroupItem; restoredPath?: string }> = [];
+  const clearedGroups: DesktopGroupWindow[] = [];
   const systemIdsToRestore: SystemDesktopIconId[] = [];
   const groups = await updateDesktopGroups(async (prev) => {
     const nextGroups: DesktopGroupWindow[] = [];
@@ -1756,27 +1853,43 @@ export async function restoreAllVaultedDesktopItems(options?: {
       for (const item of g.items) {
         if (item.storageMode === 'vaulted') {
           try {
-            if (await restoreVaultedItemToDesktop(item)) {
+            const res = await restoreVaultedItemToDesktop(item);
+            if (res.ok) {
               restoredCount++;
+              restoredEntries.push({ groupId: g.id, item: { ...item }, restoredPath: res.restoredPath });
               continue;
             }
           } catch {
-            remainingItems.push(item);
-            continue;
+            // fall through to stranded check
           }
+          if (await pathExists(item.currentPath)) {
+            failedCount++;
+            remainingItems.push(item);
+          }
+          continue;
         } else if (item.storageMode === 'system' && item.systemIconId) {
           systemIdsToRestore.push(item.systemIconId);
           restoredCount++;
+          restoredEntries.push({ groupId: g.id, item: { ...item } });
           continue;
         }
-        if (!options?.clearGroups) {
+        if (options?.clearGroups) {
+          restoredEntries.push({ groupId: g.id, item: { ...item }, restoredPath: item.currentPath });
+        } else {
           remainingItems.push(item);
         }
       }
       const groupVault = path.join(getDesktopVaultDir(), g.id);
       await fs.rmdir(groupVault).catch(() => {});
 
-      if (!options?.clearGroups) {
+      if (options?.clearGroups && remainingItems.length === 0) {
+        clearedGroups.push({
+          ...g,
+          items: g.items.map((it) => ({ ...it })),
+          ...(g.todoItems ? { todoItems: g.todoItems.map((t) => ({ ...t })) } : {}),
+          ...(g.weatherConfig ? { weatherConfig: { ...g.weatherConfig } } : {}),
+        });
+      } else {
         nextGroups.push({
           ...g,
           items: remainingItems,
@@ -1791,7 +1904,7 @@ export async function restoreAllVaultedDesktopItems(options?: {
     await setSystemDesktopIconsHidden(systemIdsToRestore, false);
   }
 
-  return { restoredCount, groups };
+  return { restoredCount, failedCount, restoredEntries, clearedGroups, groups };
 }
 
 interface PopulatableGroupSlot {

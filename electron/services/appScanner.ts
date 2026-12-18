@@ -503,7 +503,38 @@ function launchPriority(type: RawAppEntry['launchType'], target: string): number
   return 1;
 }
 
-export async function scanInstalledApps(): Promise<AppScanResult> {
+const APP_SCAN_CACHE_TTL_MS = 30_000;
+let cachedAppScan: { result: AppScanResult; fetchedAt: number } | null = null;
+let inflightAppScan: Promise<AppScanResult> | null = null;
+
+export function invalidateAppScanCache(): void {
+  cachedAppScan = null;
+}
+
+export async function scanInstalledApps(options?: { force?: boolean }): Promise<AppScanResult> {
+  const force = Boolean(options?.force);
+  const now = Date.now();
+  if (!force && cachedAppScan && now - cachedAppScan.fetchedAt < APP_SCAN_CACHE_TTL_MS) {
+    return cachedAppScan.result;
+  }
+  if (!force && inflightAppScan) {
+    return inflightAppScan;
+  }
+
+  const run = scanInstalledAppsUncached();
+  inflightAppScan = run;
+  try {
+    const result = await run;
+    cachedAppScan = { result, fetchedAt: Date.now() };
+    return result;
+  } finally {
+    if (inflightAppScan === run) {
+      inflightAppScan = null;
+    }
+  }
+}
+
+async function scanInstalledAppsUncached(): Promise<AppScanResult> {
   const started = Date.now();
   const [sysEntries, steamEntries, epicEntries, riotEntries, userData] = await Promise.all([
     scanStartMenuAndRegistry(),

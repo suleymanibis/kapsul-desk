@@ -139,7 +139,7 @@ function getDataFilePath(): string {
 export async function loadUserData(): Promise<PersistedUserData> {
   const filePath = getDataFilePath();
   try {
-    const raw = await fs.readFile(filePath, 'utf-8');
+    const raw = (await fs.readFile(filePath, 'utf-8')).replace(/^\uFEFF/, '');
     const parsed = JSON.parse(raw) as Partial<PersistedUserData>;
     return {
       categoryOverrides: parsed.categoryOverrides ?? {},
@@ -251,20 +251,25 @@ export async function appendHistoryTransaction(tx: HistoryTransaction): Promise<
 }
 
 export async function markHistoryUndone(transactionId: string): Promise<PersistedUserData> {
-  return mutateUserData((data) => {
-    const target = data.history.find((t) => t.id === transactionId);
-    if (target) {
-      target.undone = true;
-    }
-    return data;
-  });
+  return updateHistoryTransactionState(transactionId, true);
 }
 
 export async function markHistoryRedone(transactionId: string): Promise<PersistedUserData> {
+  return updateHistoryTransactionState(transactionId, false);
+}
+
+export async function updateHistoryTransactionState(
+  transactionId: string,
+  undone: boolean,
+  updatedMoves?: Array<{ from: string; to: string }>
+): Promise<PersistedUserData> {
   return mutateUserData((data) => {
     const target = data.history.find((t) => t.id === transactionId);
     if (target) {
-      target.undone = false;
+      target.undone = undone;
+      if (updatedMoves) {
+        target.moves = updatedMoves;
+      }
     }
     return data;
   });

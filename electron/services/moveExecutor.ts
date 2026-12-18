@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { ApplyPlanResult, HistoryTransaction, PlannedMove, RedoResult, UndoResult } from '../../shared/types';
-import { appendHistoryTransaction, loadUserData, markHistoryRedone, markHistoryUndone } from './storageService';
+import { appendHistoryTransaction, loadUserData, updateHistoryTransactionState } from './storageService';
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -112,6 +112,123 @@ export async function applyPlannedMoves(params: {
   };
 }
 
+async function isPathDirectory(p: string): Promise<boolean> {
+  try {
+    const st = await fs.lstat(p);
+    return st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+interface BatchStepItem {
+  index: number;
+  src: string;
+  dst: string;
+  isDirectory: boolean;
+  tempPath?: string;
+}
+
+/**
+ * Executes a reversible batch of path moves with 2-phase temp staging so cyclic (A<->B),
+ * chained (01->02, 02->03), and case-only renames succeed without collision corruption.
+ */
+async function executeReversibleBatchMoves(
+  steps: Array<{ index: number; src: string; dst: string }>,
+  tempTag: string
+): Promise<{
+  succeeded: Map<number, string>;
+  errors: Array<{ path: string; message: string }>;
+}> {
+  const succeeded = new Map<number, string>();
+  const errors: Array<{ path: string; message: string }> = [];
+
+  const existingSteps: BatchStepItem[] = [];
+  for (const step of steps) {
+    if (!(await pathExists(step.src))) {
+      errors.push({
+        path: step.src,
+        message:
+          tempTag === 'undo'
+            ? 'Taşınan dosya artık mevcut değil.'
+            : 'Kaynak dosya artık mevcut değil.',
+      });
+      continue;
+    }
+    existingSteps.push({
+      ...step,
+      isDirectory: await isPathDirectory(step.src),
+    });
+  }
+
+  const srcLowerSet = new Set(existingSteps.map((s) => path.resolve(s.src).toLowerCase()));
+  const dstLowerSet = new Set(existingSteps.map((s) => path.resolve(s.dst).toLowerCase()));
+
+  // Phase 1: stage case-only or chained/cyclic overlapping moves to unique temp siblings
+  const staged: BatchStepItem[] = [];
+  for (const step of existingSteps) {
+    const srcLower = path.resolve(step.src).toLowerCase();
+    const dstLower = path.resolve(step.dst).toLowerCase();
+    const isCaseOnly = srcLower === dstLower;
+    const isOverlapping =
+      (isCaseOnly && step.src !== step.dst) ||
+      (!isCaseOnly && (srcLowerSet.has(dstLower) || dstLowerSet.has(srcLower)));
+
+    if (isOverlapping) {
+      const tempPath = path.join(
+        path.dirname(step.src),
+        `.kapsul-${tempTag}-${crypto.randomBytes(4).toString('hex')}`
+      );
+      try {
+        await fs.rename(step.src, tempPath);
+        step.tempPath = tempPath;
+        staged.push(step);
+      } catch (err) {
+        errors.push({
+          path: step.src,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    } else {
+      staged.push(step);
+    }
+  }
+
+  // Phase 2: move each item to its exact target (or collision-safe sibling if occupied by an unrelated file)
+  for (const step of staged) {
+    const actualSrc = step.tempPath || step.src;
+    try {
+      const targetDir = path.dirname(step.dst);
+      await fs.mkdir(targetDir, { recursive: true });
+      const targetName = path.basename(step.dst);
+      const isCaseOnly = path.resolve(step.src).toLowerCase() === path.resolve(step.dst).toLowerCase();
+
+      if (isCaseOnly && step.src === step.dst) {
+        succeeded.set(step.index, step.dst);
+        continue;
+      }
+
+      const finalTarget =
+        !isCaseOnly && (await pathExists(step.dst))
+          ? await resolveCollisionPath(targetDir, targetName, step.isDirectory)
+          : step.dst;
+
+      await safeMove(actualSrc, finalTarget);
+      succeeded.set(step.index, finalTarget);
+    } catch (err) {
+      if (step.tempPath) {
+        await fs.rename(step.tempPath, step.src).catch(() => {});
+      }
+      errors.push({
+        path: step.src,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return { succeeded, errors };
+}
+
 export async function undoHistoryTransaction(transactionId: string): Promise<UndoResult> {
   const data = await loadUserData();
   const tx = data.history.find((h) => h.id === transactionId);
@@ -122,42 +239,20 @@ export async function undoHistoryTransaction(transactionId: string): Promise<Und
     throw new Error('Bu işlem zaten geri alınmış.');
   }
 
-  let restoredCount = 0;
-  let removedDirs = 0;
-  const errors: Array<{ path: string; message: string }> = [];
-
+  const steps: Array<{ index: number; src: string; dst: string }> = [];
   for (let i = tx.moves.length - 1; i >= 0; i--) {
-    const item = tx.moves[i];
-    try {
-      if (!(await pathExists(item.to))) {
-        errors.push({ path: item.to, message: 'Taşınan dosya artık mevcut değil.' });
-        continue;
-      }
-      const origDir = path.dirname(item.from);
-      await fs.mkdir(origDir, { recursive: true });
-      const origName = path.basename(item.from);
-      const isCaseOnlyRestore = item.from.toLowerCase() === item.to.toLowerCase();
-
-      if (isCaseOnlyRestore) {
-        if (item.from !== item.to) {
-          const tempHop = path.join(origDir, `.kapsul-undo-${crypto.randomBytes(4).toString('hex')}`);
-          await fs.rename(item.to, tempHop);
-          await fs.rename(tempHop, item.from);
-        }
-      } else {
-        const restoreTarget = (await pathExists(item.from))
-          ? await resolveCollisionPath(origDir, origName)
-          : item.from;
-        await safeMove(item.to, restoreTarget);
-      }
-      restoredCount++;
-    } catch (err) {
-      errors.push({
-        path: item.to,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
+    steps.push({ index: i, src: tx.moves[i].to, dst: tx.moves[i].from });
   }
+
+  const { succeeded, errors } = await executeReversibleBatchMoves(steps, 'undo');
+  const restoredCount = succeeded.size;
+  let removedDirs = 0;
+
+  // Keep transaction moves aligned with any collision-adjusted restore path so Redo tracks the exact file
+  const updatedMoves = tx.moves.map((m, idx) => {
+    const actualFrom = succeeded.get(idx);
+    return actualFrom ? { from: actualFrom, to: m.to } : m;
+  });
 
   // Clean up created directories if they are now empty
   const sortedDirs = [...tx.createdDirs].sort((a, b) => b.length - a.length);
@@ -173,7 +268,9 @@ export async function undoHistoryTransaction(transactionId: string): Promise<Und
     }
   }
 
-  await markHistoryUndone(transactionId);
+  if (restoredCount > 0 || tx.moves.length === 0) {
+    await updateHistoryTransactionState(transactionId, true, updatedMoves);
+  }
 
   return {
     transactionId,
@@ -194,43 +291,18 @@ export async function redoHistoryTransaction(transactionId: string): Promise<Red
     throw new Error('Bu işlem zaten uygulanmış durumda.');
   }
 
-  let reappliedCount = 0;
-  const errors: Array<{ path: string; message: string }> = [];
+  const steps = tx.moves.map((m, index) => ({ index, src: m.from, dst: m.to }));
+  const { succeeded, errors } = await executeReversibleBatchMoves(steps, 'redo');
+  const reappliedCount = succeeded.size;
 
-  for (let i = 0; i < tx.moves.length; i++) {
-    const item = tx.moves[i];
-    try {
-      if (!(await pathExists(item.from))) {
-        errors.push({ path: item.from, message: 'Kaynak dosya artık mevcut değil.' });
-        continue;
-      }
-      const targetDir = path.dirname(item.to);
-      await fs.mkdir(targetDir, { recursive: true });
-      const targetName = path.basename(item.to);
-      const isCaseOnlyRename = item.from.toLowerCase() === item.to.toLowerCase();
+  const updatedMoves = tx.moves.map((m, idx) => {
+    const actualTo = succeeded.get(idx);
+    return actualTo ? { from: m.from, to: actualTo } : m;
+  });
 
-      if (isCaseOnlyRename) {
-        if (item.from !== item.to) {
-          const tempHop = path.join(targetDir, `.kapsul-redo-${crypto.randomBytes(4).toString('hex')}`);
-          await fs.rename(item.from, tempHop);
-          await fs.rename(tempHop, item.to);
-        }
-      } else {
-        const finalTarget = (await pathExists(item.to))
-          ? await resolveCollisionPath(targetDir, targetName)
-          : item.to;
-        await safeMove(item.from, finalTarget);
-      }
-      reappliedCount++;
-    } catch (err) {
-      errors.push({
-        path: item.from,
-        message: err instanceof Error ? err.message : String(err),
-      });
-    }
+  if (reappliedCount > 0 || tx.moves.length === 0) {
+    await updateHistoryTransactionState(transactionId, false, updatedMoves);
   }
-
-  await markHistoryRedone(transactionId);
 
   return {
     transactionId,

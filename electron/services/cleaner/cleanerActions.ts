@@ -107,7 +107,10 @@ export async function executeSqliteVacuum(
 
   let beforeSize = 0;
   try {
-    const stat = await fs.stat(dbPath);
+    const stat = await fs.lstat(dbPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return { ok: false, freedBytes: 0, skippedReason: 'symlink' };
+    }
     beforeSize = stat.size;
   } catch {
     return { ok: false, freedBytes: 0, skippedReason: 'ENOENT' };
@@ -198,7 +201,12 @@ export async function executeJsonPrune(
   filePath: string,
   jsonKeys: string[]
 ): Promise<{ ok: boolean; freedBytes: number; error?: string }> {
+  let tmpPath = '';
   try {
+    const st = await fs.lstat(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return { ok: false, freedBytes: 0, error: 'Symbolic links are skipped for safety.' };
+    }
     const raw = await fs.readFile(filePath, 'utf-8');
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -212,12 +220,16 @@ export async function executeJsonPrune(
     if (!changed) return { ok: true, freedBytes: 0 };
 
     const nextText = JSON.stringify(record, null, 2);
-    const tmpPath = `${filePath}.kapsul-${crypto.randomBytes(4).toString('hex')}.tmp`;
+    tmpPath = `${filePath}.kapsul-${crypto.randomBytes(4).toString('hex')}.tmp`;
     await fs.writeFile(tmpPath, nextText, 'utf-8');
     await fs.rename(tmpPath, filePath);
+    tmpPath = '';
     const freedBytes = Math.max(0, Buffer.byteLength(raw, 'utf-8') - Buffer.byteLength(nextText, 'utf-8'));
     return { ok: true, freedBytes };
   } catch (err) {
+    if (tmpPath) {
+      await fs.rm(tmpPath, { force: true }).catch(() => {});
+    }
     return { ok: false, freedBytes: 0, error: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -308,29 +320,42 @@ export async function executeIniPrune(
   sectionName: string,
   keyName?: string
 ): Promise<{ ok: boolean; freedBytes: number; error?: string }> {
+  let tmpPath = '';
   try {
+    const st = await fs.lstat(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return { ok: false, freedBytes: 0, error: 'Symbolic links are skipped for safety.' };
+    }
     const raw = await fs.readFile(filePath, 'utf-8');
     const pruned = pruneIniContent(raw, sectionName, keyName);
     if (!pruned.changed) return { ok: true, freedBytes: 0 };
-    const tmpPath = `${filePath}.kapsul-${crypto.randomBytes(4).toString('hex')}.tmp`;
+    tmpPath = `${filePath}.kapsul-${crypto.randomBytes(4).toString('hex')}.tmp`;
     await fs.writeFile(tmpPath, pruned.content, 'utf-8');
     await fs.rename(tmpPath, filePath);
+    tmpPath = '';
     const freedBytes = Math.max(0, Buffer.byteLength(raw, 'utf-8') - Buffer.byteLength(pruned.content, 'utf-8'));
     return { ok: true, freedBytes };
   } catch (err) {
+    if (tmpPath) {
+      await fs.rm(tmpPath, { force: true }).catch(() => {});
+    }
     return { ok: false, freedBytes: 0, error: err instanceof Error ? err.message : String(err) };
   }
 }
 
 /**
  * Truncate command: zeroes file size in-place without unlinking active file handles.
+ * Never follows symbolic links.
  */
 export async function executeTruncateFile(
   filePath: string
 ): Promise<{ ok: boolean; freedBytes: number; skipped?: boolean; error?: string }> {
   let fh: fs.FileHandle | null = null;
   try {
-    const stat = await fs.stat(filePath);
+    const stat = await fs.lstat(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      return { ok: false, freedBytes: 0, skipped: true };
+    }
     const prevSize = stat.size;
     if (prevSize === 0) return { ok: true, freedBytes: 0 };
     fh = await fs.open(filePath, 'r+');

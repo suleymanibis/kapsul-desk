@@ -32,7 +32,7 @@ kapsul-desk/
 │  └─ utils/format.ts         # Boyut, süre, tarih ve Türkçe güvenli arama
 ├─ build/                     # icon.ico, icon.png, appx/appxmanifest.xml, store-assets/
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
-└─ tests/core.test.ts         # 84 birim ve regresyon testi
+└─ tests/core.test.ts         # 87 birim ve regresyon testi
 ```
 
 ## Veri Modelleri (`state.json` + `shared/types.ts`)

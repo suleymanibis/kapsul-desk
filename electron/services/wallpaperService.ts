@@ -303,8 +303,9 @@ export function startWallpaperWatcher(onChanged: (info: ActiveWallpaperInfo) => 
     }
   }
 
-  // 2. Poll registry signature every 4s to detect Solid Color switches & color picks
-  //    (Windows does not touch TranscodedWallpaper when changing Solid Color backgrounds)
+  // 2. Poll registry signature every 15s (only while watcher is active) to detect Solid Color switches
+  //    (Windows does not touch TranscodedWallpaper when changing Solid Color backgrounds;
+  //     picture/slideshow/spotlight updates are already caught immediately by themesWatcher above.)
   regPollTimer = setInterval(() => {
     if (pollInFlight) return;
     pollInFlight = true;
@@ -321,7 +322,11 @@ export function startWallpaperWatcher(onChanged: (info: ActiveWallpaperInfo) => 
       .finally(() => {
         pollInFlight = false;
       });
-  }, 4000);
+  }, 15_000);
+}
+
+export function isWallpaperWatcherRunning(): boolean {
+  return themesWatcher !== null || regPollTimer !== null;
 }
 
 export function stopWallpaperWatcher(): void {

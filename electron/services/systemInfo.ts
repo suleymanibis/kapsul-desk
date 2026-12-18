@@ -8,8 +8,9 @@ import { getKnownWindowsPaths } from './windowsPaths';
 
 const execFileAsync = promisify(execFile);
 
-const DRIVES_CACHE_TTL_MS = 15_000;
-let cachedDrives: { items: SystemDriveInfo[]; fetchedAt: number } | null = null;
+const DRIVES_SPACE_TTL_MS = 15_000;
+const DRIVES_META_TTL_MS = 5 * 60_000; // Refresh volume labels/types via PowerShell at most once per 5 min
+let cachedDrives: { items: SystemDriveInfo[]; spaceFetchedAt: number; metaFetchedAt: number } | null = null;
 let inflightDrivesPromise: Promise<SystemDriveInfo[]> | null = null;
 
 function mapDriveType(raw: unknown): SystemDriveType {
@@ -162,9 +163,36 @@ async function listDrivesViaStatfsFallback(systemLetter: string): Promise<System
   return sortDrives(checks.filter((d): d is SystemDriveInfo => d !== null));
 }
 
+async function refreshDriveSpaceNative(existing: SystemDriveInfo[]): Promise<SystemDriveInfo[] | null> {
+  const updated = await Promise.all(
+    existing.map(async (drive): Promise<SystemDriveInfo | null> => {
+      try {
+        const stat = await fs.statfs(drive.mount);
+        const totalBytes = Math.max(0, Number(stat.blocks) * Number(stat.bsize));
+        if (totalBytes <= 0) return null;
+        const freeBytes = Math.max(0, Math.min(totalBytes, Number(stat.bavail) * Number(stat.bsize)));
+        const usedBytes = Math.max(0, totalBytes - freeBytes);
+        const usedPct = Math.min(100, Math.max(0, Math.round((usedBytes / totalBytes) * 100)));
+        return {
+          ...drive,
+          totalBytes,
+          freeBytes,
+          usedBytes,
+          usedPct,
+        };
+      } catch {
+        // Drive may have been unmounted (e.g. USB removed) -> trigger full metadata refresh
+        return null;
+      }
+    })
+  );
+  if (updated.some((d) => d === null)) return null;
+  return sortDrives(updated as SystemDriveInfo[]);
+}
+
 export async function listSystemDrives(forceRefresh = false): Promise<SystemDriveInfo[]> {
   const now = Date.now();
-  if (!forceRefresh && cachedDrives && now - cachedDrives.fetchedAt < DRIVES_CACHE_TTL_MS) {
+  if (!forceRefresh && cachedDrives && now - cachedDrives.spaceFetchedAt < DRIVES_SPACE_TTL_MS) {
     return cachedDrives.items;
   }
   if (!forceRefresh && inflightDrivesPromise) {
@@ -173,9 +201,28 @@ export async function listSystemDrives(forceRefresh = false): Promise<SystemDriv
 
   const systemLetter = getSystemDriveLetter();
   const promise = (async () => {
+    const canUseNativeRefresh =
+      !forceRefresh &&
+      cachedDrives !== null &&
+      cachedDrives.items.length > 0 &&
+      Date.now() - cachedDrives.metaFetchedAt < DRIVES_META_TTL_MS;
+
+    if (canUseNativeRefresh && cachedDrives) {
+      const nativeRefreshed = await refreshDriveSpaceNative(cachedDrives.items);
+      if (nativeRefreshed && nativeRefreshed.length > 0) {
+        cachedDrives = {
+          items: nativeRefreshed,
+          spaceFetchedAt: Date.now(),
+          metaFetchedAt: cachedDrives.metaFetchedAt,
+        };
+        return nativeRefreshed;
+      }
+    }
+
     const psDrives = await listDrivesViaPowerShell(systemLetter);
     const result = psDrives && psDrives.length > 0 ? psDrives : await listDrivesViaStatfsFallback(systemLetter);
-    cachedDrives = { items: result, fetchedAt: Date.now() };
+    const ts = Date.now();
+    cachedDrives = { items: result, spaceFetchedAt: ts, metaFetchedAt: ts };
     return result;
   })();
 

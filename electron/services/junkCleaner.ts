@@ -19,6 +19,7 @@ import type {
 import {
   cancelCleanerWorker,
   executeCleanerSelection,
+  isCleanerWorkerBusy,
   previewAllCleaners,
 } from './cleaner/cleanerWorker';
 
@@ -44,7 +45,7 @@ export {
 } from './cleaner/cleanerActions';
 
 export { loadCustomCleanerRules, buildCleanerDefinitions } from './cleaner/cleanerDefinitions';
-export { previewAllCleaners, executeCleanerSelection, CLEANER_ENGINE_VERSION } from './cleaner/cleanerWorker';
+export { previewAllCleaners, executeCleanerSelection, isCleanerWorkerBusy, CLEANER_ENGINE_VERSION } from './cleaner/cleanerWorker';
 
 export function cancelJunkClean(): void {
   cancelCleanerWorker();

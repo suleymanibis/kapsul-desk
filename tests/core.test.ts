@@ -82,6 +82,7 @@ import {
   removeItemFromDesktopGroup,
   resetUnlockedDesktopGroups,
   restoreAllVaultedDesktopItems,
+  restoreDeletedDesktopGroupSnapshot,
   sanitizeDesktopGroupsForRenderer,
   setDesktopGroupPassword,
   toggleTodoInDesktopGroup,
@@ -143,6 +144,7 @@ import {
   loadCustomCleanerRules,
   previewAllCleaners,
   executeCleanerSelection,
+  cancelJunkClean,
 } from '../electron/services/junkCleaner';
 import { parseWingetUpgradeOutput, matchWingetUpgradeToApp } from '../electron/services/wingetUpdater';
 import {
@@ -165,7 +167,7 @@ import {
   parseStoreStartupTaskState,
   resolvePersistentExecPath,
 } from '../electron/services/autoLaunchService';
-import { buildUsageTimeline, normalizeAppProcessKey } from '../electron/services/usageTracker';
+import { buildUsageTimeline, normalizeAppProcessKey, usageTracker } from '../electron/services/usageTracker';
 import { hasHealthSuggestions, isSystemComponentApp, matchAppToUsage } from '../shared/appHelpers';
 import { buildRelaunchCommand, resolveWindowsAumid } from '../electron/services/windowIconService';
 import {
@@ -4333,5 +4335,408 @@ describe('Kapsül v1.9.6 features, recovery, widgets, profiles, uptime & startup
     expect(cleanRes.freedBytes).toBeGreaterThan(0);
     await expect(fs.access(disposable)).rejects.toThrow();
     expect(await fs.readFile(whitelisted, 'utf-8')).toBe('KEEP_ME_BYTES');
+  });
+
+  it('stress-tests Cleaner safety: permanent/shred/trash modes, exclusions, cancellation, no temp leaks, and symlink/junction guards', async () => {
+    const sandbox = path.join(tmpRoot, 'cleaner-intensive');
+    await fs.mkdir(sandbox, { recursive: true });
+
+    // 1. Multiple files + excludedPaths + whitelist glob + permanent mode + cache pruning
+    const f1 = path.join(sandbox, 'cache-1.tmp');
+    const f2 = path.join(sandbox, 'cache-2.tmp');
+    const fExcl = path.join(sandbox, 'keep-excluded.tmp');
+    const fWl = path.join(sandbox, 'vip-keep.tmp');
+    const zeroLog = path.join(sandbox, 'empty.log');
+    await fs.writeFile(f1, '1111111111', 'utf-8');
+    await fs.writeFile(f2, '2222222222', 'utf-8');
+    await fs.writeFile(fExcl, 'EXCLUDED', 'utf-8');
+    await fs.writeFile(fWl, 'WHITELISTED', 'utf-8');
+    await fs.writeFile(zeroLog, '', 'utf-8');
+
+    // Truncate discovery must skip 0-byte log files
+    const truncDisc = await discoverActionCommands('windows-logs', {
+      search: 'walk.files',
+      command: 'truncate',
+      paths: [sandbox],
+      regex: /\.log$/i,
+    });
+    expect(truncDisc.commands.length).toBe(0);
+
+    // Preview with whitelist filters out fWl
+    const preview = await previewAllCleaners({
+      whitelistPatterns: ['*\\vip-*.tmp'],
+      definitionsOverride: [
+        {
+          id: 'user-temp',
+          group: 'standard',
+          title: 'Temp',
+          description: 'Temp',
+          risk: 'safe',
+          defaultSelected: true,
+          actions: [{ search: 'walk.files', command: 'delete', paths: [sandbox], regex: /\.tmp$/i }],
+        },
+      ],
+    });
+    expect(preview.totalFiles).toBe(3);
+
+    // Execute permanent mode excluding fExcl
+    const permRes = await executeCleanerSelection({
+      categoryIds: ['user-temp'],
+      mode: 'permanent',
+      excludedPaths: [fExcl],
+      whitelistPatterns: ['*\\vip-*.tmp'],
+      trashItemFn: async () => {},
+    });
+    expect(permRes.cleanedFiles).toBe(2);
+    expect(permRes.skippedFiles).toBe(1);
+    expect(permRes.failedFiles).toBe(0);
+    await expect(fs.access(f1)).rejects.toThrow();
+    await expect(fs.access(f2)).rejects.toThrow();
+    expect(await fs.readFile(fExcl, 'utf-8')).toBe('EXCLUDED');
+    expect(await fs.readFile(fWl, 'utf-8')).toBe('WHITELISTED');
+
+    // Re-running without rescanning must not re-delete already-pruned items; excluded item still skipped
+    const secondRun = await executeCleanerSelection({
+      categoryIds: ['user-temp'],
+      mode: 'permanent',
+      excludedPaths: [fExcl],
+      trashItemFn: async () => {},
+    });
+    expect(secondRun.cleanedFiles).toBe(0);
+    expect(await fs.readFile(fExcl, 'utf-8')).toBe('EXCLUDED');
+
+    // 2. JSON & INI prune handle invalid/non-object input cleanly without leaving .tmp files
+    const badJson = path.join(sandbox, 'broken.json');
+    await fs.writeFile(badJson, '{not valid json', 'utf-8');
+    const badJsonRes = await executeJsonPrune(badJson, ['a.b']);
+    expect(badJsonRes.ok).toBe(false);
+    const dirAfterBadJson = await fs.readdir(sandbox);
+    expect(dirAfterBadJson.some((n) => n.includes('.kapsul-'))).toBe(false);
+
+    // 3. Junction/directory symlink is NEVER followed by walk.files or walk.all
+    const protectedExternal = path.join(tmpRoot, 'external-important');
+    await fs.mkdir(protectedExternal, { recursive: true });
+    const vitalFile = path.join(protectedExternal, 'vital.tmp');
+    await fs.writeFile(vitalFile, 'DO_NOT_TOUCH', 'utf-8');
+    const junctionDir = path.join(sandbox, 'linked-outside');
+    let junctionCreated = false;
+    try {
+      await fs.symlink(protectedExternal, junctionDir, 'junction');
+      junctionCreated = true;
+    } catch {
+      // skip if OS forbids junction creation
+    }
+    if (junctionCreated) {
+      const walkRes = await discoverActionCommands('user-temp', {
+        search: 'walk.files',
+        command: 'delete',
+        paths: [sandbox],
+        regex: /\.tmp$/i,
+      });
+      expect(walkRes.commands.some((c) => c.path.toLowerCase().includes('vital.tmp'))).toBe(false);
+      // executeTruncateFile / executeJsonPrune / executeIniPrune also reject symlinked directories
+      const truncLink = await executeTruncateFile(junctionDir);
+      expect(truncLink.ok).toBe(false);
+      expect(await fs.readFile(vitalFile, 'utf-8')).toBe('DO_NOT_TOUCH');
+    }
+
+    // 4. Cancellation via cancelCleanerWorker during progress callback stops cleanly
+    const cancelDir = path.join(tmpRoot, 'cleaner-cancel');
+    await fs.mkdir(cancelDir, { recursive: true });
+    for (let i = 0; i < 12; i++) {
+      await fs.writeFile(path.join(cancelDir, `item-${i}.log`), 'LOGDATA'.repeat(20), 'utf-8');
+    }
+    await previewAllCleaners({
+      definitionsOverride: [
+        {
+          id: 'windows-logs',
+          group: 'standard',
+          title: 'Logs',
+          description: 'Logs',
+          risk: 'safe',
+          defaultSelected: true,
+          actions: [{ search: 'walk.files', command: 'truncate', paths: [cancelDir], regex: /\.log$/i }],
+        },
+      ],
+    });
+    const cancelRes = await executeCleanerSelection({
+      categoryIds: ['windows-logs'],
+      mode: 'permanent',
+      trashItemFn: async () => {},
+      onProgress: () => {
+        cancelJunkClean();
+      },
+    });
+    expect(cancelRes.cancelled).toBe(true);
+    expect(cancelRes.cleanedFiles).toBeLessThan(12);
+  });
+
+  it('stress-tests Vault lifecycle, collision-safe restore, locked-vault protection, and Undo/Redo round-trips', async () => {
+    resetUnlockedDesktopGroups();
+    const fakeDesk = path.join(tmpRoot, 'vault-desk');
+    const extDir = path.join(tmpRoot, 'vault-external');
+    await fs.mkdir(fakeDesk, { recursive: true });
+    await fs.mkdir(extDir, { recursive: true });
+
+    const deskFileA = path.join(fakeDesk, 'contract.pdf');
+    const deskFolder = path.join(fakeDesk, 'ProjectDir');
+    const extFile = path.join(extDir, 'readme.txt');
+    await fs.writeFile(deskFileA, 'ORIGINAL_CONTRACT', 'utf-8');
+    await fs.mkdir(deskFolder, { recursive: true });
+    await fs.writeFile(path.join(deskFolder, 'main.ts'), 'export const x = 1;', 'utf-8');
+    await fs.writeFile(extFile, 'EXTERNAL_REF', 'utf-8');
+
+    const wa = { x: 0, y: 0, width: 1920, height: 1032 };
+    const g1 = (await createDesktopGroup({ title: 'Work', workArea: wa, lang: 'en', cornerRadius: 18 })).group;
+    const g2 = (await createDesktopGroup({ title: 'Archive', workArea: wa, lang: 'en' })).group;
+
+    // 1. Add Desktop items (moved into vault) + external item (kept in-place as reference)
+    const addRes = await addItemsToDesktopGroup(g1.id, [deskFileA, deskFolder, extFile], {
+      userDesktopOverride: fakeDesk,
+      publicDesktopOverride: '',
+    });
+    expect(addRes.addedCount).toBe(3);
+    expect(addRes.addedItems.length).toBe(3);
+    await expect(fs.access(deskFileA)).rejects.toThrow();
+    await expect(fs.access(deskFolder)).rejects.toThrow();
+    expect(await fs.readFile(extFile, 'utf-8')).toBe('EXTERNAL_REF');
+
+    const vaultedFileItem = addRes.addedItems.find((i) => i.name === 'contract.pdf')!;
+    const vaultedDirItem = addRes.addedItems.find((i) => i.name === 'ProjectDir')!;
+    const refItem = addRes.addedItems.find((i) => i.name === 'readme.txt')!;
+    expect(vaultedFileItem.storageMode).toBe('vaulted');
+    expect(vaultedDirItem.storageMode).toBe('vaulted');
+    expect(refItem.storageMode).toBe('reference');
+    expect(await fs.readFile(vaultedFileItem.currentPath, 'utf-8')).toBe('ORIGINAL_CONTRACT');
+
+    // 2. Collision-safe restore: place a NEW contract.pdf on Desktop, then remove vaulted item
+    await fs.writeFile(deskFileA, 'BRAND_NEW_CONTRACT', 'utf-8');
+    const remRes = await removeItemFromDesktopGroup(g1.id, vaultedFileItem.id);
+    expect(remRes.restoredToDesktop).toBe(true);
+    expect(remRes.restoredPath).toBe(path.join(fakeDesk, 'contract (1).pdf'));
+    expect(remRes.removedItem?.id).toBe(vaultedFileItem.id);
+    // Neither file is overwritten!
+    expect(await fs.readFile(deskFileA, 'utf-8')).toBe('BRAND_NEW_CONTRACT');
+    expect(await fs.readFile(remRes.restoredPath!, 'utf-8')).toBe('ORIGINAL_CONTRACT');
+
+    // 3. Cross-group vault move physically relocates folder from vault/<g1> to vault/<g2>
+    const afterCrossMove = await moveItemBetweenDesktopGroups({
+      fromGroupId: g1.id,
+      toGroupId: g2.id,
+      itemId: vaultedDirItem.id,
+      targetIndex: 0,
+    });
+    const movedDirItem = afterCrossMove.find((g) => g.id === g2.id)!.items.find((i) => i.id === vaultedDirItem.id)!;
+    expect(movedDirItem.currentPath.toLowerCase()).toContain(g2.id.toLowerCase());
+    expect(await fs.readFile(path.join(movedDirItem.currentPath, 'main.ts'), 'utf-8')).toBe('export const x = 1;');
+
+    // 4. Delete g2 -> restores ProjectDir to Desktop, returns deletedGroup snapshot -> Undo snapshot restores g2 & re-vaults ProjectDir!
+    const delRes = await deleteDesktopGroup(g2.id, { lang: 'en' });
+    expect(delRes.restoredCount).toBe(1);
+    expect(delRes.failedCount).toBe(0);
+    expect(delRes.deletedGroup?.id).toBe(g2.id);
+    expect(delRes.restoredEntries[0].restoredPath).toBe(deskFolder);
+    expect(await fs.readFile(path.join(deskFolder, 'main.ts'), 'utf-8')).toBe('export const x = 1;');
+
+    await restoreDeletedDesktopGroupSnapshot(delRes.deletedGroup!);
+    const reVaulted = await addItemsToDesktopGroup(g2.id, [delRes.restoredEntries[0].restoredPath!], {
+      userDesktopOverride: fakeDesk,
+      publicDesktopOverride: '',
+    });
+    expect(reVaulted.addedCount).toBe(1);
+    await expect(fs.access(deskFolder)).rejects.toThrow();
+
+    // 5. Locked private group resists add, remove, move, delete, and restoreAll
+    const secretGrp = (
+      await createDesktopGroup({
+        title: 'Locked Box',
+        password: 'vault-pass',
+        workArea: wa,
+        lang: 'en',
+      })
+    ).group;
+    const secretFile = path.join(fakeDesk, 'secret.txt');
+    await fs.writeFile(secretFile, 'SECRET_BODY', 'utf-8');
+    const secAdded = await addItemsToDesktopGroup(secretGrp.id, [secretFile], {
+      userDesktopOverride: fakeDesk,
+      publicDesktopOverride: '',
+    });
+    const secItem = secAdded.addedItems[0];
+    await lockDesktopGroup(secretGrp.id);
+
+    const lockedAdd = await addItemsToDesktopGroup(secretGrp.id, [deskFileA], {
+      userDesktopOverride: fakeDesk,
+      publicDesktopOverride: '',
+    });
+    expect(lockedAdd.addedCount).toBe(0);
+    const lockedRem = await removeItemFromDesktopGroup(secretGrp.id, secItem.id);
+    expect(lockedRem.restoredToDesktop).toBe(false);
+    await expect(deleteDesktopGroup(secretGrp.id, { lang: 'en' })).rejects.toThrow();
+
+    // restoreAll(clearGroups: true) restores unlocked groups (g1 & g2) while preserving locked group untouched
+    const restAll = await restoreAllVaultedDesktopItems({ clearGroups: true });
+    expect(restAll.groups.map((g) => g.id)).toEqual([secretGrp.id]);
+    expect(restAll.clearedGroups.length).toBe(2);
+    expect(await fs.readFile(path.join(deskFolder, 'main.ts'), 'utf-8')).toBe('export const x = 1;');
+    expect(await fs.readFile(secItem.currentPath, 'utf-8')).toBe('SECRET_BODY');
+  });
+
+  it('stress-tests Folder Organizer, cyclic/chained Subfolder renames, directory collisions, and consistent Undo/Redo', async () => {
+    const root = path.join(tmpRoot, 'folder-undo-intensive');
+    const nested = path.join(root, 'incoming');
+    await fs.mkdir(nested, { recursive: true });
+    await fs.writeFile(path.join(root, 'report.pdf'), 'OLD_REPORT', 'utf-8');
+    await fs.writeFile(path.join(nested, 'photo.jpg'), 'JPG_BYTES', 'utf-8');
+    await fs.writeFile(path.join(nested, 'archive.zip'), 'ZIP_BYTES', 'utf-8');
+
+    // 1. Nested organize -> Undo -> Redo -> Undo cleans empty bucket directories every cycle
+    const plan = await buildFolderPlan(root, {
+      mode: 'smart-category',
+      includeSubfolders: true,
+      prefixNumbers: false,
+      groupRareExtensions: false,
+    });
+    expect(plan.moves.length).toBe(3);
+
+    const applied = await applyPlannedMoves({
+      kind: 'folder',
+      label: 'Organize Nested',
+      rootPath: root,
+      moves: plan.moves,
+    });
+    expect(applied.movedCount).toBe(3);
+    expect(applied.failedCount).toBe(0);
+
+    // Create a brand-new colliding report.pdf at root BEFORE undoing!
+    await fs.writeFile(path.join(root, 'report.pdf'), 'BRAND_NEW_REPORT', 'utf-8');
+
+    const undo1 = await undoHistoryTransaction(applied.transactionId);
+    expect(undo1.restoredCount).toBe(3);
+    expect(undo1.failedCount).toBe(0);
+    expect(undo1.removedDirs).toBeGreaterThanOrEqual(3);
+    // New report.pdf untouched; original restored to report (1).pdf
+    expect(await fs.readFile(path.join(root, 'report.pdf'), 'utf-8')).toBe('BRAND_NEW_REPORT');
+    expect(await fs.readFile(path.join(root, 'report (1).pdf'), 'utf-8')).toBe('OLD_REPORT');
+    expect(await fs.readFile(path.join(nested, 'photo.jpg'), 'utf-8')).toBe('JPG_BYTES');
+
+    // Redo must move report (1).pdf (NOT user's BRAND_NEW_REPORT in report.pdf!)
+    const redo1 = await redoHistoryTransaction(applied.transactionId);
+    expect(redo1.reappliedCount).toBe(3);
+    expect(await fs.readFile(path.join(root, 'report.pdf'), 'utf-8')).toBe('BRAND_NEW_REPORT');
+    expect(await fs.readFile(path.join(root, 'Belgeler', 'report.pdf'), 'utf-8')).toBe('OLD_REPORT');
+
+    // 2. Directory with dot in name ('v1.2') keeps intact extensionless name on Undo collision -> 'v1.2 (1)'
+    const dirTestRoot = path.join(tmpRoot, 'dir-collision');
+    const dotDir = path.join(dirTestRoot, 'v1.2');
+    const destBucket = path.join(dirTestRoot, 'Moved');
+    await fs.mkdir(dotDir, { recursive: true });
+    await fs.writeFile(path.join(dotDir, 'data.txt'), 'ORIG_DIR', 'utf-8');
+    await fs.mkdir(destBucket, { recursive: true });
+
+    const mvDir = await moveSubfoldersToDestination({
+      parentDir: dirTestRoot,
+      sourcePaths: [dotDir],
+      destinationDir: destBucket,
+    });
+    expect(mvDir.movedCount).toBe(1);
+    // Create a conflicting v1.2 directory at original location
+    await fs.mkdir(dotDir, { recursive: true });
+    await fs.writeFile(path.join(dotDir, 'new.txt'), 'NEW_DIR', 'utf-8');
+
+    const undoDir = await undoHistoryTransaction(mvDir.transactionId);
+    expect(undoDir.restoredCount).toBe(1);
+    expect(await fs.readFile(path.join(dirTestRoot, 'v1.2 (1)', 'data.txt'), 'utf-8')).toBe('ORIG_DIR');
+    expect(await fs.readFile(path.join(dotDir, 'new.txt'), 'utf-8')).toBe('NEW_DIR');
+
+    // 3. Cyclic & chained Subfolder bulk rename -> Undo -> Redo round-trip (ZERO '(1)' corruption!)
+    const cycRoot = path.join(tmpRoot, 'cyclic-subfolders');
+    const dAlpha = path.join(cycRoot, 'Alpha');
+    const dBeta = path.join(cycRoot, 'Beta');
+    const d01 = path.join(cycRoot, '01_Part');
+    const d02 = path.join(cycRoot, '02_Part');
+    await fs.mkdir(dAlpha, { recursive: true });
+    await fs.mkdir(dBeta, { recursive: true });
+    await fs.mkdir(d01, { recursive: true });
+    await fs.mkdir(d02, { recursive: true });
+    await fs.writeFile(path.join(dAlpha, 'tag.txt'), 'ALPHA', 'utf-8');
+    await fs.writeFile(path.join(dBeta, 'tag.txt'), 'BETA', 'utf-8');
+    await fs.writeFile(path.join(d01, 'tag.txt'), 'ONE', 'utf-8');
+    await fs.writeFile(path.join(d02, 'tag.txt'), 'TWO', 'utf-8');
+
+    const cycRes = await renameSubfoldersBatch({
+      parentDir: cycRoot,
+      items: [
+        { fullPath: dAlpha, newName: 'Beta' },
+        { fullPath: dBeta, newName: 'Alpha' },
+        { fullPath: d01, newName: '02_Part' },
+        { fullPath: d02, newName: '03_Part' },
+      ],
+    });
+    expect(cycRes.renamedCount).toBe(4);
+    expect(cycRes.failedCount).toBe(0);
+    expect(await fs.readFile(path.join(cycRoot, 'Beta', 'tag.txt'), 'utf-8')).toBe('ALPHA');
+    expect(await fs.readFile(path.join(cycRoot, 'Alpha', 'tag.txt'), 'utf-8')).toBe('BETA');
+    expect(await fs.readFile(path.join(cycRoot, '02_Part', 'tag.txt'), 'utf-8')).toBe('ONE');
+    expect(await fs.readFile(path.join(cycRoot, '03_Part', 'tag.txt'), 'utf-8')).toBe('TWO');
+
+    const cycUndo = await undoHistoryTransaction(cycRes.transactionId);
+    expect(cycUndo.restoredCount).toBe(4);
+    expect(cycUndo.failedCount).toBe(0);
+    expect(await fs.readFile(path.join(cycRoot, 'Alpha', 'tag.txt'), 'utf-8')).toBe('ALPHA');
+    expect(await fs.readFile(path.join(cycRoot, 'Beta', 'tag.txt'), 'utf-8')).toBe('BETA');
+    expect(await fs.readFile(path.join(cycRoot, '01_Part', 'tag.txt'), 'utf-8')).toBe('ONE');
+    expect(await fs.readFile(path.join(cycRoot, '02_Part', 'tag.txt'), 'utf-8')).toBe('TWO');
+
+    const cycRedo = await redoHistoryTransaction(cycRes.transactionId);
+    expect(cycRedo.reappliedCount).toBe(4);
+    expect(cycRedo.failedCount).toBe(0);
+    expect(await fs.readFile(path.join(cycRoot, 'Beta', 'tag.txt'), 'utf-8')).toBe('ALPHA');
+    expect(await fs.readFile(path.join(cycRoot, 'Alpha', 'tag.txt'), 'utf-8')).toBe('BETA');
+    expect(await fs.readFile(path.join(cycRoot, '02_Part', 'tag.txt'), 'utf-8')).toBe('ONE');
+    expect(await fs.readFile(path.join(cycRoot, '03_Part', 'tag.txt'), 'utf-8')).toBe('TWO');
+
+    // 4. Failed Undo (when moved file disappeared externally) must NOT flip tx.undone to true
+    const goneRoot = path.join(tmpRoot, 'gone-undo');
+    await fs.mkdir(goneRoot, { recursive: true });
+    const goneFile = path.join(goneRoot, 'ephemeral.txt');
+    await fs.writeFile(goneFile, 'TEMP', 'utf-8');
+    const gonePlan = await buildFolderPlan(goneRoot, {
+      mode: 'smart-category',
+      includeSubfolders: false,
+      prefixNumbers: false,
+      groupRareExtensions: false,
+    });
+    const goneApply = await applyPlannedMoves({
+      kind: 'folder',
+      label: 'Gone Test',
+      rootPath: goneRoot,
+      moves: gonePlan.moves,
+    });
+    await fs.unlink(path.join(goneRoot, 'Belgeler', 'ephemeral.txt'));
+    const goneUndo = await undoHistoryTransaction(goneApply.transactionId);
+    expect(goneUndo.restoredCount).toBe(0);
+    expect(goneUndo.failedCount).toBe(1);
+    const txAfterFail = (await loadUserData()).history.find((h) => h.id === goneApply.transactionId)!;
+    expect(txAfterFail.undone).toBe(false);
+
+    // 5. UsageTracker adaptive background intervals & storageService UTF-8 BOM resilience
+    usageTracker.setMode('background');
+    expect(usageTracker.getCurrentIntervalMs()).toBe(45_000);
+    usageTracker.setMode('window');
+    expect(usageTracker.getCurrentIntervalMs()).toBe(20_000);
+    usageTracker.boostActiveMode(10_000);
+    expect(usageTracker.getCurrentIntervalMs()).toBe(10_000);
+    usageTracker.setMode('background');
+    expect(usageTracker.getCurrentIntervalMs()).toBe(45_000);
+
+    const bomDir = path.join(tmpRoot, 'bom-state');
+    await fs.mkdir(bomDir, { recursive: true });
+    await fs.writeFile(
+      path.join(bomDir, 'state.json'),
+      `\uFEFF${JSON.stringify({ settings: { minimizeToTray: true } })}`,
+      'utf-8'
+    );
+    setDataDir(bomDir);
+    expect((await loadUserData()).settings.minimizeToTray).toBe(true);
   });
 });

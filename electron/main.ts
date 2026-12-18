@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, screen, shell, Tray } from 'electron';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -45,9 +45,9 @@ import {
   GROUP_APPEARANCE_KEYS,
   resolveGroupAppearance,
 } from '../shared/groupAppearance';
-import { scanInstalledApps } from './services/appScanner';
+import { invalidateAppScanCache, scanInstalledApps } from './services/appScanner';
 import { uninstallApplication } from './services/appUninstaller';
-import { getFileIconsBatch } from './services/iconService';
+import { clearIconCache, getFileIconsBatch } from './services/iconService';
 import { analyzeDesktop, buildDesktopPlan } from './services/desktopOrganizer';
 import {
   applyDesktopZoneLayout,
@@ -85,6 +85,7 @@ import {
   removeDesktopGroupPassword,
   removeItemFromDesktopGroup,
   restoreAllVaultedDesktopItems,
+  restoreDeletedDesktopGroupSnapshot,
   restoreDesktopGroupStylesBatch,
   sanitizeDesktopGroupsForRenderer,
   setDesktopGroupPassword,
@@ -118,7 +119,7 @@ import {
 } from './services/subfolderManager';
 import { applyPlannedMoves, redoHistoryTransaction, undoHistoryTransaction } from './services/moveExecutor';
 import { undoRedoManager, type UndoRedoOperation } from './services/undoRedoManager';
-import { cancelJunkClean, cleanSelectedJunk, scanJunkFiles } from './services/junkCleaner';
+import { cancelJunkClean, cleanSelectedJunk, isCleanerWorkerBusy, scanJunkFiles } from './services/junkCleaner';
 import {
   cancelWingetBatchUpgrade,
   checkWingetAvailability,
@@ -168,6 +169,7 @@ import {
   getActiveWallpaperDataUrl,
   getActiveWallpaperInfo,
   invalidateWallpaperCache,
+  isWallpaperWatcherRunning,
   startWallpaperWatcher,
   stopWallpaperWatcher,
 } from './services/wallpaperService';
@@ -252,6 +254,79 @@ let currentUptimeAlertsEnabled = false;
 let lastJunkScanCache: Awaited<ReturnType<typeof scanJunkFiles>> | null = null;
 let updateCheckInterval: NodeJS.Timeout | null = null;
 let initialUpdateCheckTimer: NodeJS.Timeout | null = null;
+let aumidReconcileTimer: NodeJS.Timeout | null = null;
+let hiddenWindowReclaimTimer: NodeJS.Timeout | null = null;
+let isSystemSuspendedOrLocked = false;
+let activeWingetJobs = 0;
+
+const HIDDEN_WINDOW_RECLAIM_DELAY_MS = 30_000;
+
+function cancelHiddenWindowReclaim(): void {
+  if (hiddenWindowReclaimTimer) {
+    clearTimeout(hiddenWindowReclaimTimer);
+    hiddenWindowReclaimTimer = null;
+  }
+}
+
+function scheduleHiddenWindowReclaim(): void {
+  cancelHiddenWindowReclaim();
+  if (process.env.KAPSUL_SMOKE_TEST === '1') return;
+  hiddenWindowReclaimTimer = setTimeout(() => {
+    hiddenWindowReclaimTimer = null;
+    if (isQuitting || !mainWindow || mainWindow.isDestroyed() || mainWindow.isVisible()) return;
+    if (!shouldKeepTray()) return;
+    if (isCleanerWorkerBusy() || activeWingetJobs > 0) {
+      scheduleHiddenWindowReclaim();
+      return;
+    }
+    clearIconCache();
+    if (!currentDesktopGroupsEnabled) {
+      invalidateWallpaperCache();
+    }
+    mainWindow.destroy();
+    mainWindow = null;
+    syncBackgroundServicesState();
+  }, HIDDEN_WINDOW_RECLAIM_DELAY_MS);
+}
+
+function syncBackgroundServicesState(): void {
+  if (process.env.KAPSUL_SMOKE_TEST === '1' || isQuitting) return;
+  const mainVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+
+  if (isSystemSuspendedOrLocked) {
+    usageTracker.pause();
+    stopWallpaperWatcher();
+    return;
+  }
+
+  usageTracker.resume();
+  usageTracker.setMode(mainVisible ? 'window' : 'background');
+
+  const needsWallpaperWatcher = currentDesktopGroupsEnabled || mainVisible;
+  if (needsWallpaperWatcher) {
+    if (!isWallpaperWatcherRunning()) {
+      startWallpaperWatcher((info) => {
+        broadcastWallpaperUpdate(info);
+      });
+    }
+  } else if (isWallpaperWatcherRunning()) {
+    stopWallpaperWatcher();
+  }
+}
+
+function showOrCreateMainWindow(options?: { openPalette?: boolean }): void {
+  cancelHiddenWindowReclaim();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (options?.openPalette) {
+      safeSend('palette:open');
+    }
+    return;
+  }
+  createWindow({ forceShow: true, openPaletteOnLoad: options?.openPalette });
+}
 
 function syncGlobalPaletteShortcut(enabled: boolean): void {
   if (process.env.KAPSUL_SMOKE_TEST === '1') return;
@@ -263,12 +338,7 @@ function syncGlobalPaletteShortcut(enabled: boolean): void {
   if (!enabled) return;
   try {
     globalShortcut.register('Alt+Space', () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-        safeSend('palette:open');
-      }
+      showOrCreateMainWindow({ openPalette: true });
     });
   } catch {
     // ignore if Alt+Space is claimed by another tool
@@ -504,11 +574,7 @@ if (!hasSingleInstanceLock) {
       void spawnNewGroupAtCursor('weather');
       return;
     }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    showOrCreateMainWindow();
   });
 }
 
@@ -527,6 +593,11 @@ const MAIN_TEXT: Record<
     updateGroupPrefix: string;
     applyStyleAllPrefix: string;
     moveItemPrefix: string;
+    addItemsPrefix: string;
+    removeItemPrefix: string;
+    deleteGroupPrefix: string;
+    restoreAllPrefix: string;
+    createSubfolderPrefix: string;
     groupProfileNotFound: string;
     lockedGroupError: string;
     emptyPathError: string;
@@ -544,6 +615,11 @@ const MAIN_TEXT: Record<
     updateGroupPrefix: 'Grubu düzenle',
     applyStyleAllPrefix: 'Stili tüm gruplara uygula',
     moveItemPrefix: 'Öğe taşı',
+    addItemsPrefix: 'Gruba öğe ekle',
+    removeItemPrefix: 'Gruptan çıkar',
+    deleteGroupPrefix: 'Grubu sil',
+    restoreAllPrefix: 'Kasayı masaüstüne geri yükle',
+    createSubfolderPrefix: 'Alt klasör oluştur',
     groupProfileNotFound: 'Grup profili bulunamadı.',
     lockedGroupError: 'Bu grup şifre ile kilitli. Önce kilidi açın.',
     emptyPathError: 'Dosya yolu boş.',
@@ -560,6 +636,11 @@ const MAIN_TEXT: Record<
     updateGroupPrefix: 'Update group',
     applyStyleAllPrefix: 'Apply style to all groups',
     moveItemPrefix: 'Move item',
+    addItemsPrefix: 'Add items to group',
+    removeItemPrefix: 'Remove from group',
+    deleteGroupPrefix: 'Delete group',
+    restoreAllPrefix: 'Restore vault to desktop',
+    createSubfolderPrefix: 'Create subfolder',
     groupProfileNotFound: 'Group profile not found.',
     lockedGroupError: 'This group is password-locked. Unlock it first.',
     emptyPathError: 'File path is empty.',
@@ -576,6 +657,11 @@ const MAIN_TEXT: Record<
     updateGroupPrefix: 'Gruppe bearbeiten',
     applyStyleAllPrefix: 'Stil auf alle Gruppen anwenden',
     moveItemPrefix: 'Element verschieben',
+    addItemsPrefix: 'Elemente zur Gruppe hinzufügen',
+    removeItemPrefix: 'Aus Gruppe entfernen',
+    deleteGroupPrefix: 'Gruppe löschen',
+    restoreAllPrefix: 'Tresor auf Desktop wiederherstellen',
+    createSubfolderPrefix: 'Unterordner erstellen',
     groupProfileNotFound: 'Gruppenprofil nicht gefunden.',
     lockedGroupError: 'Diese Gruppe ist passwortgeschützt. Entsperre sie zuerst.',
     emptyPathError: 'Dateipfad ist leer.',
@@ -592,6 +678,11 @@ const MAIN_TEXT: Record<
     updateGroupPrefix: 'Actualizar grupo',
     applyStyleAllPrefix: 'Aplicar estilo a todos los grupos',
     moveItemPrefix: 'Mover elemento',
+    addItemsPrefix: 'Agregar elementos al grupo',
+    removeItemPrefix: 'Quitar del grupo',
+    deleteGroupPrefix: 'Eliminar grupo',
+    restoreAllPrefix: 'Restaurar bóveda al escritorio',
+    createSubfolderPrefix: 'Crear subcarpeta',
     groupProfileNotFound: 'No se encontró el perfil de grupo.',
     lockedGroupError: 'Este grupo está protegido con contraseña. Desbloquéalo primero.',
     emptyPathError: 'La ruta del archivo está vacía.',
@@ -608,6 +699,11 @@ const MAIN_TEXT: Record<
     updateGroupPrefix: 'Modifier le groupe',
     applyStyleAllPrefix: 'Appliquer le style à tous les groupes',
     moveItemPrefix: 'Déplacer un élément',
+    addItemsPrefix: 'Ajouter des éléments au groupe',
+    removeItemPrefix: 'Retirer du groupe',
+    deleteGroupPrefix: 'Supprimer le groupe',
+    restoreAllPrefix: 'Restaurer le coffre sur le bureau',
+    createSubfolderPrefix: 'Créer un sous-dossier',
     groupProfileNotFound: 'Profil de groupe introuvable.',
     lockedGroupError: 'Ce groupe est protégé par mot de passe. Déverrouillez-le d’abord.',
     emptyPathError: 'Le chemin du fichier est vide.',
@@ -624,6 +720,11 @@ const MAIN_TEXT: Record<
     updateGroupPrefix: 'Atualizar grupo',
     applyStyleAllPrefix: 'Aplicar estilo a todos os grupos',
     moveItemPrefix: 'Mover item',
+    addItemsPrefix: 'Adicionar itens ao grupo',
+    removeItemPrefix: 'Remover do grupo',
+    deleteGroupPrefix: 'Excluir grupo',
+    restoreAllPrefix: 'Restaurar cofre para a área de trabalho',
+    createSubfolderPrefix: 'Criar subpasta',
     groupProfileNotFound: 'Perfil de grupo não encontrado.',
     lockedGroupError: 'Este grupo está protegido por senha. Desbloqueie-o primeiro.',
     emptyPathError: 'O caminho do arquivo está vazio.',
@@ -798,13 +899,7 @@ function updateTrayMenu(): void {
     {
       label: tc.open,
       click: () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.show();
-          mainWindow.focus();
-        } else {
-          createWindow();
-        }
+        showOrCreateMainWindow();
       },
     },
     {
@@ -838,6 +933,7 @@ function updateTrayMenu(): void {
         await updateAppSettings({ desktopGroupsEnabled: next });
         if (next) ensureOverlayWindow();
         else destroyOverlayWindow();
+        syncBackgroundServicesState();
         if (shouldKeepTray()) updateTrayMenu();
         else destroyTray();
         safeSend('settings:changed');
@@ -952,13 +1048,7 @@ function ensureTray(): void {
     tray = new Tray(img);
     tray.setToolTip('Kapsül');
     tray.on('double-click', () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-      } else {
-        createWindow();
-      }
+      showOrCreateMainWindow();
     });
     updateTrayMenu();
   } catch {
@@ -973,7 +1063,8 @@ function destroyTray(): void {
   }
 }
 
-function createWindow(): void {
+function createWindow(options?: { forceShow?: boolean; openPaletteOnLoad?: boolean }): void {
+  cancelHiddenWindowReclaim();
   const winIconPath = getAppWindowIconPath();
 
   mainWindow = new BrowserWindow({
@@ -991,6 +1082,8 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      spellcheck: false,
+      backgroundThrottling: true,
     },
   });
 
@@ -1001,16 +1094,32 @@ function createWindow(): void {
       event.preventDefault();
       ensureTray();
       mainWindow?.hide();
+      syncBackgroundServicesState();
+      scheduleHiddenWindowReclaim();
     }
   });
 
+  mainWindow.on('hide', () => {
+    syncBackgroundServicesState();
+  });
+
+  mainWindow.on('show', () => {
+    cancelHiddenWindowReclaim();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      applyMainWindowTaskbarIcon(mainWindow);
+    }
+    syncBackgroundServicesState();
+  });
+
   mainWindow.on('closed', () => {
+    cancelHiddenWindowReclaim();
     mainWindow = null;
+    syncBackgroundServicesState();
   });
 
   mainWindow.once('ready-to-show', () => {
     if (process.env.KAPSUL_SMOKE_TEST === '1') return;
-    if ((isAutostartLaunch || isAnyGroupSpawnLaunch) && shouldKeepTray()) {
+    if (!options?.forceShow && (isAutostartLaunch || isAnyGroupSpawnLaunch) && shouldKeepTray()) {
       ensureTray();
       return;
     }
@@ -1020,11 +1129,11 @@ function createWindow(): void {
     }
   });
 
-  mainWindow.once('show', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      applyMainWindowTaskbarIcon(mainWindow);
-    }
-  });
+  if (options?.openPaletteOnLoad) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      safeSend('palette:open');
+    });
+  }
 
   // Keep desktop groups overlay strictly beneath every open app (including during screenshots)
   const keepOverlayBehindApps = () => {
@@ -1111,8 +1220,8 @@ function registerIpcHandlers(): void {
   );
 
   // Installed apps
-  ipcMain.handle('apps:scan', async () => {
-    const res = await scanInstalledApps();
+  ipcMain.handle('apps:scan', async (_event, forceRefresh = false) => {
+    const res = await scanInstalledApps({ force: Boolean(forceRefresh) });
     usageTracker.seedInstalledApps(res.apps);
     return res;
   });
@@ -1121,7 +1230,11 @@ function registerIpcHandlers(): void {
     async (
       _event,
       target: Pick<InstalledApp, 'name' | 'launchType' | 'launchTarget' | 'uninstallString' | 'steamAppId'>
-    ) => uninstallApplication(target)
+    ) => {
+      const res = await uninstallApplication(target);
+      invalidateAppScanCache();
+      return res;
+    }
   );
   ipcMain.handle(
     'apps:scanLeftovers',
@@ -1141,14 +1254,24 @@ function registerIpcHandlers(): void {
   // WinGet App Updater (Official Microsoft Package Manager)
   ipcMain.handle('winget:availability', async () => checkWingetAvailability());
   ipcMain.handle('winget:check', async () => checkWingetUpgrades());
-  ipcMain.handle('winget:upgrade', async (_event, id: string, name?: string) =>
-    upgradeWingetPackage(id, name)
-  );
-  ipcMain.handle('winget:upgradeAll', async (_event, packages: Array<{ id: string; name: string }>) =>
-    upgradeWingetPackagesBatch(packages, (progress) => {
-      safeSend('winget:progress', progress);
-    })
-  );
+  ipcMain.handle('winget:upgrade', async (_event, id: string, name?: string) => {
+    activeWingetJobs++;
+    try {
+      return await upgradeWingetPackage(id, name);
+    } finally {
+      activeWingetJobs = Math.max(0, activeWingetJobs - 1);
+    }
+  });
+  ipcMain.handle('winget:upgradeAll', async (_event, packages: Array<{ id: string; name: string }>) => {
+    activeWingetJobs++;
+    try {
+      return await upgradeWingetPackagesBatch(packages, (progress) => {
+        safeSend('winget:progress', progress);
+      });
+    } finally {
+      activeWingetJobs = Math.max(0, activeWingetJobs - 1);
+    }
+  });
   ipcMain.handle('winget:cancel', async () => {
     cancelWingetBatchUpgrade();
     return { ok: true };
@@ -1216,10 +1339,12 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('apps:setCategory', async (_event, appId: string, category: AppCategoryId | null) => {
     await setAppCategoryOverride(appId, category);
+    invalidateAppScanCache();
     return { ok: true };
   });
   ipcMain.handle('apps:toggleFavorite', async (_event, appId: string) => {
     const data = await toggleAppFavorite(appId);
+    invalidateAppScanCache();
     return { favorites: data.favorites };
   });
 
@@ -1557,6 +1682,46 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('groups:addItems', async (_event, groupId: string, filePaths: string[]) => {
     const res = await addItemsToDesktopGroup(groupId, filePaths);
+    if (res.addedCount > 0 && res.addedItems.length > 0) {
+      let currentIds = res.addedItems.map((it) => it.id);
+      let restoredPathsForRedo: string[] = [];
+      const firstTitle =
+        res.addedItems.length === 1
+          ? res.addedItems[0].name
+          : `${res.addedItems.length}`;
+      undoRedoManager.push({
+        id: `grp-add-${groupId}-${Date.now()}`,
+        label: `${mt().addItemsPrefix}: ${firstTitle}`,
+        undo: async () => {
+          desktopAutoWatcher.suspend();
+          restoredPathsForRedo = [];
+          try {
+            for (const itemId of [...currentIds].reverse()) {
+              const rem = await removeItemFromDesktopGroup(groupId, itemId);
+              if (rem.restoredPath) {
+                desktopAutoWatcher.markKnownPath(rem.restoredPath);
+                restoredPathsForRedo.push(rem.restoredPath);
+              }
+            }
+          } finally {
+            await desktopAutoWatcher.resume();
+          }
+          await broadcastDesktopGroupsState();
+        },
+        redo: async () => {
+          if (restoredPathsForRedo.length === 0) return;
+          desktopAutoWatcher.suspend();
+          try {
+            const readded = await addItemsToDesktopGroup(groupId, [...restoredPathsForRedo].reverse());
+            currentIds = readded.addedItems.map((it) => it.id);
+          } finally {
+            await desktopAutoWatcher.resume();
+          }
+          await broadcastDesktopGroupsState();
+        },
+      });
+      broadcastUndoRedoStatus();
+    }
     await broadcastDesktopGroupsState();
     return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
   });
@@ -1577,6 +1742,54 @@ function registerIpcHandlers(): void {
     await broadcastDesktopGroupsState();
     return sanitizeDesktopGroupsForRenderer(groups);
   });
+  const registerRemoveItemUndo = (
+    groupId: string,
+    removedItem: { id: string; name: string; storageMode: 'vaulted' | 'reference' | 'system'; systemIconId?: SystemDesktopIconId },
+    restoredPath?: string
+  ) => {
+    let activeItemId = removedItem.id;
+    let currentRestoredPath = restoredPath;
+    undoRedoManager.push({
+      id: `grp-rem-${groupId}-${removedItem.id}-${Date.now()}`,
+      label: `${mt().removeItemPrefix}: ${removedItem.name}`,
+      undo: async () => {
+        desktopAutoWatcher.suspend();
+        try {
+          if (removedItem.storageMode === 'system' && removedItem.systemIconId) {
+            const added = await addSystemIconsToDesktopGroup(groupId, [removedItem.systemIconId], {
+              lang: currentLanguage,
+              hideOnDesktop: true,
+            });
+            const found = added.groups
+              .find((g) => g.id === groupId)
+              ?.items.find((i) => i.systemIconId === removedItem.systemIconId);
+            if (found) activeItemId = found.id;
+          } else if (currentRestoredPath) {
+            const added = await addItemsToDesktopGroup(groupId, [currentRestoredPath]);
+            if (added.addedItems[0]) activeItemId = added.addedItems[0].id;
+          }
+        } finally {
+          await desktopAutoWatcher.resume();
+        }
+        await broadcastDesktopGroupsState();
+      },
+      redo: async () => {
+        desktopAutoWatcher.suspend();
+        try {
+          const rem = await removeItemFromDesktopGroup(groupId, activeItemId);
+          if (rem.restoredPath) {
+            currentRestoredPath = rem.restoredPath;
+            desktopAutoWatcher.markKnownPath(rem.restoredPath);
+          }
+        } finally {
+          await desktopAutoWatcher.resume();
+        }
+        await broadcastDesktopGroupsState();
+      },
+    });
+    broadcastUndoRedoStatus();
+  };
+
   ipcMain.handle('groups:removeItem', async (_event, groupId: string, itemId: string) => {
     const before = await listDesktopGroups();
     const targetItem = before.find((g) => g.id === groupId)?.items.find((i) => i.id === itemId);
@@ -1584,6 +1797,12 @@ function registerIpcHandlers(): void {
       desktopAutoWatcher.markKnownPath(targetItem.originalPath);
     }
     const res = await removeItemFromDesktopGroup(groupId, itemId);
+    if (res.restoredPath) {
+      desktopAutoWatcher.markKnownPath(res.restoredPath);
+    }
+    if (res.removedItem && !res.failed) {
+      registerRemoveItemUndo(groupId, res.removedItem, res.restoredPath);
+    }
     await broadcastDesktopGroupsState();
     return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
   });
@@ -1612,9 +1831,15 @@ function registerIpcHandlers(): void {
       desktopAutoWatcher.markKnownPath(targetItem.originalPath);
     }
     const res = await removeItemFromDesktopGroup(groupId, itemId);
+    if (res.restoredPath) {
+      desktopAutoWatcher.markKnownPath(res.restoredPath);
+    }
+    if (res.removedItem && !res.failed) {
+      registerRemoveItemUndo(groupId, res.removedItem, res.restoredPath);
+    }
     await broadcastDesktopGroupsState();
     return {
-      droppedToDesktop: true,
+      droppedToDesktop: !res.failed,
       restoredToDesktop: res.restoredToDesktop,
       groups: sanitizeDesktopGroupsForRenderer(res.groups),
     };
@@ -1675,6 +1900,61 @@ function registerIpcHandlers(): void {
         }
       }
       const res = await deleteDesktopGroup(groupId, { lang: currentLanguage });
+      for (const entry of res.restoredEntries) {
+        if (entry.restoredPath) desktopAutoWatcher.markKnownPath(entry.restoredPath);
+      }
+      if (res.deletedGroup) {
+        let snapshot = res.deletedGroup;
+        let currentEntries = res.restoredEntries;
+        undoRedoManager.push({
+          id: `grp-del-${groupId}-${Date.now()}`,
+          label: `${mt().deleteGroupPrefix}: ${snapshot.title}`,
+          undo: async () => {
+            desktopAutoWatcher.suspend();
+            try {
+              await restoreDeletedDesktopGroupSnapshot(snapshot);
+              const filePathsToAdd = currentEntries
+                .filter((e) => e.item.storageMode !== 'system' && e.restoredPath)
+                .map((e) => e.restoredPath!);
+              const sysIds = currentEntries
+                .filter((e) => e.item.storageMode === 'system' && e.item.systemIconId)
+                .map((e) => e.item.systemIconId!);
+              if (filePathsToAdd.length > 0) {
+                await addItemsToDesktopGroup(snapshot.id, filePathsToAdd, {
+                  insertAtStart: false,
+                  expandOnAdd: false,
+                });
+              }
+              if (sysIds.length > 0) {
+                await addSystemIconsToDesktopGroup(snapshot.id, sysIds, {
+                  lang: currentLanguage,
+                  hideOnDesktop: true,
+                  insertAtStart: false,
+                  expandOnAdd: false,
+                });
+              }
+            } finally {
+              await desktopAutoWatcher.resume();
+            }
+            await broadcastDesktopGroupsState();
+          },
+          redo: async () => {
+            desktopAutoWatcher.suspend();
+            try {
+              const delAgain = await deleteDesktopGroup(snapshot.id, { lang: currentLanguage });
+              if (delAgain.deletedGroup) snapshot = delAgain.deletedGroup;
+              currentEntries = delAgain.restoredEntries;
+              for (const entry of currentEntries) {
+                if (entry.restoredPath) desktopAutoWatcher.markKnownPath(entry.restoredPath);
+              }
+            } finally {
+              await desktopAutoWatcher.resume();
+            }
+            await broadcastDesktopGroupsState();
+          },
+        });
+        broadcastUndoRedoStatus();
+      }
       await broadcastDesktopGroupsState();
       return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
     } finally {
@@ -1692,7 +1972,71 @@ function registerIpcHandlers(): void {
           }
         }
       }
-      const res = await restoreAllVaultedDesktopItems({ clearGroups: Boolean(clearGroups) });
+      const clearFlag = Boolean(clearGroups);
+      const res = await restoreAllVaultedDesktopItems({ clearGroups: clearFlag });
+      for (const entry of res.restoredEntries) {
+        if (entry.restoredPath) desktopAutoWatcher.markKnownPath(entry.restoredPath);
+      }
+      if (res.restoredEntries.length > 0 || res.clearedGroups.length > 0) {
+        let currentEntries = res.restoredEntries;
+        let currentCleared = res.clearedGroups;
+        undoRedoManager.push({
+          id: `grp-restore-all-${Date.now()}`,
+          label: mt().restoreAllPrefix,
+          undo: async () => {
+            desktopAutoWatcher.suspend();
+            try {
+              for (const snap of currentCleared) {
+                await restoreDeletedDesktopGroupSnapshot(snap);
+              }
+              const byGroup = new Map<string, { files: string[]; sys: SystemDesktopIconId[] }>();
+              for (const entry of currentEntries) {
+                const bucket = byGroup.get(entry.groupId) ?? { files: [], sys: [] };
+                if (entry.item.storageMode === 'system' && entry.item.systemIconId) {
+                  bucket.sys.push(entry.item.systemIconId);
+                } else if (entry.restoredPath) {
+                  bucket.files.push(entry.restoredPath);
+                }
+                byGroup.set(entry.groupId, bucket);
+              }
+              for (const [gId, bucket] of byGroup.entries()) {
+                if (bucket.files.length > 0) {
+                  await addItemsToDesktopGroup(gId, bucket.files, {
+                    insertAtStart: false,
+                    expandOnAdd: false,
+                  });
+                }
+                if (bucket.sys.length > 0) {
+                  await addSystemIconsToDesktopGroup(gId, bucket.sys, {
+                    lang: currentLanguage,
+                    hideOnDesktop: true,
+                    insertAtStart: false,
+                    expandOnAdd: false,
+                  });
+                }
+              }
+            } finally {
+              await desktopAutoWatcher.resume();
+            }
+            await broadcastDesktopGroupsState();
+          },
+          redo: async () => {
+            desktopAutoWatcher.suspend();
+            try {
+              const again = await restoreAllVaultedDesktopItems({ clearGroups: clearFlag });
+              currentEntries = again.restoredEntries;
+              currentCleared = again.clearedGroups;
+              for (const entry of currentEntries) {
+                if (entry.restoredPath) desktopAutoWatcher.markKnownPath(entry.restoredPath);
+              }
+            } finally {
+              await desktopAutoWatcher.resume();
+            }
+            await broadcastDesktopGroupsState();
+          },
+        });
+        broadcastUndoRedoStatus();
+      }
       await broadcastDesktopGroupsState();
       return { ...res, groups: sanitizeDesktopGroupsForRenderer(res.groups) };
     } finally {
@@ -2086,7 +2430,25 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle(
     'subfolder:create',
-    async (_event, parentDir: string, folderName: string) => createSubfolder(parentDir, folderName)
+    async (_event, parentDir: string, folderName: string) => {
+      const created = await createSubfolder(parentDir, folderName);
+      undoRedoManager.push({
+        id: `sub-create-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: `${mt().createSubfolderPrefix}: ${path.basename(created.path)}`,
+        undo: async () => {
+          // Only remove if empty so user files added afterwards are never lost
+          const entries = await fs.readdir(created.path).catch(() => null);
+          if (entries && entries.length === 0) {
+            await fs.rmdir(created.path);
+          }
+        },
+        redo: async () => {
+          await fs.mkdir(created.path, { recursive: true });
+        },
+      });
+      broadcastUndoRedoStatus();
+      return created;
+    }
   );
   ipcMain.handle(
     'subfolder:move',
@@ -2200,12 +2562,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('health:getSummary', async (_event, forceJunkScan = false) => {
     const [data, appsRes, startupApps, usageSnap] = await Promise.all([
       loadUserData(),
-      scanInstalledApps(),
+      scanInstalledApps({ force: false }),
       listStartupApps().catch(() => []),
-      Promise.resolve(usageTracker.getSnapshot('all')),
+      Promise.resolve(usageTracker.getSnapshot('all', { allowImmediateSample: false })),
     ]);
     let junkScan = lastJunkScanCache;
-    if (!junkScan || forceJunkScan) {
+    if (forceJunkScan) {
       junkScan = await scanJunkFiles().catch(() => lastJunkScanCache);
       if (junkScan) lastJunkScanCache = junkScan;
     }
@@ -2272,9 +2634,14 @@ function registerIpcHandlers(): void {
   });
 
   // App Usage & Resource Telemetry
-  ipcMain.handle('usage:snapshot', async (_event, range: UsageRange) => usageTracker.getSnapshot(range));
+  ipcMain.handle('usage:snapshot', async (_event, range: UsageRange) => {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+      usageTracker.boostActiveMode();
+    }
+    return usageTracker.getSnapshot(range, { allowImmediateSample: false });
+  });
   ipcMain.handle('usage:sampleNow', async () => {
-    await usageTracker.sampleOnce();
+    await usageTracker.sampleOnce({ includeGpu: true });
     return { ok: true };
   });
   ipcMain.handle('usage:reset', async () => {
@@ -2378,6 +2745,7 @@ function registerIpcHandlers(): void {
       } else {
         destroyOverlayWindow();
       }
+      syncBackgroundServicesState();
       await broadcastDesktopGroupsState();
     }
 
@@ -2425,6 +2793,7 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('settings:resetOverrides', async () => {
     await resetCategoryOverrides();
+    invalidateAppScanCache();
     return { ok: true };
   });
   ipcMain.handle('settings:clearHistory', async () => {
@@ -2609,7 +2978,10 @@ app.whenReady().then(async () => {
   cachedSavedGroupProfiles = data.savedGroupProfiles ?? [];
   cachedActiveProfileId = data.activeZoneProfile?.profileId ?? null;
   desktopAutoWatcher.setDelayMs(data.settings.autoWatchDelayMs);
-  registerWindowsAppUserModelIcon();
+  aumidReconcileTimer = setTimeout(() => {
+    aumidReconcileTimer = null;
+    if (!isQuitting) registerWindowsAppUserModelIcon();
+  }, 1500);
   uptimeNotifier.setIconPath(getAppIconPath());
   uptimeNotifier.onNotify((payload) => {
     safeSend('uptime:notify', payload);
@@ -2731,13 +3103,28 @@ app.whenReady().then(async () => {
           desktopWindowBridge.sendToBottom();
         }
         invalidateWallpaperCache();
-        void getActiveWallpaperInfo(true, 1440).then(broadcastWallpaperUpdate).catch(() => {});
+        if (currentDesktopGroupsEnabled || (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible())) {
+          void getActiveWallpaperInfo(true, 1440).then(broadcastWallpaperUpdate).catch(() => {});
+        }
         const res = getPhysicalPrimaryResolution();
         if (res) antiScrambleGuard.handleDisplayMetricsChanged(res);
       }
     });
-    startWallpaperWatcher((info) => {
-      broadcastWallpaperUpdate(info);
+    powerMonitor.on('suspend', () => {
+      isSystemSuspendedOrLocked = true;
+      syncBackgroundServicesState();
+    });
+    powerMonitor.on('lock-screen', () => {
+      isSystemSuspendedOrLocked = true;
+      syncBackgroundServicesState();
+    });
+    powerMonitor.on('resume', () => {
+      isSystemSuspendedOrLocked = false;
+      syncBackgroundServicesState();
+    });
+    powerMonitor.on('unlock-screen', () => {
+      isSystemSuspendedOrLocked = false;
+      syncBackgroundServicesState();
     });
     screen.on('display-added', () => {
       const res = getPhysicalPrimaryResolution();
@@ -2767,7 +3154,16 @@ app.whenReady().then(async () => {
   }
 
   registerIpcHandlers();
-  createWindow();
+  const startSilentInTray =
+    process.env.KAPSUL_SMOKE_TEST !== '1' &&
+    (isAutostartLaunch || isAnyGroupSpawnLaunch) &&
+    shouldKeepTray(data.settings);
+  if (startSilentInTray) {
+    ensureTray();
+  } else {
+    createWindow();
+  }
+  syncBackgroundServicesState();
 
   if (process.env.KAPSUL_SMOKE_TEST !== '1') {
     if (data.settings.autoCheckUpdates) {
@@ -2800,6 +3196,11 @@ app.on('before-quit', () => {
   } catch {
     // ignore
   }
+  if (aumidReconcileTimer) {
+    clearTimeout(aumidReconcileTimer);
+    aumidReconcileTimer = null;
+  }
+  cancelHiddenWindowReclaim();
   if (initialUpdateCheckTimer) {
     clearTimeout(initialUpdateCheckTimer);
     initialUpdateCheckTimer = null;

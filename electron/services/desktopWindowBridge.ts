@@ -501,16 +501,29 @@ export class DesktopWindowBridge {
     await fs.mkdir(dir, { recursive: true });
     if (this.generation !== myGen) return;
 
+    const bridgeHash = crypto.createHash('sha256').update(BRIDGE_CS_SOURCE).digest('hex').slice(0, 10);
+    const dllFile = path.join(dir, `kapsul-overlay-bridge-${bridgeHash}.dll`);
     const scriptFile = path.join(dir, `kapsul-overlay-bridge-${crypto.randomBytes(3).toString('hex')}.ps1`);
     this.scriptPath = scriptFile;
 
     const ps = `
 $ErrorActionPreference = 'Stop'
-$src = @'
+$dllPath = '${dllFile.replace(/'/g, "''")}'
+if (-not ('KapsulOverlayWin32' -as [type])) {
+  if (Test-Path -LiteralPath $dllPath) {
+    try { [void][System.Reflection.Assembly]::LoadFrom($dllPath) } catch {}
+  }
+}
+if (-not ('KapsulOverlayWin32' -as [type])) {
+  $src = @'
 ${BRIDGE_CS_SOURCE}
 '@
-if (-not ('KapsulOverlayWin32' -as [type])) {
-  Add-Type -TypeDefinition $src -Language CSharp
+  try {
+    Add-Type -TypeDefinition $src -Language CSharp -OutputAssembly $dllPath
+    [void][System.Reflection.Assembly]::LoadFrom($dllPath)
+  } catch {
+    Add-Type -TypeDefinition $src -Language CSharp
+  }
 }
 [KapsulOverlayWin32]::Run([Int64]$env:KAPSUL_OVERLAY_HWND)
 `;

@@ -46,6 +46,10 @@ export function cancelCleanerWorker(): void {
   cancelRequested = true;
 }
 
+export function isCleanerWorkerBusy(): boolean {
+  return isExecutionActive;
+}
+
 function toJunkFileEntry(cmd: CleanerCommandItem): JunkFileEntry {
   return {
     path: cmd.path,
@@ -69,7 +73,7 @@ function buildCategoryScan(preview: CleanerCategoryPreview): JunkCategoryScan {
     fileCount: preview.fileCount,
     totalSizeBytes: preview.totalSizeBytes,
     sampleFiles: preview.sampleFiles,
-    allPaths: preview.commands.map((c) => c.path),
+    allPaths: preview.commands.slice(0, 200).map((c) => c.path),
     breakdown: preview.breakdown.length > 0 ? preview.breakdown : undefined,
     accessNote: preview.accessDenied
       ? 'Bazı sistem dosyaları yönetici izni gerektirebilir.'
@@ -545,6 +549,10 @@ export async function executeCleanerSelection(
                   try {
                     await fs.access(item.path);
                     failedFiles++;
+                    if (params.deferLockedToReboot && !item.isDirectory) {
+                      lockedFilesForReboot.push(item.path);
+                    }
+                    pushError(item.path, 'Dosya kullanımda veya kilitli.');
                   } catch {
                     cleanedFiles++;
                     freedBytes += item.sizeBytes;
@@ -569,6 +577,13 @@ export async function executeCleanerSelection(
                       skippedFiles++;
                     } else {
                       failedFiles++;
+                      if (
+                        params.deferLockedToReboot &&
+                        !item.isDirectory &&
+                        (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')
+                      ) {
+                        lockedFilesForReboot.push(item.path);
+                      }
                       pushError(item.path, err instanceof Error ? err.message : String(err));
                     }
                   }

@@ -276,10 +276,23 @@ export function normalizeAppProcessKey(procName: string, desc?: string): { key: 
   };
 }
 
+export type UsageSamplingMode = 'active' | 'window' | 'background';
+
+const MODE_INTERVAL_MS: Record<UsageSamplingMode, number> = {
+  active: 10_000,
+  window: 20_000,
+  background: 45_000,
+};
+const ACTIVE_BOOST_DURATION_MS = 25_000;
+const INITIAL_START_DELAY_MS = 6_000;
+
 class UsageTrackerService {
   private timer: NodeJS.Timeout | null = null;
   private sampling = false;
   private running = false;
+  private paused = false;
+  private mode: UsageSamplingMode = 'background';
+  private activeBoostUntilMs = 0;
   private records: Record<string, PersistedAppRecord> = {};
   private liveMap = new Map<string, LiveMetricState>();
   private prevPidCpuMs = new Map<string, number>();
@@ -435,14 +448,62 @@ class UsageTrackerService {
     return total;
   }
 
+  public getEffectiveMode(nowMs = Date.now()): UsageSamplingMode {
+    if (this.activeBoostUntilMs > nowMs) return 'active';
+    return this.mode;
+  }
+
+  public getCurrentIntervalMs(nowMs = Date.now()): number {
+    return MODE_INTERVAL_MS[this.getEffectiveMode(nowMs)];
+  }
+
+  public setMode(mode: UsageSamplingMode): void {
+    const prevInterval = this.getCurrentIntervalMs();
+    this.mode = mode;
+    if (mode === 'background') {
+      this.activeBoostUntilMs = 0;
+    }
+    const nextInterval = this.getCurrentIntervalMs();
+    if (this.running && !this.paused && !this.sampling && nextInterval < prevInterval) {
+      this.scheduleNext(Math.min(nextInterval, 2000));
+    }
+  }
+
+  public boostActiveMode(durationMs = ACTIVE_BOOST_DURATION_MS): void {
+    this.activeBoostUntilMs = Math.max(this.activeBoostUntilMs, Date.now() + durationMs);
+  }
+
+  public pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    void this.flushSave(false);
+  }
+
+  public resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    if (this.running && !this.sampling) {
+      this.scheduleNext(3000);
+    }
+  }
+
   public start(): void {
     if (this.running) return;
     this.running = true;
-    void this.load().then(() => this.loopTick());
+    void this.load().then(() => {
+      if (this.running && !this.paused) {
+        this.scheduleNext(INITIAL_START_DELAY_MS);
+      }
+    });
   }
 
   public stop(): void {
     this.running = false;
+    this.paused = false;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -450,34 +511,46 @@ class UsageTrackerService {
     void this.flushSave(true);
   }
 
-  private scheduleNext(): void {
-    if (!this.running) return;
+  private scheduleNext(overrideDelayMs?: number): void {
+    if (!this.running || this.paused) return;
     if (this.timer) clearTimeout(this.timer);
+    const delayMs = overrideDelayMs ?? this.getCurrentIntervalMs();
     this.timer = setTimeout(() => {
       void this.loopTick();
-    }, 8000);
+    }, delayMs);
   }
 
   private async loopTick(): Promise<void> {
-    if (!this.running) return;
-    await this.sampleOnce();
+    if (!this.running || this.paused) return;
+    const includeGpu = this.getEffectiveMode() === 'active';
+    await this.sampleOnce({ includeGpu });
     this.scheduleNext();
   }
 
-  public async sampleOnce(): Promise<void> {
+  public async sampleOnce(options?: { includeGpu?: boolean }): Promise<void> {
     if (this.sampling) return;
     this.sampling = true;
     await this.load();
 
+    const includeGpu = options?.includeGpu ?? (this.getEffectiveMode() === 'active');
+
     try {
-      const scriptPath = path.join(getDataDir(), 'kapsul-usage-sampler.ps1');
+      const dataDir = getDataDir();
+      const scriptPath = path.join(dataDir, 'kapsul-usage-sampler-v2.ps1');
+      const dllPath = path.join(dataDir, 'kapsul-fg-v1.dll');
       if (this.samplerScriptWrittenPath !== scriptPath) {
-        await fs.mkdir(getDataDir(), { recursive: true });
+        await fs.mkdir(dataDir, { recursive: true });
 
         const psScript = `
+param([switch]$IncludeGpu, [string]$DllPath = '')
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
-$cs = @'
+if (-not ('KapsulFg' -as [type])) {
+  if ($DllPath -and (Test-Path -LiteralPath $DllPath)) {
+    try { [void][System.Reflection.Assembly]::LoadFrom($DllPath) } catch {}
+  }
+  if (-not ('KapsulFg' -as [type])) {
+    $cs = @'
 using System;
 using System.Runtime.InteropServices;
 public static class KapsulFg {
@@ -492,20 +565,33 @@ public static class KapsulFg {
   }
 }
 '@
-if (-not ('KapsulFg' -as [type])) { Add-Type -TypeDefinition $cs -Language CSharp }
+    if ($DllPath) {
+      try {
+        Add-Type -TypeDefinition $cs -Language CSharp -OutputAssembly $DllPath
+        [void][System.Reflection.Assembly]::LoadFrom($DllPath)
+      } catch {
+        Add-Type -TypeDefinition $cs -Language CSharp
+      }
+    } else {
+      Add-Type -TypeDefinition $cs -Language CSharp
+    }
+  }
+}
 
 $fgPid = [KapsulFg]::GetFgPid()
 $gpuMap = @{}
-try {
-  $gpuSamples = (Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction SilentlyContinue).CounterSamples
-  foreach ($s in $gpuSamples) {
-    if ($s.CookedValue -gt 0.01 -and $s.Path -match 'pid_(\\d+)_') {
-      $pidKey = $Matches[1]
-      $prev = if ($gpuMap.ContainsKey($pidKey)) { [double]$gpuMap[$pidKey] } else { 0.0 }
-      $gpuMap[$pidKey] = [Math]::Min(100.0, $prev + [double]$s.CookedValue)
+if ($IncludeGpu) {
+  try {
+    $gpuSamples = (Get-Counter '\\GPU Engine(*)\\Utilization Percentage' -ErrorAction SilentlyContinue).CounterSamples
+    foreach ($s in $gpuSamples) {
+      if ($s.CookedValue -gt 0.01 -and $s.Path -match 'pid_(\\d+)_') {
+        $pidKey = $Matches[1]
+        $prev = if ($gpuMap.ContainsKey($pidKey)) { [double]$gpuMap[$pidKey] } else { 0.0 }
+        $gpuMap[$pidKey] = [Math]::Min(100.0, $prev + [double]$s.CookedValue)
+      }
     }
-  }
-} catch {}
+  } catch {}
+}
 
 $procs = [System.Collections.Generic.List[object]]::new()
 foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
@@ -547,20 +633,34 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
         this.samplerScriptWrittenPath = scriptPath;
       }
 
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-        { maxBuffer: 15 * 1024 * 1024, timeout: 15000, windowsHide: true }
-      );
+      const psArgs = [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+        '-DllPath',
+        dllPath,
+      ];
+      if (includeGpu) psArgs.push('-IncludeGpu');
+
+      const { stdout } = await execFileAsync('powershell.exe', psArgs, {
+        maxBuffer: 15 * 1024 * 1024,
+        timeout: 15000,
+        windowsHide: true,
+      });
       const trimmed = stdout.trim();
       if (!trimmed) return;
       const sample = JSON.parse(trimmed) as RawSamplePayload;
       const procs = Array.isArray(sample.procs) ? sample.procs : [];
       const cpuCount = Math.max(1, sample.cpuCount || os.cpus().length || 1);
       const rawDeltaMs = this.prevSampleTsMs > 0 ? sample.tsMs - this.prevSampleTsMs : 0;
-      const resumedFromSleep = rawDeltaMs > 30000;
+      const sleepGapThresholdMs = Math.max(45_000, this.getCurrentIntervalMs() * 2.5);
+      const resumedFromSleep = rawDeltaMs > sleepGapThresholdMs;
+      const fallbackDeltaMs = this.getCurrentIntervalMs();
       const deltaWallMs =
-        this.prevSampleTsMs > 0 && !resumedFromSleep ? Math.max(1000, rawDeltaMs) : 8000;
+        this.prevSampleTsMs > 0 && !resumedFromSleep ? Math.max(1000, rawDeltaMs) : fallbackDeltaMs;
       const deltaSec = Math.round(deltaWallMs / 1000);
 
       // Aggregate per normalized app key
@@ -708,10 +808,13 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
     }
   }
 
-  public async getSnapshot(range: UsageRange): Promise<UsageSnapshot> {
+  public async getSnapshot(
+    range: UsageRange,
+    options?: { allowImmediateSample?: boolean }
+  ): Promise<UsageSnapshot> {
     await this.load();
-    if (!this.lastSampledAt) {
-      await this.sampleOnce();
+    if (!this.lastSampledAt && options?.allowImmediateSample) {
+      await this.sampleOnce({ includeGpu: this.getEffectiveMode() === 'active' });
     }
 
     const today = getTodayKey();
