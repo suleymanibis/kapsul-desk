@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="build/cover.png" alt="Kapsül v1.9.17 — Windows Desktop Organizer" width="100%" />
+<img src="build/cover.png" alt="Kapsül v1.9.18 — Windows Desktop Organizer" width="100%" />
 
 # Kapsül
 
@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-Setup-1.9.17.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-1.9.17-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.18/Kapsul-Setup-1.9.18.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.18/Kapsul-1.9.18-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -20,7 +20,8 @@
 ## Quick Demo
 
 <div align="center">
-<img src="screenshots/kapsul-demo.gif" alt="Kapsül Walkthrough — Command Deck, Desktop Groups, Apps, Folder Organizer, Cleaner, System Health, and Command Palette" width="100%" />
+<img src="screenshots/kapsul-demo.gif" alt="Kapsül v1.9.18 Interactive Walkthrough — Command Center, Desktop Groups, Apps & WinGet, Folder Organizer, Cleaner, System Health, Live Light Mode, and Command Palette" width="100%" />
+<sub>Live walkthrough: Command Center &amp; Drives Rail → Desktop Groups → Apps &amp; WinGet → Folder Organizer → Cleaner → System Health → Live Light Mode → Command Palette (<code>Ctrl+K</code>)</sub>
 </div>
 
 ---
@@ -56,7 +57,7 @@ Kapsül collects **no analytics, crash reports, advertising IDs, or personal tel
 
 ## Development Transparency & Safety
 
-- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) are **manually reviewed line by line** and validated on `windows-latest` CI by automated real-filesystem, fuzz, and partial-failure rollback regression tests (`tests/core.test.ts` + `tests/destructive.fs.test.ts` + `tests/adversarial.test.ts`, **98 passing tests**).
+- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) are **manually reviewed line by line** and validated on `windows-latest` CI by automated real-filesystem, fuzz, and partial-failure rollback regression tests (`tests/core.test.ts` + `tests/destructive.fs.test.ts` + `tests/adversarial.test.ts`, **99 passing tests**).
 - **Destructive Safety Guardrails:**
   - Protected path checks normalize Windows extended-length/device prefixes (`\\?\`, `\\.\`) and trailing dots/spaces, blocking system directories, user profile roots, and `.git` metadata.
   - Symlinks and Windows NTFS junctions are never followed or mutated across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
@@ -80,40 +81,140 @@ Measured on Windows 10/11 x64 (Task Manager Private Working Set):
 
 ## Screenshots
 
-### Command Deck
-A clean starting screen with quick tiles, live system stats, and your most used apps.
+> Screenshots automatically match your GitHub theme (**Dark** / **Light**). Expand the toggle under any view to preview the opposite theme.
 
-<img src="screenshots/01-command-deck.png" alt="Kapsül Command Deck" width="100%" />
+### Command Center
+A clean starting screen with quick tiles, live collapsible Drives Rail, system stats, and your most used apps.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/01-command-deck.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/light/01-command-deck.png" />
+  <img src="screenshots/01-command-deck.png" alt="Kapsül Command Center" width="100%" />
+</picture>
+
+<details>
+  <summary>Toggle Light / Dark preview</summary>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/01-command-deck.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/01-command-deck.png" />
+    <img src="screenshots/light/01-command-deck.png" alt="Kapsül Command Center — Alternate Theme" width="100%" />
+  </picture>
+</details>
 
 ### Desktop Organizer
-Create up to 5 floating group windows on your desktop with drag-and-drop, grid snapping, roll-up headers, custom colors, and optional password protection.
+Create up to 5 floating group windows plus To-Do and Weather widgets on your desktop with drag-and-drop, grid snapping, surface themes, roll-up headers, custom presets, and optional password protection.
 
-<img src="screenshots/02-desktop-zones.png" alt="Kapsül Desktop Organizer" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/02-desktop-zones.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/light/02-desktop-zones.png" />
+  <img src="screenshots/02-desktop-zones.png" alt="Kapsül Desktop Organizer" width="100%" />
+</picture>
+
+<details>
+  <summary>Toggle Light / Dark preview</summary>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/02-desktop-zones.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/02-desktop-zones.png" />
+    <img src="screenshots/light/02-desktop-zones.png" alt="Kapsül Desktop Organizer — Alternate Theme" width="100%" />
+  </picture>
+</details>
 
 ### Applications
-Keep pinned apps at the top, sort by usage, size, or name, double-click to launch, and keep system tools out of the way.
+Keep pinned apps at the top, sort by usage, size, or name, update via WinGet on demand, double-click to launch, and keep system tools out of the way.
 
-<img src="screenshots/01-apps-catalog.png" alt="Kapsül Applications" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/01-apps-catalog.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/light/01-apps-catalog.png" />
+  <img src="screenshots/01-apps-catalog.png" alt="Kapsül Applications" width="100%" />
+</picture>
+
+<details>
+  <summary>Toggle Light / Dark preview</summary>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/01-apps-catalog.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/01-apps-catalog.png" />
+    <img src="screenshots/light/01-apps-catalog.png" alt="Kapsül Applications — Alternate Theme" width="100%" />
+  </picture>
+</details>
 
 ### Folder Organizer
-Preview file changes before applying, build custom glob/regex/age/size rules, and keep Downloads organized automatically.
+Preview file changes before applying, build custom glob/regex/age/size rules, manage subfolders in bulk, and keep Downloads organized automatically.
 
-<img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Organizer" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/03-folder-organizer.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/light/03-folder-organizer.png" />
+  <img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Organizer" width="100%" />
+</picture>
+
+<details>
+  <summary>Toggle Light / Dark preview</summary>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/03-folder-organizer.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/03-folder-organizer.png" />
+    <img src="screenshots/light/03-folder-organizer.png" alt="Kapsül Folder Organizer — Alternate Theme" width="100%" />
+  </picture>
+</details>
 
 ### Cleaner & Disk Analysis
 Preview and clean 14 structured categories with Recycle Bin default, SSD-aware Secure Shred warnings, Advanced SQLite `VACUUM` (off by default), duplicate/large file analysis, and optional developer or gamer caches.
 
-<img src="screenshots/04-junk-cleaner.png" alt="Kapsül Cleaner" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/04-junk-cleaner.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/light/04-junk-cleaner.png" />
+  <img src="screenshots/04-junk-cleaner.png" alt="Kapsül Cleaner" width="100%" />
+</picture>
+
+<details>
+  <summary>Toggle Light / Dark preview</summary>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/04-junk-cleaner.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/04-junk-cleaner.png" />
+    <img src="screenshots/light/04-junk-cleaner.png" alt="Kapsül Cleaner — Alternate Theme" width="100%" />
+  </picture>
+</details>
 
 ### System Health
-View space-saving suggestions on one expandable line, check live RAM/CPU/GPU separately from period stats, and see hourly or daily usage charts.
+View space-saving suggestions on one expandable line, check live RAM/CPU/GPU separately from period stats, and navigate hourly or daily usage charts.
 
-<img src="screenshots/05-system-health.png" alt="Kapsül System Health" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/05-system-health.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/light/05-system-health.png" />
+  <img src="screenshots/05-system-health.png" alt="Kapsül System Health" width="100%" />
+</picture>
+
+<details>
+  <summary>Toggle Light / Dark preview</summary>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/05-system-health.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/05-system-health.png" />
+    <img src="screenshots/light/05-system-health.png" alt="Kapsül System Health — Alternate Theme" width="100%" />
+  </picture>
+</details>
 
 ### Command Palette (`Ctrl+K`)
 Search and open any app, switch desktop profiles, or run quick actions without leaving your keyboard.
 
-<img src="screenshots/06-command-palette.png" alt="Kapsül Command Palette" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/06-command-palette.png" />
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/light/06-command-palette.png" />
+  <img src="screenshots/06-command-palette.png" alt="Kapsül Command Palette" width="100%" />
+</picture>
+
+<details>
+  <summary>Toggle Light / Dark preview</summary>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/06-command-palette.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/06-command-palette.png" />
+    <img src="screenshots/light/06-command-palette.png" alt="Kapsül Command Palette — Alternate Theme" width="100%" />
+  </picture>
+</details>
 
 ---
 
@@ -155,7 +256,7 @@ npm start
 | :--- | :--- |
 | `npm run dev` | Start Vite dev server and Electron in development mode |
 | `npm run typecheck` | Run TypeScript checks for renderer and Electron main process |
-| `npm test` | Run Vitest unit, real-filesystem & adversarial regression suite (`98` tests) |
+| `npm test` | Run Vitest unit, real-filesystem & adversarial regression suite (`99` tests) |
 | `npm run build` | Compile Electron TypeScript and Vite production bundle |
 | `npm run dist:exe` | Build NSIS Installer and Portable `.exe` into `release/` |
 | `npm run dist:msix` | Build unsigned Microsoft Store `.appx` package into `release/` |
