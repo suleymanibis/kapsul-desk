@@ -20,7 +20,7 @@
 ## Quick Demo
 
 <div align="center">
-<img src="screenshots/kapsul-demo.gif" alt="Kapsül v1.9.18 Interactive Walkthrough — Command Center, Desktop Groups, Apps & WinGet, Folder Organizer, Cleaner, System Health, Live Light Mode, and Command Palette" width="100%" />
+<img src="screenshots/kapsul-demo-v1.9.18.gif" alt="Kapsül v1.9.18 Interactive Walkthrough — Command Center, Desktop Groups, Apps & WinGet, Folder Organizer, Cleaner, System Health, Live Light Mode, and Command Palette" width="100%" />
 <sub>Live walkthrough: Command Center &amp; Drives Rail → Desktop Groups → Apps &amp; WinGet → Folder Organizer → Cleaner → System Health → Live Light Mode → Command Palette (<code>Ctrl+K</code>)</sub>
 </div>
 
@@ -87,9 +87,9 @@ Measured on Windows 10/11 x64 (Task Manager Private Working Set):
 A clean starting screen with quick tiles, live collapsible Drives Rail, system stats, and your most used apps.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/01-command-deck.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/01-command-deck.png" />
   <source media="(prefers-color-scheme: light)" srcset="screenshots/light/01-command-deck.png" />
-  <img src="screenshots/01-command-deck.png" alt="Kapsül Command Center" width="100%" />
+  <img src="screenshots/dark/01-command-deck.png" alt="Kapsül Command Center" width="100%" />
 </picture>
 
 <details>
@@ -97,7 +97,7 @@ A clean starting screen with quick tiles, live collapsible Drives Rail, system s
   <br />
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/01-command-deck.png" />
-    <source media="(prefers-color-scheme: light)" srcset="screenshots/01-command-deck.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/dark/01-command-deck.png" />
     <img src="screenshots/light/01-command-deck.png" alt="Kapsül Command Center — Alternate Theme" width="100%" />
   </picture>
 </details>
@@ -106,9 +106,9 @@ A clean starting screen with quick tiles, live collapsible Drives Rail, system s
 Create up to 5 floating group windows plus To-Do and Weather widgets on your desktop with drag-and-drop, grid snapping, surface themes, roll-up headers, custom presets, and optional password protection.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/02-desktop-zones.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/02-desktop-zones.png" />
   <source media="(prefers-color-scheme: light)" srcset="screenshots/light/02-desktop-zones.png" />
-  <img src="screenshots/02-desktop-zones.png" alt="Kapsül Desktop Organizer" width="100%" />
+  <img src="screenshots/dark/02-desktop-zones.png" alt="Kapsül Desktop Organizer" width="100%" />
 </picture>
 
 <details>
@@ -116,7 +116,7 @@ Create up to 5 floating group windows plus To-Do and Weather widgets on your des
   <br />
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/02-desktop-zones.png" />
-    <source media="(prefers-color-scheme: light)" srcset="screenshots/02-desktop-zones.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/dark/02-desktop-zones.png" />
     <img src="screenshots/light/02-desktop-zones.png" alt="Kapsül Desktop Organizer — Alternate Theme" width="100%" />
   </picture>
 </details>
@@ -125,9 +125,9 @@ Create up to 5 floating group windows plus To-Do and Weather widgets on your des
 Keep pinned apps at the top, sort by usage, size, or name, update via WinGet on demand, double-click to launch, and keep system tools out of the way.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/01-apps-catalog.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/01-apps-catalog.png" />
   <source media="(prefers-color-scheme: light)" srcset="screenshots/light/01-apps-catalog.png" />
-  <img src="screenshots/01-apps-catalog.png" alt="Kapsül Applications" width="100%" />
+  <img src="screenshots/dark/01-apps-catalog.png" alt="Kapsül Applications" width="100%" />
 </picture>
 
 <details>
@@ -135,7 +135,7 @@ Keep pinned apps at the top, sort by usage, size, or name, update via WinGet on 
   <br />
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/01-apps-catalog.png" />
-    <source media="(prefers-color-scheme: light)" srcset="screenshots/01-apps-catalog.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/dark/01-apps-catalog.png" />
     <img src="screenshots/light/01-apps-catalog.png" alt="Kapsül Applications — Alternate Theme" width="100%" />
   </picture>
 </details>
@@ -144,9 +144,9 @@ Keep pinned apps at the top, sort by usage, size, or name, update via WinGet on 
 Preview file changes before applying, build custom glob/regex/age/size rules, manage subfolders in bulk, and keep Downloads organized automatically.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/03-folder-organizer.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/03-folder-organizer.png" />
   <source media="(prefers-color-scheme: light)" srcset="screenshots/light/03-folder-organizer.png" />
-  <img src="screenshots/03-folder-organizer.png" alt="Kapsül Folder Organizer" width="100%" />
+  <img src="screenshots/dark/03-folder-organizer.png" alt="Kapsül Folder Organizer" width="100%" />
 </picture>
 
 <details>
@@ -154,7 +154,7 @@ Preview file changes before applying, build custom glob/regex/age/size rules, ma
   <br />
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/03-folder-organizer.png" />
-    <source media="(prefers-color-scheme: light)" srcset="screenshots/03-folder-organizer.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/dark/03-folder-organizer.png" />
     <img src="screenshots/light/03-folder-organizer.png" alt="Kapsül Folder Organizer — Alternate Theme" width="100%" />
   </picture>
 </details>
@@ -163,9 +163,9 @@ Preview file changes before applying, build custom glob/regex/age/size rules, ma
 Preview and clean 14 structured categories with Recycle Bin default, SSD-aware Secure Shred warnings, Advanced SQLite `VACUUM` (off by default), duplicate/large file analysis, and optional developer or gamer caches.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/04-junk-cleaner.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/04-junk-cleaner.png" />
   <source media="(prefers-color-scheme: light)" srcset="screenshots/light/04-junk-cleaner.png" />
-  <img src="screenshots/04-junk-cleaner.png" alt="Kapsül Cleaner" width="100%" />
+  <img src="screenshots/dark/04-junk-cleaner.png" alt="Kapsül Cleaner" width="100%" />
 </picture>
 
 <details>
@@ -173,7 +173,7 @@ Preview and clean 14 structured categories with Recycle Bin default, SSD-aware S
   <br />
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/04-junk-cleaner.png" />
-    <source media="(prefers-color-scheme: light)" srcset="screenshots/04-junk-cleaner.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/dark/04-junk-cleaner.png" />
     <img src="screenshots/light/04-junk-cleaner.png" alt="Kapsül Cleaner — Alternate Theme" width="100%" />
   </picture>
 </details>
@@ -182,9 +182,9 @@ Preview and clean 14 structured categories with Recycle Bin default, SSD-aware S
 View space-saving suggestions on one expandable line, check live RAM/CPU/GPU separately from period stats, and navigate hourly or daily usage charts.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/05-system-health.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/05-system-health.png" />
   <source media="(prefers-color-scheme: light)" srcset="screenshots/light/05-system-health.png" />
-  <img src="screenshots/05-system-health.png" alt="Kapsül System Health" width="100%" />
+  <img src="screenshots/dark/05-system-health.png" alt="Kapsül System Health" width="100%" />
 </picture>
 
 <details>
@@ -192,7 +192,7 @@ View space-saving suggestions on one expandable line, check live RAM/CPU/GPU sep
   <br />
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/05-system-health.png" />
-    <source media="(prefers-color-scheme: light)" srcset="screenshots/05-system-health.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/dark/05-system-health.png" />
     <img src="screenshots/light/05-system-health.png" alt="Kapsül System Health — Alternate Theme" width="100%" />
   </picture>
 </details>
@@ -201,9 +201,9 @@ View space-saving suggestions on one expandable line, check live RAM/CPU/GPU sep
 Search and open any app, switch desktop profiles, or run quick actions without leaving your keyboard.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/06-command-palette.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/06-command-palette.png" />
   <source media="(prefers-color-scheme: light)" srcset="screenshots/light/06-command-palette.png" />
-  <img src="screenshots/06-command-palette.png" alt="Kapsül Command Palette" width="100%" />
+  <img src="screenshots/dark/06-command-palette.png" alt="Kapsül Command Palette" width="100%" />
 </picture>
 
 <details>
@@ -211,7 +211,7 @@ Search and open any app, switch desktop profiles, or run quick actions without l
   <br />
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/light/06-command-palette.png" />
-    <source media="(prefers-color-scheme: light)" srcset="screenshots/06-command-palette.png" />
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/dark/06-command-palette.png" />
     <img src="screenshots/light/06-command-palette.png" alt="Kapsül Command Palette — Alternate Theme" width="100%" />
   </picture>
 </details>
