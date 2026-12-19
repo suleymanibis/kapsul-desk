@@ -4,7 +4,7 @@
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`)
 **WinGet PR:** `microsoft/winget-pkgs#503465`
-**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 98/98 geçti · `windows-latest` CI doğrulandı · Electron smoke OK
+**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 99/99 geçti · `windows-latest` CI doğrulandı · Electron smoke OK
 
 ## Tamamlananlar (v1.0 → v1.9.18)
 - **Masaüstü Grup Pencereleri (Fences modu):** Tek katmanlı şeffaf overlay (`#overlay`), çift yönlü sürükle-bırak, 24px ızgara hizalama, çakışma önleme / elastik kaydırma, Windows sistem ikonları, 5 dosya grubu sınırı.

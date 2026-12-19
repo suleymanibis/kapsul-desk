@@ -646,11 +646,174 @@ describe('Adversarial Fuzz, Rollback, Privacy Consent & Store Policy Suite', () 
     const pkg = JSON.parse(await fs.readFile(path.join(repoRoot, 'package.json'), 'utf-8')) as {
       build?: { nsis?: { displayLanguageSelector?: boolean; installerLanguages?: string[]; include?: string } };
     };
-    expect(pkg.build?.nsis?.displayLanguageSelector).toBe(true);
+    // displayLanguageSelector must stay unset/false so electron-builder does not emit an unguarded
+    // second MUI_LANGDLL_DISPLAY on UAC elevation; build/installer.nsh displays it once on the outer instance.
+    expect(pkg.build?.nsis?.displayLanguageSelector).not.toBe(true);
     expect(pkg.build?.nsis?.installerLanguages).toEqual(['en_US', 'tr_TR', 'de_DE', 'es_ES', 'fr_FR', 'pt_BR']);
     expect(pkg.build?.nsis?.include).toBe('build/installer.nsh');
 
     const nsh = await fs.readFile(path.join(repoRoot, 'build', 'installer.nsh'), 'utf-8');
     expect(nsh).toContain('StrCpy $LANGUAGE ${LANG_ENGLISH}');
+    expect(nsh).toContain('${UAC_IsInnerInstance}');
+    expect(nsh).toContain('MUI_LANGDLL_DISPLAY');
+  });
+
+  it('resumes interrupted downloads via HTTP Range (terminated) and recovers from transient HTTP 404 via metadata refresh', async () => {
+    const cryptoMod = await import('node:crypto');
+    // Build a deterministic fake MZ payload (128 KB)
+    const payload = Buffer.alloc(128 * 1024, 0x41);
+    payload[0] = 0x4d; // 'M'
+    payload[1] = 0x5a; // 'Z'
+    const expectedSha = cryptoMod.createHash('sha256').update(payload).digest('hex');
+
+    let dropAttempts = 0;
+    let rangeHeaderSeen: string | null = null;
+    let notFoundAttempts = 0;
+
+    const server = http.createServer((req, res) => {
+      if (req.url === '/drop-then-resume.exe') {
+        dropAttempts++;
+        const range = typeof req.headers.range === 'string' ? req.headers.range : null;
+        if (dropAttempts === 1) {
+          // Send first 32 KB then abruptly drop TCP socket to trigger `terminated`
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(payload.length),
+          });
+          res.write(payload.subarray(0, 32 * 1024), () => {
+            res.socket?.destroy();
+          });
+          return;
+        }
+        rangeHeaderSeen = range;
+        const m = range ? /^bytes=(\d+)-$/i.exec(range) : null;
+        const start = m ? Number(m[1]) : 0;
+        const slice = payload.subarray(start);
+        res.writeHead(start > 0 ? 206 : 200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(slice.length),
+          ...(start > 0
+            ? { 'Content-Range': `bytes ${start}-${payload.length - 1}/${payload.length}` }
+            : {}),
+        });
+        res.end(slice);
+        return;
+      }
+
+      if (req.url === '/stale-404.exe') {
+        notFoundAttempts++;
+        res.writeHead(404);
+        res.end('Not Found');
+        return;
+      }
+
+      if (req.url === '/fresh-after-404.exe') {
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(payload.length),
+        });
+        res.end(payload);
+        return;
+      }
+
+      if (req.url === '/github-refresh') {
+        const addr = server.address();
+        const p = typeof addr === 'object' && addr ? addr.port : 0;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            tag_name: 'v9.9.9',
+            name: 'Kapsul v9.9.9',
+            body: 'Fresh notes',
+            assets: [
+              {
+                name: 'Kapsul-Setup-9.9.9-fresh.exe',
+                browser_download_url: `http://127.0.0.1:${p}/fresh-after-404.exe`,
+                size: payload.length,
+              },
+            ],
+          })
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    const createdFiles: string[] = [];
+    try {
+      // 1. Mid-stream TCP drop (`terminated`) -> resumes via Range and verifies SHA-256
+      const svc1 = new AppUpdaterService();
+      svc1.init({
+        currentVersion: '1.9.18',
+        skippedVersion: null,
+        installModeOverride: 'installer',
+        onQuitForInstall: () => {},
+      });
+      (svc1 as unknown as { state: Record<string, unknown> }).state.status = 'available';
+      (svc1 as unknown as { state: Record<string, unknown> }).state.release = {
+        version: '9.9.8',
+        tagName: 'v9.9.8',
+        name: 'Kapsul v9.9.8',
+        notes: '',
+        publishedAt: new Date().toISOString(),
+        releaseUrl: 'https://github.com/suleymanibis/kapsul-desk/releases/tag/v9.9.8',
+        assetName: `Kapsul-Setup-9.9.8-${Date.now()}.exe`,
+        downloadUrl: `http://127.0.0.1:${port}/drop-then-resume.exe`,
+        assetSize: payload.length,
+        expectedSha256: expectedSha,
+        installMode: 'installer',
+      };
+
+      const res1 = await svc1.downloadUpdate({ retryDelaysMs: [20, 20], allowLocalTestUrl: true });
+      if (res1.downloadedPath) createdFiles.push(res1.downloadedPath);
+      expect(res1.status).toBe('downloaded');
+      expect(res1.verifiedSha256).toBe(true);
+      expect(dropAttempts).toBe(2);
+      expect(rangeHeaderSeen).toBe(`bytes=${32 * 1024}-`);
+
+      // 2. Transient HTTP 404 -> refreshes GitHub release metadata & downloads fresh URL
+      const svc2 = new AppUpdaterService();
+      svc2.init({
+        currentVersion: '1.9.18',
+        skippedVersion: null,
+        installModeOverride: 'installer',
+        onQuitForInstall: () => {},
+      });
+      (svc2 as unknown as { state: Record<string, unknown> }).state.status = 'available';
+      (svc2 as unknown as { state: Record<string, unknown> }).state.release = {
+        version: '9.9.9',
+        tagName: 'v9.9.9',
+        name: 'Kapsul v9.9.9',
+        notes: '',
+        publishedAt: new Date().toISOString(),
+        releaseUrl: 'https://github.com/suleymanibis/kapsul-desk/releases/tag/v9.9.9',
+        assetName: `Kapsul-Setup-9.9.9-stale-${Date.now()}.exe`,
+        downloadUrl: `http://127.0.0.1:${port}/stale-404.exe`,
+        assetSize: payload.length,
+        expectedSha256: expectedSha,
+        installMode: 'installer',
+      };
+
+      const res2 = await svc2.downloadUpdate({
+        retryDelaysMs: [20, 20],
+        refreshApiUrl: `http://127.0.0.1:${port}/github-refresh`,
+        allowLocalTestUrl: true,
+      });
+      if (res2.downloadedPath) createdFiles.push(res2.downloadedPath);
+      expect(res2.status).toBe('downloaded');
+      expect(res2.verifiedSha256).toBe(true);
+      expect(notFoundAttempts).toBe(1);
+    } finally {
+      for (const f of createdFiles) {
+        await fs.rm(f, { force: true }).catch(() => {});
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

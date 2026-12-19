@@ -34,7 +34,7 @@ kapsul-desk/
 ├─ build/                     # icon.ico, icon.png, installer.nsh, appx/appxmanifest.xml, store-assets/
 ├─ .ai/                       # GEMINI.md, STATE.md, skills/ (yapay zekâ çalışma dosyaları)
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
-└─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) + adversarial.test.ts (5) = 98 test
+└─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) + adversarial.test.ts (6) = 99 test
 ```
 
 ## Veri Modelleri (`state.json` + `shared/types.ts`)

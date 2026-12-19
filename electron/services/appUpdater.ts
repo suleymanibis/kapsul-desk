@@ -27,6 +27,70 @@ export const UPDATE_CACHE_DIR = path.join(os.tmpdir(), 'kapsul-updates');
 
 const DOWNLOAD_STALL_TIMEOUT_MS = 60_000;
 const MAX_CHECKSUM_BYTES = 64 * 1024;
+const DEFAULT_DOWNLOAD_RETRY_DELAYS_MS = [1500, 3000, 5000];
+
+function isTransientNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = `${err.name} ${err.message} ${String((err as { cause?: unknown }).cause ?? '')}`.toLowerCase();
+  return (
+    msg.includes('terminated') ||
+    msg.includes('fetch failed') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('epipe') ||
+    msg.includes('enotfound') ||
+    msg.includes('eai_again') ||
+    msg.includes('socket') ||
+    msg.includes('other side closed') ||
+    msg.includes('premature close') ||
+    msg.includes('network') ||
+    msg.includes('und_err')
+  );
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  return status === 403 || status === 404 || status === 408 || status === 410 || status === 429 || (status >= 500 && status <= 599);
+}
+
+function formatFriendlyDownloadError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/^terminated$/i.test(raw.trim()) || /other side closed|econnreset|premature close/i.test(raw)) {
+    return 'Connection was interrupted during download. Please retry.';
+  }
+  if (/Download failed \(HTTP 404\)/i.test(raw)) {
+    return 'Update package is still propagating on GitHub CDN (HTTP 404). Please retry in a few seconds.';
+  }
+  return raw;
+}
+
+async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Download aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Download aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function parseContentRangeStart(header: string | null): { start: number; total: number } | null {
+  if (!header) return null;
+  const m = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim());
+  if (!m) return null;
+  const start = Number(m[1]);
+  const total = m[3] === '*' ? 0 : Number(m[3]);
+  if (!Number.isFinite(start) || start < 0) return null;
+  return { start, total: Number.isFinite(total) ? total : 0 };
+}
 
 export interface GitHubReleaseAsset {
   name: string;
@@ -808,10 +872,20 @@ export class AppUpdaterService {
       headers['If-None-Match'] = this.cachedReleaseEtag;
     }
 
-    const response = await fetch(apiUrl, {
-      headers,
-      signal: AbortSignal.timeout(15_000),
-    });
+    let response: Response;
+    try {
+      response = await fetch(apiUrl, {
+        headers,
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (firstErr) {
+      if (!isTransientNetworkError(firstErr)) throw firstErr;
+      await sleepWithAbort(1000);
+      response = await fetch(apiUrl, {
+        headers,
+        signal: AbortSignal.timeout(15_000),
+      });
+    }
 
     if (response.status === 304 && this.cachedReleasePayload) {
       return this.cachedReleasePayload;
@@ -841,7 +915,10 @@ export class AppUpdaterService {
     }
 
     const etag = response.headers.get('etag');
-    if (etag && apiUrl === LATEST_RELEASE_API) {
+    const hasExpectedAsset =
+      this.state.installMode === 'store' ||
+      Boolean(selectReleaseAsset(payload.assets ?? [], this.state.installMode));
+    if (etag && apiUrl === LATEST_RELEASE_API && hasExpectedAsset) {
       this.cachedReleaseEtag = etag;
       this.cachedReleasePayload = payload;
     }
@@ -1105,7 +1182,11 @@ export class AppUpdaterService {
     }
   }
 
-  async downloadUpdate(): Promise<UpdateState> {
+  async downloadUpdate(opts?: {
+    retryDelaysMs?: number[];
+    refreshApiUrl?: string;
+    allowLocalTestUrl?: boolean;
+  }): Promise<UpdateState> {
     if (this.state.installMode === 'store') {
       return this.emit({
         status: this.state.release && this.state.status === 'available' ? 'available' : 'up-to-date',
@@ -1116,7 +1197,7 @@ export class AppUpdaterService {
       return this.getState();
     }
 
-    const release = this.state.release;
+    let release = this.state.release;
     if (!release || !release.downloadUrl || !release.assetName) {
       return this.emit({
         status: 'error',
@@ -1124,7 +1205,9 @@ export class AppUpdaterService {
       });
     }
 
-    if (!isTrustedDownloadUrl(release.downloadUrl)) {
+    const isLocalTestUrl =
+      opts?.allowLocalTestUrl === true && /^http:\/\/127\.0\.0\.1:\d+\//i.test(release.downloadUrl);
+    if (!isTrustedDownloadUrl(release.downloadUrl) && !isLocalTestUrl) {
       return this.emit({
         status: 'error',
         errorMessage: 'Refused untrusted update download URL.',
@@ -1132,9 +1215,9 @@ export class AppUpdaterService {
     }
 
     await fs.mkdir(UPDATE_CACHE_DIR, { recursive: true });
-    const sanitizedName = sanitizeAssetFilename(release.assetName);
-    const finalPath = path.join(UPDATE_CACHE_DIR, sanitizedName);
-    const partPath = `${finalPath}.part`;
+    let sanitizedName = sanitizeAssetFilename(release.assetName);
+    let finalPath = path.join(UPDATE_CACHE_DIR, sanitizedName);
+    let partPath = `${finalPath}.part`;
 
     // Reuse cached file if already complete and cryptographically valid
     const existing = await verifyWindowsExecutable(
@@ -1158,11 +1241,20 @@ export class AppUpdaterService {
 
     this.downloadAbort = new AbortController();
     const signal = this.downloadAbort.signal;
+    const retryDelays = opts?.retryDelaysMs ?? DEFAULT_DOWNLOAD_RETRY_DELAYS_MS;
+    const maxAttempts = retryDelays.length + 1;
     let stallTimer: NodeJS.Timeout | null = null;
     let timedOut = false;
 
+    const clearStallTimer = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
+
     const resetStallTimer = () => {
-      if (stallTimer) clearTimeout(stallTimer);
+      clearStallTimer();
       stallTimer = setTimeout(() => {
         timedOut = true;
         this.downloadAbort?.abort();
@@ -1181,164 +1273,291 @@ export class AppUpdaterService {
     });
 
     try {
-      resetStallTimer();
-      const response = await fetch(release.downloadUrl, {
-        headers: {
-          'User-Agent': `Kapsul-Desktop/${this.state.currentVersion}`,
-          Accept: 'application/octet-stream',
-        },
-        redirect: 'follow',
-        signal,
-      });
-
-      if (!response.ok || !response.body) {
-        throw new Error(`Download failed (HTTP ${response.status})`);
-      }
-
-      if (response.url && !isTrustedDownloadUrl(response.url)) {
-        throw new Error('Redirected to untrusted download host.');
-      }
-
-      const contentLenHeader = Number(response.headers.get('content-length') || 0);
-      const totalBytes = contentLenHeader > 0 ? contentLenHeader : release.assetSize;
-
-      const outStream = createWriteStream(partPath);
-      let streamError: Error | null = null;
-      // Always attach a persistent error listener so in-flight fs.write callbacks
-      // racing with destroy()/abort() never surface as an uncaught main-process exception.
-      outStream.on('error', (err) => {
-        if (!streamError) streamError = err;
-      });
-      const reader = response.body.getReader();
-      const sha256Hash = crypto.createHash('sha256');
-
+      let totalBytes = release.assetSize;
       let downloadedBytes = 0;
       const startedAt = Date.now();
       let lastEmitAt = 0;
+      let lastError: unknown = null;
+      let completed = false;
+      let refreshedMetadata = false;
 
-      try {
-        while (true) {
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (signal.aborted) {
+          throw new DOMException('Download aborted', 'AbortError');
+        }
+
+        if (attempt > 0) {
+          clearStallTimer();
+          const delayMs = retryDelays[Math.min(attempt - 1, retryDelays.length - 1)] ?? 1500;
+          await sleepWithAbort(delayMs, signal);
+        }
+
+        // Inspect existing .part file to resume seamlessly via HTTP Range when possible
+        let resumeOffset = 0;
+        try {
+          const st = await fs.stat(partPath);
+          if (st.isFile() && st.size > 0 && (totalBytes === 0 || st.size < totalBytes)) {
+            resumeOffset = st.size;
+          } else if (st.isFile() && totalBytes > 0 && st.size >= totalBytes) {
+            await fs.rm(partPath, { force: true }).catch(() => {});
+          }
+        } catch {
+          resumeOffset = 0;
+        }
+
+        const reqHeaders: Record<string, string> = {
+          'User-Agent': `Kapsul-Desktop/${this.state.currentVersion}`,
+          Accept: 'application/octet-stream',
+        };
+        if (resumeOffset > 0) {
+          reqHeaders.Range = `bytes=${resumeOffset}-`;
+        }
+
+        try {
           resetStallTimer();
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value) continue;
+          const response = await fetch(release.downloadUrl!, {
+            headers: reqHeaders,
+            redirect: 'follow',
+            signal,
+          });
 
-          if (signal.aborted) {
-            throw new DOMException('Download aborted', 'AbortError');
-          }
-          if (streamError) {
-            throw streamError;
-          }
-          if (outStream.destroyed || outStream.writableEnded) {
-            throw new Error('Download write stream closed unexpectedly.');
-          }
-
-          downloadedBytes += value.byteLength;
-          sha256Hash.update(value);
-
-          if (!outStream.write(value)) {
-            await waitForStreamDrain(outStream, signal);
+          // Handle 416 Range Not Satisfiable by discarding partial file and retrying from byte 0
+          if (response.status === 416 && resumeOffset > 0) {
+            await fs.rm(partPath, { force: true }).catch(() => {});
+            lastError = new Error('Download range mismatch (HTTP 416)');
+            continue;
           }
 
-          const now = Date.now();
-          if (now - lastEmitAt >= 100) {
-            lastEmitAt = now;
-            const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
-            const percent =
-              totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
-            this.emit({
-              status: 'downloading',
-              downloadedBytes,
-              totalBytes,
-              percent,
-              bytesPerSec: Math.round(downloadedBytes / elapsedSec),
+          if (!response.ok || !response.body) {
+            const httpErr = new Error(`Download failed (HTTP ${response.status})`);
+            lastError = httpErr;
+
+            // On 404/403/410 (CDN propagation lag or expired signed redirect URL), refresh release metadata once
+            if (
+              (response.status === 404 || response.status === 403 || response.status === 410) &&
+              !refreshedMetadata &&
+              attempt < maxAttempts - 1
+            ) {
+              refreshedMetadata = true;
+              this.cachedReleaseEtag = null;
+              try {
+                const freshApiUrl = opts?.refreshApiUrl || LATEST_RELEASE_API;
+                const freshPayload = await this.fetchLatestGitHubRelease(
+                  freshApiUrl,
+                  `Kapsul-Desktop/${this.state.currentVersion}`
+                );
+                if (freshPayload?.tag_name) {
+                  const freshAsset = selectReleaseAsset(freshPayload.assets ?? [], this.state.installMode);
+                  const fallbackAsset =
+                    !freshAsset && isLocalTestUrl
+                      ? (freshPayload.assets ?? []).find((a) => /\.exe$/i.test(a.name)) ?? null
+                      : null;
+                  const chosen = freshAsset ?? fallbackAsset;
+                  if (chosen) {
+                    const freshSha = await fetchSha256ForAsset(
+                      freshPayload.assets ?? [],
+                      chosen.name,
+                      `Kapsul-Desktop/${this.state.currentVersion}`
+                    );
+                    release = {
+                      ...release,
+                      assetName: chosen.name,
+                      downloadUrl: chosen.browser_download_url,
+                      assetSize: chosen.size || release.assetSize,
+                      expectedSha256: freshSha ?? release.expectedSha256,
+                    };
+                    sanitizedName = sanitizeAssetFilename(chosen.name);
+                    finalPath = path.join(UPDATE_CACHE_DIR, sanitizedName);
+                    partPath = `${finalPath}.part`;
+                    totalBytes = release.assetSize;
+                    this.emit({ release });
+                  }
+                }
+              } catch {
+                // keep existing release URL and retry
+              }
+            }
+
+            if (isRetryableHttpStatus(response.status) && attempt < maxAttempts - 1) {
+              continue;
+            }
+            throw httpErr;
+          }
+
+          if (response.url && !isTrustedDownloadUrl(response.url) && !isLocalTestUrl) {
+            throw new Error('Redirected to untrusted download host.');
+          }
+
+          let appendMode = false;
+          if (response.status === 206 && resumeOffset > 0) {
+            const parsedRange = parseContentRangeStart(response.headers.get('content-range'));
+            if (parsedRange && parsedRange.start === resumeOffset) {
+              appendMode = true;
+              downloadedBytes = resumeOffset;
+              if (parsedRange.total > 0) {
+                totalBytes = parsedRange.total;
+              }
+            } else {
+              // Unexpected Content-Range -> restart cleanly from byte 0
+              await response.body.cancel().catch(() => {});
+              await fs.rm(partPath, { force: true }).catch(() => {});
+              lastError = new Error('Unexpected Content-Range header.');
+              continue;
+            }
+          } else {
+            appendMode = false;
+            downloadedBytes = 0;
+            const contentLenHeader = Number(response.headers.get('content-length') || 0);
+            if (contentLenHeader > 0) {
+              totalBytes = contentLenHeader;
+            }
+          }
+
+          const outStream = createWriteStream(partPath, { flags: appendMode ? 'a' : 'w' });
+          let streamError: Error | null = null;
+          // Always attach a persistent error listener so in-flight fs.write callbacks
+          // racing with destroy()/abort() never surface as an uncaught main-process exception.
+          outStream.on('error', (err) => {
+            if (!streamError) streamError = err;
+          });
+          const reader = response.body.getReader();
+
+          try {
+            while (true) {
+              resetStallTimer();
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!value) continue;
+
+              if (signal.aborted) {
+                throw new DOMException('Download aborted', 'AbortError');
+              }
+              if (streamError) {
+                throw streamError;
+              }
+              if (outStream.destroyed || outStream.writableEnded) {
+                throw new Error('Download write stream closed unexpectedly.');
+              }
+
+              downloadedBytes += value.byteLength;
+
+              if (!outStream.write(value)) {
+                await waitForStreamDrain(outStream, signal);
+              }
+
+              const now = Date.now();
+              if (now - lastEmitAt >= 100) {
+                lastEmitAt = now;
+                const elapsedSec = Math.max(0.1, (now - startedAt) / 1000);
+                const percent =
+                  totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 0;
+                this.emit({
+                  status: 'downloading',
+                  downloadedBytes,
+                  totalBytes,
+                  percent,
+                  bytesPerSec: Math.round(downloadedBytes / elapsedSec),
+                });
+              }
+            }
+
+            clearStallTimer();
+
+            if (streamError) {
+              throw streamError;
+            }
+
+            await new Promise<void>((resolve, reject) => {
+              if (outStream.destroyed) {
+                reject(streamError || new Error('Download write stream closed unexpectedly.'));
+                return;
+              }
+              const onFinish = () => {
+                outStream.off('error', onError);
+                outStream.off('close', onClose);
+                resolve();
+              };
+              const onError = (err: Error) => {
+                outStream.off('finish', onFinish);
+                outStream.off('close', onClose);
+                reject(err);
+              };
+              const onClose = () => {
+                outStream.off('finish', onFinish);
+                outStream.off('error', onError);
+                if (outStream.writableFinished) resolve();
+                else reject(streamError || new Error('Download write stream closed unexpectedly.'));
+              };
+              outStream.once('finish', onFinish);
+              outStream.once('error', onError);
+              outStream.once('close', onClose);
+              outStream.end();
             });
+          } catch (streamErr) {
+            await reader.cancel().catch(() => {});
+            await safelyDestroyWriteStream(outStream);
+            throw streamErr;
           }
-        }
 
-        if (stallTimer) {
-          clearTimeout(stallTimer);
-          stallTimer = null;
-        }
-
-        if (streamError) {
-          throw streamError;
-        }
-
-        await new Promise<void>((resolve, reject) => {
-          if (outStream.destroyed) {
-            reject(streamError || new Error('Download write stream closed unexpectedly.'));
-            return;
+          // Guard against silent truncated stream (server closed early without throwing)
+          if (totalBytes > 0 && downloadedBytes < totalBytes) {
+            lastError = new Error('terminated');
+            if (attempt < maxAttempts - 1) {
+              continue;
+            }
+            throw lastError;
           }
-          const onFinish = () => {
-            outStream.off('error', onError);
-            outStream.off('close', onClose);
-            resolve();
-          };
-          const onError = (err: Error) => {
-            outStream.off('finish', onFinish);
-            outStream.off('close', onClose);
-            reject(err);
-          };
-          const onClose = () => {
-            outStream.off('finish', onFinish);
-            outStream.off('error', onError);
-            if (outStream.writableFinished) resolve();
-            else reject(streamError || new Error('Download write stream closed unexpectedly.'));
-          };
-          outStream.once('finish', onFinish);
-          outStream.once('error', onError);
-          outStream.once('close', onClose);
-          outStream.end();
-        });
-      } catch (streamErr) {
-        await reader.cancel().catch(() => {});
-        await safelyDestroyWriteStream(outStream);
-        await fs.rm(partPath, { force: true }).catch(() => {});
-        throw streamErr;
-      }
 
-      // Check streaming SHA-256 against release SHA256SUMS.txt if available
-      let sha256Verified = false;
-      if (release.expectedSha256 && /^[a-f0-9]{64}$/i.test(release.expectedSha256)) {
-        const computed = sha256Hash.digest('hex');
-        if (computed.toLowerCase() !== release.expectedSha256.toLowerCase()) {
-          await fs.rm(partPath, { force: true }).catch(() => {});
-          throw new Error(
-            `SHA-256 checksum mismatch (expected ${release.expectedSha256.slice(0, 12)}..., got ${computed.slice(0, 12)}...).`
+          // Full-file integrity + MZ header + SHA-256 verification (works across resumed chunks too)
+          const verification = await verifyWindowsExecutable(
+            partPath,
+            totalBytes > 0 ? totalBytes : undefined,
+            isLocalTestUrl ? 16 : 65536,
+            release.expectedSha256
           );
+          if (!verification.ok) {
+            await fs.rm(partPath, { force: true }).catch(() => {});
+            lastError = new Error(verification.reason || 'Downloaded package failed integrity check.');
+            if (attempt < maxAttempts - 1) {
+              continue;
+            }
+            throw lastError;
+          }
+
+          await fs.rm(finalPath, { force: true }).catch(() => {});
+          await fs.rename(partPath, finalPath);
+          void cleanupUpdateCache(this.state.currentVersion, UPDATE_CACHE_DIR, sanitizedName).catch(() => {});
+
+          completed = true;
+          return this.emit({
+            status: 'downloaded',
+            downloadedPath: finalPath,
+            verifiedSha256: Boolean(verification.sha256Verified),
+            downloadedBytes,
+            totalBytes: totalBytes || downloadedBytes,
+            percent: 100,
+            bytesPerSec: 0,
+            errorMessage: null,
+          });
+        } catch (attemptErr) {
+          clearStallTimer();
+          lastError = attemptErr;
+          if (signal.aborted || timedOut) {
+            throw attemptErr;
+          }
+          if (isTransientNetworkError(attemptErr) && attempt < maxAttempts - 1) {
+            continue;
+          }
+          throw attemptErr;
         }
-        sha256Verified = true;
       }
 
-      const verification = await verifyWindowsExecutable(
-        partPath,
-        totalBytes > 0 ? totalBytes : undefined
-      );
-      if (!verification.ok) {
-        await fs.rm(partPath, { force: true }).catch(() => {});
-        throw new Error(verification.reason || 'Downloaded package failed integrity check.');
+      if (!completed) {
+        throw lastError || new Error('Download failed after retries.');
       }
-
-      await fs.rm(finalPath, { force: true }).catch(() => {});
-      await fs.rename(partPath, finalPath);
-      void cleanupUpdateCache(this.state.currentVersion, UPDATE_CACHE_DIR, sanitizedName).catch(() => {});
-
-      return this.emit({
-        status: 'downloaded',
-        downloadedPath: finalPath,
-        verifiedSha256: sha256Verified,
-        downloadedBytes,
-        totalBytes: totalBytes || downloadedBytes,
-        percent: 100,
-        bytesPerSec: 0,
-        errorMessage: null,
-      });
+      return this.getState();
     } catch (err) {
-      if (stallTimer) {
-        clearTimeout(stallTimer);
-        stallTimer = null;
-      }
+      clearStallTimer();
       await fs.rm(partPath, { force: true }).catch(() => {});
 
       if (timedOut) {
@@ -1368,10 +1587,10 @@ export class AppUpdaterService {
       return this.emit({
         status: 'error',
         bytesPerSec: 0,
-        errorMessage: err instanceof Error ? err.message : String(err),
+        errorMessage: formatFriendlyDownloadError(err),
       });
     } finally {
-      if (stallTimer) clearTimeout(stallTimer);
+      clearStallTimer();
       this.downloadAbort = null;
     }
   }

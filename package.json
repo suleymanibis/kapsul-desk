@@ -70,7 +70,6 @@
       "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "displayLanguageSelector": true,
       "installerLanguages": [
         "en_US",
         "tr_TR",

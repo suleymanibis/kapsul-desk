@@ -12,7 +12,7 @@
 - `shared/` — Ortak tipler (`types.ts`), şablonlar, kategori/layout motoru.
 - `src/` — React UI (`components/`, `i18n/`, `styles/index.css`, `utils/format.ts`).
 - `build/` — İkonlar (`icon.ico`, `icon.png`), NSIS dil seçici (`installer.nsh`) ve Store manifest (`appx/appxmanifest.xml`).
-- `tests/` — Vitest regresyon paketi (`core.test.ts` + `destructive.fs.test.ts` + `adversarial.test.ts`, 98 test).
+- `tests/` — Vitest regresyon paketi (`core.test.ts` + `destructive.fs.test.ts` + `adversarial.test.ts`, 99 test).
 - `.ai/` — Yapay zekâ çalışma dosyaları (`GEMINI.md`, `STATE.md`, `skills/`).
 
 ## Token Tasarrufu & Çalışma Kuralları
