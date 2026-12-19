@@ -5,6 +5,8 @@ description: Commit, tag, GitHub Release, and Windows artifact (.exe + .appx) pu
 
 # Publish Version (`kapsul-desk`)
 
+> **Not (v1.9.18 sonrası):** Olağan geliştirmeler yalnızca `main` dalına commit + push edilir; yeni GitHub Release yalnızca kullanıcı açıkça yeni sürüm yayınlamak istediğinde kesilir.
+
 ## Klasör Yolları
 
 - Proje kökü: `C:\Users\Windows10Pro\.gemini\antigravity\scratch\kapsul-desk`

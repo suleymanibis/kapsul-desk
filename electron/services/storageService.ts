@@ -40,7 +40,7 @@ export interface PersistedUserData {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  language: 'tr',
+  language: 'en',
   theme: 'dark',
   autoWatchDesktop: false,
   autoWatchDelayMs: 2000,
@@ -56,7 +56,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
-  autoCheckUpdates: true,
+  autoCheckUpdates: false,
+  updateCheckPrompted: false,
   skippedUpdateVersion: null,
   globalPaletteShortcut: false,
   uptimeAlertsEnabled: false,
@@ -156,7 +157,14 @@ export async function loadUserData(): Promise<PersistedUserData> {
         : DEFAULT_CUSTOM_RULES.map((r) => ({ ...r, extensions: [...r.extensions] })),
       history: Array.isArray(parsed.history) ? parsed.history : [],
       zoneSnapshots: Array.isArray(parsed.zoneSnapshots) ? parsed.zoneSnapshots : [],
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...(parsed.settings ?? {}),
+        updateCheckPrompted:
+          typeof parsed.settings?.updateCheckPrompted === 'boolean'
+            ? parsed.settings.updateCheckPrompted
+            : parsed.settings?.onboardingCompleted === true,
+      },
       activeZoneProfile: parsed.activeZoneProfile ?? null,
       savedZoneProfiles: Array.isArray(parsed.savedZoneProfiles) ? parsed.savedZoneProfiles : [],
       savedGroupProfiles: Array.isArray(parsed.savedGroupProfiles) ? parsed.savedGroupProfiles : [],
@@ -525,20 +533,25 @@ export async function saveNamedGroupProfile(input: {
       : undefined;
     const weatherConfig =
       kind === 'weather' && g.weatherConfig
-        ? {
-            mode: g.weatherConfig.mode === 'manual' ? ('manual' as const) : ('auto' as const),
-            city: (g.weatherConfig.city || '').trim().slice(0, 80),
-            ...(g.weatherConfig.country
-              ? { country: g.weatherConfig.country.trim().slice(0, 60) }
-              : {}),
-            ...(Number.isFinite(g.weatherConfig.latitude)
-              ? { latitude: g.weatherConfig.latitude }
-              : {}),
-            ...(Number.isFinite(g.weatherConfig.longitude)
-              ? { longitude: g.weatherConfig.longitude }
-              : {}),
-            unit: g.weatherConfig.unit === 'f' ? ('f' as const) : ('c' as const),
-          }
+        ? (() => {
+            const consent = g.weatherConfig.autoLocationConsent === true;
+            const mode = g.weatherConfig.mode === 'auto' && consent ? ('auto' as const) : ('manual' as const);
+            return {
+              mode,
+              ...(consent ? { autoLocationConsent: true } : { autoLocationConsent: false }),
+              city: (g.weatherConfig.city || '').trim().slice(0, 80),
+              ...(g.weatherConfig.country
+                ? { country: g.weatherConfig.country.trim().slice(0, 60) }
+                : {}),
+              ...(Number.isFinite(g.weatherConfig.latitude)
+                ? { latitude: g.weatherConfig.latitude }
+                : {}),
+              ...(Number.isFinite(g.weatherConfig.longitude)
+                ? { longitude: g.weatherConfig.longitude }
+                : {}),
+              unit: g.weatherConfig.unit === 'f' ? ('f' as const) : ('c' as const),
+            };
+          })()
         : undefined;
     return {
       title: (g.title || 'Grup').trim().slice(0, 48) || 'Grup',

@@ -938,7 +938,8 @@ export async function createDesktopGroup(params: {
       ...(kind === 'weather'
         ? {
             weatherConfig: {
-              mode: 'auto' as const,
+              mode: 'manual' as const,
+              autoLocationConsent: false,
               city: '',
               unit: 'c' as const,
             },
@@ -1050,12 +1051,26 @@ export async function updateWeatherConfigInDesktopGroup(
     prev.map((g) => {
       if (g.id !== groupId || g.kind !== 'weather') return g;
       const current: DesktopWeatherConfig = g.weatherConfig ?? {
-        mode: 'auto',
+        mode: 'manual',
+        autoLocationConsent: false,
         city: '',
         unit: 'c',
       };
+      const nextConsent =
+        patch.mode === 'manual'
+          ? false
+          : patch.autoLocationConsent !== undefined
+            ? Boolean(patch.autoLocationConsent)
+            : Boolean(current.autoLocationConsent);
+      const requestedMode =
+        patch.mode === 'manual' ? 'manual' : patch.mode === 'auto' ? 'auto' : current.mode;
+      // Automatic IP location is only permitted with explicit user consent
+      const resolvedMode: 'auto' | 'manual' =
+        requestedMode === 'auto' && nextConsent ? 'auto' : 'manual';
+
       const next: DesktopWeatherConfig = {
-        mode: patch.mode === 'manual' ? 'manual' : patch.mode === 'auto' ? 'auto' : current.mode,
+        mode: resolvedMode,
+        autoLocationConsent: resolvedMode === 'auto' ? true : false,
         city: patch.city !== undefined ? patch.city.trim().slice(0, 80) : current.city,
         country: patch.country !== undefined ? patch.country.trim().slice(0, 60) : current.country,
         latitude:
@@ -1072,7 +1087,7 @@ export async function updateWeatherConfigInDesktopGroup(
             : current.longitude,
         unit: patch.unit === 'f' ? 'f' : patch.unit === 'c' ? 'c' : current.unit,
       };
-      if (patch.mode === 'auto') {
+      if (resolvedMode === 'auto') {
         next.latitude = undefined;
         next.longitude = undefined;
       }
@@ -2333,8 +2348,16 @@ export async function applyDesktopGroupProfile(params: {
       ...(kind === 'weather'
         ? {
             weatherConfig: slot.weatherConfig
-              ? { ...slot.weatherConfig }
-              : { mode: 'auto' as const, city: '', unit: 'c' as const },
+              ? {
+                  ...slot.weatherConfig,
+                  mode:
+                    slot.weatherConfig.mode === 'auto' && slot.weatherConfig.autoLocationConsent === true
+                      ? ('auto' as const)
+                      : ('manual' as const),
+                  autoLocationConsent:
+                    slot.weatherConfig.mode === 'auto' && slot.weatherConfig.autoLocationConsent === true,
+                }
+              : { mode: 'manual' as const, autoLocationConsent: false, city: '', unit: 'c' as const },
           }
         : {}),
       createdAt: now,

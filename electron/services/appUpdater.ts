@@ -822,6 +822,9 @@ export class AppUpdaterService {
     }
 
     if ((response.status === 403 || response.status === 429) && apiUrl === LATEST_RELEASE_API) {
+      if (this.state.installMode === 'store') {
+        return null;
+      }
       // Rate-limited on shared IP / NAT -> fallback to redirect-based check (0 API quota cost)
       const fallback = await resolveLatestReleaseViaWebFallback(this.state.installMode, userAgent);
       if (fallback) return fallback;
@@ -902,8 +905,9 @@ export class AppUpdaterService {
 
       const checkedAt = new Date().toISOString();
 
-      // Microsoft Store dual-source reconciliation:
-      // Never send users to Microsoft Store for a GitHub release still waiting for Store certification.
+      // Microsoft Store Policy 10.2.5 compliance:
+      // Store builds MUST update exclusively via Microsoft Store (notify-only, never download/install outside Store,
+      // and never direct users to GitHub Releases or advertise versions not yet live in the Microsoft Store catalog).
       if (isStoreMode) {
         const ghVersion = payload?.tag_name ? normalizeVersion(payload.tag_name) : null;
         const storeVersion = storeCatalog?.version ?? null;
@@ -919,10 +923,7 @@ export class AppUpdaterService {
               name: notesMatch && payload?.name?.trim() ? payload.name.trim() : `Kapsül v${storeVersion}`,
               notes: notesMatch ? (payload?.body ?? '').trim() : '',
               publishedAt: storeCatalog?.lastModifiedDate || payload?.published_at || checkedAt,
-              releaseUrl:
-                notesMatch && payload?.html_url && isTrustedDownloadUrl(payload.html_url)
-                  ? payload.html_url
-                  : MICROSOFT_STORE_WEB_URL,
+              releaseUrl: MICROSOFT_STORE_WEB_URL,
               assetName: null,
               downloadUrl: null,
               assetSize: 0,
@@ -956,10 +957,7 @@ export class AppUpdaterService {
                 name: payload.name?.trim() || `Kapsül v${ghVersion}`,
                 notes: (payload.body ?? '').trim(),
                 publishedAt: payload.published_at || checkedAt,
-                releaseUrl:
-                  payload.html_url && isTrustedDownloadUrl(payload.html_url)
-                    ? payload.html_url
-                    : RELEASES_PAGE_URL,
+                releaseUrl: MICROSOFT_STORE_WEB_URL,
                 assetName: null,
                 downloadUrl: null,
                 assetSize: 0,
@@ -985,16 +983,14 @@ export class AppUpdaterService {
           });
         }
 
-        // DisplayCatalog unreachable -> fallback to GitHub Releases if available
-        if (!payload?.tag_name) {
-          if (!this.checkPromotedToVerbose) {
-            return this.emit({
-              status: prevState.status === 'checking' ? 'idle' : prevState.status,
-              errorMessage: null,
-            });
-          }
-          throw new Error('Could not reach Microsoft Store catalog or GitHub Releases.');
+        // DisplayCatalog unreachable in Store mode -> never fall back to advertising GitHub Releases
+        if (!this.checkPromotedToVerbose) {
+          return this.emit({
+            status: prevState.status === 'checking' ? 'idle' : prevState.status,
+            errorMessage: null,
+          });
         }
+        throw new Error('Could not reach Microsoft Store catalog.');
       }
 
       if (!payload || !payload.tag_name) {

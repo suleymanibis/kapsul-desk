@@ -22,23 +22,24 @@ kapsul-desk/
 │                             # groupTemplates.ts, zonePatterns.ts, appHelpers.ts, wingetMatch.ts
 ├─ src/
 │  ├─ App.tsx                 # Ana sekme yönlendirme, global Ctrl+Z/Y, toast, tur
-│  ├─ components/             # 26 React bileşeni (HomeHub, TitleBar, FloatingDock, DiskRail,
+│  ├─ components/             # 27 React bileşeni (HomeHub, TitleBar, FloatingDock, DiskRail,
 │  │                          # DesktopView, DesktopGroupsStudio, DesktopOverlayApp,
 │  │                          # DesktopGroupWidgets, GroupHeaderIconGlyph, DesktopZonesStudio,
 │  │                          # LiveDesktopPreview, AppsView, CleanerView, StartupView, UsageView,
 │  │                          # FolderOrganizerView, SubfolderManagerPanel, SettingsView, AboutView,
-│  │                          # CommandPalette, OnboardingTour, ConfirmModal...)
+│  │                          # CommandPalette, FirstRunSetupModal, OnboardingTour, ConfirmModal...)
 │  ├─ i18n/                   # index.tsx, types.ts, locales/{de,es,fr,pt}.ts
 │  ├─ styles/index.css        # Tek merkezli Dark/Light monokrom tasarım sistemi
 │  └─ utils/format.ts         # Boyut, süre, tarih ve Türkçe güvenli arama
-├─ build/                     # icon.ico, icon.png, appx/appxmanifest.xml, store-assets/
+├─ build/                     # icon.ico, icon.png, installer.nsh, appx/appxmanifest.xml, store-assets/
+├─ .ai/                       # GEMINI.md, STATE.md, skills/ (yapay zekâ çalışma dosyaları)
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
-└─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) = 93 test
+└─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) + adversarial.test.ts (5) = 98 test
 ```
 
 ## Veri Modelleri (`state.json` + `shared/types.ts`)
 - `PersistedUserData` (`%APPDATA%\kapsul-desk\kapsul-state\state.json`, atomik yazım):
-  - `settings: AppSettings` — dil (`tr|en|de|es|fr|pt`), tema (`dark|light|system`), oto-izleyiciler, anti-scramble, grup ayarları, PC çalışma süresi bildirimleri, `onboardingCompleted`, güncelleme tercihleri.
+  - `settings: AppSettings` — dil (`en|tr|de|es|fr|pt`, varsayılan `en`), tema (`dark|light|system`), oto-izleyiciler, anti-scramble, grup ayarları, PC çalışma süresi bildirimleri, `onboardingCompleted`, `updateCheckPrompted`, `autoCheckUpdates` (varsayılan `false`, ilk açılışta sorulur).
   - `desktopGroups: DesktopGroupWindow[]` — konum/boyut, tür (`files|todo|weather`), renk/opaklık/bulanıklık ve gelişmiş görünüm ayarları (`surfaceTheme`, `blurStrength`, `cornerRadius`, `borderStyle`, `shadowStyle`, `headerStyle`, `titleAlign`, `headerIcon`, `showItemCount`, `viewMode`, `iconSize`, `labelLines`, `sortOrder`), öğeler (`DesktopGroupItem[]`), görevler (`DesktopTodoItem[]`), hava yapılandırması, `scrypt` şifre + kurtarma hash'leri (renderer'a asla gönderilmez).
   - `savedGroupProfiles: NamedDesktopGroupProfile[]` & `savedZoneProfiles: NamedZoneProfile[]`
   - `customFolderRules: CustomFolderRule[]` — uzantı, glob/regex ad kalıbı, yaş (gün), boyut (MB).
@@ -53,8 +54,8 @@ kapsul-desk/
 - **Temizlik & Disk:** `junk:{scan,cancel,clean}` (`trash|permanent|shred`, whitelist, reboot erteleme + `junk:progress` event) · `disk:{analyze,trashFiles,scanNodeModules,cleanNodeModules}`
 - **Başlangıç, Sağlık & Ayarlar:** `startup:{list,toggle,add,remove,pickExe}` · `usage:{snapshot,sampleNow,reset}` · `health:getSummary` · `palette:{getPinnedApps,savePinnedApps}` · `settings:{get,update,getAutoLaunchStatus,openDataDir,resetOverrides,clearHistory}` · `uptime:{status,test}` · `backup:{exportJson,importJson}` · `updater:{getState,check,download,cancel,install,skip}`
 
-## Dış HTTP Uç Noktaları & Ağ Erişimi (İsteğe Bağlı, Telemetri Yok)
-- **GitHub Releases (Güncelleyici, Ayarlar'dan kapatılabilir):** `GET https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ kullanıcı onaylı kurulum indirmesi & `SHA256SUMS.txt` doğrulama)
-- **Microsoft Store DisplayCatalog (Yalnızca Store sürümünde güncelleyici):** `GET https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...`
-- **Hava Durumu Widget (Yalnızca widget ekliyse):** `GET https://ipwho.is/` (yedek `https://get.geojs.io/v1/ip/geo.json`, yalnızca otomatik konumda), `GET https://geocoding-api.open-meteo.com/v1/search`, `GET https://api.open-meteo.com/v1/forecast`
+## Dış HTTP Uç Noktaları & Ağ Erişimi (İsteğe Bağlı, Varsayılan Kapalı, Telemetri Yok)
+- **GitHub Releases (İlk kurulumda kullanıcı onayına bağlı, varsayılan kapalı):** `GET https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ kullanıcı onaylı kurulum indirmesi & `SHA256SUMS.txt` doğrulama)
+- **Microsoft Store DisplayCatalog (Yalnızca Store sürümünde, bildirim-odaklı / Policy 10.2.5 uyumlu):** `GET https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...` (asla Store dışından indirmez/kurmaz)
+- **Hava Durumu Widget (Yalnızca widget ekliyse; varsayılan manuel şehir):** `GET https://geocoding-api.open-meteo.com/v1/search`, `GET https://api.open-meteo.com/v1/forecast`; `GET https://ipwho.is/` (yedek `https://get.geojs.io/v1/ip/geo.json`) yalnızca kullanıcı açıkça IP konumu onayı (`autoLocationConsent: true`) verirse çağrılır.
 - **WinGet CLI (Yalnızca Uygulamalar sekmesinde kullanıcı tıklayınca):** Yerel `winget.exe` Microsoft WinGet paket kaynaklarına bağlanır.

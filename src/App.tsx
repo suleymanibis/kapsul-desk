@@ -40,6 +40,7 @@ import { AboutView } from './components/AboutView';
 import { UpdateBanner, UpdateModal } from './components/UpdateBanner';
 import { CommandPalette, type CommandPaletteQuickAction } from './components/CommandPalette';
 import { OnboardingTour } from './components/OnboardingTour';
+import { FirstRunSetupModal } from './components/FirstRunSetupModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { formatBytes } from './utils/format';
 
@@ -545,7 +546,7 @@ const UI: Record<
 };
 
 const INITIAL_SETTINGS: AppSettings = {
-  language: 'tr',
+  language: 'en',
   theme: 'dark',
   autoWatchDesktop: false,
   autoWatchDelayMs: 2000,
@@ -559,7 +560,8 @@ const INITIAL_SETTINGS: AppSettings = {
   minimizeToTray: false,
   launchAtStartup: false,
   defaultCleanMode: 'trash',
-  autoCheckUpdates: true,
+  autoCheckUpdates: false,
+  updateCheckPrompted: true,
   skippedUpdateVersion: null,
   globalPaletteShortcut: false,
   uptimeAlertsEnabled: false,
@@ -632,6 +634,7 @@ export function App() {
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [firstRunSetupOpen, setFirstRunSetupOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const tourAutoCheckedRef = useRef(false);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
@@ -687,7 +690,9 @@ export function App() {
       setAntiScrambleStatus(anti);
       if (!tourAutoCheckedRef.current) {
         tourAutoCheckedRef.current = true;
-        if (s.onboardingCompleted === false) {
+        if (s.updateCheckPrompted === false) {
+          setFirstRunSetupOpen(true);
+        } else if (s.onboardingCompleted === false) {
           setTourOpen(true);
         }
       }
@@ -1756,6 +1761,27 @@ export function App() {
             onSkipVersion={(v) => void handleSkipUpdateVersion(v)}
           />
         )}
+
+        <FirstRunSetupModal
+          open={firstRunSetupOpen}
+          language={settings.language}
+          installMode={updateState?.installMode ?? 'installer'}
+          onSelectLanguage={(nextLang) => {
+            void handleUpdateSettings({ language: nextLang });
+          }}
+          onComplete={({ language: chosenLang, autoCheckUpdates, startTour }) => {
+            setFirstRunSetupOpen(false);
+            void handleUpdateSettings({
+              language: chosenLang,
+              autoCheckUpdates,
+              updateCheckPrompted: true,
+              ...(startTour ? {} : { onboardingCompleted: true }),
+            });
+            if (startTour) {
+              setTourOpen(true);
+            }
+          }}
+        />
 
         <OnboardingTour
           open={tourOpen}

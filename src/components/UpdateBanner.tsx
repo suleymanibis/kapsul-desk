@@ -83,8 +83,8 @@ export function UpdateBanner({
 
   const isStoreMode = state.installMode === 'store';
 
-  const isActiveTransfer = state.status === 'downloading' || state.status === 'installing';
-  const isDismissableReady = state.status === 'downloaded';
+  const isActiveTransfer = !isStoreMode && (state.status === 'downloading' || state.status === 'installing');
+  const isDismissableReady = !isStoreMode && state.status === 'downloaded';
   const isSkipped =
     state.status === 'available' &&
     Boolean(state.skippedVersion && state.skippedVersion === release.version);
@@ -178,14 +178,14 @@ export function UpdateBanner({
           </>
         )}
 
-        {state.status === 'downloading' && (
+        {!isStoreMode && state.status === 'downloading' && (
           <button className="btn btn-sm btn-danger" onClick={onCancelDownload}>
             <X size={13} />
             {t('updateCancelDownloadBtn')}
           </button>
         )}
 
-        {state.status === 'downloaded' && (
+        {!isStoreMode && state.status === 'downloaded' && (
           <>
             <button className="btn btn-sm btn-primary" onClick={onInstall}>
               <RotateCcw size={13} />
@@ -368,7 +368,7 @@ export function UpdateModal({
                 {t('updateSkipVersionBtn')}
               </button>
             )}
-            {release && (
+            {release && !isStoreMode && (
               <button
                 className="btn btn-sm"
                 onClick={() => void window.kapsul.system.openExternal(release.releaseUrl)}
@@ -411,14 +411,14 @@ export function UpdateModal({
               ) : null
             )}
 
-            {state.status === 'downloading' && (
+            {!isStoreMode && state.status === 'downloading' && (
               <button className="btn btn-sm btn-danger" onClick={onCancelDownload}>
                 <X size={13} />
                 {t('updateCancelDownloadBtn')}
               </button>
             )}
 
-            {state.status === 'downloaded' && (
+            {!isStoreMode && state.status === 'downloaded' && (
               <button className="btn btn-sm btn-primary" onClick={onInstall}>
                 <RotateCcw size={13} />
                 {t('updateInstallRestartBtn')}

@@ -1,6 +1,6 @@
 {
   "name": "kapsul-desk",
-  "version": "1.9.17",
+  "version": "1.9.18",
   "license": "MIT",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
@@ -69,7 +69,17 @@
       "deleteAppDataOnUninstall": false,
       "runAfterFinish": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "displayLanguageSelector": true,
+      "installerLanguages": [
+        "en_US",
+        "tr_TR",
+        "de_DE",
+        "es_ES",
+        "fr_FR",
+        "pt_BR"
+      ],
+      "include": "build/installer.nsh"
     },
     "appx": {
       "applicationId": "Kapsul",

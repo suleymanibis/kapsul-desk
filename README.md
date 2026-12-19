@@ -45,8 +45,8 @@ Kapsül collects **no analytics, crash reports, advertising IDs, or personal tel
 
 | Feature | Destination(s) | When It Runs | Data Sent | How to Disable |
 | :--- | :--- | :--- | :--- | :--- |
-| **App Update Checker** | `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ release installer & `SHA256SUMS.txt` on download); `displaycatalog.mp.microsoft.com` (Store builds only) | On startup / manual check | Standard HTTPS GET headers only (no user/device ID) | Turn off **Settings → Updates → Automatic update checks** |
-| **Weather Widget** | `ipwho.is` (fallback `get.geojs.io/v1/ip/geo.json`), `geocoding-api.open-meteo.com`, `api.open-meteo.com` | Only if you explicitly add the Weather widget | Public IP (only in Auto-location mode), or searched city name & coordinates | Do not add the Weather widget (or delete it); use manual city mode to avoid IP lookup |
+| **App Update Checker** | `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ release installer & `SHA256SUMS.txt` on download); `displaycatalog.mp.microsoft.com` (Store builds only) | **Opt-in on first run** (default off) or manual check; Store builds are notify-only per Microsoft Store Policy 10.2.5 | Standard HTTPS GET headers only (no user/device ID) | Keep off in first-run setup or toggle in **Settings → Updates** |
+| **Weather Widget** | `geocoding-api.open-meteo.com`, `api.open-meteo.com`; optional `ipwho.is` (fallback `get.geojs.io/v1/ip/geo.json`) | Only if you explicitly add the Weather widget (defaults to **manual city selection**) | Searched city name & coordinates; public IP is **only** sent after explicit consent in widget settings | Do not add the Weather widget, or stay in manual city mode (default) |
 | **WinGet App Updates** | Windows `winget.exe` configured package sources (Microsoft WinGet repo) | Only when you click **Check Updates** or **Upgrade** in Apps | Standard `winget` CLI queries | Never runs automatically; simply do not invoke WinGet checks |
 
 - **Privacy-Safe Bug Reports (No Telemetry):** Go to **About → Export Diagnostics** to save a local JSON report containing app/runtime versions, OS build, monitor resolutions/DPI scale factors, and feature counts — with **no usernames, personal file paths, password hashes, or installed app lists**.
@@ -56,7 +56,7 @@ Kapsül collects **no analytics, crash reports, advertising IDs, or personal tel
 
 ## Development Transparency & Safety
 
-- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) are **manually reviewed line by line** and validated by automated real-filesystem regression tests (`tests/core.test.ts` + `tests/destructive.fs.test.ts`, **93 passing tests**).
+- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) are **manually reviewed line by line** and validated on `windows-latest` CI by automated real-filesystem, fuzz, and partial-failure rollback regression tests (`tests/core.test.ts` + `tests/destructive.fs.test.ts` + `tests/adversarial.test.ts`, **98 passing tests**).
 - **Destructive Safety Guardrails:**
   - Protected path checks normalize Windows extended-length/device prefixes (`\\?\`, `\\.\`) and trailing dots/spaces, blocking system directories, user profile roots, and `.git` metadata.
   - Symlinks and Windows NTFS junctions are never followed or mutated across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
@@ -117,14 +117,14 @@ Search and open any app, switch desktop profiles, or run quick actions without l
 
 ---
 
-## Download (v1.9.17)
+## Download (v1.9.18)
 
 | Option | Best For | Link |
 | :--- | :--- | :--- |
 | **Microsoft Store** | Automatic updates via Windows Store | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) |
-| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.17.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-Setup-1.9.17.exe) |
-| **Portable** | Run directly without installing | [Kapsul-1.9.17-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/Kapsul-1.9.17-Portable.exe) |
-| **Checksums** | SHA-256 verification | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.17/SHA256SUMS.txt) |
+| **Windows Installer** | Standard desktop setup | [Kapsul-Setup-1.9.18.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.18/Kapsul-Setup-1.9.18.exe) |
+| **Portable** | Run directly without installing | [Kapsul-1.9.18-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.18/Kapsul-1.9.18-Portable.exe) |
+| **Checksums** | SHA-256 verification | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.18/SHA256SUMS.txt) |
 
 Or install using **WinGet**:
 
@@ -155,7 +155,7 @@ npm start
 | :--- | :--- |
 | `npm run dev` | Start Vite dev server and Electron in development mode |
 | `npm run typecheck` | Run TypeScript checks for renderer and Electron main process |
-| `npm test` | Run Vitest unit & real-filesystem regression suite (`93` tests) |
+| `npm test` | Run Vitest unit, real-filesystem & adversarial regression suite (`98` tests) |
 | `npm run build` | Compile Electron TypeScript and Vite production bundle |
 | `npm run dist:exe` | Build NSIS Installer and Portable `.exe` into `release/` |
 | `npm run dist:msix` | Build unsigned Microsoft Store `.appx` package into `release/` |

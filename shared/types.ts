@@ -664,6 +664,8 @@ export interface AppSettings {
   launchAtStartup: boolean;
   defaultCleanMode: 'trash' | 'permanent';
   autoCheckUpdates: boolean;
+  /** Whether the user has completed the first-run startup update check consent choice */
+  updateCheckPrompted?: boolean;
   skippedUpdateVersion: string | null;
   globalPaletteShortcut?: boolean;
   uptimeAlertsEnabled: boolean;
@@ -962,6 +964,8 @@ export interface DesktopTodoItem {
 
 export interface DesktopWeatherConfig {
   mode: 'auto' | 'manual';
+  /** Explicit user consent required before sending IP to ipwho.is / geojs.io */
+  autoLocationConsent?: boolean;
   city: string;
   country?: string;
   latitude?: number;

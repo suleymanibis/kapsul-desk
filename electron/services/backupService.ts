@@ -479,20 +479,25 @@ export function parseAndValidateBackup(
         const rawWeather = isRecord(rawSlot.weatherConfig) ? rawSlot.weatherConfig : null;
         const weatherConfig =
           kind === 'weather' && rawWeather
-            ? {
-                mode: rawWeather.mode === 'manual' ? ('manual' as const) : ('auto' as const),
-                city: typeof rawWeather.city === 'string' ? rawWeather.city.trim().slice(0, 80) : '',
-                ...(typeof rawWeather.country === 'string' && rawWeather.country.trim()
-                  ? { country: rawWeather.country.trim().slice(0, 60) }
-                  : {}),
-                ...(typeof rawWeather.latitude === 'number' && Number.isFinite(rawWeather.latitude)
-                  ? { latitude: rawWeather.latitude }
-                  : {}),
-                ...(typeof rawWeather.longitude === 'number' && Number.isFinite(rawWeather.longitude)
-                  ? { longitude: rawWeather.longitude }
-                  : {}),
-                unit: rawWeather.unit === 'f' ? ('f' as const) : ('c' as const),
-              }
+            ? (() => {
+                const consent = rawWeather.autoLocationConsent === true;
+                const mode = rawWeather.mode === 'auto' && consent ? ('auto' as const) : ('manual' as const);
+                return {
+                  mode,
+                  autoLocationConsent: consent,
+                  city: typeof rawWeather.city === 'string' ? rawWeather.city.trim().slice(0, 80) : '',
+                  ...(typeof rawWeather.country === 'string' && rawWeather.country.trim()
+                    ? { country: rawWeather.country.trim().slice(0, 60) }
+                    : {}),
+                  ...(typeof rawWeather.latitude === 'number' && Number.isFinite(rawWeather.latitude)
+                    ? { latitude: rawWeather.latitude }
+                    : {}),
+                  ...(typeof rawWeather.longitude === 'number' && Number.isFinite(rawWeather.longitude)
+                    ? { longitude: rawWeather.longitude }
+                    : {}),
+                  unit: rawWeather.unit === 'f' ? ('f' as const) : ('c' as const),
+                };
+              })()
             : undefined;
         slots.push({
           title,

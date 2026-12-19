@@ -1,6 +1,6 @@
 # Privacy Policy — Kapsül
 
-**Last Updated:** December 18, 2026  
+**Last Updated:** December 19, 2026  
 **Developer:** Süleyman İbiş  
 **Website:** https://suleymanibis.dev/apps/kapsul  
 **Source Code:** https://github.com/suleymanibis/kapsul-desk  
@@ -27,8 +27,8 @@ Preferences, category overrides, undo history, desktop zone snapshots, and usage
 
 ### 4. Optional Network Access
 Only three optional features perform outbound network requests:
-- **Update Checks (Configurable):** Read-only HTTPS GET requests to GitHub Releases API (`https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`, plus release binary & `SHA256SUMS.txt` on user-confirmed download) and, in Microsoft Store builds only, Microsoft Store DisplayCatalog API (`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...`). No personal data, hardware ID, or telemetry payload is sent. Disable anytime in **Settings → Updates**.
-- **Weather Widget (Opt-In Only):** Only active if you explicitly add the Weather desktop widget. Uses `https://ipwho.is/` (fallback `https://get.geojs.io/v1/ip/geo.json`) when Auto-location is enabled, `https://geocoding-api.open-meteo.com/v1/search` for manual city search, and `https://api.open-meteo.com/v1/forecast` for weather forecasts. Remove the widget or switch to manual city mode to stop IP geolocation.
+- **Update Checks (Opt-In on First Run):** Startup update checks are **off by default** until you explicitly opt in during the first-run setup wizard or in **Settings → Updates**. When enabled (or checked manually), Kapsül performs read-only HTTPS GET requests to GitHub Releases API (`https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`, plus release binary & `SHA256SUMS.txt` on user-confirmed download) and, in Microsoft Store builds only, Microsoft Store DisplayCatalog API (`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...`). Microsoft Store builds are strictly notify-only (never download or self-install outside Microsoft Store, per Store Policy 10.2.5). No personal data, hardware ID, or telemetry payload is sent.
+- **Weather Widget (Opt-In, Manual City Default):** Only active if you explicitly add the Weather desktop widget. Defaults to **manual city selection** (`https://geocoding-api.open-meteo.com/v1/search` and `https://api.open-meteo.com/v1/forecast`), which never sends your IP to geolocation services. Automatic IP geolocation (`https://ipwho.is/`, fallback `https://get.geojs.io/v1/ip/geo.json`) is **off by default** and requires your explicit consent inside the widget settings.
 - **WinGet Package Updates (Manual Only):** When you click **Check Updates** or **Upgrade** in the Apps tab, Kapsül invokes your local Windows `winget.exe` CLI, which contacts Microsoft's configured WinGet package sources. Never runs automatically.
 - External links (such as GitHub or `suleymanibis.dev`) only open in your default browser when you explicitly click them.
 
@@ -56,8 +56,8 @@ Ayarlar, geri alma (Undo) geçmişi, masaüstü bölge yedekleri ve kullanım is
 
 ### 4. İsteğe Bağlı Ağ Erişimi
 Yalnızca üç isteğe bağlı özellik ağ erişimi kullanır:
-- **Güncelleme Kontrolü:** Herkese açık GitHub Releases API'sine (`api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`, kullanıcı onaylı indirmede kurulum paketi ve `SHA256SUMS.txt`) ve yalnızca Microsoft Store sürümlerinde Microsoft Store DisplayCatalog API'sine (`displaycatalog.mp.microsoft.com`) salt okunur HTTPS isteği gönderir. Kişisel veri veya telemetri iletmez; **Ayarlar → Güncellemeler** bölümünden kapatılabilir.
-- **Hava Durumu Widget'ı (İsteğe Bağlı):** Yalnızca Hava Durumu widget'ı eklendiyse çalışır. Otomatik konumda `ipwho.is` (yedek `get.geojs.io`), manuel şehir aramada `geocoding-api.open-meteo.com`, tahmin için `api.open-meteo.com` uç noktalarını çağırır. Widget'ı silerek tamamen kapatabilir veya manuel şehir modunu seçebilirsiniz.
+- **Güncelleme Kontrolü (İlk Çalıştırmada Tercihe Bağlı):** Başlangıçta güncelleme kontrolü **varsayılan olarak kapalıdır**; ilk kurulum sihirbazında veya **Ayarlar → Güncellemeler** bölümünde açıkça etkinleştirirseniz çalışır. Etkinleştirildiğinde (veya manuel kontrol edildiğinde) herkese açık GitHub Releases API'sine (`api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`, kullanıcı onaylı indirmede kurulum paketi ve `SHA256SUMS.txt`) ve yalnızca Microsoft Store sürümlerinde Microsoft Store DisplayCatalog API'sine (`displaycatalog.mp.microsoft.com`) salt okunur HTTPS isteği gönderir. Store sürümü yalnızca bildirim gösterir, Store dışından asla indirmez/kurmaz (Store Politikası 10.2.5). Kişisel veri veya telemetri iletmez.
+- **Hava Durumu Widget'ı (İsteğe Bağlı, Manuel Şehir Varsayılan):** Yalnızca Hava Durumu widget'ı eklendiyse çalışır ve **varsayılan olarak manuel şehir seçimi** kullanır (`geocoding-api.open-meteo.com` ve `api.open-meteo.com`; IP konum servislerine istek göndermez). IP ile otomatik konum (`ipwho.is`, yedek `get.geojs.io`) varsayılan olarak kapalıdır ve yalnızca widget ayarlarında açık onay verdiğinizde etkinleşir.
 - **WinGet Uygulama Güncellemeleri (Manuel):** Yalnızca Uygulamalar sekmesinde **Güncellemeleri Denetle / Güncelle** butonuna tıkladığınızda sisteminizdeki `winget.exe` aracını çalıştırır; arka planda otomatik çalışmaz.
 
 ### 5. İletişim

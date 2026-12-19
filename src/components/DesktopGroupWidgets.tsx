@@ -62,6 +62,11 @@ const UI: Record<
     retry: string;
     setCity: string;
     feelsLike: string;
+    selectCityPrompt: string;
+    autoConsentTitle: string;
+    autoConsentDesc: string;
+    autoConsentAllow: string;
+    autoConsentCancel: string;
   }
 > = {
   tr: {
@@ -86,6 +91,11 @@ const UI: Record<
     retry: 'Tekrar Dene',
     setCity: 'Şehir Seç',
     feelsLike: 'Hissedilen',
+    selectCityPrompt: 'Hava durumunu görmek için bir şehir seç.',
+    autoConsentTitle: 'IP ile otomatik konum onayı',
+    autoConsentDesc: 'Açıldığında IP adresin şehir tahmini için ipwho.is (yedek: geojs.io) servisine gönderilir. Manuel şehir aramasında IP paylaşılmaz.',
+    autoConsentAllow: 'Onayla ve Kullan',
+    autoConsentCancel: 'Vazgeç',
   },
   en: {
     all: 'All',
@@ -109,6 +119,11 @@ const UI: Record<
     retry: 'Retry',
     setCity: 'Set City',
     feelsLike: 'Feels',
+    selectCityPrompt: 'Choose a city to show local weather.',
+    autoConsentTitle: 'IP location consent',
+    autoConsentDesc: 'Enabling this sends your IP address to ipwho.is (fallback: geojs.io) to estimate your city. Manual city selection does not use IP lookup.',
+    autoConsentAllow: 'Allow IP Location',
+    autoConsentCancel: 'Cancel',
   },
   de: {
     all: 'Alle',
@@ -132,6 +147,11 @@ const UI: Record<
     retry: 'Erneut versuchen',
     setCity: 'Stadt wählen',
     feelsLike: 'Gefühlt',
+    selectCityPrompt: 'Wähle eine Stadt, um das Wetter anzuzeigen.',
+    autoConsentTitle: 'Zustimmung für IP-Standort',
+    autoConsentDesc: 'Bei Aktivierung wird deine IP-Adresse zur Stadterkennung an ipwho.is (Fallback: geojs.io) gesendet. Die manuelle Stadtsuche nutzt keine IP-Abfrage.',
+    autoConsentAllow: 'IP-Standort erlauben',
+    autoConsentCancel: 'Abbrechen',
   },
   es: {
     all: 'Todo',
@@ -155,6 +175,11 @@ const UI: Record<
     retry: 'Reintentar',
     setCity: 'Elegir ciudad',
     feelsLike: 'Sensación',
+    selectCityPrompt: 'Elige una ciudad para ver el clima.',
+    autoConsentTitle: 'Consentimiento de ubicación por IP',
+    autoConsentDesc: 'Al activarlo, tu dirección IP se envía a ipwho.is (respaldo: geojs.io) para estimar tu ciudad. La búsqueda manual no usa tu IP.',
+    autoConsentAllow: 'Permitir ubicación IP',
+    autoConsentCancel: 'Cancelar',
   },
   fr: {
     all: 'Tout',
@@ -178,6 +203,11 @@ const UI: Record<
     retry: 'Réessayer',
     setCity: 'Choisir la ville',
     feelsLike: 'Ressenti',
+    selectCityPrompt: 'Choisissez une ville pour afficher la météo.',
+    autoConsentTitle: 'Consentement de localisation IP',
+    autoConsentDesc: 'L’activation envoie votre adresse IP à ipwho.is (secours : geojs.io) pour estimer votre ville. La sélection manuelle n’utilise pas votre IP.',
+    autoConsentAllow: 'Autoriser par IP',
+    autoConsentCancel: 'Annuler',
   },
   pt: {
     all: 'Tudo',
@@ -201,6 +231,11 @@ const UI: Record<
     retry: 'Tentar novamente',
     setCity: 'Definir cidade',
     feelsLike: 'Sensação',
+    selectCityPrompt: 'Escolha uma cidade para ver o clima.',
+    autoConsentTitle: 'Consentimento de localização por IP',
+    autoConsentDesc: 'Ao ativar, seu endereço IP é enviado para ipwho.is (alternativa: geojs.io) para estimar sua cidade. A seleção manual não usa seu IP.',
+    autoConsentAllow: 'Permitir localização IP',
+    autoConsentCancel: 'Cancelar',
   },
 };
 
@@ -450,20 +485,32 @@ export function WeatherWidgetBody({
 }) {
   const ui = UI[lang];
   const cfg: DesktopWeatherConfig = group.weatherConfig ?? {
-    mode: 'auto',
+    mode: 'manual',
+    autoLocationConsent: false,
     city: '',
     unit: 'c',
   };
+  const hasConfiguredLocation =
+    (cfg.mode === 'auto' && cfg.autoLocationConsent === true) ||
+    Boolean(cfg.city?.trim()) ||
+    (typeof cfg.latitude === 'number' && typeof cfg.longitude === 'number');
   const [data, setData] = useState<WeatherData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
+  const [autoConsentConfirmOpen, setAutoConsentConfirmOpen] = useState(false);
   const [cityQuery, setCityQuery] = useState('');
   const [cityResults, setCityResults] = useState<WeatherCityMatch[]>([]);
   const [searching, setSearching] = useState(false);
 
   const loadWeather = useCallback(
     async (force = false) => {
+      if (!hasConfiguredLocation) {
+        setData(null);
+        setError(null);
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
@@ -475,7 +522,7 @@ export function WeatherWidgetBody({
         setLoading(false);
       }
     },
-    [cfg.mode, cfg.city, cfg.latitude, cfg.longitude, ui.weatherLoadError]
+    [hasConfiguredLocation, cfg.mode, cfg.autoLocationConsent, cfg.city, cfg.latitude, cfg.longitude, ui.weatherLoadError]
   );
 
   useEffect(() => {
@@ -531,22 +578,6 @@ export function WeatherWidgetBody({
           </div>
         </div>
 
-        <button
-          type="button"
-          className={`dg-weather-auto-btn ${cfg.mode === 'auto' ? 'active' : ''}`}
-          onClick={async () => {
-            await window.kapsul.groups.weatherUpdateConfig(group.id, {
-              mode: 'auto',
-              city: '',
-            });
-            setConfigOpen(false);
-            window.kapsul.groups.setFocusable(false);
-          }}
-        >
-          <MapPin size={12} />
-          <span>{ui.useAutoLocation}</span>
-        </button>
-
         <div className="dg-todo-input-row">
           <input
             className="dg-pwd-input"
@@ -580,6 +611,7 @@ export function WeatherWidgetBody({
                 onClick={async () => {
                   await window.kapsul.groups.weatherUpdateConfig(group.id, {
                     mode: 'manual',
+                    autoLocationConsent: false,
                     city: c.name,
                     country: c.country,
                     latitude: c.latitude,
@@ -587,6 +619,7 @@ export function WeatherWidgetBody({
                   });
                   setCityResults([]);
                   setCityQuery('');
+                  setAutoConsentConfirmOpen(false);
                   setConfigOpen(false);
                   window.kapsul.groups.setFocusable(false);
                 }}
@@ -599,6 +632,64 @@ export function WeatherWidgetBody({
             ))}
           </div>
         )}
+
+        {autoConsentConfirmOpen ? (
+          <div
+            style={{
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: 8,
+              padding: '8px 9px',
+              background: 'rgba(255,255,255,0.05)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <strong style={{ fontSize: 11 }}>{ui.autoConsentTitle}</strong>
+            <span style={{ fontSize: 10.5, opacity: 0.85, lineHeight: 1.4 }}>{ui.autoConsentDesc}</span>
+            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="dg-pwd-btn ghost"
+                onClick={() => setAutoConsentConfirmOpen(false)}
+              >
+                {ui.autoConsentCancel}
+              </button>
+              <button
+                type="button"
+                className="dg-pwd-btn"
+                onClick={async () => {
+                  await window.kapsul.groups.weatherUpdateConfig(group.id, {
+                    mode: 'auto',
+                    autoLocationConsent: true,
+                    city: '',
+                  });
+                  setAutoConsentConfirmOpen(false);
+                  setConfigOpen(false);
+                  window.kapsul.groups.setFocusable(false);
+                }}
+              >
+                {ui.autoConsentAllow}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={`dg-weather-auto-btn ${cfg.mode === 'auto' && cfg.autoLocationConsent ? 'active' : ''}`}
+            onClick={() => {
+              if (cfg.mode === 'auto' && cfg.autoLocationConsent) {
+                setConfigOpen(false);
+                window.kapsul.groups.setFocusable(false);
+                return;
+              }
+              setAutoConsentConfirmOpen(true);
+            }}
+          >
+            <MapPin size={12} />
+            <span>{ui.useAutoLocation}</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -609,7 +700,7 @@ export function WeatherWidgetBody({
         <div className="dg-weather-loc">
           <MapPin size={11} />
           <span title={data ? `${data.city}${data.country ? `, ${data.country}` : ''}` : ''}>
-            {data ? data.city : cfg.city || ui.detecting}
+            {data ? data.city : cfg.city || (hasConfiguredLocation ? ui.detecting : ui.setCity)}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 3 }}>
@@ -632,7 +723,14 @@ export function WeatherWidgetBody({
         </div>
       </div>
 
-      {error && !data ? (
+      {!hasConfiguredLocation ? (
+        <div className="dg-widget-empty" style={{ gap: 8 }}>
+          <span>{ui.selectCityPrompt}</span>
+          <button type="button" className="dg-pwd-btn" onClick={() => setConfigOpen(true)}>
+            {ui.setCity}
+          </button>
+        </div>
+      ) : error && !data ? (
         <div className="dg-widget-empty" style={{ gap: 6 }}>
           <span>{error}</span>
           <div style={{ display: 'flex', gap: 6 }}>

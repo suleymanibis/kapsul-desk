@@ -4,6 +4,7 @@ dist-electron/
 release/
 release-*/
 store-assets/
+.vitest/
 *.log
 .DS_Store
 Thumbs.db

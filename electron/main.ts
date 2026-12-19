@@ -246,9 +246,10 @@ let overlayWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let currentMinimizeToTray = false;
-let currentAutoCheckUpdates = true;
+let currentAutoCheckUpdates = false;
+let currentUpdateCheckPrompted = false;
 let currentDesktopGroupsEnabled = false;
-let currentLanguage: AppLanguage = 'tr';
+let currentLanguage: AppLanguage = 'en';
 let cachedSavedProfiles: NamedZoneProfile[] = [];
 let cachedSavedGroupProfiles: NamedDesktopGroupProfile[] = [];
 let cachedActiveProfileId: string | null = null;
@@ -2671,7 +2672,25 @@ function registerIpcHandlers(): void {
     currentLanguage = updated.language;
     currentMinimizeToTray = updated.minimizeToTray;
     currentAutoCheckUpdates = updated.autoCheckUpdates;
+    currentUpdateCheckPrompted = updated.updateCheckPrompted !== false;
     currentUptimeAlertsEnabled = Boolean(updated.uptimeAlertsEnabled);
+
+    if (
+      patch.updateCheckPrompted === true &&
+      updated.autoCheckUpdates &&
+      process.env.KAPSUL_SMOKE_TEST !== '1' &&
+      !isQuitting
+    ) {
+      if (initialUpdateCheckTimer) {
+        clearTimeout(initialUpdateCheckTimer);
+      }
+      initialUpdateCheckTimer = setTimeout(() => {
+        initialUpdateCheckTimer = null;
+        if (currentAutoCheckUpdates && currentUpdateCheckPrompted && !isQuitting) {
+          void appUpdater.checkForUpdates({ silent: true });
+        }
+      }, 1500);
+    }
 
     if (
       patch.uptimeAlertsEnabled !== undefined ||
@@ -2854,6 +2873,7 @@ function registerIpcHandlers(): void {
       currentLanguage = nextData.settings.language;
       currentMinimizeToTray = nextData.settings.minimizeToTray;
       currentAutoCheckUpdates = nextData.settings.autoCheckUpdates;
+      currentUpdateCheckPrompted = nextData.settings.updateCheckPrompted !== false;
       currentUptimeAlertsEnabled = Boolean(nextData.settings.uptimeAlertsEnabled);
       cachedSavedProfiles = nextData.savedZoneProfiles;
       cachedSavedGroupProfiles = nextData.savedGroupProfiles ?? [];
@@ -3024,6 +3044,7 @@ app.whenReady().then(async () => {
   currentLanguage = data.settings.language;
   currentMinimizeToTray = data.settings.minimizeToTray;
   currentAutoCheckUpdates = data.settings.autoCheckUpdates;
+  currentUpdateCheckPrompted = data.settings.updateCheckPrompted !== false;
   currentDesktopGroupsEnabled = data.settings.desktopGroupsEnabled;
   currentUptimeAlertsEnabled = Boolean(data.settings.uptimeAlertsEnabled);
   cachedSavedProfiles = data.savedZoneProfiles;
@@ -3218,17 +3239,17 @@ app.whenReady().then(async () => {
   syncBackgroundServicesState();
 
   if (process.env.KAPSUL_SMOKE_TEST !== '1') {
-    if (data.settings.autoCheckUpdates) {
+    if (currentAutoCheckUpdates && currentUpdateCheckPrompted) {
       initialUpdateCheckTimer = setTimeout(() => {
         initialUpdateCheckTimer = null;
-        if (currentAutoCheckUpdates && !isQuitting) {
+        if (currentAutoCheckUpdates && currentUpdateCheckPrompted && !isQuitting) {
           void appUpdater.checkForUpdates({ silent: true });
         }
       }, 4000);
     }
 
     updateCheckInterval = setInterval(() => {
-      if (currentAutoCheckUpdates && !isQuitting) {
+      if (currentAutoCheckUpdates && currentUpdateCheckPrompted && !isQuitting) {
         void appUpdater.checkForUpdates({ silent: true });
       }
     }, UPDATE_POLL_INTERVAL_MS);

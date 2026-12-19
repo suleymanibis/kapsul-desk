@@ -65,6 +65,29 @@ export function isSafeSteamRedistPath(targetPath: string): boolean {
   return /\\steamapps\\common\\[^\\]+\\_commonredist(?:\\|$)/i.test(normalized);
 }
 
+const ALLOWED_WINDOWS_SUBDIRS = [
+  'temp',
+  'logs\\cbs',
+  'logs\\dism',
+  'softwaredistribution\\download',
+  'minidump',
+  'prefetch',
+];
+
+function isUnderWindowsRoot(normalized: string, winRoot: string): boolean {
+  return normalized === winRoot || normalized.startsWith(winRoot + '\\');
+}
+
+function isAllowedWindowsTempSubpath(normalized: string, winRoot: string): boolean {
+  for (const sub of ALLOWED_WINDOWS_SUBDIRS) {
+    // Only paths strictly INSIDE the allowlisted subdir are permitted (never the subdir itself)
+    if (normalized.startsWith(`${winRoot}\\${sub}\\`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isProtectedPath(targetPath: string): boolean {
   if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) {
     return true;
@@ -75,8 +98,12 @@ export function isProtectedPath(targetPath: string): boolean {
   const usersDir = path.dirname(homeDir).toLowerCase().replace(/[\\/]+$/, '');
   if (!normalized || /^[a-z]:$/.test(normalized)) return true;
   if (normalized === homeDir || normalized === usersDir) return true;
-  if (normalized === sysRoot || normalized === 'c:\\windows') return true;
-  if (normalized === `${sysRoot}\\explorer.exe` || normalized === 'c:\\windows\\explorer.exe') return true;
+  // Default-deny everything under SystemRoot / C:\Windows except explicit safe temp/log subdirectories
+  for (const winRoot of Array.from(new Set([sysRoot, 'c:\\windows']))) {
+    if (isUnderWindowsRoot(normalized, winRoot)) {
+      return !isAllowedWindowsTempSubpath(normalized, winRoot);
+    }
+  }
   if (normalized.includes('\\.git\\') || normalized.endsWith('\\.git')) return true;
   for (const prefix of getProtectedPrefixes()) {
     if (normalized === prefix || normalized.startsWith(prefix + '\\')) {

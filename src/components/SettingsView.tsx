@@ -1100,7 +1100,9 @@ export function SettingsView({
             <div className="settings-row-control">
               <ToggleSwitch
                 checked={settings.autoCheckUpdates}
-                onChange={(next) => void onUpdateSettings({ autoCheckUpdates: next })}
+                onChange={(next) =>
+                  void onUpdateSettings({ autoCheckUpdates: next, updateCheckPrompted: true })
+                }
                 label={t('toggleAutoCheckUpdates')}
               />
             </div>
@@ -1225,7 +1227,9 @@ export function SettingsView({
                   </>
                 )}
 
-                {updateState?.status === 'downloaded' && updateState.release && (
+                {updateState?.status === 'downloaded' &&
+                  updateState.release &&
+                  updateState.installMode !== 'store' && (
                   <button
                     className="btn btn-sm btn-primary"
                     onClick={() => void onInstallUpdate()}

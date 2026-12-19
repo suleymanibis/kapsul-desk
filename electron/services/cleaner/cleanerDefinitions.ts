@@ -247,6 +247,17 @@ export async function loadCustomCleanerRules(
           if (rawGlob) globPattern = rawGlob;
         }
 
+        if (rule.search !== 'file' && rule.search !== 'glob' && rule.search !== 'walk.files') continue;
+        if (
+          rule.command !== 'delete' &&
+          rule.command !== 'truncate' &&
+          rule.command !== 'json-prune' &&
+          rule.command !== 'ini-prune' &&
+          rule.command !== 'sqlite-vacuum'
+        ) {
+          continue;
+        }
+
         const safeJsonKeys = Array.isArray(rule.jsonKeys)
           ? rule.jsonKeys.filter(
               (k): k is string =>
@@ -255,16 +266,15 @@ export async function loadCustomCleanerRules(
                 !k.split('.').some((seg) => seg === '__proto__' || seg === 'constructor' || seg === 'prototype')
             )
           : undefined;
+        if (rule.command === 'json-prune' && (!safeJsonKeys || safeJsonKeys.length === 0)) continue;
+
+        const iniSection =
+          typeof rule.iniSection === 'string' && rule.iniSection.trim() ? rule.iniSection.trim() : undefined;
+        if (rule.command === 'ini-prune' && !iniSection) continue;
 
         const spec: CleanerActionSpec = {
-          search: rule.search === 'file' || rule.search === 'glob' ? rule.search : 'walk.files',
-          command:
-            rule.command === 'truncate' ||
-            rule.command === 'json-prune' ||
-            rule.command === 'ini-prune' ||
-            rule.command === 'sqlite-vacuum'
-              ? rule.command
-              : 'delete',
+          search: rule.search,
+          command: rule.command,
           paths: [expanded],
           globPattern,
           label: typeof rule.label === 'string' && rule.label.trim() ? rule.label.trim() : entry.name,
@@ -279,7 +289,7 @@ export async function loadCustomCleanerRules(
               ? Math.max(1, Math.min(6, Math.floor(rule.maxDepth)))
               : 3,
           jsonKeys: safeJsonKeys && safeJsonKeys.length > 0 ? safeJsonKeys : undefined,
-          iniSection: typeof rule.iniSection === 'string' && rule.iniSection.trim() ? rule.iniSection.trim() : undefined,
+          iniSection,
           iniKey: typeof rule.iniKey === 'string' && rule.iniKey.trim() ? rule.iniKey.trim() : undefined,
         };
 

@@ -24,6 +24,11 @@ const IP_GEO_TTL_MS = 6 * 60 * 60_000;
 const weatherCache = new Map<string, CachedWeather>();
 let ipGeoCache: CachedIpGeo | null = null;
 
+export function clearWeatherCaches(): void {
+  weatherCache.clear();
+  ipGeoCache = null;
+}
+
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 8000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -31,7 +36,7 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 8000): Promise<T
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'Kapsul-Desktop/1.9.7',
+        'User-Agent': 'Kapsul-Desktop',
         Accept: 'application/json',
       },
     });
@@ -165,22 +170,25 @@ export async function fetchWeatherForConfig(
   config: DesktopWeatherConfig,
   options?: { forceRefresh?: boolean; lang?: AppLanguage }
 ): Promise<WeatherData> {
+  const lang = options?.lang ?? 'en';
   let city = config.city?.trim() || '';
   let country = config.country?.trim() || '';
   let lat = config.latitude;
   let lon = config.longitude;
 
-  if (config.mode === 'manual' && (lat === undefined || lon === undefined) && city) {
-    const matches = await searchWeatherCities(city, options?.lang ?? 'tr');
-    if (matches.length > 0) {
-      city = matches[0].name;
-      country = matches[0].country;
-      lat = matches[0].latitude;
-      lon = matches[0].longitude;
+  if (config.mode === 'auto') {
+    if (config.autoLocationConsent !== true) {
+      const consentErrors: Record<AppLanguage, string> = {
+        tr: 'Otomatik IP konumu açık onay gerektirir. Şehir seçebilir veya ayarlardan IP konumunu onaylayabilirsin.',
+        en: 'Automatic IP location requires explicit consent. Choose a city manually or approve IP location in widget settings.',
+        de: 'Die automatische IP-Standorterkennung erfordert eine ausdrückliche Zustimmung. Wähle eine Stadt manuell oder bestätige den IP-Standort in den Widget-Einstellungen.',
+        es: 'La ubicación automática por IP requiere consentimiento explícito. Elige una ciudad manualmente o aprueba la ubicación por IP en los ajustes del widget.',
+        fr: 'La localisation automatique par IP nécessite un consentement explicite. Choisissez une ville manuellement ou autorisez la localisation IP dans les réglages du widget.',
+        pt: 'A localização automática por IP exige consentimento explícito. Escolha uma cidade manualmente ou aprove a localização por IP nas configurações do widget.',
+      };
+      throw new Error(consentErrors[lang] ?? consentErrors.en);
     }
-  }
 
-  if (config.mode === 'auto' || lat === undefined || lon === undefined) {
     const detected = await detectLocationByIp();
     if (detected) {
       city = detected.city;
@@ -188,18 +196,39 @@ export async function fetchWeatherForConfig(
       lat = detected.latitude;
       lon = detected.longitude;
     }
+  } else {
+    // Manual mode never sends IP to third-party geolocation services
+    if ((lat === undefined || lon === undefined) && city) {
+      const matches = await searchWeatherCities(city, lang);
+      if (matches.length > 0) {
+        city = matches[0].name;
+        country = matches[0].country;
+        lat = matches[0].latitude;
+        lon = matches[0].longitude;
+      }
+    }
   }
 
   if (lat === undefined || lon === undefined || !Number.isFinite(lat) || !Number.isFinite(lon)) {
-    const locationErrors: Record<AppLanguage, string> = {
-      tr: 'Konum algılanamadı. Şehir adını manuel olarak seçebilirsin.',
-      en: 'Could not determine location. Choose a city manually.',
-      de: 'Standort konnte nicht ermittelt werden. Wähle eine Stadt manuell aus.',
-      es: 'No se pudo determinar la ubicación. Selecciona una ciudad manualmente.',
-      fr: 'Impossible de déterminer la position. Sélectionnez une ville manuellement.',
-      pt: 'Não foi possível determinar a localização. Selecione uma cidade manualmente.',
-    };
-    throw new Error(locationErrors[options?.lang ?? 'tr'] ?? locationErrors.en);
+    const locationErrors: Record<AppLanguage, string> =
+      config.mode === 'manual'
+        ? {
+            tr: 'Hava durumunu görmek için bir şehir seç.',
+            en: 'Select a city to view the weather.',
+            de: 'Wähle eine Stadt aus, um das Wetter anzuzeigen.',
+            es: 'Selecciona una ciudad para ver el clima.',
+            fr: 'Sélectionnez une ville pour afficher la météo.',
+            pt: 'Selecione uma cidade para ver o clima.',
+          }
+        : {
+            tr: 'Konum algılanamadı. Şehir adını manuel olarak seçebilirsin.',
+            en: 'Could not determine location. Choose a city manually.',
+            de: 'Standort konnte nicht ermittelt werden. Wähle eine Stadt manuell aus.',
+            es: 'No se pudo determinar la ubicación. Selecciona una ciudad manualmente.',
+            fr: 'Impossible de déterminer la position. Sélectionnez une ville manuellement.',
+            pt: 'Não foi possível determinar a localização. Selecione uma cidade manualmente.',
+          };
+    throw new Error(locationErrors[lang] ?? locationErrors.en);
   }
 
   const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;

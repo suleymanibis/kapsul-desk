@@ -35,8 +35,20 @@ async function safeMove(from: string, to: string): Promise<void> {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === 'EXDEV') {
-      await fs.cp(from, to, { recursive: true, verbatimSymlinks: true });
-      await fs.rm(from, { recursive: true, force: true });
+      try {
+        await fs.cp(from, to, { recursive: true, verbatimSymlinks: true });
+      } catch (cpErr) {
+        // Roll back partial destination copy on ENOSPC or mid-copy I/O failure
+        await fs.rm(to, { recursive: true, force: true }).catch(() => {});
+        throw cpErr;
+      }
+      try {
+        await fs.rm(from, { recursive: true, force: true });
+      } catch (rmErr) {
+        // Source could not be removed (e.g. locked) -> clean up duplicate destination copy
+        await fs.rm(to, { recursive: true, force: true }).catch(() => {});
+        throw rmErr;
+      }
     } else {
       throw err;
     }
@@ -114,7 +126,24 @@ export async function applyPlannedMoves(params: {
       // Store deepest dirs first for clean removal on undo
       createdDirs: Array.from(createdDirsSet).sort((a, b) => b.length - a.length),
     };
-    await appendHistoryTransaction(tx);
+    try {
+      await appendHistoryTransaction(tx);
+    } catch (persistErr) {
+      // Failed to persist transaction log (e.g. full disk / ENOSPC): roll back moved files so no unrecoverable state remains
+      for (let i = executedMoves.length - 1; i >= 0; i--) {
+        const mv = executedMoves[i];
+        await safeMove(mv.to, mv.from).catch(() => {});
+      }
+      for (const dir of tx.createdDirs) {
+        try {
+          const entries = await fs.readdir(dir);
+          if (entries.length === 0) await fs.rmdir(dir);
+        } catch {
+          // ignore
+        }
+      }
+      throw persistErr;
+    }
   }
 
   return {
@@ -159,6 +188,12 @@ async function executeReversibleBatchMoves(
   const existingSteps: BatchStepItem[] = [];
   for (const step of steps) {
     if (!(await pathExists(step.src))) {
+      // Idempotent recovery: if a previous undo/redo was interrupted mid-batch (crash/power loss/lock)
+      // and this item is already at its destination, count it as already recovered rather than failing.
+      if (tempTag === 'undo' && (await pathExists(step.dst))) {
+        succeeded.set(step.index, step.dst);
+        continue;
+      }
       errors.push({
         path: step.src,
         message:
@@ -281,8 +316,12 @@ export async function undoHistoryTransaction(transactionId: string): Promise<Und
     }
   }
 
-  if (restoredCount > 0 || tx.moves.length === 0) {
+  // Only mark transaction as fully undone when zero errors remain;
+  // partial failure (e.g. locked file or ENOSPC) leaves tx.undone = false so retry can recover remaining items.
+  if (errors.length === 0 && (restoredCount > 0 || tx.moves.length === 0)) {
     await updateHistoryTransactionState(transactionId, true, updatedMoves);
+  } else if (restoredCount > 0) {
+    await updateHistoryTransactionState(transactionId, false, updatedMoves);
   }
 
   return {

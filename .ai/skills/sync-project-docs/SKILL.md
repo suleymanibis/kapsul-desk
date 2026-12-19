@@ -5,10 +5,10 @@ description: Update GEMINI.md, STATE.md, ARCHITECTURE.md, and DECISIONS.md to re
 
 # Sync Project Docs (`kapsul-desk`)
 
-## Hedef Dosyalar (Proje Kökü)
+## Hedef Dosyalar
 
-- `C:\Users\Windows10Pro\.gemini\antigravity\scratch\kapsul-desk\GEMINI.md`
-- `C:\Users\Windows10Pro\.gemini\antigravity\scratch\kapsul-desk\STATE.md`
+- `C:\Users\Windows10Pro\.gemini\antigravity\scratch\kapsul-desk\.ai\GEMINI.md`
+- `C:\Users\Windows10Pro\.gemini\antigravity\scratch\kapsul-desk\.ai\STATE.md`
 - `C:\Users\Windows10Pro\.gemini\antigravity\scratch\kapsul-desk\ARCHITECTURE.md`
 - `C:\Users\Windows10Pro\.gemini\antigravity\scratch\kapsul-desk\DECISIONS.md`
 
