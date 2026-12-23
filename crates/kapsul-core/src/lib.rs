@@ -6,6 +6,8 @@ pub mod crypto;
 pub mod diagnostics;
 pub mod disk_analyzer;
 pub mod folder_organizer;
+pub mod group_layout;
+pub mod groups;
 pub mod health;
 pub mod leftover_scanner;
 pub mod move_executor;
@@ -13,9 +15,41 @@ pub mod safety;
 pub mod storage;
 pub mod types;
 pub mod undo_redo;
+pub mod updater;
 pub mod uptime;
 pub mod usage;
 pub mod winget;
+
+pub use group_layout::{
+    DESKTOP_GROUP_COLORS, GroupBox, GroupTemplateSlotSpec, LAYOUT_EDGE_MARGIN, LAYOUT_GRID_SIZE,
+    LAYOUT_HEADER_HEIGHT, LAYOUT_MIN_GAP, LAYOUT_MIN_HEIGHT, LAYOUT_MIN_WIDTH, LayoutWorkArea,
+    ResolvedGroupAppearance, apply_appearance_patch, boxes_overlap, build_desktop_plan,
+    classify_desktop_icon, compute_zone_layout_plan, default_zones_for_pattern,
+    extract_appearance_for_profile, find_free_slot_in_zone, find_nearest_free_position,
+    get_effective_group_height, get_group_template_slots, is_icon_inside_zone,
+    is_point_outside_all_groups, pick_non_overlapping_group_coords, pick_zone_for_icon,
+    resolve_desktop_group_reflow, resolve_group_appearance, resolve_group_drag_position,
+    resolve_group_resize, snap_coordinate_to_grid, snap_size_to_grid,
+};
+pub use groups::{
+    DesktopGroupManager, GroupAddItemsOutcome, GroupAddSystemIconsOutcome, GroupCreateOutcome,
+    GroupDeleteOutcome, GroupEmergencyResetOutcome, GroupPasswordOutcome, GroupRemoveItemOutcome,
+    GroupRestoreAllOutcome, GroupStyleApplyOutcome, MAX_DESKTOP_GROUPS, MAX_TODO_GROUPS,
+    MAX_WEATHER_GROUPS, SYSTEM_DESKTOP_ICONS, SystemIconMeta, build_desktop_item_profile_key,
+    build_group_profile_slots_from_groups, get_system_icon_label, is_direct_child_of_dir,
+    is_ignored_desktop_entry_name, is_widget_group, pick_desktop_group_for_item,
+    resolve_visible_system_icon_ids, system_icon_id_slug, system_icon_meta,
+};
+pub use updater::{
+    DOWNLOAD_STALL_TIMEOUT_SECS, ExeVerificationResult, GITHUB_OWNER, GITHUB_REPO,
+    GitHubReleaseAsset, LATEST_RELEASE_API, LATEST_RELEASE_WEB_URL, MAX_CHECKSUM_BYTES,
+    MICROSOFT_STORE_CATALOG_API, MICROSOFT_STORE_DEEP_LINK, MICROSOFT_STORE_PFN_PREFIX,
+    MICROSOFT_STORE_PRODUCT_ID, MICROSOFT_STORE_UPDATES_URI, MICROSOFT_STORE_WEB_URL,
+    ParsedSemver, RELEASES_PAGE_URL, StoreCatalogResult, cleanup_update_cache, compare_semver,
+    compute_file_sha256, is_trusted_download_url, normalize_store_version, normalize_version,
+    parse_content_range_start, parse_semver, parse_sha256_sums, parse_store_catalog_version,
+    sanitize_asset_filename, select_release_asset, verify_windows_executable,
+};
 
 pub use apps::{
     RawAppEntry, classify_system_criticality, clean_icon_path, estimate_startup_impact,
@@ -75,40 +109,45 @@ pub use storage::{
     SaveGroupProfileInput, SaveZoneProfileInput, StorageError, StorageManager, now_iso,
 };
 pub use types::{
-    ActiveZoneProfile, AddStartupAppInput, AppCategoryId, AppLanguage, AppLaunchResult,
-    AppLaunchType, AppScanResult, AppScanStats, AppSettings, AppSettingsPatch, AppSource,
-    AppTheme, AppUninstallMethod, AppUninstallResult, AppUsageSummary, ApplyPlanResult,
-    AutoLaunchMode, AutoLaunchState, AutoLaunchStatus, AutoWatchEvent, BackupExportResult,
-    BackupImportResult, BackupImportSummary, BucketSummary, BulkRenameCaseMode, BulkRenameOptions,
-    BulkRenamePreviewItem, BulkRenameResult, CustomFolderRule, DefaultCleanMode,
-    DesktopGroupAppearanceFields, DesktopGroupBorderStyle, DesktopGroupHeaderIcon,
-    DesktopGroupHeaderStyle, DesktopGroupIconSize, DesktopGroupItem, DesktopGroupItemStorageMode,
-    DesktopGroupKind, DesktopGroupProfileSlot, DesktopGroupRect, DesktopGroupShadowStyle,
-    DesktopGroupSortOrder, DesktopGroupSurfaceTheme, DesktopGroupTitleAlign,
-    DesktopGroupViewMode, DesktopGroupWindow, DesktopTodoItem, DesktopViewSnapshot,
-    DesktopWeatherConfig, DesktopWeatherMode, DesktopWeatherUnit, DesktopZoneDef,
-    DesktopZoneSnapshot, DesktopZoneSnapshotIcon, DiagnosticsExportResult, DiskAnalysisResult,
-    DiskCleanResult, DuplicateFileItem, DuplicateGroup, FolderAnalyzeOptions,
+    ActiveWallpaperInfo, ActiveZoneProfile, AddStartupAppInput, AntiScrambleStatus, AppCategoryId,
+    AppLanguage, AppLaunchResult, AppLaunchType, AppScanResult, AppScanStats, AppSettings,
+    AppSettingsPatch, AppSource, AppTheme, AppUninstallMethod, AppUninstallResult, AppUsageSummary,
+    ApplyPlanResult, ApplyZoneLayoutResult, AutoLaunchMode, AutoLaunchState, AutoLaunchStatus,
+    AutoWatchEvent, AutoWatchStatus, BackupExportResult, BackupImportResult, BackupImportSummary,
+    BucketSummary, BulkRenameCaseMode, BulkRenameOptions, BulkRenamePreviewItem, BulkRenameResult,
+    ComputedDesktopZone, CreateDesktopGroupParams, CustomFolderRule, DefaultCleanMode,
+    DesktopAnalyzeResult, DesktopGroupAppearanceFields, DesktopGroupBorderStyle,
+    DesktopGroupHeaderIcon, DesktopGroupHeaderStyle, DesktopGroupIconSize, DesktopGroupItem,
+    DesktopGroupItemStorageMode, DesktopGroupKind, DesktopGroupProfileSlot, DesktopGroupRect,
+    DesktopGroupShadowStyle, DesktopGroupSortOrder, DesktopGroupSurfaceTheme,
+    DesktopGroupTemplateId, DesktopGroupTitleAlign, DesktopGroupUpdatePatch, DesktopGroupViewMode,
+    DesktopGroupWindow, DesktopGroupsState, DesktopItem, DesktopPatternId, DesktopTodoItem,
+    DesktopViewSnapshot, DesktopWeatherConfig, DesktopWeatherConfigPatch, DesktopWeatherMode,
+    DesktopWeatherUnit, DesktopZoneDef, DesktopZoneRestoreResult, DesktopZoneSnapshot,
+    DesktopZoneSnapshotIcon, DiagnosticsExportResult, DiskAnalysisResult, DiskCleanResult,
+    DisplayResolution, DuplicateFileItem, DuplicateGroup, FolderAnalyzeOptions,
     FolderAutoWatchEvent, FolderAutoWatchMode, FolderAutoWatchStatus, FolderBreakdownItem,
     FolderMode, FolderStats, HighImpactStartupSummary, HistoryMove, HistoryTransaction,
-    HistoryTransactionKind, InstalledApp, JunkActionCommandKind, JunkCategoryGroup,
+    HistoryTransactionKind, IconSpacing, InstalledApp, JunkActionCommandKind, JunkCategoryGroup,
     JunkCategoryId, JunkCategoryScan, JunkCleanMode, JunkCleanProgress, JunkCleanResult,
     JunkFileEntry, JunkRisk, JunkScanResult, JunkSubBreakdown, KapsulBackupPayload, LargeFileItem,
     LeftoverCandidate, LeftoverCleanResult, LeftoverConfidence, LeftoverRootKind,
-    LeftoverScanResult, LiveDesktopIconCoord, MovePathError, NamedDesktopGroupProfile,
-    NamedZoneProfile, OrganizePlan, PcHealthStatus, PcHealthSummary, PersistedUserData,
-    PhysicalRegionRect, PlannedMove, PortableAppSettings, PositionIconTarget, PositionIconsResult,
-    QuickPaths, RedoResult, RuntimeAboutInfo, SemanticDesktopGroup, SkippedEntry,
-    StaleNodeModulesEntry, StaleNodeModulesScanResult, StartupAppEntry, StartupImpact,
-    StartupOpResult, StartupScope, StoreUpdateAvailability, SubfolderCategoryGroup,
-    SubfolderEntry, SystemCriticalLevel, SystemCriticalReasonKey, SystemDesktopIconId,
-    SystemDriveInfo, SystemDriveType, SystemTelemetry, UndoRedoActionResult, UndoRedoDirection,
-    UndoRedoStatus, UndoResult, UnusedHeavyAppEntry, UpdateInstallMode, UpdateReleaseInfo,
-    UpdateState, UpdateStatus, UptimeAlertStatus, UptimeNotificationPayload, UsageRange,
-    UsageSnapshot, UsageTimelinePoint, WingetAvailability, WingetBatchUpgradeResult,
+    LeftoverScanResult, LiveDesktopIcon, LiveDesktopIconCoord, LiveDesktopState, MovePathError,
+    NamedDesktopGroupProfile, NamedZoneProfile, OrganizePlan, OrganizePlanOptions, PcHealthStatus,
+    PcHealthSummary, PersistedUserData, PhysicalRegionRect, PlannedMove, PortableAppSettings,
+    PositionIconTarget, PositionIconsResult, QuickPaths, RedoResult, RuntimeAboutInfo,
+    SemanticDesktopGroup, SkippedEntry, StaleNodeModulesEntry, StaleNodeModulesScanResult,
+    StartupAppEntry, StartupImpact, StartupOpResult, StartupScope, StoreUpdateAvailability,
+    SubfolderCategoryGroup, SubfolderEntry, SystemCriticalLevel, SystemCriticalReasonKey,
+    SystemDesktopIconId, SystemDriveInfo, SystemDriveType, SystemTelemetry, UndoRedoActionResult,
+    UndoRedoDirection, UndoRedoStatus, UndoResult, UnusedHeavyAppEntry, UpdateInstallMode,
+    UpdateReleaseInfo, UpdateState, UpdateStatus, UptimeAlertStatus, UptimeNotificationPayload,
+    UsageRange, UsageSnapshot, UsageTimelinePoint, WallpaperObjectFit, WeatherCityMatch,
+    WeatherData, WeatherForecastDay, WingetAvailability, WingetBatchUpgradeResult,
     WingetCheckResult, WingetUpgradeItem, WingetUpgradeProgress, WingetUpgradeProgressStatus,
-    WingetUpgradeResult, ZonePatternId, ZoneVisualStyle, ZoneWallpaperTheme,
-    default_custom_folder_rules, scale_group_rects_to_physical,
+    WingetUpgradeResult, WorkAreaRect, ZoneIconPlacement, ZoneLayoutPlan, ZonePatternId,
+    ZoneVisualStyle, ZoneWallpaperTheme, default_custom_folder_rules,
+    scale_group_rects_to_physical,
 };
 pub use health::{PcHealthBuildInput, build_pc_health_summary};
 pub use leftover_scanner::{

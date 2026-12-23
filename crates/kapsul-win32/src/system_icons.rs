@@ -1,0 +1,225 @@
+use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
+use std::process::Command;
+
+use kapsul_core::{
+    SystemDesktopIconId, resolve_visible_system_icon_ids, system_icon_meta,
+};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const HIDE_ICONS_NEW_START_PANEL: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel";
+const HIDE_ICONS_CLASSIC_START_MENU: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\ClassicStartMenu";
+
+/// Reads `HKCU\...\HideDesktopIcons\NewStartPanel` natively via Win32 Registry API (0 PowerShell).
+pub fn read_visible_system_desktop_icons() -> Vec<SystemDesktopIconId> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, RegCloseKey, RegEnumValueW, RegOpenKeyExW,
+        };
+        use windows::core::HSTRING;
+
+        let mut values = HashMap::new();
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(HIDE_ICONS_NEW_START_PANEL),
+                0,
+                KEY_READ,
+                &mut hkey,
+            )
+            .is_ok()
+            {
+                let mut idx = 0u32;
+                let mut name_buf = [0u16; 128];
+                let mut data = 0u32;
+                loop {
+                    let mut name_len = name_buf.len() as u32;
+                    let mut val_type = 0u32;
+                    let mut data_len = std::mem::size_of::<u32>() as u32;
+                    let res = RegEnumValueW(
+                        hkey,
+                        idx,
+                        windows::core::PWSTR(name_buf.as_mut_ptr()),
+                        &mut name_len,
+                        None,
+                        Some(&mut val_type),
+                        Some(&mut data as *mut u32 as *mut u8),
+                        Some(&mut data_len),
+                    );
+                    if res.is_err() {
+                        break;
+                    }
+                    if val_type == REG_DWORD.0 {
+                        let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+                        if name.starts_with('{') && name.ends_with('}') {
+                            values.insert(name, data);
+                        }
+                    }
+                    idx += 1;
+                }
+                let _ = RegCloseKey(hkey);
+            }
+        }
+        resolve_visible_system_icon_ids(&values)
+    }
+
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Hides or shows Windows System Desktop Icons natively in HKCU and triggers an immediate
+/// Explorer desktop refresh via `SHChangeNotify` + `SHELLDLL_DefView` `WM_COMMAND 0x7103`.
+pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool) -> bool {
+    if ids.is_empty() {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
+        use windows::Win32::System::Registry::{
+            HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, RegCloseKey,
+            RegCreateKeyExW, RegSetValueExW,
+        };
+        use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, FindWindowExW, FindWindowW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+            WM_COMMAND,
+        };
+        use windows::core::{HSTRING, PCWSTR, w};
+
+        let val: u32 = if hidden { 1 } else { 0 };
+        let val_bytes = val.to_le_bytes();
+
+        unsafe {
+            for subkey in [HIDE_ICONS_NEW_START_PANEL, HIDE_ICONS_CLASSIC_START_MENU] {
+                let mut hkey = HKEY::default();
+                if RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(subkey),
+                    0,
+                    None,
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_WRITE,
+                    None,
+                    &mut hkey,
+                    None,
+                )
+                .is_ok()
+                {
+                    for &id in ids {
+                        let clsid = system_icon_meta(id).clsid;
+                        let name = HSTRING::from(clsid);
+                        let _ = RegSetValueExW(
+                            hkey,
+                            PCWSTR(name.as_ptr()),
+                            0,
+                            REG_DWORD,
+                            Some(&val_bytes),
+                        );
+                    }
+                    let _ = RegCloseKey(hkey);
+                }
+            }
+
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+
+            let progman = FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default();
+            let mut def_view = if !progman.0.is_null() {
+                FindWindowExW(progman, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null())
+                    .unwrap_or_default()
+            } else {
+                HWND::default()
+            };
+
+            if def_view.0.is_null() {
+                unsafe extern "system" fn enum_find(hwnd: HWND, lparam: LPARAM) -> BOOL {
+                    let child =
+                        FindWindowExW(hwnd, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null())
+                            .unwrap_or_default();
+                    if !child.0.is_null() {
+                        let out = lparam.0 as *mut HWND;
+                        if !out.is_null() {
+                            *out = child;
+                        }
+                        return BOOL(0);
+                    }
+                    BOOL(1)
+                }
+                let _ = EnumWindows(
+                    Some(enum_find),
+                    LPARAM(&mut def_view as *mut HWND as isize),
+                );
+            }
+
+            if !def_view.0.is_null() {
+                let mut res = 0usize;
+                let _ = SendMessageTimeoutW(
+                    def_view,
+                    WM_COMMAND,
+                    WPARAM(0x7103),
+                    LPARAM(0),
+                    SMTO_ABORTIFHUNG,
+                    500,
+                    Some(&mut res),
+                );
+            }
+        }
+        true
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (ids, hidden);
+        false
+    }
+}
+
+pub fn launch_system_desktop_icon(id: SystemDesktopIconId) -> Result<(), String> {
+    let mut cmd = match id {
+        SystemDesktopIconId::ThisPc => {
+            let mut c = Command::new("explorer.exe");
+            c.arg("shell:MyComputerFolder");
+            c
+        }
+        SystemDesktopIconId::RecycleBin => {
+            let mut c = Command::new("explorer.exe");
+            c.arg("shell:RecycleBinFolder");
+            c
+        }
+        SystemDesktopIconId::ControlPanel => Command::new("control.exe"),
+        SystemDesktopIconId::UserFiles => {
+            let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into());
+            let mut c = Command::new("explorer.exe");
+            c.arg(home);
+            c
+        }
+        SystemDesktopIconId::Network => {
+            let mut c = Command::new("explorer.exe");
+            c.arg("shell:NetworkPlacesFolder");
+            c
+        }
+    };
+    cmd.creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub fn show_item_in_explorer(item_path: &str) -> Result<(), String> {
+    if item_path.is_empty() {
+        return Err("Empty path".into());
+    }
+    Command::new("explorer.exe")
+        .arg(format!("/select,\"{item_path}\""))
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}

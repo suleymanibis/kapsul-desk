@@ -6,15 +6,53 @@ mod windows;
 
 use std::sync::Arc;
 
-use kapsul_core::{DesktopGroupRect, PositionIconTarget};
+use kapsul_core::{
+    AppSettingsPatch, CreateDesktopGroupParams, DesktopGroupKind, DesktopGroupRect,
+    PositionIconTarget,
+};
+use kapsul_win32::shell_links::{reconcile_start_menu_aumid, register_windows_aumid_registry};
 use kapsul_win32::store_identity::ProcessIdentity;
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
+use crate::ipc::desktop::{broadcast_groups_changed, get_primary_work_area_dips};
 use crate::services::folder_watcher::FolderWatcherConfig;
 use crate::services::uptime_service::UptimeConfig;
 use crate::state::AppState;
 use crate::tray::ensure_tray;
-use crate::windows::{create_or_show_main_window, ensure_overlay_window};
+use crate::windows::{create_or_show_main_window, ensure_overlay_window, sync_overlay_visibility};
+
+fn handle_context_menu_cli_action(app: &AppHandle, state: &AppState, argv: &[String]) -> bool {
+    let kind = if argv.iter().any(|a| a == "--new-todo-group") {
+        Some(DesktopGroupKind::Todo)
+    } else if argv.iter().any(|a| a == "--new-weather-group") {
+        Some(DesktopGroupKind::Weather)
+    } else if argv.iter().any(|a| a == "--new-desktop-group") {
+        Some(DesktopGroupKind::Files)
+    } else {
+        None
+    };
+
+    let Some(kind) = kind else {
+        return false;
+    };
+
+    let _ = state.storage.update_app_settings(AppSettingsPatch {
+        desktop_groups_enabled: Some(true),
+        ..Default::default()
+    });
+    let wa = get_primary_work_area_dips(state);
+    let lang = state.current_language();
+    let _ = state.groups.create_group(
+        CreateDesktopGroupParams {
+            kind: Some(kind),
+            ..Default::default()
+        },
+        wa,
+        lang,
+    );
+    broadcast_groups_changed(app, state);
+    true
+}
 
 fn run_automated_spike_verification(app: &AppHandle, state: &AppState) -> Result<(), String> {
     // 1. Verify STA COM IFolderView2 read + safe no-op round-trip reposition.
@@ -150,10 +188,17 @@ pub fn run(identity: ProcessIdentity) {
     // Register single-instance lock for normal runs (skipped during isolated --spike runs).
     if !spike_mode {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(state) = app.try_state::<AppState>() {
+                if handle_context_menu_cli_action(app, &state, &argv) {
+                    return;
+                }
+            }
             let open_palette = argv.iter().any(|a| a == "--palette");
             let _ = create_or_show_main_window(app, open_palette);
         }));
     }
+
+    let startup_args = args.clone();
 
     let app = builder
         .manage(app_state)
@@ -228,6 +273,66 @@ pub fn run(identity: ProcessIdentity) {
             ipc::health_get_summary,
             ipc::uptime_status,
             ipc::uptime_test,
+            ipc::desktop_analyze,
+            ipc::desktop_plan,
+            ipc::desktop_apply,
+            ipc::zones_read_state,
+            ipc::zones_plan,
+            ipc::zones_apply,
+            ipc::zones_snapshots,
+            ipc::zones_get_active_profile,
+            ipc::zones_list_profiles,
+            ipc::zones_save_profile,
+            ipc::zones_delete_profile,
+            ipc::zones_apply_profile,
+            ipc::zones_restore,
+            ipc::zones_pick_image,
+            ipc::groups_get_state,
+            ipc::groups_create,
+            ipc::groups_update,
+            ipc::groups_apply_style_to_all,
+            ipc::groups_add_items,
+            ipc::groups_add_system_icons,
+            ipc::groups_refresh,
+            ipc::groups_remove_item,
+            ipc::groups_drop_out_to_desktop,
+            ipc::groups_move_item,
+            ipc::groups_delete,
+            ipc::groups_restore_all,
+            ipc::groups_set_password,
+            ipc::groups_recover_password,
+            ipc::groups_emergency_reset_legacy,
+            ipc::groups_remove_password,
+            ipc::groups_unlock,
+            ipc::groups_lock,
+            ipc::groups_apply_template,
+            ipc::groups_list_profiles,
+            ipc::groups_save_profile,
+            ipc::groups_delete_profile,
+            ipc::groups_apply_profile,
+            ipc::groups_todo_add,
+            ipc::groups_todo_toggle,
+            ipc::groups_todo_delete,
+            ipc::groups_weather_update_config,
+            ipc::groups_weather_fetch,
+            ipc::groups_weather_search_cities,
+            ipc::groups_get_wallpaper,
+            ipc::groups_get_wallpaper_info,
+            ipc::groups_open_item,
+            ipc::groups_show_item_in_folder,
+            ipc::groups_sync_regions,
+            ipc::groups_set_interactive_mode,
+            ipc::groups_set_focusable,
+            ipc::groups_send_to_bottom,
+            ipc::autowatch_status,
+            ipc::antiscramble_status,
+            ipc::antiscramble_restore_now,
+            ipc::updater_get_state,
+            ipc::updater_check,
+            ipc::updater_download,
+            ipc::updater_cancel,
+            ipc::updater_install,
+            ipc::updater_skip,
             ipc::spike_overlay_sync_regions,
             ipc::spike_overlay_set_interactive,
             ipc::spike_overlay_set_focusable,
@@ -269,8 +374,54 @@ pub fn run(identity: ProcessIdentity) {
             ipc::seed_history_undo_stack(&state);
             ipc::wire_folder_watcher_events(handle.clone(), &state);
             state.uptime.attach_app(handle.clone());
+            state.updater.attach_app(handle.clone());
+
+            // Wire Desktop Watcher & Anti-Scramble event broadcasters
+            {
+                let h_ev = handle.clone();
+                let h_grp = handle.clone();
+                state.desktop_watcher.set_callbacks(
+                    Arc::new(move |ev| {
+                        let _ = h_ev.emit("autowatch:event", &ev);
+                    }),
+                    Arc::new(move || {
+                        if let Some(st) = h_grp.try_state::<AppState>() {
+                            broadcast_groups_changed(&h_grp, &st);
+                        }
+                    }),
+                );
+
+                let h_as = handle.clone();
+                state.anti_scramble.set_on_restored(Arc::new(move |payload| {
+                    let _ = h_as.emit("antiscramble:restored", &payload);
+                }));
+            }
 
             if !is_smoke {
+                // Reconcile Start Menu Kapsul.lnk AUMID + HKCU AppUserModelId registry in background
+                let id_copy = state.identity.clone();
+                std::thread::spawn(move || {
+                    if let Ok(exe) = std::env::current_exe() {
+                        let exe_str = exe.to_string_lossy().into_owned();
+                        if let Some(aumid) = id_copy.aumid.as_deref() {
+                            register_windows_aumid_registry(
+                                aumid,
+                                "Kapsül",
+                                &exe_str,
+                                id_copy.is_store_package,
+                            );
+                            let _ = reconcile_start_menu_aumid(
+                                aumid,
+                                &exe_str,
+                                &exe_str,
+                                "Kapsül",
+                                id_copy.is_store_package,
+                                !cfg!(debug_assertions),
+                            );
+                        }
+                    }
+                });
+
                 let data = state.storage.load_user_data();
                 state.usage.start();
                 state.uptime.configure(UptimeConfig {
@@ -280,13 +431,14 @@ pub fn run(identity: ProcessIdentity) {
                     interval_minutes: data.settings.uptime_interval_minutes,
                     lang: data.settings.language,
                 });
+
                 if data.settings.auto_watch_folder {
                     state.folder_watcher.configure(
                         Arc::clone(&state.storage),
                         FolderWatcherConfig {
                             enabled: true,
-                            target_path: Some(data.settings.auto_watch_folder_path),
-                            target_paths: data.settings.auto_watch_folder_paths,
+                            target_path: Some(data.settings.auto_watch_folder_path.clone()),
+                            target_paths: data.settings.auto_watch_folder_paths.clone(),
                             mode: data.settings.auto_watch_folder_mode,
                             prefix_numbers: data.settings.auto_watch_folder_prefix_numbers,
                             delay_ms: Some(data.settings.auto_watch_delay_ms),
@@ -294,6 +446,48 @@ pub fn run(identity: ProcessIdentity) {
                         },
                     );
                 }
+
+                if data.settings.auto_watch_desktop {
+                    state
+                        .desktop_watcher
+                        .set_delay_ms(data.settings.auto_watch_delay_ms);
+                    state.desktop_watcher.start(
+                        Arc::clone(&state.storage),
+                        Arc::clone(&state.groups),
+                        Arc::clone(&state.desktop_icons),
+                    );
+                }
+
+                if data.settings.anti_scramble_desktop {
+                    state.anti_scramble.configure(
+                        true,
+                        Arc::clone(&state.storage),
+                        Arc::clone(&state.desktop_icons),
+                    );
+                }
+
+                // Start native wallpaper watcher when Desktop Groups overlay is enabled
+                if data.settings.desktop_groups_enabled {
+                    if let Ok(mut ww) = state.wallpaper_watcher.lock() {
+                        let h_wp = handle.clone();
+                        ww.start(move |info| {
+                            let _ = h_wp.emit("groups:wallpaper-changed", &info.data_url);
+                            let _ = h_wp.emit("groups:wallpaper-info-changed", &info);
+                        });
+                    }
+                    sync_overlay_visibility(&handle, &state);
+                }
+
+                // Startup update check runs ONLY if user explicitly opted in (`autoCheckUpdates: true`)
+                if data.settings.auto_check_updates {
+                    let updater = Arc::clone(&state.updater);
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                        let _ = updater.check_for_updates(true).await;
+                    });
+                }
+
+                let _ = handle_context_menu_cli_action(&handle, &state, &startup_args);
             }
 
             // On --autostart in tray mode, never create the main WebView2 (~5–10 MB RAM).
@@ -335,9 +529,14 @@ pub fn run(identity: ProcessIdentity) {
         RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.folder_watcher.stop();
+                state.desktop_watcher.stop();
+                state.anti_scramble.stop();
                 state.usage.stop();
                 state.uptime.stop();
                 state.winget.cancel_batch();
+                if let Ok(mut ww) = state.wallpaper_watcher.lock() {
+                    ww.stop();
+                }
                 if let Ok(mut bridge) = state.overlay.lock() {
                     bridge.detach();
                 }

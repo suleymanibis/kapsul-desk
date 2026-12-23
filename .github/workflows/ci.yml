@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - feat/rust-migration
   pull_request:
     branches:
       - main
+      - feat/rust-migration
   workflow_dispatch:
 
 permissions:
@@ -18,9 +20,9 @@ concurrency:
 
 jobs:
   verify:
-    name: Typecheck, Test & Build (Windows)
+    name: Typecheck, Test, Clippy & Build (Windows)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -32,17 +34,31 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
       - name: Install dependencies
         run: npm ci
 
       - name: TypeScript typecheck
         run: npm run typecheck
 
-      - name: Run unit & integration tests
+      - name: Run Vitest unit & integration tests
         run: npm test
 
-      - name: Build production bundles
+      - name: Build production frontend bundles
         run: npm run build
+
+      - name: Rust clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
 
       - name: Verify compiled outputs
         shell: pwsh
@@ -50,4 +66,4 @@ jobs:
           if (-not (Test-Path "dist/index.html")) { throw "Missing dist/index.html" }
           if (-not (Test-Path "dist-electron/electron/main.js")) { throw "Missing dist-electron/electron/main.js" }
           if (-not (Test-Path "dist-electron/electron/preload.js")) { throw "Missing dist-electron/electron/preload.js" }
-          Write-Host "CI build artifacts verified."
+          Write-Host "CI Node + Rust verification passed."

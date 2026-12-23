@@ -2,16 +2,22 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use kapsul_core::{
-    AppLanguage, AppSettings, AppTheme, CleanerWorker, StorageManager, UndoRedoManager,
+    AppLanguage, AppSettings, AppTheme, CleanerWorker, DesktopGroupManager, StorageManager,
+    UndoRedoManager,
 };
 use kapsul_win32::desktop_icons::DesktopIconService;
 use kapsul_win32::overlay_bridge::OverlayBridge;
 use kapsul_win32::paths::get_kapsul_state_dir;
 use kapsul_win32::store_identity::ProcessIdentity;
+use kapsul_win32::wallpaper::WallpaperWatcher;
 
+use crate::services::anti_scramble::AntiScrambleService;
+use crate::services::desktop_watcher::DesktopAutoWatcher;
 use crate::services::folder_watcher::FolderAutoWatcher;
+use crate::services::updater::AppUpdaterService;
 use crate::services::uptime_service::UptimeService;
 use crate::services::usage_service::UsageService;
+use crate::services::weather::WeatherService;
 use crate::services::winget::WingetService;
 
 pub struct RuntimeFlags {
@@ -47,14 +53,20 @@ impl RuntimeFlags {
 pub struct AppState {
     pub storage: Arc<StorageManager>,
     pub undo_redo: UndoRedoManager,
+    pub groups: Arc<DesktopGroupManager>,
     pub folder_watcher: FolderAutoWatcher,
+    pub desktop_watcher: Arc<DesktopAutoWatcher>,
+    pub anti_scramble: Arc<AntiScrambleService>,
+    pub weather: Arc<WeatherService>,
+    pub wallpaper_watcher: Mutex<WallpaperWatcher>,
+    pub updater: Arc<AppUpdaterService>,
     pub cleaner: Arc<CleanerWorker>,
     pub winget: Arc<WingetService>,
     pub usage: Arc<UsageService>,
     pub uptime: Arc<UptimeService>,
     pub identity: ProcessIdentity,
     pub overlay: Mutex<OverlayBridge>,
-    pub desktop_icons: DesktopIconService,
+    pub desktop_icons: Arc<DesktopIconService>,
     pub runtime: Mutex<RuntimeFlags>,
 }
 
@@ -66,15 +78,29 @@ impl AppState {
         let storage = Arc::new(StorageManager::new(data_dir));
         let user_data = storage.load_user_data();
         let runtime = RuntimeFlags::from_settings(&user_data.settings);
-        let desktop_icons = DesktopIconService::start()
-            .map_err(|e| format!("failed to start COM STA desktop service: {e}"))?;
+        let desktop_icons = Arc::new(
+            DesktopIconService::start()
+                .map_err(|e| format!("failed to start COM STA desktop service: {e}"))?,
+        );
 
         let usage = Arc::new(UsageService::new(storage.data_dir().to_path_buf()));
+        let groups = Arc::new(DesktopGroupManager::new(Arc::clone(&storage)));
+        let updater = Arc::new(AppUpdaterService::new(
+            Arc::clone(&storage),
+            env!("CARGO_PKG_VERSION"),
+            identity.is_store_package,
+        ));
 
         Ok(Self {
             storage,
             undo_redo: UndoRedoManager::new(),
+            groups,
             folder_watcher: FolderAutoWatcher::new(),
+            desktop_watcher: Arc::new(DesktopAutoWatcher::new()),
+            anti_scramble: Arc::new(AntiScrambleService::new()),
+            weather: Arc::new(WeatherService::new()),
+            wallpaper_watcher: Mutex::new(WallpaperWatcher::new()),
+            updater,
             cleaner: Arc::new(CleanerWorker::new()),
             winget: Arc::new(WingetService::new()),
             usage,

@@ -1,10 +1,14 @@
 pub mod apps;
 pub mod cleaner;
+pub mod desktop;
 pub mod folder;
+pub mod updater;
 
 pub use apps::*;
 pub use cleaner::*;
+pub use desktop::*;
 pub use folder::*;
+pub use updater::*;
 
 use std::fs;
 use std::path::PathBuf;
@@ -17,6 +21,7 @@ use kapsul_core::{
     SystemTelemetry, UndoRedoActionResult, UndoRedoStatus, build_diagnostics_report,
     build_portable_backup, normalize_watched_folder_paths, parse_and_validate_backup,
 };
+use kapsul_win32::context_menu::{register_desktop_context_menu, unregister_desktop_context_menu};
 use kapsul_win32::paths::get_known_windows_paths;
 use kapsul_win32::startup::{apply_auto_launch_win32, get_auto_launch_status_win32};
 use kapsul_win32::system_info::{
@@ -32,7 +37,7 @@ use crate::services::folder_watcher::FolderWatcherConfig;
 use crate::services::uptime_service::UptimeConfig;
 use crate::state::AppState;
 use crate::tray::{destroy_tray, ensure_tray, refresh_tray_menu};
-use crate::windows::{MAIN_WINDOW_LABEL, ensure_overlay_window};
+use crate::windows::{MAIN_WINDOW_LABEL, ensure_overlay_window, sync_overlay_visibility};
 
 #[derive(Debug, Serialize)]
 pub struct OkResult {
@@ -144,6 +149,12 @@ pub fn settings_update(
         || patch.auto_watch_delay_ms.is_some();
 
     let should_apply_auto_launch = patch.launch_at_startup;
+    let should_sync_desktop_groups = patch.desktop_groups_enabled.is_some();
+    let should_sync_context_menu =
+        patch.desktop_context_menu_enabled.is_some() || patch.language.is_some();
+    let should_sync_desktop_watcher =
+        patch.auto_watch_desktop.is_some() || patch.auto_watch_delay_ms.is_some();
+    let should_sync_anti_scramble = patch.anti_scramble_desktop.is_some();
     let should_reconfigure_uptime = patch.uptime_alerts_enabled.is_some()
         || patch.uptime_threshold_hours.is_some()
         || patch.uptime_max_notifications.is_some()
@@ -157,6 +168,38 @@ pub fn settings_update(
 
     if let Some(enabled) = should_apply_auto_launch {
         let _ = apply_auto_launch_win32(enabled, state.identity.is_store_package);
+    }
+
+    if should_sync_context_menu {
+        if updated.desktop_context_menu_enabled {
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let _ = register_desktop_context_menu(&exe, "", updated.language);
+        } else {
+            let _ = unregister_desktop_context_menu();
+        }
+    }
+
+    if should_sync_desktop_watcher {
+        state.desktop_watcher.set_delay_ms(updated.auto_watch_delay_ms);
+        if updated.auto_watch_desktop {
+            state.desktop_watcher.start(
+                Arc::clone(&state.storage),
+                Arc::clone(&state.groups),
+                Arc::clone(&state.desktop_icons),
+            );
+        } else {
+            state.desktop_watcher.stop();
+        }
+    }
+
+    if should_sync_anti_scramble {
+        state.anti_scramble.configure(
+            updated.anti_scramble_desktop,
+            Arc::clone(&state.storage),
+            Arc::clone(&state.desktop_icons),
+        );
     }
 
     if should_reconfigure_uptime {
@@ -188,6 +231,11 @@ pub fn settings_update(
         rt.sync_from_settings(&updated);
     }
 
+    if should_sync_desktop_groups || should_sync_context_menu {
+        desktop::broadcast_groups_changed(&app, &state);
+    }
+    sync_overlay_visibility(&app, &state);
+
     if updated.should_keep_tray() {
         ensure_tray(&app);
         refresh_tray_menu(&app);
@@ -195,6 +243,7 @@ pub fn settings_update(
         destroy_tray(&app);
     }
 
+    let _ = app.emit("settings:changed", ());
     Ok(updated)
 }
 
@@ -428,6 +477,36 @@ pub async fn backup_import(
         interval_minutes: next_data.settings.uptime_interval_minutes,
         lang: next_data.settings.language,
     });
+    state
+        .desktop_watcher
+        .set_delay_ms(next_data.settings.auto_watch_delay_ms);
+    if next_data.settings.auto_watch_desktop {
+        state.desktop_watcher.start(
+            Arc::clone(&state.storage),
+            Arc::clone(&state.groups),
+            Arc::clone(&state.desktop_icons),
+        );
+    } else {
+        state.desktop_watcher.stop();
+    }
+    state.anti_scramble.configure(
+        next_data.settings.anti_scramble_desktop,
+        Arc::clone(&state.storage),
+        Arc::clone(&state.desktop_icons),
+    );
+    crate::windows::sync_overlay_visibility(&app, &state);
+    if !cfg!(debug_assertions) {
+        if next_data.settings.desktop_context_menu_enabled {
+            let exe = std::env::current_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if !exe.is_empty() {
+                let _ = register_desktop_context_menu(&exe, "", next_data.settings.language);
+            }
+        } else {
+            let _ = unregister_desktop_context_menu();
+        }
+    }
     if next_data.settings.should_keep_tray() {
         ensure_tray(&app);
         refresh_tray_menu(&app);
@@ -484,6 +563,7 @@ pub async fn about_export_diagnostics(
     .await
     .map_err(|e| format!("diagnostics collection failed: {e}"))?;
 
+    let update_snapshot = state.updater.get_state();
     let report = build_diagnostics_report(DiagnosticsBuildParams {
         app_version: &app_version,
         packaged: !cfg!(debug_assertions),
@@ -496,7 +576,7 @@ pub async fn about_export_diagnostics(
         uptime_sec: get_uptime_seconds(),
         process_rss_bytes: rss_bytes,
         user_data: &user_data,
-        update_state: None,
+        update_state: Some(&update_snapshot),
         displays,
     });
 

@@ -1,10 +1,10 @@
 # STATE.md — Kapsül Mevcut Durum
 
-**Son Sürüm:** `v1.9.18` (GitHub Release + NSIS/Portable + Store `.appx`)
+**Son Sürüm:** `v2.0.0-alpha` (Pre-release, Rust/Tauri v2, Portable `.exe` + Store `.appx` + `SHA256SUMS.txt` — `main` dalı kararlı `v1.9.18`)
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`)
 **WinGet PR:** `microsoft/winget-pkgs#503465`
-**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 101/101 geçti · `npm run build` OK · `cargo clippy` 0 uyarı · `cargo test` 51/51 geçti (42 `kapsul-core` + 8 `kapsul-win32` + 1 `kapsul-desk`)
+**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 101/101 geçti · `npm run build` OK · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 64/64 geçti (53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`)
 
 ## Tamamlananlar (v1.0 → v1.9.18)
 - **Masaüstü Grup Pencereleri (Fences modu):** Tek katmanlı şeffaf overlay (`#overlay`), çift yönlü sürükle-bırak, 24px ızgara hizalama, çakışma önleme / elastik kaydırma, Windows sistem ikonları, 5 dosya grubu sınırı.
@@ -57,10 +57,19 @@
   - `crates/kapsul-win32`: `app_scanner.rs` (Registry 64/32/HKCU + Start Menu `.lnk` + COM `FOLDERID_AppsFolder` UWP + Steam/Epic/Riot, 30sn önbellek), `icon_extractor.rs` (`SHGetFileInfoW`/`GetDIBits` PNG + 600 LRU önbellek + 30sn idle temizlik), `app_uninstaller.rs` (`ShellExecuteExW` + WinRT `PackageManager`), `startup.rs` (Run/StartupApproved/Startup klasörü + `GetFileVersionInfoW` + WinRT `StartupTask` + eski `electron.app.Kapsul` temizliği), `window_activator.rs` (`EnumWindows`/`AttachThreadInput`/`SetForegroundWindow`), `usage_monitor.rs` (native foreground/RAM/CPU + yalnızca Kullanım sekmesinde PDH GPU — `kapsul-fg-v1.dll` yok), `power_events.rs` (gizli `HWND_MESSAGE` thread üzerinde `WM_POWERBROADCAST` + `WTSRegisterSessionNotification`).
   - `src-tauri`: `services/{winget,usage_service,uptime_service}.rs` + `ipc/apps.rs` (23 yeni IPC komutu: `apps_*`, `winget_*`, `startup_*`, `usage_*`, `health_get_summary`, `uptime_*`), `settings_get_auto_launch_status` / `settings_update` bağlantısı, 30sn idle ikon önbellek temizliği ve `RunEvent::Exit` temiz kapanış.
   - Doğrulama: 0 PowerShell / 0 `tasklist` / 0 `reg.exe` / 0 C# DLL · `npm run typecheck` 0 hata · `npm test` 101/101 · `npm run build` OK · `cargo clippy --offline --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --offline --workspace` 51/51 (42 `kapsul-core` + 8 `kapsul-win32` + 1 `kapsul-desk`).
+- **Faz 5 — Masaüstü Grupları (Fences), Widget'lar, Duvar Kağıdı & Bölgeler (TAMAMLANDI):**
+  - `crates/kapsul-core`: `group_layout.rs` (24px ızgara, elastik kaydırma, sürükle/boyutlandır, 5 şablon, 5 bölge düzeni, 6 masaüstü planı, 14 görünüm alanı), `groups.rs` (`DesktopGroupManager`, `desktop-vault/`, 5 dosya / 1 todo / 1 weather sınırı, `scrypt` parola/kurtarma rotasyonu/güvenlik sorusu/eski sıfırlama, `apply_style_to_all` + toplu geri yükleme, Todo/Weather widgetları + katı `autoLocationConsent` zorunluluğu, profiller & şablonlar + özel kasa koruma).
+  - `crates/kapsul-win32`: `wallpaper.rs` (Registry/`TranscodedImageCache`/Solid Color SVG + saf Rust `png` bölge duvar kağıdı üretici + canlı izleyici), `system_icons.rs` (`HideDesktopIcons` + `SHChangeNotify` + `SHELLDLL_DefView` yenileme), `context_menu.rs` (6 dilli `HKCU\...\KapsulMenu`), `power_events.rs` (`DisplayChangeListener` `WM_DISPLAYCHANGE`).
+  - `src-tauri`: `services/{weather,desktop_watcher,anti_scramble}.rs`, `ipc/desktop.rs` (48 IPC komutu: `desktop_*`, `zones_*`, `groups_*`, `autowatch_*`, `antiscramble_*` + global `Ctrl+Z`/`Ctrl+Y`), `windows.rs` (`sync_overlay_visibility` + 30sn idle önbellek temizliği), `tray.rs` (6 dilli Grup & Bölge profil geçiş alt menüleri), sağ tık CLI argümanları (`--new-desktop-group`, `--new-todo-group`, `--new-weather-group`).
+- **Faz 6 — Güncelleyici, AUMID/İkon & Dağıtım Paketleme (TAMAMLANDI):**
+  - `crates/kapsul-core/src/updater.rs` + `src-tauri/src/services/updater.rs` + `src-tauri/src/ipc/updater.rs` (6 komut: `updater_*`): GitHub Releases + `reqwest` streaming + HTTP `Range` devam + 60sn stall timeout + `SHA256SUMS.txt` & `MZ` doğrulama + güvenilir HTTPS alan filtresi; Microsoft Store sürümünde Politika 10.2.5 uyumlu salt `DisplayCatalog` (GitHub fallback/indirme/kurulum tamamen kapalı).
+  - `crates/kapsul-win32/src/shell_links.rs`: native COM `IShellLinkW` + `IPropertyStore` (`PKEY_AppUserModel_ID`) ile Start Menu `Kapsul.lnk` AUMID/ikon eşitleme ve bayat `electron.exe` kısayol temizliği.
+  - Paketleme & CI: `src-tauri/tauri.conf.json` (6 dilli NSIS dil seçici), `scripts/build-msix.ps1` (Windows SDK `MakeAppx.exe` manifest doğrulamalı), `scripts/build-release.ps1` (Portable `.exe` + opsiyonel NSIS + Store `.appx` + `SHA256SUMS.txt`), `.github/workflows/ci.yml` (Rust clippy + `cargo test`).
+- **Faz 7 — Doğrulama, Güvenlik Denetimi, Release Build & Benchmark (TAMAMLANDI — `v2.0.0-alpha`):**
+  - Doğrulama: `npm run typecheck` (0 hata) · `npm test` (101/101) · `npm run build` (OK) · `cargo clippy --workspace --all-targets -- -D warnings` (0 uyarı) · `cargo test --workspace` (64/64 — 53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`) · güvenlik denetimi 0 `powershell.exe` / 0 `reg.exe` / 0 `tasklist` / 0 runtime C#.
+  - Release Benchmark (`[profile.release]` `lto="thin"`, `opt-level="s"`, `strip=true`): `Kapsul-2.0.0-alpha-Portable.exe` **9.13 MB** (hedef <15 MB), `Kapsul-2.0.0-alpha-Store.appx` **3.81 MB** (`MakeAppx` doğrulamalı, `PK` + `MZ` geçerli), `--spike` OK (`dpi=120`, exit 0), `KAPSUL_SMOKE_TEST=1` OK (exit 0), `--autostart` boşta özel bellek **8.07 MB** (40.64 MB working set).
 
 ## Sıradaki Yapılacaklar
-- **Faz 5 — Masaüstü Grupları (Fences), Widget'lar, Duvar Kağıdı & Bölgeler (`feat/rust-migration`):**
-  - `desktopGroupManager` (`vault/`, çift yönlü sürükle-bırak, 24px ızgara, elastik kaydırma, gizli gruplar, şifre/kurtarma, profiller, şablonlar, Todo & Weather widgetları, `Ctrl+Z`/`Ctrl+Y`).
-  - `kapsul-win32::{wallpaper,system_icons,context_menu}` + `desktopWindowBridge` tam görünüm/bölge entegrasyonu + `src-tauri::services::{weather,desktop_watcher,anti_scramble}`.
-  - IPC: `groups:*`, `zones:*`, `desktop:*`, `autowatch:*`, `antiscramble:*`.
-- Faz 7'de temiz Windows 10/11 VM üzerinde %100 / %125 / %150 DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme doğrulaması.
+- **Faz 8 — Electron Temizliği & Cutover:**
+  - Temiz Windows 10/11 VM üzerinde `%100/%125/%150` DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme kullanıcı testi.
+  - `electron/`, `tsconfig.electron.json`, `electron-builder` temizliği ve `feat/rust-migration` → `main` birleştirmesi.

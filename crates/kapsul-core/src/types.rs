@@ -2697,6 +2697,376 @@ pub struct UptimeNotificationPayload {
     pub timestamp: String,
 }
 
+// ============================================================================
+// Phase 5: Desktop Groups, Zones, Wallpaper, Weather, AutoWatch & AntiScramble
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopPatternId {
+    SmartCategories,
+    DeveloperStudio,
+    GamerCockpit,
+    MinimalistZen,
+    ByFileType,
+    Chronological,
+}
+
+impl DesktopPatternId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SmartCategories => "smart-categories",
+            Self::DeveloperStudio => "developer-studio",
+            Self::GamerCockpit => "gamer-cockpit",
+            Self::MinimalistZen => "minimalist-zen",
+            Self::ByFileType => "by-file-type",
+            Self::Chronological => "chronological",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::SmartCategories => "Akıllı Kategoriler",
+            Self::DeveloperStudio => "Geliştirici Stüdyosu",
+            Self::GamerCockpit => "Oyuncu Kokpiti",
+            Self::MinimalistZen => "Minimalist Zen",
+            Self::ByFileType => "Dosya Türüne Göre",
+            Self::Chronological => "Tarih Bazlı Arşiv",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopItem {
+    pub name: String,
+    pub full_path: String,
+    pub is_directory: bool,
+    pub is_shortcut: bool,
+    pub is_public_desktop: bool,
+    pub extension: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_app_category: Option<AppCategoryId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopAnalyzeResult {
+    pub desktop_path: String,
+    pub public_desktop_path: String,
+    pub items: Vec<DesktopItem>,
+    pub total_size_bytes: u64,
+    pub user_item_count: usize,
+    pub public_item_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizePlanOptions {
+    #[serde(default)]
+    pub keep_shortcuts_loose: bool,
+    #[serde(default)]
+    pub include_existing_folders: bool,
+    #[serde(default)]
+    pub prefix_numbers: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkAreaRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IconSpacing {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveDesktopIcon {
+    pub index: i32,
+    pub name: String,
+    pub parsing_path: String,
+    pub x: i32,
+    pub y: i32,
+    pub is_system_icon: bool,
+    pub is_directory: bool,
+    pub is_shortcut: bool,
+    pub semantic_group: SemanticDesktopGroup,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveDesktopState {
+    pub screen_width: i32,
+    pub screen_height: i32,
+    pub work_area: WorkAreaRect,
+    pub dpi: u32,
+    pub spacing: IconSpacing,
+    pub folder_flags: u32,
+    pub auto_arrange: bool,
+    pub snap_to_grid: bool,
+    pub current_wallpaper_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_wallpaper: Option<String>,
+    pub wallpaper_preview_data_url: Option<String>,
+    pub icons: Vec<LiveDesktopIcon>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneIconPlacement {
+    pub name: String,
+    pub parsing_path: String,
+    pub zone_id: String,
+    pub x: i32,
+    pub y: i32,
+    pub overflow: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputedDesktopZone {
+    #[serde(flatten)]
+    pub zone: DesktopZoneDef,
+    pub px_rect: WorkAreaRect,
+    pub capacity: usize,
+    pub icons: Vec<ZoneIconPlacement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneLayoutPlan {
+    pub zones: Vec<ComputedDesktopZone>,
+    pub placements: Vec<ZoneIconPlacement>,
+    pub overflow_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyZoneLayoutResult {
+    pub snapshot_id: String,
+    pub positioned_count: usize,
+    pub total_icons: usize,
+    pub wallpaper_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopZoneRestoreResult {
+    pub restored_icons: usize,
+    pub total_snapshot_icons: usize,
+    pub unplaced_icons: Vec<String>,
+    pub restored_wallpaper: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopGroupTemplateId {
+    CommandQuad,
+    DevWorkbench,
+    MinimalRails,
+    GamerArena,
+    BlankStarter,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGroupUpdatePatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_opacity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_groups: Option<Vec<SemanticDesktopGroup>>,
+    #[serde(flatten)]
+    pub appearance: DesktopGroupAppearanceFields,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDesktopGroupParams {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub kind: Option<DesktopGroupKind>,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub is_screen_point: Option<bool>,
+    #[serde(default)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    pub height: Option<f64>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub bg_opacity: Option<f64>,
+    #[serde(default)]
+    pub match_groups: Option<Vec<SemanticDesktopGroup>>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub security_question: Option<String>,
+    #[serde(default)]
+    pub security_answer: Option<String>,
+    #[serde(flatten)]
+    pub appearance: DesktopGroupAppearanceFields,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGroupsState {
+    pub enabled: bool,
+    pub context_menu_enabled: bool,
+    pub groups: Vec<DesktopGroupWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_area: Option<WorkAreaRect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WallpaperObjectFit {
+    #[default]
+    Cover,
+    Contain,
+    Fill,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveWallpaperInfo {
+    pub data_url: Option<String>,
+    pub source_path: Option<String>,
+    pub is_solid_color: bool,
+    pub solid_color_hex: Option<String>,
+    pub object_fit: WallpaperObjectFit,
+}
+
+impl Default for ActiveWallpaperInfo {
+    fn default() -> Self {
+        Self {
+            data_url: None,
+            source_path: None,
+            is_solid_color: false,
+            solid_color_hex: None,
+            object_fit: WallpaperObjectFit::Cover,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherForecastDay {
+    pub date: String,
+    pub weather_code: i32,
+    pub temp_max_c: i32,
+    pub temp_min_c: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherData {
+    pub city: String,
+    pub country: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub temperature_c: i32,
+    pub feels_like_c: i32,
+    pub humidity: i32,
+    pub wind_kmh: i32,
+    pub weather_code: i32,
+    pub is_day: bool,
+    pub daily: Vec<WeatherForecastDay>,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherCityMatch {
+    pub name: String,
+    pub country: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin1: Option<String>,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopWeatherConfigPatch {
+    #[serde(default)]
+    pub mode: Option<DesktopWeatherMode>,
+    #[serde(default)]
+    pub auto_location_consent: Option<bool>,
+    #[serde(default)]
+    pub city: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub latitude: Option<f64>,
+    #[serde(default)]
+    pub longitude: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<DesktopWeatherUnit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoWatchStatus {
+    pub running: bool,
+    pub has_active_profile: bool,
+    pub watched_dir: String,
+    pub recent_events: Vec<AutoWatchEvent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayResolution {
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AntiScrambleStatus {
+    pub enabled: bool,
+    pub locked_resolution: Option<DisplayResolution>,
+    pub last_restored_at: Option<String>,
+    pub restore_count: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

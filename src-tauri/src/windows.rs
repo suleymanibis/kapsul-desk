@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use kapsul_core::UsageSamplingMode;
 use kapsul_win32::icon_extractor::clear_icon_cache;
+use kapsul_win32::wallpaper::invalidate_wallpaper_cache;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::state::AppState;
@@ -65,6 +66,10 @@ pub fn schedule_idle_reclaim(app: AppHandle) {
                 if !visible {
                     let _ = win.destroy();
                     clear_icon_cache();
+                    invalidate_wallpaper_cache();
+                    if let Some(state) = app.try_state::<AppState>() {
+                        state.weather.clear_caches();
+                    }
                 }
             }
         }
@@ -206,4 +211,27 @@ pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize,
     bridge.set_regions(&[], None).map_err(|e| e.to_string())?;
 
     Ok(hwnd)
+}
+
+/// Shows or destroys the `#overlay` window based on `settings.desktop_groups_enabled` and group count.
+pub fn sync_overlay_visibility(app: &AppHandle, state: &AppState) {
+    let data = state.storage.load_user_data();
+    let should_show = data.settings.desktop_groups_enabled && !data.desktop_groups.is_empty();
+    if should_show {
+        if ensure_overlay_window(app, state).is_ok() {
+            if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                let _ = win.show();
+            }
+            if let Ok(bridge) = state.overlay.lock() {
+                let _ = bridge.send_to_bottom();
+            }
+        }
+    } else {
+        if let Ok(mut bridge) = state.overlay.lock() {
+            bridge.detach();
+        }
+        if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            let _ = win.destroy();
+        }
+    }
 }

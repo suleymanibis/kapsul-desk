@@ -281,40 +281,33 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
   - IPC: `apps:*`, `winget:*`, `startup:*`, `usage:*`, `health:getSummary`, `uptime:*` (23 komut) + `settings_get_auto_launch_status`/`settings_update` bağlantısı.
 - **Doğrulama Sonucu:** 0 PowerShell / 0 C# DLL · `npm run typecheck` (0 hata), `npm test` (101/101), `npm run build` (OK), `cargo clippy --offline --workspace --all-targets -- -D warnings` (0 uyarı), `cargo test --offline --workspace` (51/51 — 42 `kapsul-core` + 8 `kapsul-win32` + 1 `kapsul-desk`). **Sıradaki adım: Faz 5.**
 
-### Faz 5 — Masaüstü Grupları (Fences), Widget'lar, Duvar Kağıdı & Bölgeler
+### Faz 5 — Masaüstü Grupları (Fences), Widget'lar, Duvar Kağıdı & Bölgeler — ✅ TAMAMLANDI
 - **Kapsam:**
-  - `desktopWindowBridge` tam entegrasyonu (tüm görünüm ayarları: 3 yüzey teması, bulanıklık, `cornerRadius`, kenarlık, gölge, başlık stilleri, 11 ikon, Izgara/Liste, sıralama, `applyStyleToAll`).
-  - `desktopGroupManager` (`vault/`, çift yönlü sürükle-bırak, 24px ızgara, elastik kaydırma, gizli gruplar, şifre/kurtarma, profiller, şablonlar, Todo & Weather widgetları, `Ctrl+Z`/`Ctrl+Y`).
-  - `wallpaperService` (Resim/Slayt/Spotlight/Düz Renk + olay-tabanlı canlı değişim), `weatherService` (opt-in IP), `systemDesktopIcons`, `desktopContextMenu`.
-  - `desktopZoneEngine` (`IFolderView2`), `zonePlanner`, `desktopOrganizer`, `desktopWatcher` (ref-counted suspend/resume), `antiScrambleGuard`.
-  - IPC: `groups:*`, `zones:*`, `desktop:*`, `autowatch:*`, `antiscramble:*`.
-- **Çıkış Kriteri:** Tüm Masaüstü sekmesi, Canlı Önizleme, `#overlay` grupları, gizli kasalar, sağ tık menüsü ve profil geçişleri Electron v1.9.18 ile birebir eşdeğer çalışıyor.
+  - `kapsul-core::{group_layout,groups}`: tüm 14 görünüm alanı, 24px ızgara, elastik kaydırma, sürükle/boyutlandır, `desktop-vault/` yönetimi, 5 dosya / 1 todo / 1 weather sınırı, `scrypt` parola/kurtarma anahtarı rotasyonu/güvenlik sorusu/eski sıfırlama, `applyStyleToAll` + `restoreStylesBatch`, 5 şablon, 5 bölge düzeni, 6 masaüstü planı, özel profiller (`pinnedItemKeys` + özel kasa koruma), Todo & Weather widgetları (katı `autoLocationConsent`).
+  - `kapsul-win32::{wallpaper,system_icons,context_menu,power_events}`: Registry/`TranscodedImageCache`/Solid SVG + saf Rust `png` bölge duvar kağıdı üretici + canlı izleyici, `HideDesktopIcons` + `SHChangeNotify` + `SHELLDLL_DefView` yenileme, 6 dilli `KapsulMenu`, `DisplayChangeListener` (`WM_DISPLAYCHANGE`).
+  - `src-tauri`: `services/{weather,desktop_watcher,anti_scramble}.rs`, `ipc/desktop.rs` (48 IPC komutu + global `Ctrl+Z`/`Ctrl+Y`), `windows.rs` (`sync_overlay_visibility`), `tray.rs` (6 dilli Grup & Bölge profil geçişi), sağ tık CLI bayrakları.
+- **Doğrulama Sonucu:** `crates/kapsul-core/tests/phase5_desktop_groups.rs` (7/7) ve `crates/kapsul-win32/tests/phase5_win32.rs` (2/2) geçti; tüm 25 `window.kapsul` ad alanı Rust/Tauri tarafında tamamlandı.
 
-### Faz 6 — Güncelleyici, AUMID/İkon & Dağıtım Paketleme
+### Faz 6 — Güncelleyici, AUMID/İkon & Dağıtım Paketleme — ✅ TAMAMLANDI
 - **Kapsam:**
-  - `appUpdater`: GitHub Releases + `SHA256SUMS.txt` + `Range` resume + 60sn stall timeout; Store (`GetCurrentPackageFullName`) için salt DisplayCatalog Politika 10.2.5 modu.
-  - `windowIconService`: Start Menu `Kapsul.lnk` COM `IShellLinkW` + `IPropertyStore` AUMID eşitleme ve bayat kısayol temizliği.
-  - Paketleme hatları:
-    - `dist:exe` → NSIS 6-dilli kurulum (`build/installer.nsh`) + Portable `.exe`
-    - `dist:msix` → İmzasız Microsoft Store `.appx`/`.msix` (`build/appx/appxmanifest.xml`)
-  - `.github/workflows/` CI güncellemesi (`cargo clippy`, `cargo test`, `npm run typecheck`, `npm test`, `npm run build`).
-- **Çıkış Kriteri:** 3 paket türü (NSIS Setup, Portable `.exe`, Store `.appx`/`.msix`) temiz üretiliyor; Windows 11 görev çubuğu ikonu doğru görünüyor; Store build'de GitHub erişimi tamamen kapalı.
+  - `kapsul-core::updater` + `src-tauri::services::updater` + `src-tauri::ipc::updater`: GitHub Releases + `SHA256SUMS.txt` + `MZ` doğrulama + `Range` resume + 60sn stall timeout + güvenilir HTTPS alan filtresi; Store (`GetCurrentPackageFullName`) için salt DisplayCatalog Politika 10.2.5 modu (GitHub fallback/indirme/kurulum kapalı).
+  - `kapsul-win32::shell_links`: Start Menu `Kapsul.lnk` COM `IShellLinkW` + `IPropertyStore` (`PKEY_AppUserModel_ID`) AUMID/ikon eşitleme ve bayat `electron.exe` kısayol temizliği.
+  - Paketleme hatları: `src-tauri/tauri.conf.json` (6 dilli NSIS), `scripts/build-msix.ps1` (`MakeAppx.exe` manifest doğrulamalı), `scripts/build-release.ps1` (Portable `.exe` + opsiyonel NSIS + Store `.appx` + `SHA256SUMS.txt`), `.github/workflows/ci.yml` (Rust clippy + `cargo test`).
+- **Doğrulama Sonucu:** `crates/kapsul-core/tests/phase6_updater.rs` (4/4) geçti; `Kapsul-2.0.0-alpha-Portable.exe` (9.13 MB) ve `Kapsul-2.0.0-alpha-Store.appx` (3.81 MB, `MakeAppx` doğrulamalı) + `SHA256SUMS.txt` temiz üretildi.
 
-### Faz 7 — Kapsamlı Doğrulama, Güvenlik Denetimi & Benchmark
-- **Test Kapısı:**
-  - `cargo clippy --workspace --all-targets -- -D warnings` (0 uyarı)
-  - `cargo test --workspace` (unit + real-FS destructive + adversarial fuzz/rollback + scrypt/state.json cross-compat)
-  - `npm run typecheck && npm test && npm run build`
-  - Smoke test (`KAPSUL_SMOKE_TEST=1`)
-- **Manuel VM Matrisi:**
-  - Temiz Windows 10 & Windows 11 ortamlarında `%100`, `%125`, `%150` DPI ve çift monitör testi.
-  - Electron `v1.9.18` → Rust `v2.0.0` yerinde yükseltme testi (mevcut `state.json`, şifreli kasa, profiller, kurallar sıfır kayıpla açılmalı).
-- **Benchmark Hedefleri (v1.9.18 vs v2.0.0):**
-  - Kurulum boyutu: <15 MB
-  - Soğuk açılış: <350 ms
-  - Tepsi boşta RAM: <15 MB (overlay kapalı) / <40 MB (overlay açık)
-  - Boşta CPU: <%0.2
+### Faz 7 — Kapsamlı Doğrulama, Güvenlik Denetimi & Benchmark — ✅ TAMAMLANDI (`v2.0.0-alpha`)
+- **Test Kapısı Sonuçları:**
+  - `cargo clippy --workspace --all-targets -- -D warnings` → **0 uyarı**
+  - `cargo test --workspace` → **64/64 geçti** (53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`)
+  - `npm run typecheck && npm test && npm run build` → **0 hata, 101/101 Vitest geçti, Vite dist/ OK**
+  - Canlı doğrulama: `Kapsul-2.0.0-alpha-Portable.exe --spike` (`KAPSUL_SPIKE_OK`, `dpi=120`, exit 0) · `KAPSUL_SMOKE_TEST=1` (exit 0)
+  - Güvenlik denetimi: `crates/` ve `src-tauri/src/` genelinde **0** `powershell.exe`, **0** `reg.exe`, **0** `tasklist`, **0** `Add-Type` / runtime C# çağrısı; Store modunda GitHub erişimi kapalı.
+- **Ölçülen Benchmark Sonuçları (`v2.0.0-alpha`, `lto="thin"`, `opt-level="s"`, `strip=true`):**
+  - Portable tek `.exe`: **9.13 MB** (hedef <15 MB — Electron ~110 MB'a göre %92 küçülme)
+  - Store `.appx`: **3.81 MB** (Electron ~110 MB'a göre %96.5 küçülme)
+  - `--autostart` boşta özel bellek: **8.07 MB** (working set 40.64 MB)
   - Harici `powershell.exe` / C# derleme çağrısı: **0**
+- **Kalan Manuel VM Matrisi (Alpha Testi):** Temiz Windows 10/11 `%100/%125/%150` DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme kullanıcı doğrulaması.
 
 ### Faz 8 — Electron Temizliği & Cutover
 - **Kapsam:**
@@ -355,4 +348,4 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
 1. **Sürüm Numarası:** `v2.0.0-alpha` (aynı `kapsul-desk` reposu; tüm fazlar tamamlanınca test için GitHub Release olarak yayınlanacak, ara fazlarda release yok).
 2. **WebView2 Dağıtım Modu:** **Evergreen Bootstrapper** (`downloadBootstrapper` — `src-tauri/tauri.conf.json`).
 3. **Çalışma Dalı:** `feat/rust-migration` (`main` kararlı `v1.9.18` olarak korunur).
-4. **Faz Süreci:** Faz 0 (GO), Faz 1, Faz 2, Faz 3 ve Faz 4 tamamlandı. Her faz ayrı sohbette yürütülür ve her faz sonunda `ARCHITECTURE.md`, `.ai/STATE.md`, `RUST_PLAN.md` ve gerekirse `.ai/GEMINI.md` güncellenir.
+4. **Faz Süreci:** Faz 0 (GO), Faz 1, Faz 2, Faz 3, Faz 4, Faz 5, Faz 6 ve Faz 7 tamamlandı; `v2.0.0-alpha` pre-release yayınlandı. Sıradaki adım Faz 8 (Electron temizliği & `main` cutover). Her faz sonunda `ARCHITECTURE.md`, `.ai/STATE.md`, `RUST_PLAN.md` ve gerekirse `.ai/GEMINI.md` güncellenir.

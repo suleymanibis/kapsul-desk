@@ -23,6 +23,19 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "displayLanguageSelector": true,
+        "languages": [
+          "English",
+          "Turkish",
+          "German",
+          "Spanish",
+          "French",
+          "PortugueseBR"
+        ],
+        "installMode": "both",
+        "installerIcon": "icons/icon.ico"
       }
     }
   }
