@@ -20,9 +20,19 @@
 - **Sadece değişen satırları düzenle:** Mevcut dosyaları baştan yazma; hedef odaklı `edit_file` kullan.
 - **Kısa ve net yanıt ver:** Uzun anlatım, tekrar özet, süslü tablo ve gereksiz araç anlatımı yapma.
 - **Windows PowerShell 5.1:** Komut birleştirmede `&&` / `||` kullanma; `;` ve `$LASTEXITCODE` kullan.
-- **Doğrulama kapısı:** Her anlamlı değişiklik sonrası `npm run typecheck`, `npm test`, `npm run build` çalıştır.
+- **Doğrulama kapısı:** Her anlamlı değişiklik sonrası `npm run typecheck`, `npm test`, `npm run build` ve Rust değişikliklerinde ek olarak `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` çalıştır.
 - **Paketleme komutları:**
   - `npm run dist:exe` → NSIS Setup + Portable `.exe` (`CSC_IDENTITY_AUTO_DISCOVERY=false`)
   - `npm run dist:msix` → Microsoft Store `.appx`
   - Smoke test: `$env:KAPSUL_SMOKE_TEST="1"; npx electron .`
-- **Sürüm Yayınlama Politikası (v1.9.18 sonrası):** Çok sık GitHub Release oluşturma; olağan geliştirmeleri yalnızca `main` dalına commit + push et, yeni tag/Release sadece kullanıcı açıkça istediğinde oluştur.
+  - Rust Faz 0+ spike: `cargo run -p kapsul-desk -- --spike`
+- **Sürüm Yayınlama Politikası (v1.9.18 sonrası):** Çok sık GitHub Release oluşturma; olağan geliştirmeleri yalnızca ilgili dala commit + push et, yeni tag/Release sadece kullanıcı açıkça istediğinde oluştur.
+
+## Rust Geçişi Kuralları (`feat/rust-migration` → `v2.0.0-alpha`)
+- **Sabit Kararlar:** Aynı repo (`kapsul-desk`), çalışma dalı `feat/rust-migration`, hedef sürüm `v2.0.0-alpha`, WebView2 modu **Evergreen Bootstrapper** (`downloadBootstrapper`). Tüm fazlar (Faz 0–8) bitmeden hiçbir sürüm/release yayınlanmaz; bitince test için `v2.0.0-alpha` yayınlanır.
+- **Zorunlu Faz Sonu Belge Güncellemesi (Her Sohbette Otomatik):** Her faz ayrı sohbette yürütülür. Her faz tamamlandığında **kullanıcı tekrar istemeden** şu 4 dosya mutlaka güncellenir:
+  1. `ARCHITECTURE.md` (yeni Rust crate/modül/IPC haritası)
+  2. `.ai/STATE.md` (tamamlanan faz, doğrulama çıktıları, sıradaki faz)
+  3. `RUST_PLAN.md` (faz durumu ve kilitli kararlar)
+  4. `.ai/GEMINI.md` (yeni çalışma kuralı veya ortam notu varsa)
+- **Yerel MSVC Bağlayıcı Notu (Windows):** Bu makinede VS 18 Community `14.52` dizininde `msvcrt.lib` eksik olduğundan `rustc` varsayılan linklemede `LNK1104` verebilir. Cargo komutlarından önce `VS BuildTools 14.51.36231` + `Windows Kits 10.0.26100.0` yollarını `PATH`/`LIB`/`INCLUDE` içine ekle (`.cargo/config.toml` içine sabit makine yolu yazma; CI bozulmasın).

@@ -29,6 +29,17 @@
 - **Yerel Depolama (DB yok):** `%APPDATA%\kapsul-desk\kapsul-state\state.json` (atomik yazım, makine dışı taşınabilir JSON yedekleme destekli) + masaüstü kasa dizini (`vault/`).
 - **IPC Köprüsü:** `window.kapsul` altında 24 ad alanı (`window`, `system`, `apps`, `winget`, `desktop`, `zones`, `groups`, `folder`, `subfolder`, `history`, `actions`, `junk`, `disk`, `startup`, `usage`, `health`, `palette`, `settings`, `autowatch`, `folderwatch`, `antiscramble`, `uptime`, `backup`, `about`, `updater`).
 
+## Rust Geçiş Durumu (`feat/rust-migration` → hedef `v2.0.0-alpha`)
+- **Sabit Seçimler:** Repo `kapsul-desk`, dal `feat/rust-migration`, hedef sürüm `v2.0.0-alpha`, WebView2 **Evergreen Bootstrapper** (`downloadBootstrapper`). Release tüm fazlar bitince kesilecek.
+- **Faz 0 — Teknik Fizibilite Spike (TAMAMLANDI — GO):**
+  - Cargo workspace kuruldu: kök `Cargo.toml`, `crates/kapsul-core` (`types.rs` + DPI ölçekleme math), `crates/kapsul-win32` (`overlay_bridge.rs` + `desktop_icons.rs`), `src-tauri` (Tauri v2 host + `tauri.conf.json` + minimal capability).
+  - `#overlay` Win32 PoC: Tauri şeffaf WebView2 penceresi + native `SetWindowRgn` (`CreateRoundRectRgn`/`CombineRgn`) + `GetDpiForWindow` + `Progman`/`WorkerW` owner + `WS_EX_TOOLWINDOW`/`WS_EX_NOACTIVATE` + 5 `SetWinEventHook` + `HWND_BOTTOM` Z-order; 0 PowerShell, 0 runtime C#.
+  - `IFolderView2` STA PoC: Dedicated `COINIT_APARTMENTTHREADED` OS thread üzerinde `IShellWindows::FindWindowSW(SWC_DESKTOP)` → `IServiceProvider` → `IShellBrowser` → `IFolderView2` + `IShellFolder` okuma ve `SelectAndPositionItems` konumlandırma.
+  - Doğrulama: `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 3/3 geçti · canlı `kapsul-desk.exe --spike` geçti (`KAPSUL_SPIKE_OK hwnd=132602 dpi=120 screen=1920x1080 work=1920x1020 rgn=(60,60,850,335)` — 125% DPI piksel doğruluğu kanıtlandı).
+
 ## Sıradaki Yapılacaklar
-- Temiz Windows 10 ve 11 sanal makinelerinde farklı DPI (%100 / %125 / %150) ve çoklu monitör kurulumlarıyla manuel doğrulama.
-- `ARCHITECTURE.md` belgesinin geliştirici tarafından kendi cümleleriyle gözden geçirilip pekiştirilmesi.
+- **Faz 1 — Çekirdek (`kapsul-core`) & `window.kapsul` Adaptörü (`feat/rust-migration`):**
+  - `types.rs` (`shared/types.ts` 1:1 Serde), `storage.rs` (atomik `state.json`), `crypto.rs` (Node `scrypt` golden-test uyumlu), `backup`, `diagnostics`, `undo_redo`.
+  - `src/bridge/kapsulBridge.ts` (24 ad alanı adaptörü) + `window`, `system`, `settings`, `palette`, `backup`, `about` Tauri komutları.
+  - `src-tauri/src/main.rs` AUMID, single-instance, Tray iskeleti ve 30 sn idle WebView2 yok etme mekanizması.
+- Faz 7'de temiz Windows 10/11 VM üzerinde %100 / %125 / %150 DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme doğrulaması.

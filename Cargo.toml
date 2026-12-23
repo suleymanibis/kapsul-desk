@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kapsul-core",
+    "crates/kapsul-win32",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "2.0.0-alpha"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+kapsul-core = { path = "crates/kapsul-core" }
+kapsul-win32 = { path = "crates/kapsul-win32" }

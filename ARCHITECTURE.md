@@ -32,6 +32,11 @@ kapsul-desk/
 │  ├─ styles/index.css        # Tek merkezli Dark/Light monokrom tasarım sistemi
 │  └─ utils/format.ts         # Boyut, süre, tarih ve Türkçe güvenli arama
 ├─ build/                     # icon.ico, icon.png, installer.nsh, appx/appxmanifest.xml, store-assets/
+├─ Cargo.toml                 # [feat/rust-migration] Rust workspace kökü (v2.0.0-alpha)
+├─ crates/
+│  ├─ kapsul-core/            # OS-bağımsız çekirdek: types.rs (DesktopGroupRect, DPI region scaling, desktop snapshot)
+│  └─ kapsul-win32/           # Saf Win32/COM katmanı (0 PowerShell/C#): overlay_bridge.rs (SetWindowRgn/WinEventHook/HWND_BOTTOM), desktop_icons.rs (STA COM IFolderView2)
+├─ src-tauri/                 # Tauri v2 host (Evergreen Bootstrapper, main + #overlay WebView2, --spike doğrulayıcı)
 ├─ .ai/                       # GEMINI.md, STATE.md, skills/ (yapay zekâ çalışma dosyaları)
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
 └─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) + adversarial.test.ts (6) = 99 test
