@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Kapsül v1.8.4 — Monochrome Industrial Design System (#070708 / #FFFFFF)
+   Kapsül v2.0.1 — Monochrome Industrial Design System (#070708 / #FFFFFF)
    Pure neutral graphite & alabaster palette with matte semantic accents (zero neon)
    ========================================================================== */
 
@@ -15,6 +15,7 @@
   --bg-inset: #0a0a0c;
 
   --border-hairline: rgba(255, 255, 255, 0.085);
+  --border-subtle: rgba(255, 255, 255, 0.085);
   --border-strong: rgba(255, 255, 255, 0.16);
   --border-focus: rgba(255, 255, 255, 0.48);
 
@@ -58,6 +59,7 @@
   --status-info-ink: #a5c6eb;
 
   --hover-tint: rgba(255, 255, 255, 0.06);
+  --bg-hover: rgba(255, 255, 255, 0.06);
   --hover-tint-subtle: rgba(255, 255, 255, 0.03);
   --subtle-divider: rgba(255, 255, 255, 0.07);
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
@@ -137,6 +139,8 @@
   --status-info-ink: #1e4b82;
 
   --hover-tint: rgba(9, 9, 11, 0.055);
+  --bg-hover: rgba(9, 9, 11, 0.055);
+  --border-subtle: rgba(9, 9, 11, 0.09);
   --hover-tint-subtle: rgba(9, 9, 11, 0.03);
   --subtle-divider: rgba(9, 9, 11, 0.07);
   --scrollbar-thumb: rgba(9, 9, 11, 0.16);
@@ -486,8 +490,8 @@ select {
 .nav-item.active .nav-icon-wrap {
   background: var(--accent-gradient);
   border-color: transparent;
-  color: #ffffff;
-  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.28);
+  color: var(--accent-ink);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.22);
 }
 
 .nav-item.active::before {
@@ -606,7 +610,7 @@ select {
 }
 
 .meter-fill.ram {
-  background: linear-gradient(90deg, #06b6d4, #10b981);
+  background: var(--accent-secondary);
 }
 
 /* Content Stage */
@@ -955,6 +959,9 @@ button.home-stat-pill:hover {
   align-items: center;
   gap: 4px;
   padding: 6px 8px;
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
   border-radius: 999px;
   background: rgba(20, 20, 23, 0.96);
   border: 1.5px solid rgba(255, 255, 255, 0.18);
@@ -1160,7 +1167,7 @@ button.home-stat-pill:hover {
   }
 }
 
-@media (max-width: 1020px) {
+@media (max-width: 1220px) {
   .dock-btn .dock-label {
     display: none;
   }

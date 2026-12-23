@@ -529,7 +529,7 @@ function formatShortDate(iso: string, lang: AppLanguage): string {
 
 export function CleanerView({
   scanResult,
-  defaultMode: _defaultMode,
+  defaultMode,
   loading,
   telemetry,
   onScan,
@@ -547,9 +547,15 @@ export function CleanerView({
   const [excludedPaths, setExcludedPaths] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<JunkCategoryId>>(new Set());
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  // Recycle Bin is always the safe default (never pre-select Permanent/Shred)
-  const [mode, setMode] = useState<JunkCleanMode>('trash');
+  // Respect safe defaultMode preference (never pre-select shred)
+  const [mode, setMode] = useState<JunkCleanMode>(defaultMode === 'permanent' ? 'permanent' : 'trash');
   const [cleaning, setCleaning] = useState(false);
+
+  useEffect(() => {
+    if (!cleaning) {
+      setMode(defaultMode === 'permanent' ? 'permanent' : 'trash');
+    }
+  }, [defaultMode, cleaning]);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<JunkCleanProgress | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);

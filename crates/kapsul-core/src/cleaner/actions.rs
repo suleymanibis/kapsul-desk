@@ -14,8 +14,8 @@ use crate::cleaner::types::{
     CleanerActionSpec, CleanerCommandItem, CleanerHost, CleanerSearchMode,
 };
 use crate::safety::{
-    is_protected_path, is_protected_registry_path, is_safe_steam_redist_path,
-    is_symlink_or_reparse_point,
+    is_metadata_symlink_or_reparse_point, is_protected_path, is_protected_registry_path,
+    is_safe_steam_redist_path, is_symlink_or_reparse_point,
 };
 use crate::types::{JunkActionCommandKind, JunkCategoryId};
 
@@ -916,7 +916,10 @@ pub fn discover_action_commands(
         if !passes_regex_filters(name, &full_str, spec) {
             return;
         }
-        if is_symlink_or_reparse_point(full_path) {
+        let Ok(meta) = fs::symlink_metadata(full_path) else {
+            return;
+        };
+        if is_metadata_symlink_or_reparse_point(&meta) {
             return;
         }
 
@@ -924,9 +927,9 @@ pub fn discover_action_commands(
             JunkActionCommandKind::SqliteVacuum => {
                 let sq = inspect_sqlite_free_space(full_path);
                 if sq.is_valid_sqlite && sq.reclaimable_bytes >= MIN_VACUUM_RECLAIM_BYTES {
-                    let modified_at = fs::metadata(full_path)
+                    let modified_at = meta
+                        .modified()
                         .ok()
-                        .and_then(|m| m.modified().ok())
                         .map(system_time_to_iso)
                         .unwrap_or_default();
                     out.push(CleanerCommandItem {
@@ -1013,9 +1016,6 @@ pub fn discover_action_commands(
                 }
             }
             _ => {
-                let Ok(meta) = fs::symlink_metadata(full_path) else {
-                    return;
-                };
                 if !meta.is_file() {
                     return;
                 }

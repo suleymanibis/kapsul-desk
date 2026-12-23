@@ -14,7 +14,7 @@ use kapsul_win32::app_scanner::{invalidate_app_scan_cache, scan_installed_apps_w
 use kapsul_win32::app_uninstaller::{
     launch_application_win32, open_folder_or_select_win32, uninstall_application_win32,
 };
-use kapsul_win32::file_ops::trash_single_path_win32;
+use kapsul_win32::file_ops::{Win32CleanerHost, trash_single_path_win32};
 use kapsul_win32::icon_extractor::get_file_icons_batch;
 use kapsul_win32::startup::{
     add_startup_app_win32, list_startup_apps_win32, remove_startup_app_win32,
@@ -25,7 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 use crate::ipc::OkResult;
-use crate::ipc::cleaner::run_junk_scan_sync;
+use crate::ipc::cleaner::build_cleaner_env_paths;
 use crate::state::AppState;
 use crate::windows::MAIN_WINDOW_LABEL;
 
@@ -145,22 +145,54 @@ pub fn apps_toggle_favorite(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppUninstallTarget {
-    #[allow(dead_code)]
     pub name: String,
     pub launch_type: AppLaunchType,
     pub launch_target: String,
+    /// Accepted from frontend payload for wire compatibility; intentionally ignored in favor of catalog-verified uninstall string.
+    #[allow(dead_code)]
     pub uninstall_string: Option<String>,
     pub steam_app_id: Option<String>,
 }
 
 #[tauri::command]
-pub async fn apps_uninstall(target: AppUninstallTarget) -> Result<AppUninstallResult, String> {
+pub async fn apps_uninstall(
+    state: State<'_, AppState>,
+    target: AppUninstallTarget,
+) -> Result<AppUninstallResult, String> {
+    let ud = state.storage.load_user_data();
     tokio::task::spawn_blocking(move || {
+        // Verify the requested uninstall target belongs to a real installed app from the scanner
+        // so untrusted IPC payloads cannot execute arbitrary commands via ShellExecuteExW.
+        let scanned = scan_installed_apps_win32(&ud, false);
+        let matched = scanned.apps.iter().find(|app| {
+            let same_name = app.name.eq_ignore_ascii_case(target.name.trim());
+            let same_type = app.launch_type == target.launch_type;
+            let same_target = !target.launch_target.trim().is_empty()
+                && app
+                    .launch_target
+                    .eq_ignore_ascii_case(target.launch_target.trim());
+            let same_steam = target
+                .steam_app_id
+                .as_deref()
+                .is_some_and(|sid| app.steam_app_id.as_deref() == Some(sid));
+            same_steam
+                || (same_target && same_type && (same_name || target.name.trim().is_empty()))
+                || (same_name && same_type)
+        });
+        let Some(verified) = matched else {
+            return AppUninstallResult {
+                ok: false,
+                method: kapsul_core::AppUninstallMethod::Settings,
+                waited: None,
+                message: Some("App entry could not be verified in installed catalog.".into()),
+            };
+        };
+
         let res = uninstall_application_win32(
-            target.launch_type,
-            &target.launch_target,
-            target.uninstall_string.as_deref(),
-            target.steam_app_id.as_deref(),
+            verified.launch_type,
+            &verified.launch_target,
+            verified.uninstall_string.as_deref(),
+            verified.steam_app_id.as_deref(),
         );
         invalidate_app_scan_cache();
         res
@@ -236,14 +268,8 @@ pub async fn winget_upgrade(
     id: String,
     name: Option<String>,
 ) -> Result<WingetUpgradeResult, String> {
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_add(1);
-    }
-    let res = state.winget.upgrade_package(&id, name.as_deref()).await;
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_sub(1);
-    }
-    Ok(res)
+    let _job = state.begin_active_job();
+    Ok(state.winget.upgrade_package(&id, name.as_deref()).await)
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,9 +285,7 @@ pub async fn winget_upgrade_all(
     state: State<'_, AppState>,
     packages: Vec<WingetPackageInput>,
 ) -> Result<WingetBatchUpgradeResult, String> {
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_add(1);
-    }
+    let _job = state.begin_active_job();
     let pairs: Vec<(String, String)> = packages.into_iter().map(|p| (p.id, p.name)).collect();
     let res = state
         .winget
@@ -269,9 +293,6 @@ pub async fn winget_upgrade_all(
             let _ = app.emit("winget:progress", progress);
         })
         .await;
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_sub(1);
-    }
     Ok(res)
 }
 
@@ -361,10 +382,13 @@ pub fn usage_snapshot(
     app: AppHandle,
     state: State<'_, AppState>,
     range: UsageRange,
+    boost_active: Option<bool>,
 ) -> UsageSnapshot {
-    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        if win.is_visible().unwrap_or(false) {
-            state.usage.boost_active_mode();
+    if boost_active.unwrap_or(false) {
+        if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+            if win.is_visible().unwrap_or(false) {
+                state.usage.boost_active_mode();
+            }
         }
     }
     state.usage.get_snapshot(range)
@@ -396,17 +420,21 @@ pub async fn health_get_summary(
     let usage_snap = state.usage.get_snapshot(UsageRange::All);
 
     // Only run junk scan if explicitly requested (startup never runs disk junk scan)
-    let junk_scan = if force_junk {
-        Some(run_junk_scan_sync(&state, Vec::new()))
-    } else {
-        state.cleaner.last_scan_snapshot()
-    };
-
     let ud_clone = user_data.clone();
-    let (apps_res, startup_apps) = tokio::task::spawn_blocking(move || {
+    let cleaner_arc = std::sync::Arc::clone(&state.cleaner);
+    let storage_arc = std::sync::Arc::clone(&state.storage);
+    let (apps_res, startup_apps, junk_scan) = tokio::task::spawn_blocking(move || {
         let apps = scan_installed_apps_win32(&ud_clone, false);
         let startups = list_startup_apps_win32();
-        (apps, startups)
+        let junk = if force_junk {
+            let host = Win32CleanerHost;
+            let data_dir = storage_arc.data_dir().to_path_buf();
+            let env_paths = build_cleaner_env_paths(&data_dir);
+            Some(cleaner_arc.preview_all(&host, &env_paths, &[], None))
+        } else {
+            cleaner_arc.last_scan_snapshot()
+        };
+        (apps, startups, junk)
     })
     .await
     .map_err(|e| format!("health summary failed: {e}"))?;

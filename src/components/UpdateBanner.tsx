@@ -426,7 +426,14 @@ export function UpdateModal({
             )}
 
             {(state.status === 'error' || state.status === 'idle' || state.status === 'up-to-date') && (
-              <button className="btn btn-sm btn-primary" onClick={onCheck}>
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={
+                  state.status === 'error' && !isStoreMode && state.release?.downloadUrl
+                    ? onDownload
+                    : onCheck
+                }
+              >
                 <RefreshCw size={13} />
                 {state.status === 'error' ? t('updateRetryBtn') : t('updateCheckBtn')}
               </button>

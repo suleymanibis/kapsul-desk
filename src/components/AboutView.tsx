@@ -307,11 +307,15 @@ export function AboutView({
       host: 'github.com/suleymanibis/kapsul-desk',
       url: 'https://github.com/suleymanibis/kapsul-desk',
     },
-    {
-      label: t('aboutReleases'),
-      host: 'github.com/.../releases',
-      url: 'https://github.com/suleymanibis/kapsul-desk/releases',
-    },
+    ...(updateState?.installMode === 'store'
+      ? []
+      : [
+          {
+            label: t('aboutReleases'),
+            host: 'github.com/.../releases',
+            url: 'https://github.com/suleymanibis/kapsul-desk/releases',
+          },
+        ]),
     {
       label: t('aboutPortfolio'),
       host: 'suleymanibis.dev',
@@ -391,7 +395,9 @@ export function AboutView({
                 {t('updateDetailsBtn')}
               </button>
             </>
-          ) : updateState?.status === 'downloaded' && updateState.release ? (
+          ) : updateState?.status === 'downloaded' &&
+            updateState.installMode !== 'store' &&
+            updateState.release ? (
             <button
               type="button"
               className="btn btn-sm btn-primary"
@@ -405,7 +411,11 @@ export function AboutView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={updateState?.status === 'checking' || updateState?.status === 'downloading'}
+              disabled={
+                updateState?.status === 'checking' ||
+                updateState?.status === 'downloading' ||
+                updateState?.status === 'installing'
+              }
               onClick={() => void onCheckUpdates()}
             >
               <RefreshCw size={13} className={updateState?.status === 'checking' ? 'spin' : ''} />

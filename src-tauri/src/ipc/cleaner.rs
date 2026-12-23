@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::ipc::OkResult;
 use crate::state::AppState;
 
-fn build_cleaner_env_paths(data_dir: &std::path::Path) -> CleanerEnvPaths {
+pub fn build_cleaner_env_paths(data_dir: &std::path::Path) -> CleanerEnvPaths {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -54,17 +54,6 @@ fn build_cleaner_env_paths(data_dir: &std::path::Path) -> CleanerEnvPaths {
         program_files,
         program_files_x86,
     }
-}
-
-pub fn run_junk_scan_sync(
-    state: &AppState,
-    whitelist_patterns: Vec<String>,
-) -> JunkScanResult {
-    let env_paths = build_cleaner_env_paths(state.storage.data_dir());
-    let host = Win32CleanerHost;
-    state
-        .cleaner
-        .preview_all(&host, &env_paths, &whitelist_patterns, None)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -116,9 +105,7 @@ pub async fn junk_clean(
     state: State<'_, AppState>,
     payload: JunkCleanPayload,
 ) -> Result<JunkCleanResult, String> {
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_add(1);
-    }
+    let _job = state.begin_active_job();
 
     let cleaner = Arc::clone(&state.cleaner);
     let storage = Arc::clone(&state.storage);
@@ -144,10 +131,6 @@ pub async fn junk_clean(
         Ok::<JunkCleanResult, String>(res)
     })
     .await;
-
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_sub(1);
-    }
 
     task_res.map_err(|e| format!("junk clean task failed: {e}"))?
 }

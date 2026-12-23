@@ -1,8 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use regex::Regex;
@@ -28,6 +29,8 @@ pub const MICROSOFT_STORE_WEB_URL: &str = "https://apps.microsoft.com/detail/9NH
 pub const MICROSOFT_STORE_CATALOG_API: &str = "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z&market=US&languages=en-US&MS-CV=DGU1mcuYo0WMMp+F.1";
 pub const DOWNLOAD_STALL_TIMEOUT_SECS: u64 = 60;
 pub const MAX_CHECKSUM_BYTES: usize = 64 * 1024;
+pub const MIN_REAL_EXE_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSemver {
@@ -73,10 +76,11 @@ pub fn normalize_version(raw: &str) -> String {
 
 pub fn parse_semver(raw: &str) -> Option<ParsedSemver> {
     let cleaned = normalize_version(raw);
-    let re = Regex::new(
-        r"^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$",
-    )
-    .ok()?;
+    static SEMVER_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SEMVER_RE.get_or_init(|| {
+        Regex::new(r"^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+            .expect("valid semver regex")
+    });
     let caps = re.captures(&cleaned)?;
     Some(ParsedSemver {
         major: caps.get(1)?.as_str().parse().ok()?,
@@ -88,6 +92,49 @@ pub fn parse_semver(raw: &str) -> Option<ParsedSemver> {
             .unwrap_or(0),
         prerelease: caps.get(5).map(|m| m.as_str().to_string()),
     })
+}
+
+pub fn is_prerelease_version(raw: &str) -> bool {
+    parse_semver(raw)
+        .map(|p| p.prerelease.is_some())
+        .unwrap_or(false)
+}
+
+/// Maps SemVer (`2.0.1` or `2.0.1-alpha` / `2.0.1-alpha.2`) to a strictly monotonic
+/// 4-part Windows APPX/MSIX version so prereleases never collide with final releases:
+/// - Final `X.Y.Z` -> `X.Y.Z.0` (Microsoft Store requires 4th segment `.0`)
+/// - Prerelease `X.Y.Z-alpha[.N]` -> strictly below `X.Y.Z.0` using revision `9000 + N`
+///   on the previous patch (`2.0.1-alpha` -> `2.0.0.9001`, `2.0.1-beta` -> `2.0.0.9101`).
+pub fn compute_appx_four_part_version(raw: &str) -> Option<String> {
+    let p = parse_semver(raw)?;
+    if let Some(pre) = p.prerelease.as_deref() {
+        let lower = pre.to_ascii_lowercase();
+        let (base_offset, num_part) = if lower.starts_with("rc") {
+            (9200u64, lower.trim_start_matches("rc"))
+        } else if lower.starts_with("beta") {
+            (9100u64, lower.trim_start_matches("beta"))
+        } else {
+            (9000u64, lower.trim_start_matches("alpha"))
+        };
+        let iter_num = num_part
+            .trim_start_matches(['.', '-'])
+            .parse::<u64>()
+            .unwrap_or(1)
+            .clamp(1, 99);
+        let rev = base_offset + iter_num;
+        let (maj, min, pat) = if p.patch > 0 {
+            (p.major, p.minor, p.patch - 1)
+        } else if p.minor > 0 {
+            (p.major, p.minor - 1, 999)
+        } else if p.major > 0 {
+            (p.major - 1, 999, 999)
+        } else {
+            return None;
+        };
+        Some(format!("{maj}.{min}.{pat}.{rev}"))
+    } else {
+        Some(format!("{}.{}.{}.{}", p.major, p.minor, p.patch, p.revision))
+    }
 }
 
 fn compare_prerelease(a: &str, b: &str) -> Ordering {
@@ -156,7 +203,10 @@ pub fn parse_store_catalog_version(
 ) -> Option<StoreCatalogResult> {
     let products = payload.get("Products")?.as_array()?;
     let prefix_lower = expected_pfn_prefix.to_ascii_lowercase();
-    let pfn_re = Regex::new(r"(?i)^[^_]+_(\d+\.\d+\.\d+(?:\.\d+)?)_([^_]+)_").ok()?;
+    static PFN_RE: OnceLock<Regex> = OnceLock::new();
+    let pfn_re = PFN_RE.get_or_init(|| {
+        Regex::new(r"(?i)^[^_]+_(\d+\.\d+\.\d+(?:\.\d+)?)_([^_]+)_").expect("valid pfn regex")
+    });
     let mut best: Option<StoreCatalogResult> = None;
 
     for product in products {
@@ -219,8 +269,10 @@ pub fn parse_store_catalog_version(
 
 pub fn parse_sha256_sums(content: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let re = Regex::new(r"^([a-fA-F0-9]{64})\s+\*?(.+)$").unwrap();
-    for raw_line in content.lines() {
+    static SHA_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SHA_RE.get_or_init(|| Regex::new(r"^([a-fA-F0-9]{64})\s+\*?(.+)$").expect("sha regex"));
+    let cleaned = content.trim_start_matches('\u{FEFF}');
+    for raw_line in cleaned.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -271,7 +323,7 @@ pub fn select_release_asset(
         .filter(|a| {
             let lower = a.name.to_ascii_lowercase();
             lower.ends_with(".exe")
-                && !lower.contains("uninstaller")
+                && !lower.contains("uninstall")
                 && is_trusted_download_url(&a.browser_download_url)
         })
         .collect();
@@ -288,8 +340,7 @@ pub fn select_release_asset(
                     .iter()
                     .find(|a| !a.name.to_ascii_lowercase().contains("setup"))
             })
-            .copied()
-            .or_else(|| exe_assets.first().copied()),
+            .copied(),
         UpdateInstallMode::Installer => exe_assets
             .iter()
             .find(|a| a.name.to_ascii_lowercase().contains("setup"))
@@ -298,8 +349,7 @@ pub fn select_release_asset(
                     .iter()
                     .find(|a| !a.name.to_ascii_lowercase().contains("portable"))
             })
-            .copied()
-            .or_else(|| exe_assets.first().copied()),
+            .copied(),
         UpdateInstallMode::Store => None,
     }
 }
@@ -328,7 +378,10 @@ pub fn sanitize_asset_filename(name: &str) -> String {
 
 pub fn parse_content_range_start(header: Option<&str>) -> Option<(u64, u64)> {
     let raw = header?.trim();
-    let re = Regex::new(r"(?i)^bytes\s+(\d+)-(\d+)/(\d+|\*)$").ok()?;
+    static RANGE_RE: OnceLock<Regex> = OnceLock::new();
+    let re = RANGE_RE.get_or_init(|| {
+        Regex::new(r"(?i)^bytes\s+(\d+)-(\d+)/(\d+|\*)$").expect("valid content-range regex")
+    });
     let caps = re.captures(raw)?;
     let start: u64 = caps[1].parse().ok()?;
     let total: u64 = if &caps[3] == "*" {
@@ -394,47 +447,85 @@ pub fn verify_windows_executable(
         }
     }
 
-    let mut header = [0u8; 2];
-    let read_ok = File::open(file_path)
-        .and_then(|mut f| f.read_exact(&mut header))
-        .is_ok();
-    if !read_ok || header != [0x4D, 0x5A] {
+    // Validate DOS "MZ" header + PE signature ("PE\0\0") + supported Windows machine architecture.
+    let mut dos_header = [0u8; 64];
+    let mut file = match File::open(file_path) {
+        Ok(f) => f,
+        Err(e) => {
+            return ExeVerificationResult {
+                ok: false,
+                reason: Some(e.to_string()),
+                sha256_verified: false,
+            };
+        }
+    };
+    if file.read_exact(&mut dos_header).is_err() || dos_header[0..2] != [0x4D, 0x5A] {
         return ExeVerificationResult {
             ok: false,
             reason: Some("Invalid Windows executable header (expected MZ).".into()),
             sha256_verified: false,
         };
     }
+    let e_lfanew = u32::from_le_bytes([
+        dos_header[0x3C],
+        dos_header[0x3D],
+        dos_header[0x3E],
+        dos_header[0x3F],
+    ]) as u64;
+    let pe_ok = e_lfanew >= 64
+        && e_lfanew.saturating_add(6) <= size
+        && file.seek(SeekFrom::Start(e_lfanew)).is_ok()
+        && {
+            let mut pe_hdr = [0u8; 6];
+            file.read_exact(&mut pe_hdr).is_ok()
+                && pe_hdr[0..4] == *b"PE\0\0"
+                && matches!(
+                    u16::from_le_bytes([pe_hdr[4], pe_hdr[5]]),
+                    0x8664 | 0x014C | 0xAA64
+                )
+        };
+    if !pe_ok {
+        return ExeVerificationResult {
+            ok: false,
+            reason: Some("Invalid Windows PE executable signature.".into()),
+            sha256_verified: false,
+        };
+    }
 
     if let Some(exp_sha) = expected_sha256 {
         let clean_sha = exp_sha.trim();
-        if clean_sha.len() == 64 && clean_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            match compute_file_sha256(file_path) {
-                Ok(actual) => {
-                    if !actual.eq_ignore_ascii_case(clean_sha) {
-                        return ExeVerificationResult {
-                            ok: false,
-                            reason: Some(format!(
-                                "SHA-256 checksum mismatch (expected {}..., got {}...).",
-                                &clean_sha[..12],
-                                &actual[..12]
-                            )),
-                            sha256_verified: false,
-                        };
-                    }
-                    return ExeVerificationResult {
-                        ok: true,
-                        reason: None,
-                        sha256_verified: true,
-                    };
-                }
-                Err(e) => {
+        if clean_sha.len() != 64 || !clean_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return ExeVerificationResult {
+                ok: false,
+                reason: Some("Malformed expected SHA-256 checksum.".into()),
+                sha256_verified: false,
+            };
+        }
+        match compute_file_sha256(file_path) {
+            Ok(actual) => {
+                if !actual.eq_ignore_ascii_case(clean_sha) {
                     return ExeVerificationResult {
                         ok: false,
-                        reason: Some(e.to_string()),
+                        reason: Some(format!(
+                            "SHA-256 checksum mismatch (expected {}..., got {}...).",
+                            &clean_sha[..12],
+                            &actual[..12]
+                        )),
                         sha256_verified: false,
                     };
                 }
+                return ExeVerificationResult {
+                    ok: true,
+                    reason: None,
+                    sha256_verified: true,
+                };
+            }
+            Err(e) => {
+                return ExeVerificationResult {
+                    ok: false,
+                    reason: Some(e.to_string()),
+                    sha256_verified: false,
+                };
             }
         }
     }
@@ -455,7 +546,10 @@ pub fn cleanup_update_cache(
         return 0;
     };
     let keep_lower = keep_file_name.map(|s| s.to_ascii_lowercase());
-    let ver_re = Regex::new(r"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)").unwrap();
+    static VER_RE: OnceLock<Regex> = OnceLock::new();
+    let ver_re = VER_RE.get_or_init(|| {
+        Regex::new(r"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)").expect("valid version regex")
+    });
     let now = SystemTime::now();
     let mut removed = 0usize;
 

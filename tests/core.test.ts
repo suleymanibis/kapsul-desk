@@ -480,6 +480,8 @@ describe('Shared & Frontend Core Regression Suite', () => {
       expect(Object.keys(bundle.categories).length).toBe(9);
       expect(Object.keys(bundle.junkCategories).length).toBe(14);
       expect(Object.keys(bundle.zonePatterns).length).toBe(5);
+      // Microsoft Store Policy 10.2.5: Store update description must never advertise GitHub Releases
+      expect(bundle.strings.secUpdatesDescStore.toLowerCase()).not.toContain('github');
     }
   });
 
@@ -505,6 +507,7 @@ describe('Shared & Frontend Core Regression Suite', () => {
     ) as {
       version: string;
       identifier: string;
+      app?: { security?: { csp?: string | null } };
       bundle?: {
         windows?: {
           webviewInstallMode?: { type?: string };
@@ -516,10 +519,19 @@ describe('Shared & Frontend Core Regression Suite', () => {
       version: string;
       devDependencies?: Record<string, string>;
     };
+    const cargoToml = await fs.readFile(path.join(repoRoot, 'Cargo.toml'), 'utf-8');
+    const cargoVerMatch = cargoToml.match(/\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"/);
 
     expect(tauriConf.identifier).toBe('com.kapsul.desk');
     expect(tauriConf.version).toBe(pkg.version);
+    expect(cargoVerMatch?.[1]).toBe(pkg.version);
+    expect(tauriConf.app?.security?.csp).toContain("script-src 'self'");
     expect(tauriConf.bundle?.windows?.webviewInstallMode?.type).toBe('downloadBootstrapper');
+
+    const cap = JSON.parse(
+      await fs.readFile(path.join(repoRoot, 'src-tauri', 'capabilities', 'default.json'), 'utf-8')
+    ) as { permissions?: string[] };
+    expect(cap.permissions).toContain('core:window:allow-start-dragging');
     expect(tauriConf.bundle?.windows?.nsis?.displayLanguageSelector).toBe(true);
     expect(tauriConf.bundle?.windows?.nsis?.languages).toEqual([
       'English',

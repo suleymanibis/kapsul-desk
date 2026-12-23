@@ -184,9 +184,21 @@ impl OverlayBridge {
                     ]
                 };
 
+                // Force Win32 message queue creation BEFORE signaling ready so immediate detach()
+                // cannot race PostThreadMessageW(WM_QUIT).
+                let mut msg = MSG::default();
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
+                        &mut msg,
+                        HWND::default(),
+                        0,
+                        0,
+                        windows::Win32::UI::WindowsAndMessaging::PM_NOREMOVE,
+                    );
+                }
+
                 let _ = ready_tx.send(Ok(()));
 
-                let mut msg = MSG::default();
                 while unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 } {
                     unsafe {
                         let _ = TranslateMessage(&msg);

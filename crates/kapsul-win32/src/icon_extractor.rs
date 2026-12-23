@@ -71,9 +71,7 @@ pub fn expand_windows_env_vars(raw: &str) -> String {
             }
             if j > i + 1 && j < chars.len() && chars[j] == '%' {
                 let var_name: String = chars[i + 1..j].iter().collect();
-                if let Some((_, val)) = std::env::vars()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(&var_name))
-                {
+                if let Ok(val) = std::env::var(&var_name) {
                     out.push_str(&val);
                 } else {
                     out.push('%');
@@ -95,7 +93,10 @@ fn sanitize_icon_candidate(raw: &str) -> String {
     clean_icon_path(&expanded)
 }
 
-fn resolve_icon_source_path(target_path: &str) -> String {
+fn resolve_icon_source_path_with_map(
+    target_path: &str,
+    pre_resolved: Option<&std::collections::BTreeMap<String, crate::shell_links::ShortcutInfo>>,
+) -> String {
     let pb = Path::new(target_path);
     let ext = pb
         .extension()
@@ -104,8 +105,14 @@ fn resolve_icon_source_path(target_path: &str) -> String {
         .to_ascii_lowercase();
 
     if ext == "lnk" {
-        let map = resolve_shortcut_info_batch(&[target_path.to_string()]);
-        if let Some(info) = map.get(target_path) {
+        let owned_map;
+        let info_opt = if let Some(map) = pre_resolved {
+            map.get(target_path)
+        } else {
+            owned_map = resolve_shortcut_info_batch(&[target_path.to_string()]);
+            owned_map.get(target_path)
+        };
+        if let Some(info) = info_opt {
             let mut candidates = Vec::new();
             if !info.icon_location.is_empty() && !info.icon_location.starts_with(',') {
                 let clean = sanitize_icon_candidate(&info.icon_location);
@@ -283,11 +290,12 @@ fn extract_hicon_to_png_data_url(path: &str) -> Option<String> {
                 }
             }
 
-            let mut png_bytes = Vec::new();
+            let mut png_bytes = Vec::with_capacity(4096);
             {
                 let mut encoder = png::Encoder::new(&mut png_bytes, width, height);
                 encoder.set_color(png::ColorType::Rgba);
                 encoder.set_depth(png::BitDepth::Eight);
+                encoder.set_compression(png::Compression::Fast);
                 let mut writer = encoder.write_header().ok()?;
                 writer.write_image_data(&bgra).ok()?;
             }
@@ -314,6 +322,14 @@ fn extract_hicon_to_png_data_url(_path: &str) -> Option<String> {
 
 /// Extracts a native Windows file/app icon as `data:image/png;base64,...` with 600-entry cache.
 pub fn get_file_icon_data_url(target_path: &str, force_refresh: bool) -> Option<String> {
+    get_file_icon_data_url_with_map(target_path, force_refresh, None)
+}
+
+fn get_file_icon_data_url_with_map(
+    target_path: &str,
+    force_refresh: bool,
+    pre_resolved: Option<&std::collections::BTreeMap<String, crate::shell_links::ShortcutInfo>>,
+) -> Option<String> {
     if target_path.trim().is_empty() {
         return None;
     }
@@ -338,7 +354,7 @@ pub fn get_file_icon_data_url(target_path: &str, force_refresh: bool) -> Option<
         return None;
     }
 
-    let source = resolve_icon_source_path(&normalized);
+    let source = resolve_icon_source_path_with_map(&normalized, pre_resolved);
     let source_ext = Path::new(&source)
         .extension()
         .and_then(|e| e.to_str())
@@ -371,12 +387,51 @@ pub fn get_file_icons_batch(
     items: &[(String, Option<String>)],
     force_refresh: bool,
 ) -> HashMap<String, String> {
+    // Pre-resolve all uncached .lnk shortcuts in a single COM STA batch call.
+    let mut lnks_to_resolve: Vec<String> = Vec::new();
+    {
+        let cache_guard = icon_cache().lock().ok();
+        for (_, icon_path) in items {
+            let Some(raw) = icon_path.as_deref().filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+            let normalized = sanitize_icon_candidate(raw);
+            if normalized.is_empty() {
+                continue;
+            }
+            if !force_refresh {
+                if let Some(guard) = cache_guard.as_ref() {
+                    if let Some(entry) = guard.get(&normalized) {
+                        if entry.data_url.is_some() || entry.cached_at.elapsed() < NEGATIVE_TTL {
+                            continue;
+                        }
+                    }
+                }
+            }
+            if Path::new(&normalized)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+                && Path::new(&normalized).exists()
+            {
+                lnks_to_resolve.push(normalized);
+            }
+        }
+    }
+    let resolved_map = if lnks_to_resolve.is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        resolve_shortcut_info_batch(&lnks_to_resolve)
+    };
+
     let mut out = HashMap::new();
     for (id, icon_path) in items {
         let Some(path) = icon_path.as_deref().filter(|s| !s.trim().is_empty()) else {
             continue;
         };
-        if let Some(data_url) = get_file_icon_data_url(path, force_refresh) {
+        if let Some(data_url) =
+            get_file_icon_data_url_with_map(path, force_refresh, Some(&resolved_map))
+        {
             out.insert(id.clone(), data_url);
         }
     }

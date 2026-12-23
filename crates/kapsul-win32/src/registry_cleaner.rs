@@ -175,8 +175,18 @@ pub fn delete_winreg_win32(reg_path: &str, value_name: Option<&str>) -> Result<(
             if rc == ERROR_NO_MORE_ITEMS {
                 break;
             }
-            if rc == ERROR_SUCCESS || rc == ERROR_MORE_DATA {
-                let mut v = name_buf[..name_len as usize].to_vec();
+            if rc == ERROR_MORE_DATA {
+                let needed = (name_len as usize).saturating_add(16).min(32_768);
+                if needed > name_buf.len() {
+                    name_buf.resize(needed, 0);
+                    continue;
+                }
+                index += 1;
+                continue;
+            }
+            if rc == ERROR_SUCCESS {
+                let safe_len = (name_len as usize).min(name_buf.len());
+                let mut v = name_buf[..safe_len].to_vec();
                 v.push(0);
                 names.push(v);
                 index += 1;

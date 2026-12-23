@@ -712,7 +712,7 @@ export const DE_LOCALE: LocaleBundle = {
     updateInstallerNote: 'Das Setup aktualisiert die App und behält deine Einstellungen bei.',
     secUpdates: 'App-Updates',
     secUpdatesDesc: 'Prüft GitHub-Releases im Hintergrund. Updates sind immer optional.',
-    secUpdatesDescStore: 'Prüft den Microsoft Store und GitHub-Releases.',
+    secUpdatesDescStore: 'Prüft den Microsoft Store auf verfügbare Updates.',
     updateStorePendingPill: 'Store-Prüfung',
     updateStorePendingNote: 'Auf GitHub veröffentlicht, wartet auf Store-Freigabe.',
     updateSha256Verified: 'SHA-256 verifiziert',

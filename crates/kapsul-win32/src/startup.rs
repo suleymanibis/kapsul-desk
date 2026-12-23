@@ -84,7 +84,10 @@ pub fn read_pe_version_string_win32(file_path: &str, field: &str) -> String {
         return String::new();
     }
 
-    let mut buf = vec![0u8; size as usize];
+    // Allocate 4-byte aligned buffer so VerQueryValueW u16 pointers are properly aligned.
+    let mut buf = vec![0u32; (size as usize).div_ceil(4)];
+    let buf_start = buf.as_ptr() as usize;
+    let buf_end = buf_start + buf.len() * 4;
     if unsafe {
         GetFileVersionInfoW(
             PCWSTR(wide_path.as_ptr()),
@@ -115,10 +118,17 @@ pub fn read_pe_version_string_win32(file_path: &str, field: &str) -> String {
         && !ptr.is_null()
         && len >= 4
     {
+        let p_addr = ptr as usize;
         let pair_count = (len as usize) / 4;
-        let words = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), pair_count * 2) };
-        for pair in words.as_chunks::<2>().0 {
-            lang_cp.push((pair[0], pair[1]));
+        let byte_span = pair_count * 4;
+        if p_addr >= buf_start
+            && p_addr.is_multiple_of(std::mem::align_of::<u16>())
+            && p_addr.checked_add(byte_span).is_some_and(|end| end <= buf_end)
+        {
+            let words = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), pair_count * 2) };
+            for pair in words.as_chunks::<2>().0 {
+                lang_cp.push((pair[0], pair[1]));
+            }
         }
     }
     // Common fallbacks
@@ -143,6 +153,14 @@ pub fn read_pe_version_string_win32(file_path: &str, field: &str) -> String {
             && !val_ptr.is_null()
             && val_len > 0
         {
+            let p_addr = val_ptr as usize;
+            let byte_span = (val_len as usize).saturating_mul(2);
+            if p_addr < buf_start
+                || !p_addr.is_multiple_of(std::mem::align_of::<u16>())
+                || p_addr.checked_add(byte_span).is_none_or(|end| end > buf_end)
+            {
+                continue;
+            }
             let slice =
                 unsafe { std::slice::from_raw_parts(val_ptr.cast::<u16>(), val_len as usize) };
             let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
@@ -417,7 +435,7 @@ fn approved_hive_and_subkey(
 /// Lists all Windows startup entries natively via Win32 Registry + Startup folders (0 PowerShell).
 #[cfg(windows)]
 pub fn list_startup_apps_win32() -> Vec<StartupAppEntry> {
-    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_EXPAND_SZ,
         REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegEnumValueW, RegOpenKeyExW,
@@ -479,15 +497,17 @@ pub fn list_startup_apps_win32() -> Vec<StartupAppEntry> {
                 break;
             }
             index += 1;
-            if rc != ERROR_SUCCESS && rc != ERROR_MORE_DATA {
+            if rc != ERROR_SUCCESS {
                 continue;
             }
             let rt = REG_VALUE_TYPE(vtype);
             if (rt != REG_SZ && rt != REG_EXPAND_SZ) || name_len == 0 || data_len == 0 {
                 continue;
             }
-            let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
-            let u16s: Vec<u16> = data_buf[..data_len as usize]
+            let safe_name_len = (name_len as usize).min(name_buf.len());
+            let safe_data_len = (data_len as usize).min(data_buf.len());
+            let name = String::from_utf16_lossy(&name_buf[..safe_name_len]);
+            let u16s: Vec<u16> = data_buf[..safe_data_len]
                 .as_chunks::<2>()
                 .0
                 .iter()
@@ -776,19 +796,47 @@ pub fn remove_startup_app_win32(
             .join("Programs")
             .join("Startup")
         };
-        let allowed_norm = allowed_dir
+        let trimmed = command.trim();
+        let target_path = Path::new(trimmed);
+        // Reject parent-dir traversal, symlinks/reparse points, and anything outside canonical Startup dir.
+        let has_parent_dir = target_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+        if has_parent_dir
+            || trimmed.is_empty()
+            || kapsul_core::is_symlink_or_reparse_point(target_path)
+            || kapsul_core::is_protected_path(trimmed)
+        {
+            return StartupOpResult {
+                ok: false,
+                error: Some("Geçersiz başlangıç klasörü yolu.".into()),
+            };
+        }
+        let Ok(canon_allowed) = fs::canonicalize(&allowed_dir) else {
+            return StartupOpResult {
+                ok: false,
+                error: Some("Başlangıç klasörü bulunamadı.".into()),
+            };
+        };
+        let Ok(canon_target) = fs::canonicalize(target_path) else {
+            return StartupOpResult {
+                ok: false,
+                error: Some("Geçersiz başlangıç klasörü yolu.".into()),
+            };
+        };
+        let allowed_norm = canon_allowed
             .to_string_lossy()
             .replace('/', "\\")
             .trim_end_matches('\\')
             .to_lowercase();
-        let target_norm = command.trim().replace('/', "\\").to_lowercase();
+        let target_norm = canon_target.to_string_lossy().replace('/', "\\").to_lowercase();
         if !target_norm.starts_with(&format!("{allowed_norm}\\")) {
             return StartupOpResult {
                 ok: false,
                 error: Some("Geçersiz başlangıç klasörü yolu.".into()),
             };
         }
-        return match fs::remove_file(command.trim()) {
+        return match fs::remove_file(&canon_target) {
             Ok(()) => {
                 let (hive, app_sub) = approved_hive_and_subkey(scope);
                 let _ = delete_reg_value(hive, app_sub, name);

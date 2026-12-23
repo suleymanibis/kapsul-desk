@@ -466,6 +466,18 @@ pub fn run(identity: ProcessIdentity) {
                     );
                 }
 
+                // Register system-wide Alt+Space Command Palette hotkey when enabled
+                if data.settings.global_palette_shortcut.unwrap_or(true) {
+                    if let Ok(mut hk) = state.global_hotkey.lock() {
+                        let h_hk = handle.clone();
+                        *hk = kapsul_win32::power_events::GlobalHotkeyListener::start_alt_space(
+                            move || {
+                                let _ = create_or_show_main_window(&h_hk, true);
+                            },
+                        );
+                    }
+                }
+
                 // Start native wallpaper watcher when Desktop Groups overlay is enabled
                 if data.settings.desktop_groups_enabled {
                     if let Ok(mut ww) = state.wallpaper_watcher.lock() {
@@ -536,6 +548,9 @@ pub fn run(identity: ProcessIdentity) {
                 state.winget.cancel_batch();
                 if let Ok(mut ww) = state.wallpaper_watcher.lock() {
                     ww.stop();
+                }
+                if let Ok(mut hk) = state.global_hotkey.lock() {
+                    *hk = None;
                 }
                 if let Ok(mut bridge) = state.overlay.lock() {
                     bridge.detach();

@@ -1,6 +1,5 @@
 use std::cmp::Ordering;
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -9,20 +8,20 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use kapsul_core::{
     AppSettingsPatch, DOWNLOAD_STALL_TIMEOUT_SECS, GitHubReleaseAsset, LATEST_RELEASE_API,
-    MAX_CHECKSUM_BYTES, MICROSOFT_STORE_CATALOG_API, MICROSOFT_STORE_PFN_PREFIX,
-    MICROSOFT_STORE_WEB_URL, RELEASES_PAGE_URL, StorageManager, StoreUpdateAvailability,
-    UpdateInstallMode, UpdateReleaseInfo, UpdateState, UpdateStatus, cleanup_update_cache,
-    compare_semver, is_trusted_download_url, normalize_version, now_iso, parse_content_range_start,
-    parse_sha256_sums, parse_store_catalog_version, sanitize_asset_filename, select_release_asset,
+    MAX_CHECKSUM_BYTES, MAX_UPDATE_DOWNLOAD_BYTES, MICROSOFT_STORE_CATALOG_API,
+    MICROSOFT_STORE_PFN_PREFIX, MICROSOFT_STORE_WEB_URL, MIN_REAL_EXE_BYTES, RELEASES_PAGE_URL,
+    StorageManager, StoreUpdateAvailability, UpdateInstallMode, UpdateReleaseInfo, UpdateState,
+    UpdateStatus, cleanup_update_cache, compare_semver, is_trusted_download_url, normalize_version,
+    now_iso, parse_content_range_start, parse_semver, parse_sha256_sums,
+    parse_store_catalog_version, sanitize_asset_filename, select_release_asset,
     verify_windows_executable,
 };
+use kapsul_win32::store_identity::{detect_current_install_mode, shell_execute_open};
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Deserialize)]
 struct GitHubReleaseApiResponse {
@@ -41,6 +40,8 @@ struct UpdaterInner {
     portable_exe_path: Option<PathBuf>,
     cancel_token: Option<CancellationToken>,
     app_handle: Option<AppHandle>,
+    in_flight_check: bool,
+    last_checksum_url: Option<String>,
 }
 
 pub struct AppUpdaterService {
@@ -55,7 +56,11 @@ impl AppUpdaterService {
         current_version: &str,
         is_store_package: bool,
     ) -> Self {
-        let (install_mode, portable_exe_path) = detect_install_mode(is_store_package);
+        let (install_mode, portable_exe_path) = if is_store_package {
+            (UpdateInstallMode::Store, None)
+        } else {
+            detect_current_install_mode()
+        };
         let skipped = storage
             .load_user_data()
             .settings
@@ -72,8 +77,25 @@ impl AppUpdaterService {
             let _ = cleanup_update_cache(&norm_ver, &update_cache_dir(), None);
         }
 
+        // Enforce trusted-host validation on EVERY redirect hop before connecting.
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 10 {
+                attempt.error("Too many HTTP redirects")
+            } else {
+                let next_url = attempt.url().as_str();
+                if is_trusted_download_url(next_url)
+                    || next_url.starts_with("https://displaycatalog.mp.microsoft.com/")
+                {
+                    attempt.follow()
+                } else {
+                    attempt.error("Blocked redirect to untrusted update host")
+                }
+            }
+        });
+
         let client = reqwest::Client::builder()
             .user_agent(format!("Kapsul-Desktop/{norm_ver}"))
+            .redirect(redirect_policy)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 
@@ -100,6 +122,8 @@ impl AppUpdaterService {
                 portable_exe_path,
                 cancel_token: None,
                 app_handle: None,
+                in_flight_check: false,
+                last_checksum_url: None,
             }),
         }
     }
@@ -149,6 +173,12 @@ impl AppUpdaterService {
         snapshot
     }
 
+    fn finish_check_flag(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.in_flight_check = false;
+        }
+    }
+
     pub fn skip_version(&self, version: Option<String>) -> UpdateState {
         let normalized = version
             .as_deref()
@@ -165,29 +195,47 @@ impl AppUpdaterService {
 
     pub async fn check_for_updates(&self, silent: bool) -> UpdateState {
         let (prev_status, current_version, install_mode) = {
-            let Ok(g) = self.inner.lock() else {
+            let Ok(mut g) = self.inner.lock() else {
                 return self.get_state();
             };
-            if matches!(
-                g.state.status,
-                UpdateStatus::Downloading | UpdateStatus::Installing | UpdateStatus::Checking
-            ) {
+            if g.in_flight_check
+                || matches!(
+                    g.state.status,
+                    UpdateStatus::Downloading | UpdateStatus::Installing | UpdateStatus::Checking
+                )
+            {
                 return g.state.clone();
             }
-            (
-                g.state.status,
-                g.state.current_version.clone(),
-                g.state.install_mode,
-            )
+            g.in_flight_check = true;
+            let prev = g.state.status;
+            if !silent {
+                g.state.status = UpdateStatus::Checking;
+                g.state.error_message = None;
+            }
+            (prev, g.state.current_version.clone(), g.state.install_mode)
         };
 
         if !silent {
-            self.emit_update(|s| {
-                s.status = UpdateStatus::Checking;
-                s.error_message = None;
-            });
+            let snap = self.get_state();
+            if let Some(handle) = self.inner.lock().ok().and_then(|g| g.app_handle.clone()) {
+                let _ = handle.emit("updater:state", &snap);
+            }
         }
 
+        let res = self
+            .run_check_inner(silent, prev_status, &current_version, install_mode)
+            .await;
+        self.finish_check_flag();
+        res
+    }
+
+    async fn run_check_inner(
+        &self,
+        silent: bool,
+        prev_status: UpdateStatus,
+        current_version: &str,
+        install_mode: UpdateInstallMode,
+    ) -> UpdateState {
         let checked_at = now_iso();
 
         // Microsoft Store Policy 10.2.5 strict compliance:
@@ -213,8 +261,8 @@ impl AppUpdaterService {
                 });
             };
 
-            let store_newer =
-                compare_semver(&store_cat.version, &current_version) == Ordering::Greater;
+            let cmp = compare_semver(&store_cat.version, current_version);
+            let store_newer = cmp == Ordering::Greater;
             let release_info = UpdateReleaseInfo {
                 version: store_cat.version.clone(),
                 tag_name: format!("v{}", store_cat.version),
@@ -239,7 +287,11 @@ impl AppUpdaterService {
                 } else {
                     UpdateStatus::UpToDate
                 };
-                s.release = Some(release_info);
+                s.release = if cmp == Ordering::Less {
+                    None
+                } else {
+                    Some(release_info)
+                };
                 s.downloaded_path = None;
                 s.verified_sha256 = Some(false);
                 s.pending_store_version = None;
@@ -252,7 +304,7 @@ impl AppUpdaterService {
             });
         }
 
-        // Standard Installer / Portable build: query GitHub Releases latest
+        // Standard Installer / Portable build: query GitHub Releases latest (stable only)
         let payload = match self.fetch_latest_github_release().await {
             Ok(p) => p,
             Err(err) => {
@@ -294,12 +346,36 @@ impl AppUpdaterService {
         };
 
         let latest_ver = normalize_version(tag_name);
-        let is_newer = compare_semver(&latest_ver, &current_version) == Ordering::Greater;
+        // Defense-in-depth channel isolation: reject unparseable tags or any semver prerelease
+        // so stable-channel users are NEVER offered alpha/beta/rc builds even if GitHub metadata is wrong.
+        let Some(parsed_latest) = parse_semver(&latest_ver) else {
+            return self.emit_update(|s| {
+                s.status = UpdateStatus::UpToDate;
+                s.release = None;
+                s.last_checked_at = Some(checked_at);
+                s.error_message = None;
+            });
+        };
+        if parsed_latest.prerelease.is_some() {
+            return self.emit_update(|s| {
+                s.status = UpdateStatus::UpToDate;
+                s.release = None;
+                s.last_checked_at = Some(checked_at);
+                s.error_message = None;
+            });
+        }
+
+        let cmp = compare_semver(&latest_ver, current_version);
+        let is_newer = cmp == Ordering::Greater;
         let assets = payload.assets.unwrap_or_default();
+        let checksum_asset_url = find_checksum_asset_url(&assets);
+        if let Ok(mut g) = self.inner.lock() {
+            g.last_checksum_url = checksum_asset_url.clone();
+        }
         let chosen = select_release_asset(&assets, install_mode).cloned();
         let expected_sha = if is_newer {
-            if let Some(ref asset) = chosen {
-                self.fetch_sha256_for_asset(&assets, &asset.name).await
+            if let (Some(ref asset), Some(ref sum_url)) = (&chosen, &checksum_asset_url) {
+                self.fetch_sha256_from_url(sum_url, &asset.name).await
             } else {
                 None
             }
@@ -337,7 +413,12 @@ impl AppUpdaterService {
         if !is_newer {
             return self.emit_update(|s| {
                 s.status = UpdateStatus::UpToDate;
-                s.release = Some(release_info);
+                // Do not show an older stable release under "Latest" when user runs a newer alpha.
+                s.release = if cmp == Ordering::Less {
+                    None
+                } else {
+                    Some(release_info)
+                };
                 s.downloaded_path = None;
                 s.verified_sha256 = Some(false);
                 s.percent = 0.0;
@@ -349,29 +430,44 @@ impl AppUpdaterService {
             });
         }
 
-        // Reuse cached verified binary if already present
-        if let Some(ref asset_name) = release_info.asset_name {
-            let cached = update_cache_dir().join(sanitize_asset_filename(asset_name));
-            let ver = verify_windows_executable(
-                &cached,
-                (release_info.asset_size > 0).then_some(release_info.asset_size),
-                65536,
-                release_info.expected_sha256.as_deref(),
-            );
-            if ver.ok {
-                let sz = release_info.asset_size;
-                return self.emit_update(|s| {
-                    s.status = UpdateStatus::Downloaded;
-                    s.release = Some(release_info);
-                    s.downloaded_path = Some(cached.to_string_lossy().into_owned());
-                    s.verified_sha256 = Some(ver.sha256_verified);
-                    s.percent = 100.0;
-                    s.downloaded_bytes = sz;
-                    s.total_bytes = sz;
-                    s.bytes_per_sec = 0;
-                    s.last_checked_at = Some(checked_at);
-                    s.error_message = None;
+        // Reuse cached verified binary if already present (only when checksum is verified if advertised)
+        let checksum_missing_but_advertised =
+            checksum_asset_url.is_some() && release_info.expected_sha256.is_none();
+        if !checksum_missing_but_advertised {
+            if let Some(ref asset_name) = release_info.asset_name {
+                let cached = update_cache_dir().join(sanitize_asset_filename(asset_name));
+                let cached_clone = cached.clone();
+                let exp_size = (release_info.asset_size > 0).then_some(release_info.asset_size);
+                let exp_sha = release_info.expected_sha256.clone();
+                let ver = tokio::task::spawn_blocking(move || {
+                    verify_windows_executable(
+                        &cached_clone,
+                        exp_size,
+                        MIN_REAL_EXE_BYTES,
+                        exp_sha.as_deref(),
+                    )
+                })
+                .await
+                .unwrap_or(kapsul_core::ExeVerificationResult {
+                    ok: false,
+                    reason: None,
+                    sha256_verified: false,
                 });
+                if ver.ok {
+                    let sz = release_info.asset_size;
+                    return self.emit_update(|s| {
+                        s.status = UpdateStatus::Downloaded;
+                        s.release = Some(release_info);
+                        s.downloaded_path = Some(cached.to_string_lossy().into_owned());
+                        s.verified_sha256 = Some(ver.sha256_verified);
+                        s.percent = 100.0;
+                        s.downloaded_bytes = sz;
+                        s.total_bytes = sz;
+                        s.bytes_per_sec = 0;
+                        s.last_checked_at = Some(checked_at);
+                        s.error_message = None;
+                    });
+                }
             }
         }
 
@@ -391,49 +487,107 @@ impl AppUpdaterService {
     }
 
     pub async fn download_update(&self) -> UpdateState {
-        let (install_mode, status, release_opt, current_ver) = {
-            let Ok(g) = self.inner.lock() else {
+        // Atomically guard & transition to Downloading inside a single lock acquisition to prevent
+        // concurrent double-click download races corrupting `.part` or clobbering `cancel_token`.
+        let token = CancellationToken::new();
+        let (mut release, current_ver, checksum_url, app_handle) = {
+            let Ok(mut g) = self.inner.lock() else {
                 return self.get_state();
             };
+            if g.state.install_mode == UpdateInstallMode::Store
+                || matches!(
+                    g.state.status,
+                    UpdateStatus::Downloading | UpdateStatus::Installing
+                )
+            {
+                return g.state.clone();
+            }
+            let Some(release) = g.state.release.clone() else {
+                g.state.status = UpdateStatus::Error;
+                g.state.error_message =
+                    Some("No downloadable Windows package found for this release.".into());
+                let snap = g.state.clone();
+                if let Some(h) = g.app_handle.clone() {
+                    let _ = h.emit("updater:state", &snap);
+                }
+                return snap;
+            };
+            if release.download_url.is_none() || release.asset_name.is_none() {
+                g.state.status = UpdateStatus::Error;
+                g.state.error_message =
+                    Some("No downloadable Windows package found for this release.".into());
+                let snap = g.state.clone();
+                if let Some(h) = g.app_handle.clone() {
+                    let _ = h.emit("updater:state", &snap);
+                }
+                return snap;
+            }
+            if !is_trusted_download_url(release.download_url.as_deref().unwrap_or("")) {
+                g.state.status = UpdateStatus::Error;
+                g.state.error_message = Some("Refused untrusted update download URL.".into());
+                let snap = g.state.clone();
+                if let Some(h) = g.app_handle.clone() {
+                    let _ = h.emit("updater:state", &snap);
+                }
+                return snap;
+            }
+
+            g.cancel_token = Some(token.clone());
+            g.state.status = UpdateStatus::Downloading;
+            g.state.percent = 0.0;
+            g.state.downloaded_bytes = 0;
+            g.state.total_bytes = release.asset_size;
+            g.state.bytes_per_sec = 0;
+            g.state.downloaded_path = None;
+            g.state.verified_sha256 = Some(false);
+            g.state.error_message = None;
+
             (
-                g.state.install_mode,
-                g.state.status,
-                g.state.release.clone(),
+                release,
                 g.state.current_version.clone(),
+                g.last_checksum_url.clone(),
+                g.app_handle.clone(),
             )
         };
 
-        if install_mode == UpdateInstallMode::Store {
-            return self.get_state();
-        }
-        if matches!(status, UpdateStatus::Downloading | UpdateStatus::Installing) {
-            return self.get_state();
+        if let Some(h) = app_handle {
+            let _ = h.emit("updater:state", &self.get_state());
         }
 
-        let Some(release) = release_opt else {
-            return self.emit_update(|s| {
-                s.status = UpdateStatus::Error;
-                s.error_message = Some("No downloadable Windows package found for this release.".into());
-            });
-        };
-        let (Some(download_url), Some(asset_name)) =
-            (release.download_url.clone(), release.asset_name.clone())
-        else {
-            return self.emit_update(|s| {
-                s.status = UpdateStatus::Error;
-                s.error_message = Some("No downloadable Windows package found for this release.".into());
-            });
-        };
+        let download_url = release.download_url.clone().unwrap_or_default();
+        let asset_name = release.asset_name.clone().unwrap_or_default();
 
-        if !is_trusted_download_url(&download_url) {
-            return self.emit_update(|s| {
-                s.status = UpdateStatus::Error;
-                s.error_message = Some("Refused untrusted update download URL.".into());
-            });
+        // Fail closed when SHA256SUMS.txt was advertised: retry fetch if missing during check.
+        if release.expected_sha256.is_none() {
+            if let Some(ref sum_url) = checksum_url {
+                if let Some(sha) = self.fetch_sha256_from_url(sum_url, &asset_name).await {
+                    release.expected_sha256 = Some(sha.clone());
+                    if let Ok(mut g) = self.inner.lock() {
+                        if let Some(ref mut rel) = g.state.release {
+                            rel.expected_sha256 = Some(sha);
+                        }
+                    }
+                } else {
+                    if let Ok(mut g) = self.inner.lock() {
+                        g.cancel_token = None;
+                    }
+                    return self.emit_update(|s| {
+                        s.status = UpdateStatus::Error;
+                        s.bytes_per_sec = 0;
+                        s.error_message = Some(
+                            "Could not fetch SHA256SUMS.txt to verify update integrity. Please retry."
+                                .into(),
+                        );
+                    });
+                }
+            }
         }
 
         let cache_dir = update_cache_dir();
         if let Err(e) = fs::create_dir_all(&cache_dir) {
+            if let Ok(mut g) = self.inner.lock() {
+                g.cancel_token = None;
+            }
             return self.emit_update(|s| {
                 s.status = UpdateStatus::Error;
                 s.error_message = Some(format!("Failed to create cache dir: {e}"));
@@ -444,13 +598,27 @@ impl AppUpdaterService {
         let final_path = cache_dir.join(&sanitized);
         let part_path = PathBuf::from(format!("{}.part", final_path.display()));
 
-        let existing = verify_windows_executable(
-            &final_path,
-            (release.asset_size > 0).then_some(release.asset_size),
-            65536,
-            release.expected_sha256.as_deref(),
-        );
+        let final_clone = final_path.clone();
+        let exp_size = (release.asset_size > 0).then_some(release.asset_size);
+        let exp_sha = release.expected_sha256.clone();
+        let existing = tokio::task::spawn_blocking(move || {
+            verify_windows_executable(
+                &final_clone,
+                exp_size,
+                MIN_REAL_EXE_BYTES,
+                exp_sha.as_deref(),
+            )
+        })
+        .await
+        .unwrap_or(kapsul_core::ExeVerificationResult {
+            ok: false,
+            reason: None,
+            sha256_verified: false,
+        });
         if existing.ok {
+            if let Ok(mut g) = self.inner.lock() {
+                g.cancel_token = None;
+            }
             return self.emit_update(|s| {
                 s.status = UpdateStatus::Downloaded;
                 s.downloaded_path = Some(final_path.to_string_lossy().into_owned());
@@ -462,22 +630,6 @@ impl AppUpdaterService {
                 s.error_message = None;
             });
         }
-
-        let token = CancellationToken::new();
-        if let Ok(mut g) = self.inner.lock() {
-            g.cancel_token = Some(token.clone());
-        }
-
-        self.emit_update(|s| {
-            s.status = UpdateStatus::Downloading;
-            s.percent = 0.0;
-            s.downloaded_bytes = 0;
-            s.total_bytes = release.asset_size;
-            s.bytes_per_sec = 0;
-            s.downloaded_path = None;
-            s.verified_sha256 = Some(false);
-            s.error_message = None;
-        });
 
         let outcome = self
             .stream_with_resume(&download_url, &part_path, &final_path, &release, &token)
@@ -502,7 +654,7 @@ impl AppUpdaterService {
                 })
             }
             Err(DownloadAbortKind::Cancelled) => {
-                let _ = fs::remove_file(&part_path);
+                remove_file_with_retry(&part_path);
                 self.emit_update(|s| {
                     s.status = UpdateStatus::Available;
                     s.percent = 0.0;
@@ -513,12 +665,17 @@ impl AppUpdaterService {
                     s.error_message = None;
                 })
             }
-            Err(DownloadAbortKind::Failed(msg)) => {
-                let _ = fs::remove_file(&part_path);
+            Err(DownloadAbortKind::Failed {
+                message,
+                preserve_part,
+            }) => {
+                if !preserve_part {
+                    remove_file_with_retry(&part_path);
+                }
                 self.emit_update(|s| {
                     s.status = UpdateStatus::Error;
                     s.bytes_per_sec = 0;
-                    s.error_message = Some(msg);
+                    s.error_message = Some(message);
                 })
             }
         }
@@ -564,8 +721,10 @@ impl AppUpdaterService {
 
         let ver = verify_windows_executable(
             &file_path,
-            release.as_ref().and_then(|r| (r.asset_size > 0).then_some(r.asset_size)),
-            65536,
+            release
+                .as_ref()
+                .and_then(|r| (r.asset_size > 0).then_some(r.asset_size)),
+            MIN_REAL_EXE_BYTES,
             release.as_ref().and_then(|r| r.expected_sha256.as_deref()),
         );
         if !ver.ok {
@@ -587,28 +746,38 @@ impl AppUpdaterService {
             return Err(reason);
         }
 
-        // Launch verified installer/portable directly without spawning PowerShell
         if install_mode == UpdateInstallMode::Portable {
             if let Some(target_portable) = portable_exe {
-                let staged = PathBuf::from(format!("{}.kapsul-new", target_portable.display()));
-                if fs::copy(&file_path, &staged).is_ok() {
-                    let _ = Command::new(&staged)
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .spawn();
-                } else {
-                    Command::new(&file_path)
-                        .spawn()
-                        .map_err(|e| format!("Failed to launch portable update: {e}"))?;
-                }
+                // Verify target directory is writable before exiting the current Portable process.
+                let parent = target_portable
+                    .parent()
+                    .ok_or_else(|| "Cannot resolve portable executable directory.".to_string())?;
+                let probe = parent.join(format!(".kapsul-write-probe-{}", std::process::id()));
+                fs::write(&probe, b"ok").map_err(|e| {
+                    format!(
+                        "Portable folder is not writable ({}): {e}",
+                        parent.display()
+                    )
+                })?;
+                let _ = fs::remove_file(&probe);
+
+                // Spawn verified cached binary in pure-Rust self-update handoff mode
+                // (waits for current PID to exit, swaps target with .kapsul-bak rollback, relaunches).
+                Command::new(&file_path)
+                    .arg("--apply-portable-update")
+                    .arg(std::process::id().to_string())
+                    .arg(&target_portable)
+                    .spawn()
+                    .map_err(|e| format!("Failed to launch portable update handoff: {e}"))?;
             } else {
                 Command::new(&file_path)
                     .spawn()
                     .map_err(|e| format!("Failed to launch portable update: {e}"))?;
             }
         } else {
-            Command::new(&file_path)
-                .current_dir(file_path.parent().unwrap_or(&cache_dir))
-                .spawn()
+            // Launch NSIS Setup via Win32 ShellExecuteW("open") so UAC elevation works cleanly
+            // without ERROR_ELEVATION_REQUIRED (OS error 740).
+            shell_execute_open(&file_path)
                 .map_err(|e| format!("Failed to launch installer: {e}"))?;
         }
 
@@ -662,21 +831,13 @@ impl AppUpdaterService {
         Ok(Some(payload))
     }
 
-    async fn fetch_sha256_for_asset(
-        &self,
-        assets: &[GitHubReleaseAsset],
-        target_name: &str,
-    ) -> Option<String> {
-        let sum_asset = assets.iter().find(|a| {
-            let lower = a.name.to_ascii_lowercase();
-            (lower == "sha256sums" || lower == "sha256sums.txt")
-                && is_trusted_download_url(&a.browser_download_url)
-                && (a.size == 0 || (a.size as usize) <= MAX_CHECKSUM_BYTES)
-        })?;
-
+    async fn fetch_sha256_from_url(&self, sum_url: &str, target_name: &str) -> Option<String> {
+        if !is_trusted_download_url(sum_url) {
+            return None;
+        }
         let resp = self
             .client
-            .get(&sum_asset.browser_download_url)
+            .get(sum_url)
             .header("Accept", "text/plain")
             .timeout(Duration::from_secs(10))
             .send()
@@ -708,10 +869,10 @@ impl AppUpdaterService {
     ) -> Result<(u64, u64, bool), DownloadAbortKind> {
         let retry_delays = [1500u64, 3000, 5000];
         let max_attempts = retry_delays.len() + 1;
-        let started_at = Instant::now();
         let mut last_emit = Instant::now() - Duration::from_secs(1);
         let mut total_bytes = release.asset_size;
         let mut last_err = String::from("Download failed.");
+        let mut preserve_part_on_fail = true;
 
         for attempt in 0..max_attempts {
             if token.is_cancelled() {
@@ -746,12 +907,13 @@ impl AppUpdaterService {
                         Ok(Ok(res)) => res,
                         Ok(Err(e)) => {
                             last_err = format!("Network error: {e}");
+                            preserve_part_on_fail = true;
                             continue;
                         }
                         Err(_) => {
-                            return Err(DownloadAbortKind::Failed(
-                                "Download timed out after 60 seconds of inactivity. Please retry.".into()
-                            ));
+                            last_err = "Download timed out after 60 seconds of inactivity. Please retry.".into();
+                            preserve_part_on_fail = true;
+                            continue;
                         }
                     }
                 }
@@ -759,23 +921,27 @@ impl AppUpdaterService {
 
             let status_code = resp.status().as_u16();
             if status_code == 416 && resume_offset > 0 {
-                let _ = fs::remove_file(part_path);
+                remove_file_with_retry(part_path);
                 last_err = "Download range mismatch (HTTP 416)".into();
                 continue;
             }
             if !resp.status().is_success() {
                 last_err = format!("Download failed (HTTP {status_code})");
-                if matches!(status_code, 403 | 404 | 408 | 410 | 429 | 500..=599)
-                    && attempt + 1 < max_attempts
-                {
+                // Do not retry permanent 404/410 responses; retry transient throttling/5xx errors.
+                if matches!(status_code, 403 | 408 | 429 | 500..=599) && attempt + 1 < max_attempts {
+                    preserve_part_on_fail = true;
                     continue;
                 }
-                return Err(DownloadAbortKind::Failed(last_err));
+                return Err(DownloadAbortKind::Failed {
+                    message: last_err,
+                    preserve_part: !matches!(status_code, 404 | 410),
+                });
             }
             if !is_trusted_download_url(resp.url().as_str()) {
-                return Err(DownloadAbortKind::Failed(
-                    "Redirected to untrusted download host.".into(),
-                ));
+                return Err(DownloadAbortKind::Failed {
+                    message: "Redirected to untrusted download host.".into(),
+                    preserve_part: false,
+                });
             }
 
             let (append_mode, mut downloaded_bytes) = if status_code == 206 && resume_offset > 0 {
@@ -790,12 +956,12 @@ impl AppUpdaterService {
                         }
                         (true, resume_offset)
                     } else {
-                        let _ = fs::remove_file(part_path);
+                        remove_file_with_retry(part_path);
                         last_err = "Unexpected Content-Range header.".into();
                         continue;
                     }
                 } else {
-                    let _ = fs::remove_file(part_path);
+                    remove_file_with_retry(part_path);
                     last_err = "Unexpected Content-Range header.".into();
                     continue;
                 }
@@ -808,6 +974,12 @@ impl AppUpdaterService {
                 (false, 0u64)
             };
 
+            let max_allowed_bytes = if total_bytes > 0 {
+                total_bytes.min(MAX_UPDATE_DOWNLOAD_BYTES)
+            } else {
+                MAX_UPDATE_DOWNLOAD_BYTES
+            };
+
             let mut file = tokio::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
@@ -815,37 +987,63 @@ impl AppUpdaterService {
                 .truncate(!append_mode)
                 .open(part_path)
                 .await
-                .map_err(|e| DownloadAbortKind::Failed(e.to_string()))?;
+                .map_err(|e| DownloadAbortKind::Failed {
+                    message: e.to_string(),
+                    preserve_part: false,
+                })?;
 
+            let session_started_at = Instant::now();
+            let mut session_bytes = 0u64;
             let mut stream = resp.bytes_stream();
             let mut stream_failed = false;
 
             loop {
                 let next_chunk = tokio::select! {
-                    _ = token.cancelled() => return Err(DownloadAbortKind::Cancelled),
+                    _ = token.cancelled() => {
+                        let _ = file.flush().await;
+                        drop(file);
+                        return Err(DownloadAbortKind::Cancelled);
+                    }
                     c = tokio::time::timeout(Duration::from_secs(DOWNLOAD_STALL_TIMEOUT_SECS), stream.next()) => c,
                 };
                 match next_chunk {
                     Err(_) => {
-                        return Err(DownloadAbortKind::Failed(
-                            "Download timed out after 60 seconds of inactivity. Please retry.".into(),
-                        ));
+                        last_err =
+                            "Download timed out after 60 seconds of inactivity. Please retry."
+                                .into();
+                        preserve_part_on_fail = true;
+                        stream_failed = true;
+                        break;
                     }
                     Ok(None) => break,
                     Ok(Some(Err(e))) => {
                         last_err = format!("Connection interrupted during download: {e}");
+                        preserve_part_on_fail = true;
                         stream_failed = true;
                         break;
                     }
                     Ok(Some(Ok(bytes))) => {
-                        file.write_all(&bytes)
-                            .await
-                            .map_err(|e| DownloadAbortKind::Failed(e.to_string()))?;
-                        downloaded_bytes += bytes.len() as u64;
+                        let next_total = downloaded_bytes.saturating_add(bytes.len() as u64);
+                        if next_total > max_allowed_bytes {
+                            let _ = file.flush().await;
+                            drop(file);
+                            return Err(DownloadAbortKind::Failed {
+                                message: "Downloaded payload exceeded expected maximum size.".into(),
+                                preserve_part: false,
+                            });
+                        }
+                        file.write_all(&bytes).await.map_err(|e| {
+                            DownloadAbortKind::Failed {
+                                message: e.to_string(),
+                                preserve_part: false,
+                            }
+                        })?;
+                        downloaded_bytes = next_total;
+                        session_bytes = session_bytes.saturating_add(bytes.len() as u64);
 
                         if last_emit.elapsed() >= Duration::from_millis(100) {
                             last_emit = Instant::now();
-                            let elapsed = started_at.elapsed().as_secs_f64().max(0.1);
+                            let elapsed = session_started_at.elapsed().as_secs_f64().max(0.1);
                             let pct = if total_bytes > 0 {
                                 ((downloaded_bytes as f64 / total_bytes as f64) * 100.0)
                                     .round()
@@ -853,7 +1051,7 @@ impl AppUpdaterService {
                             } else {
                                 0.0
                             };
-                            let bps = (downloaded_bytes as f64 / elapsed).round() as u64;
+                            let bps = (session_bytes as f64 / elapsed).round() as u64;
                             self.emit_update(|s| {
                                 s.status = UpdateStatus::Downloading;
                                 s.downloaded_bytes = downloaded_bytes;
@@ -874,26 +1072,60 @@ impl AppUpdaterService {
             }
             if total_bytes > 0 && downloaded_bytes < total_bytes {
                 last_err = "Connection was interrupted during download. Please retry.".into();
+                preserve_part_on_fail = true;
                 continue;
             }
 
-            let ver = verify_windows_executable(
-                part_path,
-                (total_bytes > 0).then_some(total_bytes),
-                65536,
-                release.expected_sha256.as_deref(),
-            );
+            let part_clone = part_path.to_path_buf();
+            let exp_size = (total_bytes > 0).then_some(total_bytes);
+            let exp_sha = release.expected_sha256.clone();
+            let ver = tokio::task::spawn_blocking(move || {
+                verify_windows_executable(
+                    &part_clone,
+                    exp_size,
+                    MIN_REAL_EXE_BYTES,
+                    exp_sha.as_deref(),
+                )
+            })
+            .await
+            .map_err(|e| DownloadAbortKind::Failed {
+                message: format!("Verification task failed: {e}"),
+                preserve_part: false,
+            })?;
             if !ver.ok {
-                let _ = fs::remove_file(part_path);
+                remove_file_with_retry(part_path);
                 last_err = ver
                     .reason
                     .unwrap_or_else(|| "Downloaded package failed integrity check.".into());
+                preserve_part_on_fail = false;
                 continue;
             }
 
-            let _ = fs::remove_file(final_path);
-            fs::rename(part_path, final_path)
-                .map_err(|e| DownloadAbortKind::Failed(e.to_string()))?;
+            // Retry rename briefly to tolerate transient Windows Defender scans on newly closed .part files.
+            let mut renamed = false;
+            let mut rename_err = String::new();
+            for retry in 0..5 {
+                let _ = fs::remove_file(final_path);
+                match fs::rename(part_path, final_path) {
+                    Ok(()) => {
+                        renamed = true;
+                        break;
+                    }
+                    Err(e) => {
+                        rename_err = e.to_string();
+                        if retry < 4 {
+                            tokio::time::sleep(Duration::from_millis(150 * (retry as u64 + 1)))
+                                .await;
+                        }
+                    }
+                }
+            }
+            if !renamed {
+                return Err(DownloadAbortKind::Failed {
+                    message: format!("Failed to finalize downloaded file: {rename_err}"),
+                    preserve_part: true,
+                });
+            }
 
             return Ok((
                 downloaded_bytes,
@@ -906,37 +1138,41 @@ impl AppUpdaterService {
             ));
         }
 
-        Err(DownloadAbortKind::Failed(last_err))
+        Err(DownloadAbortKind::Failed {
+            message: last_err,
+            preserve_part: preserve_part_on_fail,
+        })
+    }
+}
+
+fn find_checksum_asset_url(assets: &[GitHubReleaseAsset]) -> Option<String> {
+    assets
+        .iter()
+        .find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            (lower == "sha256sums" || lower == "sha256sums.txt")
+                && is_trusted_download_url(&a.browser_download_url)
+                && (a.size == 0 || (a.size as usize) <= MAX_CHECKSUM_BYTES)
+        })
+        .map(|a| a.browser_download_url.clone())
+}
+
+fn remove_file_with_retry(path: &Path) {
+    for i in 0..4 {
+        if fs::remove_file(path).is_ok() || !path.exists() {
+            return;
+        }
+        if i < 3 {
+            std::thread::sleep(Duration::from_millis(80));
+        }
     }
 }
 
 enum DownloadAbortKind {
     Cancelled,
-    Failed(String),
+    Failed { message: String, preserve_part: bool },
 }
 
 pub fn update_cache_dir() -> PathBuf {
     std::env::temp_dir().join("kapsul-updates")
-}
-
-fn detect_install_mode(is_store_package: bool) -> (UpdateInstallMode, Option<PathBuf>) {
-    if is_store_package {
-        return (UpdateInstallMode::Store, None);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        let exe_str = exe.to_string_lossy();
-        if exe_str.to_ascii_lowercase().contains("\\windowsapps\\") {
-            return (UpdateInstallMode::Store, None);
-        }
-        if exe_str.to_ascii_lowercase().contains("portable") {
-            return (UpdateInstallMode::Portable, Some(exe));
-        }
-    }
-    if let Ok(p) = std::env::var("PORTABLE_EXECUTABLE_FILE") {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() && trimmed.to_ascii_lowercase().ends_with(".exe") {
-            return (UpdateInstallMode::Portable, Some(PathBuf::from(trimmed)));
-        }
-    }
-    (UpdateInstallMode::Installer, None)
 }

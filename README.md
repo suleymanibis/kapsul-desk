@@ -57,7 +57,7 @@ Kapsül collects **no analytics, crash reports, advertising IDs, or personal tel
 
 ## Development Transparency & Safety
 
-- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) live in native Rust (`crates/kapsul-core` + `crates/kapsul-win32`), are **manually reviewed line by line**, and are validated on `windows-latest` CI by automated unit, real-filesystem, fuzz, and partial-failure rollback regression tests (`cargo test --workspace` + Vitest `npm test`, **73 passing tests**).
+- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) live in native Rust (`crates/kapsul-core` + `crates/kapsul-win32`), are **manually reviewed line by line**, and are validated on `windows-latest` CI by automated unit, real-filesystem, fuzz, and partial-failure rollback regression tests (`cargo test --workspace` + Vitest `npm test`, **77 passing tests**: 68 Rust + 9 Vitest).
 - **Destructive Safety Guardrails:**
   - Protected path checks normalize Windows extended-length/device prefixes (`\\?\`, `\\.\`) and trailing dots/spaces, blocking system directories, user profile roots, and `.git` metadata.
   - Symlinks and Windows NTFS junctions are never followed or mutated across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
@@ -69,14 +69,15 @@ Kapsül collects **no analytics, crash reports, advertising IDs, or personal tel
 
 ## Performance & System Footprint
 
-Measured on Windows 10/11 x64 (`v2.0.0-alpha` Rust + Tauri v2 native backend, zero PowerShell/C# helpers):
+Measured on Windows 10/11 x64 (`v2.0.1-alpha` Rust + Tauri v2 native backend, zero PowerShell/C# helpers):
 
 | Metric / Mode | Measured Footprint | Notes |
 | :--- | :--- | :--- |
-| **Portable Binary (`.exe`)** | **~9.4 MB** | Single native executable (`lto="thin"`, `opt-level="s"`, `strip=true`, WebView2 Evergreen Bootstrapper). |
-| **Microsoft Store (`.appx`)** | **~4.1 MB** | Built with Windows SDK `MakeAppx.exe` using `build/appx/appxmanifest.xml`. |
-| **Background (System Tray, `--autostart`)** | **~8 MB private RAM** | Zero WebView2 window created on `--autostart`; hidden main window automatically reclaimed after 30 s in tray. |
-| **Background + Desktop Groups** | **~15–35 MB Rust + WebView2** | Single shared transparent `#overlay` layer + native Win32 `SetWindowRgn` & `SetWinEventHook` (no polling loops). |
+| **Portable Binary (`.exe`)** | **9.50 MB** (`9,958,912` B) | Single native executable (`lto="thin"`, `opt-level="s"`, `strip=true`, WebView2 Evergreen Bootstrapper). |
+| **Microsoft Store (`.appx`)** | **4.15 MB** (`4,354,036` B) | Built with Windows SDK `MakeAppx.exe` (`2.0.0.9001` for `2.0.1-alpha`, `2.0.1.0` for `2.0.1`). |
+| **Background (System Tray, `--autostart`)** | **3.52 MB private RAM** (`15.55 MB` WS) | Zero WebView2 window on `--autostart`; `Condvar`-based watchers with zero idle polling; hidden main window reclaimed after 30 s. |
+| **Frontend Initial Bundles** | **107.74 kB** main (`32.87 kB` gzip) · **101.97 kB** `#overlay` (`30.83 kB` gzip) | Lazy-loaded non-Home tabs/modals (`-81.8%` main chunk) and decoupled `#overlay` entry (`-67.4%` bundle). |
+| **Startup Smoke (`KAPSUL_SMOKE_TEST=1`)** | **33 ms** (release) | `--spike` live Win32 overlay + DPI check completes in **668 ms** (`exit 0`). |
 
 ---
 
@@ -234,6 +235,8 @@ Or install using **WinGet**:
 winget install 9NHKP673L85Z
 ```
 
+> **Preview the next-generation Rust / Tauri v2 build:** Download the [`v2.0.1-alpha` pre-release](https://github.com/suleymanibis/kapsul-desk/releases/tag/v2.0.1-alpha) (NSIS Setup, Portable `.exe`, Store `.appx`, and `SHA256SUMS.txt`). See [CHANGELOG.md](CHANGELOG.md) for details.
+
 ---
 
 ## Tech Stack & Prerequisites
@@ -262,7 +265,7 @@ npm start
 | `npm test` | Run Vitest frontend, shared, i18n & Tauri bridge tests |
 | `npm run build` | Build production Vite frontend bundle (`dist/`) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint all Rust crates with zero warnings |
-| `cargo test --workspace` | Run Rust core, Win32, cleaner, disk & updater tests (`64` tests) |
+| `cargo test --workspace` | Run Rust core, Win32, cleaner, disk & updater tests (`68` tests) |
 | `npm run dist:release` | Build Portable `.exe`, NSIS Setup (if `cargo-tauri` present), Store `.appx` & `SHA256SUMS.txt` |
 | `npm run dist:msix` | Build unsigned Microsoft Store `.appx` package via `MakeAppx.exe` |
 
@@ -272,7 +275,7 @@ Run a headless smoke test after building:
 $env:KAPSUL_SMOKE_TEST="1"; cargo run -p kapsul-desk
 ```
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the folder map, data schema, and IPC surface, [DECISIONS.md](DECISIONS.md) for architectural guardrails, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+See [CHANGELOG.md](CHANGELOG.md) for release history, [ARCHITECTURE.md](ARCHITECTURE.md) for the folder map, data schema, and IPC surface, [DECISIONS.md](DECISIONS.md) for architectural guardrails, and [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ---
 

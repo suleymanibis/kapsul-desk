@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,7 @@ struct WatcherShared {
     delay_ms: AtomicU32,
     known_paths: Mutex<HashSet<String>>,
     pending: Mutex<HashMap<String, (PathBuf, Instant)>>,
+    pending_cv: Condvar,
     desktop_dir: Mutex<String>,
     on_event: Mutex<Option<EventCallback>>,
     on_groups_changed: Mutex<Option<GroupsChangedCallback>>,
@@ -55,6 +56,7 @@ impl DesktopAutoWatcher {
                 delay_ms: AtomicU32::new(2000),
                 known_paths: Mutex::new(HashSet::new()),
                 pending: Mutex::new(HashMap::new()),
+                pending_cv: Condvar::new(),
                 desktop_dir: Mutex::new(user_desktop),
                 on_event: Mutex::new(None),
                 on_groups_changed: Mutex::new(None),
@@ -86,12 +88,22 @@ impl DesktopAutoWatcher {
     }
 
     pub fn resume(&self) {
-        let prev = self.shared.suspend_count.load(Ordering::Acquire);
-        if prev == 0 {
-            return;
+        let mut prev = self.shared.suspend_count.load(Ordering::Acquire);
+        loop {
+            if prev == 0 {
+                return;
+            }
+            match self.shared.suspend_count.compare_exchange_weak(
+                prev,
+                prev - 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(actual) => prev = actual,
+            }
         }
-        let next = self.shared.suspend_count.fetch_sub(1, Ordering::AcqRel) - 1;
-        if next > 0 {
+        if prev > 1 {
             return;
         }
         if let Ok(mut p) = self.shared.pending.lock() {
@@ -191,6 +203,7 @@ impl DesktopAutoWatcher {
                     if path.exists() {
                         if let Ok(mut p) = shared_cb.pending.lock() {
                             p.entry(key).or_insert((path, Instant::now()));
+                            shared_cb.pending_cv.notify_one();
                         }
                     }
                 }
@@ -219,24 +232,47 @@ impl DesktopAutoWatcher {
             .name("kapsul-desktop-watcher".into())
             .spawn(move || {
                 while !stop_loop.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_millis(450));
-                    if stop_loop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    if shared_loop.suspend_count.load(Ordering::Acquire) > 0 {
-                        continue;
-                    }
                     let delay = Duration::from_millis(u64::from(
                         shared_loop.delay_ms.load(Ordering::Acquire),
                     ));
                     let ready: Vec<(String, PathBuf)> = {
                         let Ok(mut pending) = shared_loop.pending.lock() else {
-                            continue;
+                            break;
                         };
+                        while pending.is_empty() && !stop_loop.load(Ordering::Acquire) {
+                            pending = match shared_loop.pending_cv.wait(pending) {
+                                Ok(g) => g,
+                                Err(e) => e.into_inner(),
+                            };
+                        }
+                        if stop_loop.load(Ordering::Acquire) {
+                            break;
+                        }
                         let now = Instant::now();
+                        let earliest_wait = pending
+                            .values()
+                            .map(|(_, seen)| delay.saturating_sub(now.duration_since(*seen)))
+                            .min()
+                            .unwrap_or(Duration::ZERO);
+                        if !earliest_wait.is_zero() {
+                            let (g, _) = match shared_loop
+                                .pending_cv
+                                .wait_timeout(pending, earliest_wait.min(Duration::from_millis(500)))
+                            {
+                                Ok(res) => res,
+                                Err(e) => e.into_inner(),
+                            };
+                            pending = g;
+                        }
+                        if stop_loop.load(Ordering::Acquire)
+                            || shared_loop.suspend_count.load(Ordering::Acquire) > 0
+                        {
+                            continue;
+                        }
+                        let now2 = Instant::now();
                         let keys: Vec<String> = pending
                             .iter()
-                            .filter(|(_, (_, seen))| now.duration_since(*seen) >= delay)
+                            .filter(|(_, (_, seen))| now2.duration_since(*seen) >= delay)
                             .map(|(k, _)| k.clone())
                             .collect();
                         keys.into_iter()
@@ -270,6 +306,7 @@ impl DesktopAutoWatcher {
         }
         if let Ok(mut p) = self.shared.pending.lock() {
             p.clear();
+            self.shared.pending_cv.notify_all();
         }
         if let Ok(mut wh) = self.worker.lock() {
             if let Some(h) = wh.take() {

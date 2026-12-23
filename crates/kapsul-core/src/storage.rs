@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chrono::{SecondsFormat, Utc};
 use rand::RngCore;
@@ -50,17 +50,22 @@ pub struct SaveGroupProfileInput {
     pub groups: Vec<DesktopGroupProfileSlot>,
 }
 
-/// Thread-safe, atomic JSON storage manager compatible 1:1 with Electron `storageService.ts`.
+/// Thread-safe, atomic JSON storage manager with metadata-validated in-memory cache and AV-lock resilience.
+struct CachedState {
+    data: PersistedUserData,
+    fingerprint: Option<(u64, Option<SystemTime>)>,
+}
+
 pub struct StorageManager {
     data_dir: PathBuf,
-    lock: Mutex<()>,
+    cache: Mutex<Option<CachedState>>,
 }
 
 impl StorageManager {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
             data_dir,
-            lock: Mutex::new(()),
+            cache: Mutex::new(None),
         }
     }
 
@@ -72,27 +77,62 @@ impl StorageManager {
         self.data_dir.join("state.json")
     }
 
-    /// Loads `state.json`, stripping UTF-8 BOM and applying field-level resilient fallbacks
-    /// so existing Electron `v1.9.x` state files never lose data on partial/legacy fields.
+    fn file_fingerprint(&self) -> Option<(u64, Option<SystemTime>)> {
+        let meta = fs::metadata(self.state_file_path()).ok()?;
+        Some((meta.len(), meta.modified().ok()))
+    }
+
+    /// Loads `state.json` from the in-memory cache (validated against file metadata) or disk,
+    /// stripping UTF-8 BOM and applying field-level resilient fallbacks so existing `v1.9.x`
+    /// state files never lose data.
     pub fn load_user_data(&self) -> PersistedUserData {
-        let _guard = self.lock.lock();
-        self.load_unlocked()
+        let mut guard = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let fp = self.file_fingerprint();
+        if let Some(cached) = guard.as_ref().filter(|c| c.fingerprint == fp) {
+            return cached.data.clone();
+        }
+        match self.load_from_disk_resilient() {
+            Ok(data) => {
+                let after_fp = self.file_fingerprint();
+                *guard = Some(CachedState {
+                    data: data.clone(),
+                    fingerprint: after_fp,
+                });
+                data
+            }
+            Err(_) => PersistedUserData::default(),
+        }
     }
 
     /// Atomically persists `state.json` via `state.<rand>.tmp` -> `sync_all()` -> rename.
     pub fn save_user_data(&self, data: &PersistedUserData) -> Result<(), StorageError> {
-        let _guard = self.lock.lock().map_err(|_| StorageError::LockPoisoned)?;
-        self.save_unlocked(data)
+        let mut guard = self.cache.lock().map_err(|_| StorageError::LockPoisoned)?;
+        self.save_unlocked(data)?;
+        let fp = self.file_fingerprint();
+        *guard = Some(CachedState {
+            data: data.clone(),
+            fingerprint: fp,
+        });
+        Ok(())
     }
 
     pub fn mutate_user_data<T, F>(&self, mutator: F) -> Result<T, StorageError>
     where
         F: FnOnce(&mut PersistedUserData) -> Result<T, StorageError>,
     {
-        let _guard = self.lock.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let mut data = self.load_unlocked();
+        let mut guard = self.cache.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let fp = self.file_fingerprint();
+        let mut data = match guard.as_ref() {
+            Some(cached) if cached.fingerprint == fp => cached.data.clone(),
+            _ => self.load_from_disk_resilient()?,
+        };
         let result = mutator(&mut data)?;
         self.save_unlocked(&data)?;
+        let after_fp = self.file_fingerprint();
+        *guard = Some(CachedState {
+            data,
+            fingerprint: after_fp,
+        });
         Ok(result)
     }
 
@@ -469,105 +509,132 @@ impl StorageManager {
         })
     }
 
-    fn load_unlocked(&self) -> PersistedUserData {
+    fn load_from_disk_resilient(&self) -> Result<PersistedUserData, StorageError> {
         let path = self.state_file_path();
-        let Ok(raw) = fs::read_to_string(&path) else {
-            return PersistedUserData::default();
+        let mut last_err: Option<std::io::Error> = None;
+        let mut raw_opt: Option<String> = None;
+        for attempt in 0..4 {
+            match fs::read_to_string(&path) {
+                Ok(raw) => {
+                    raw_opt = Some(raw);
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(PersistedUserData::default());
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                    if attempt < 3 {
+                        thread::sleep(Duration::from_millis(25 * (attempt as u64 + 1)));
+                    }
+                }
+            }
+        }
+        let raw = match raw_opt {
+            Some(r) => r,
+            None => return Err(StorageError::Io(last_err.unwrap())),
         };
+
         let cleaned = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
-        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(cleaned) else {
-            return PersistedUserData::default();
+        let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(cleaned) else {
+            // Preserve corrupted state.json instead of silently overwriting user data.
+            let backup_name = format!(
+                "state.json.corrupt.{}",
+                Utc::now().timestamp()
+            );
+            let _ = fs::copy(&path, self.data_dir.join(backup_name));
+            return Ok(PersistedUserData::default());
         };
 
         let mut out = PersistedUserData::default();
 
-        if let Some(v) = map.get("categoryOverrides") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("categoryOverrides") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.category_overrides = parsed;
             }
         }
-        if let Some(v) = map.get("favorites") {
-            if let Ok(parsed) = serde_json::from_value::<Vec<String>>(v.clone()) {
+        if let Some(v) = map.remove("favorites") {
+            if let Ok(parsed) = serde_json::from_value::<Vec<String>>(v) {
                 out.favorites = parsed;
             }
         }
-        if let Some(v) = map.get("palettePinnedApps") {
+        if let Some(v) = map.remove("palettePinnedApps") {
             if v.is_null() {
                 out.palette_pinned_apps = None;
-            } else if let Ok(parsed) = serde_json::from_value::<Vec<String>>(v.clone()) {
+            } else if let Ok(parsed) = serde_json::from_value::<Vec<String>>(v) {
                 out.palette_pinned_apps = Some(dedupe_non_empty(parsed, 24));
             }
         }
-        if let Some(v) = map.get("customFolderRules") {
-            if let Ok(parsed) = serde_json::from_value::<Vec<CustomFolderRule>>(v.clone()) {
+        if let Some(v) = map.remove("customFolderRules") {
+            if let Ok(parsed) = serde_json::from_value::<Vec<CustomFolderRule>>(v) {
                 out.custom_folder_rules = parsed;
             } else {
                 out.custom_folder_rules = default_custom_folder_rules();
             }
         }
-        if let Some(v) = map.get("history") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("history") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.history = parsed;
             }
         }
-        if let Some(v) = map.get("zoneSnapshots") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("zoneSnapshots") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.zone_snapshots = parsed;
             }
         }
-        if let Some(settings_val) = map.get("settings") {
-            if let Ok(mut parsed) = serde_json::from_value::<AppSettings>(settings_val.clone()) {
-                // Mirror Electron storageService.ts migration:
-                // If updateCheckPrompted is absent in older state.json, derive it from onboardingCompleted === true.
-                let has_explicit_prompted = settings_val
-                    .as_object()
-                    .and_then(|obj| obj.get("updateCheckPrompted"))
-                    .and_then(Value::as_bool);
+        if let Some(settings_val) = map.remove("settings") {
+            let has_explicit_prompted = settings_val
+                .as_object()
+                .and_then(|obj| obj.get("updateCheckPrompted"))
+                .and_then(Value::as_bool);
+            if let Ok(mut parsed) = serde_json::from_value::<AppSettings>(settings_val) {
                 parsed.update_check_prompted =
                     Some(has_explicit_prompted.unwrap_or(parsed.onboarding_completed == Some(true)));
                 out.settings = parsed;
             }
         }
-        if let Some(v) = map.get("activeZoneProfile") {
+        if let Some(v) = map.remove("activeZoneProfile") {
             if !v.is_null() {
-                if let Ok(parsed) = serde_json::from_value(v.clone()) {
+                if let Ok(parsed) = serde_json::from_value(v) {
                     out.active_zone_profile = Some(parsed);
                 }
             }
         }
-        if let Some(v) = map.get("savedZoneProfiles") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("savedZoneProfiles") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.saved_zone_profiles = parsed;
             }
         }
-        if let Some(v) = map.get("savedGroupProfiles") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("savedGroupProfiles") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.saved_group_profiles = parsed;
             }
         }
-        if let Some(v) = map.get("desktopGroups") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("desktopGroups") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.desktop_groups = parsed;
             }
         }
-        if let Some(v) = map.get("autoWatchEvents") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("autoWatchEvents") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.auto_watch_events = parsed;
             }
         }
-        if let Some(v) = map.get("folderWatchEvents") {
-            if let Ok(parsed) = serde_json::from_value(v.clone()) {
+        if let Some(v) = map.remove("folderWatchEvents") {
+            if let Ok(parsed) = serde_json::from_value(v) {
                 out.folder_watch_events = parsed;
             }
         }
-        if let Some(v) = map.get("lastJunkCleanedAt").and_then(Value::as_str) {
-            let trimmed = v.trim();
-            if !trimmed.is_empty() {
-                out.last_junk_cleaned_at = Some(trimmed.to_string());
+        if let Some(v) = map.remove("lastJunkCleanedAt") {
+            if let Some(s) = v.as_str() {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    out.last_junk_cleaned_at = Some(trimmed.to_string());
+                }
             }
         }
 
-        out
+        Ok(out)
     }
 
     fn save_unlocked(&self, data: &PersistedUserData) -> Result<(), StorageError> {

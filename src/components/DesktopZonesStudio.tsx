@@ -615,8 +615,8 @@ export function DesktopZonesStudio({
       return { background: 'linear-gradient(135deg, #110f0d 0%, #191511 100%)' };
     }
     return {
-      backgroundColor: '#0b0c10',
-      backgroundImage: 'radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px)',
+      backgroundColor: 'var(--blueprint-bg)',
+      backgroundImage: 'radial-gradient(var(--blueprint-dot) 1px, transparent 1px)',
       backgroundSize: '14px 14px',
     };
   }, [style.theme, customPreviewUrl, liveState?.wallpaperPreviewDataUrl, wallpaperUrl]);

@@ -967,7 +967,9 @@ export function SettingsView({
                 <span>{ui.startupBlockedNote}</span>
                 <button
                   className="btn btn-sm"
-                  onClick={() => void window.kapsul.system.openExternal('ms-settings:startupapps')}
+                  onClick={() =>
+                    void window.kapsul.system.openExternal('ms-settings:startupapps').catch(() => {})
+                  }
                 >
                   <ExternalLink size={13} />
                   {ui.openStartupSettings}
@@ -1173,7 +1175,9 @@ export function SettingsView({
                 <button
                   className="btn btn-sm"
                   disabled={
-                    updateState?.status === 'checking' || updateState?.status === 'downloading'
+                    updateState?.status === 'checking' ||
+                    updateState?.status === 'downloading' ||
+                    updateState?.status === 'installing'
                   }
                   onClick={() => void onCheckUpdates()}
                 >

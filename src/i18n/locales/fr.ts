@@ -717,7 +717,7 @@ export const FR_LOCALE: LocaleBundle = {
     secUpdates: 'Mises à jour de l\'application',
     secUpdatesDesc:
       'Vérifie les versions sur GitHub Releases en arrière-plan. La mise à jour reste toujours facultative.',
-    secUpdatesDescStore: 'Vérifie les mises à jour sur le Microsoft Store et GitHub Releases.',
+    secUpdatesDescStore: 'Vérifie les mises à jour disponibles sur le Microsoft Store.',
     updateStorePendingPill: 'Validation Store',
     updateStorePendingNote: 'Publiée sur GitHub, en attente de validation par le Microsoft Store.',
     updateSha256Verified: 'SHA-256 vérifié',

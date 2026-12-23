@@ -853,7 +853,9 @@ async function runPublishCommand(args) {
   const pkg = JSON.parse(await fs.readFile(path.resolve(process.cwd(), 'package.json'), 'utf8'));
   const expectedIdentity = pkg.build?.appx?.identityName || DEFAULT_IDENTITY_NAME;
   const expectedPublisher = pkg.build?.appx?.publisher || DEFAULT_PUBLISHER;
-  const expectedVersion4 = normalize4PartVersion(pkg.version);
+  const expectedVersion4 = args['expected-version']
+    ? normalize4PartVersion(args['expected-version'])
+    : normalize4PartVersion(pkg.version);
 
   const packagePath = path.resolve(
     process.cwd(),

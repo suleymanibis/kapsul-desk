@@ -143,8 +143,8 @@ export function TitleBar({
   }, [onOpenPalette]);
 
   return (
-    <header className="titlebar">
-      <div className="titlebar-left">
+    <header className="titlebar" data-tauri-drag-region>
+      <div className="titlebar-left" data-tauri-drag-region>
         <button
           type="button"
           className="brand-btn"
@@ -171,13 +171,13 @@ export function TitleBar({
               <ArrowLeft size={13} />
               <span>{mainMenuLabel}</span>
             </button>
-            <span className="brand-sep">/</span>
-            <span className="brand-section">{tabTitles[activeTab]}</span>
+            <span className="brand-sep" data-tauri-drag-region>/</span>
+            <span className="brand-section" data-tauri-drag-region>{tabTitles[activeTab]}</span>
           </>
         ) : (
           <>
-            <span className="brand-sep">/</span>
-            <span className="brand-section">{tabTitles.home}</span>
+            <span className="brand-sep" data-tauri-drag-region>/</span>
+            <span className="brand-section" data-tauri-drag-region>{tabTitles.home}</span>
           </>
         )}
       </div>

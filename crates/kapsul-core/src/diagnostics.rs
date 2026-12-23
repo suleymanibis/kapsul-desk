@@ -135,50 +135,44 @@ pub fn redact_sensitive_text(
 }
 
 fn replace_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
-    let h_lower = haystack.to_lowercase();
-    let n_lower = needle.to_lowercase();
-    if n_lower.is_empty() {
+    if needle.is_empty() {
         return haystack.to_string();
     }
-    let mut result = String::with_capacity(haystack.len());
-    let mut pos = 0;
-    while let Some(rel) = h_lower[pos..].find(&n_lower) {
-        let idx = pos + rel;
-        result.push_str(&haystack[pos..idx]);
-        result.push_str(replacement);
-        pos = idx + needle.len();
+    let pattern = regex::escape(needle);
+    match regex::RegexBuilder::new(&pattern)
+        .case_insensitive(true)
+        .build()
+    {
+        Ok(rx) => rx
+            .replace_all(haystack, regex::NoExpand(replacement))
+            .into_owned(),
+        Err(_) => haystack.to_string(),
     }
-    result.push_str(&haystack[pos..]);
-    result
 }
 
 fn replace_case_insensitive_boundary(haystack: &str, needle: &str, replacement: &str) -> String {
-    let h_lower = haystack.to_lowercase();
-    let n_lower = needle.to_lowercase();
-    if n_lower.is_empty() {
+    if needle.is_empty() {
         return haystack.to_string();
     }
-    let mut result = String::with_capacity(haystack.len());
-    let mut pos = 0;
-    while let Some(rel) = h_lower[pos..].find(&n_lower) {
-        let idx = pos + rel;
-        let end = idx + needle.len();
-        let next_ok = haystack[end..]
-            .chars()
-            .next()
-            .map(|c| c == '\\')
-            .unwrap_or(true);
-        if next_ok {
-            result.push_str(&haystack[pos..idx]);
-            result.push_str(replacement);
-            pos = end;
-        } else {
-            result.push_str(&haystack[pos..end]);
-            pos = end;
+    let pattern = format!("{}(?:\\\\|$)", regex::escape(needle));
+    let Ok(rx) = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(true)
+        .build()
+    else {
+        return haystack.to_string();
+    };
+    let mut out = String::with_capacity(haystack.len());
+    let mut last = 0;
+    for m in rx.find_iter(haystack) {
+        out.push_str(&haystack[last..m.start()]);
+        out.push_str(replacement);
+        if m.as_str().ends_with('\\') {
+            out.push('\\');
         }
+        last = m.end();
     }
-    result.push_str(&haystack[pos..]);
-    result
+    out.push_str(&haystack[last..]);
+    out
 }
 
 pub fn build_diagnostics_report(params: DiagnosticsBuildParams<'_>) -> DiagnosticsReport {

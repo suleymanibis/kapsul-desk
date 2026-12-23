@@ -3,32 +3,63 @@ use std::fs;
 
 use kapsul_core::{
     GitHubReleaseAsset, MICROSOFT_STORE_PFN_PREFIX, UpdateInstallMode, cleanup_update_cache,
-    compare_semver, compute_file_sha256, is_trusted_download_url, normalize_store_version,
-    normalize_version, parse_content_range_start, parse_semver, parse_sha256_sums,
-    parse_store_catalog_version, sanitize_asset_filename, select_release_asset,
-    verify_windows_executable,
+    compare_semver, compute_appx_four_part_version, compute_file_sha256, is_prerelease_version,
+    is_trusted_download_url, normalize_store_version, normalize_version,
+    parse_content_range_start, parse_semver, parse_sha256_sums, parse_store_catalog_version,
+    sanitize_asset_filename, select_release_asset, verify_windows_executable,
 };
 use serde_json::json;
 use tempfile::tempdir;
 
+fn make_minimal_valid_pe(total_len: usize) -> Vec<u8> {
+    let len = total_len.max(128);
+    let mut buf = vec![0u8; len];
+    // DOS header: "MZ" + e_lfanew = 0x40 at offset 0x3C
+    buf[0] = 0x4D;
+    buf[1] = 0x5A;
+    buf[0x3C..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+    // PE header at 0x40: "PE\0\0" + IMAGE_FILE_MACHINE_AMD64 (0x8664)
+    buf[0x40..0x44].copy_from_slice(b"PE\0\0");
+    buf[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
+    buf
+}
+
 #[test]
 fn semver_and_store_version_comparison() {
-    assert_eq!(normalize_version("v2.0.0-alpha"), "2.0.0-alpha");
+    assert_eq!(normalize_version("v2.0.1-alpha"), "2.0.1-alpha");
     assert_eq!(normalize_version("V1.9.18"), "1.9.18");
 
-    let parsed = parse_semver("v2.0.0-alpha.1").unwrap();
-    assert_eq!((parsed.major, parsed.minor, parsed.patch), (2, 0, 0));
+    let parsed = parse_semver("v2.0.1-alpha.1").unwrap();
+    assert_eq!((parsed.major, parsed.minor, parsed.patch), (2, 0, 1));
     assert_eq!(parsed.prerelease.as_deref(), Some("alpha.1"));
+    assert!(is_prerelease_version("2.0.1-alpha"));
+    assert!(!is_prerelease_version("2.0.1"));
 
-    assert_eq!(compare_semver("2.0.0", "1.9.18"), Ordering::Greater);
-    assert_eq!(compare_semver("2.0.0", "2.0.0-alpha"), Ordering::Greater);
-    assert_eq!(compare_semver("2.0.0-alpha", "1.9.18"), Ordering::Greater);
-    assert_eq!(compare_semver("2.0.0-alpha.2", "2.0.0-alpha.1"), Ordering::Greater);
+    assert_eq!(compare_semver("2.0.1", "1.9.18"), Ordering::Greater);
+    assert_eq!(compare_semver("2.0.1", "2.0.1-alpha"), Ordering::Greater);
+    assert_eq!(compare_semver("2.0.1-alpha", "1.9.18"), Ordering::Greater);
+    assert_eq!(compare_semver("2.0.1-alpha", "2.0.0-alpha"), Ordering::Greater);
+    assert_eq!(compare_semver("2.0.1-beta", "2.0.1-alpha"), Ordering::Greater);
+    assert_eq!(compare_semver("2.0.1-alpha.10", "2.0.1-alpha.2"), Ordering::Greater);
     assert_eq!(compare_semver("1.9.18.0", "1.9.18"), Ordering::Equal);
     assert_eq!(compare_semver("1.9.18.1", "1.9.18.0"), Ordering::Greater);
 
     assert_eq!(normalize_store_version("1.9.18.0"), "1.9.18");
     assert_eq!(normalize_store_version("1.9.18.2"), "1.9.18.2");
+
+    // APPX 4-part version mapping: alpha and final never collide and remain strictly monotonic
+    let appx_alpha1 = compute_appx_four_part_version("2.0.1-alpha").unwrap();
+    let appx_alpha2 = compute_appx_four_part_version("2.0.1-alpha.2").unwrap();
+    let appx_beta = compute_appx_four_part_version("2.0.1-beta").unwrap();
+    let appx_final = compute_appx_four_part_version("2.0.1").unwrap();
+    assert_eq!(appx_alpha1, "2.0.0.9001");
+    assert_eq!(appx_alpha2, "2.0.0.9002");
+    assert_eq!(appx_beta, "2.0.0.9101");
+    assert_eq!(appx_final, "2.0.1.0");
+    assert_eq!(compare_semver(&appx_alpha1, "2.0.0.0"), Ordering::Greater);
+    assert_eq!(compare_semver(&appx_alpha2, &appx_alpha1), Ordering::Greater);
+    assert_eq!(compare_semver(&appx_beta, &appx_alpha2), Ordering::Greater);
+    assert_eq!(compare_semver(&appx_final, &appx_beta), Ordering::Greater);
 }
 
 #[test]
@@ -42,7 +73,7 @@ fn store_policy_10_2_5_catalog_parser_picks_highest_matching_pfn() {
                         "Packages": [
                             { "PackageFullName": "OtherApp.Unrelated_9.9.9.0_x64__abc" },
                             { "PackageFullName": "SuleymanIbis.Kapsl_1.9.17.0_x64__8wekyb3d8bbwe" },
-                            { "PackageFullName": "SuleymanIbis.Kapsl_2.0.0.0_x64__8wekyb3d8bbwe" },
+                            { "PackageFullName": "SuleymanIbis.Kapsl_2.0.1.0_x64__8wekyb3d8bbwe" },
                             { "PackageFullName": "SuleymanIbis.Kapsl_2.1.0.0_x86__8wekyb3d8bbwe" }
                         ]
                     }
@@ -53,44 +84,45 @@ fn store_policy_10_2_5_catalog_parser_picks_highest_matching_pfn() {
 
     let found = parse_store_catalog_version(&catalog, MICROSOFT_STORE_PFN_PREFIX)
         .expect("matching store package should parse");
-    assert_eq!(found.version, "2.0.0");
-    assert!(found.package_full_name.starts_with("SuleymanIbis.Kapsl_2.0.0.0_x64_"));
+    assert_eq!(found.version, "2.0.1");
+    assert!(found.package_full_name.starts_with("SuleymanIbis.Kapsl_2.0.1.0_x64_"));
     assert_eq!(found.last_modified_date.as_deref(), Some("2026-12-20T10:00:00Z"));
 }
 
 #[test]
 fn trusted_download_urls_and_release_asset_selection() {
     assert!(is_trusted_download_url(
-        "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.0-alpha/Kapsul-2.0.0-alpha-Portable.exe"
+        "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1-alpha/Kapsul-2.0.1-alpha-Portable.exe"
     ));
     assert!(is_trusted_download_url(
         "https://objects.githubusercontent.com/github-production-release-asset/123"
     ));
-    // Reject HTTP and untrusted domains
     assert!(!is_trusted_download_url("http://github.com/foo/bar.exe"));
     assert!(!is_trusted_download_url("https://evil.example.com/Kapsul.exe"));
     assert!(!is_trusted_download_url("https://github.com.evil.com/Kapsul.exe"));
 
     let assets = vec![
         GitHubReleaseAsset {
-            name: "Kapsul-Setup-2.0.0-alpha.exe".into(),
+            name: "Kapsul-Setup-2.0.1-alpha.exe".into(),
             browser_download_url:
-                "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.0-alpha/Kapsul-Setup-2.0.0-alpha.exe"
+                "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1-alpha/Kapsul-Setup-2.0.1-alpha.exe"
                     .into(),
             size: 10_000_000,
             content_type: None,
         },
         GitHubReleaseAsset {
-            name: "Kapsul-2.0.0-alpha-Portable.exe".into(),
+            name: "Kapsul-2.0.1-alpha-Portable.exe".into(),
             browser_download_url:
-                "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.0-alpha/Kapsul-2.0.0-alpha-Portable.exe"
+                "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1-alpha/Kapsul-2.0.1-alpha-Portable.exe"
                     .into(),
             size: 9_500_000,
             content_type: None,
         },
         GitHubReleaseAsset {
-            name: "Kapsul-Uninstaller.exe".into(),
-            browser_download_url: "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.0-alpha/Kapsul-Uninstaller.exe".into(),
+            name: "uninstall.exe".into(),
+            browser_download_url:
+                "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1-alpha/uninstall.exe"
+                    .into(),
             size: 100_000,
             content_type: None,
         },
@@ -98,14 +130,20 @@ fn trusted_download_urls_and_release_asset_selection() {
 
     assert_eq!(
         select_release_asset(&assets, UpdateInstallMode::Installer).unwrap().name,
-        "Kapsul-Setup-2.0.0-alpha.exe"
+        "Kapsul-Setup-2.0.1-alpha.exe"
     );
     assert_eq!(
         select_release_asset(&assets, UpdateInstallMode::Portable).unwrap().name,
-        "Kapsul-2.0.0-alpha-Portable.exe"
+        "Kapsul-2.0.1-alpha-Portable.exe"
     );
     // Policy 10.2.5: Store mode MUST NEVER select a GitHub release asset
     assert!(select_release_asset(&assets, UpdateInstallMode::Store).is_none());
+
+    // Cross-mode safety: never hand Portable binary to Installer users or Setup to Portable users
+    let portable_only = vec![assets[1].clone()];
+    assert!(select_release_asset(&portable_only, UpdateInstallMode::Installer).is_none());
+    let setup_only = vec![assets[0].clone()];
+    assert!(select_release_asset(&setup_only, UpdateInstallMode::Portable).is_none());
 
     assert_eq!(sanitize_asset_filename("../../evil name?.exe"), "evil_name_.exe");
     assert_eq!(parse_content_range_start(Some("bytes 1024-2047/4096")), Some((1024, 4096)));
@@ -115,24 +153,24 @@ fn trusted_download_urls_and_release_asset_selection() {
 
 #[test]
 fn sha256sums_parser_exe_verifier_and_cache_cleanup() {
+    // Include UTF-8 BOM to verify BOM-resilient SHA256SUMS parsing
     let sums = parse_sha256_sums(
-        "# Release checksums\n\
-         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Kapsul-2.0.0-alpha-Portable.exe\n\
-         BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB *release/Kapsul-Setup-2.0.0-alpha.exe\n",
+        "\u{FEFF}# Release checksums\n\
+         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Kapsul-2.0.1-alpha-Portable.exe\n\
+         BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB *release/Kapsul-Setup-2.0.1-alpha.exe\n",
     );
     assert_eq!(
-        sums.get("kapsul-2.0.0-alpha-portable.exe").map(String::as_str),
+        sums.get("kapsul-2.0.1-alpha-portable.exe").map(String::as_str),
         Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     );
     assert_eq!(
-        sums.get("kapsul-setup-2.0.0-alpha.exe").map(String::as_str),
+        sums.get("kapsul-setup-2.0.1-alpha.exe").map(String::as_str),
         Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     );
 
     let dir = tempdir().unwrap();
-    let good_exe = dir.path().join("Kapsul-2.0.0-alpha-Portable.exe");
-    let mut payload = vec![0x4D, 0x5A]; // "MZ"
-    payload.extend_from_slice(&vec![0x90u8; 4096]);
+    let good_exe = dir.path().join("Kapsul-2.0.1-alpha-Portable.exe");
+    let payload = make_minimal_valid_pe(4096);
     fs::write(&good_exe, &payload).unwrap();
     let expected_sha = compute_file_sha256(&good_exe).unwrap();
 
@@ -153,6 +191,23 @@ fn sha256sums_parser_exe_verifier_and_cache_cleanup() {
     );
     assert!(!bad_sha.ok);
 
+    // Malformed SHA-256 must fail closed (never silently pass)
+    let malformed_sha = verify_windows_executable(
+        &good_exe,
+        Some(payload.len() as u64),
+        1024,
+        Some("not-a-valid-sha256"),
+    );
+    assert!(!malformed_sha.ok);
+
+    // Raw MZ without valid PE signature must fail
+    let mz_only = dir.path().join("mz_only.exe");
+    let mut bad_pe = vec![0x90u8; 4096];
+    bad_pe[0] = 0x4D;
+    bad_pe[1] = 0x5A;
+    fs::write(&mz_only, &bad_pe).unwrap();
+    assert!(!verify_windows_executable(&mz_only, None, 1024, None).ok);
+
     // Wrong size must fail
     let bad_size = verify_windows_executable(&good_exe, Some(999_999), 1024, None);
     assert!(!bad_size.ok);
@@ -164,12 +219,12 @@ fn sha256sums_parser_exe_verifier_and_cache_cleanup() {
     assert!(!bad_mz.ok);
 
     // Cache cleanup deletes older executables while keeping newer & kept file
-    let old_exe = dir.path().join("Kapsul-1.9.17-Portable.exe");
+    let old_exe = dir.path().join("Kapsul-1.9.18-Portable.exe");
     let newer_exe = dir.path().join("Kapsul-2.1.0-Portable.exe");
     fs::write(&old_exe, b"MZold").unwrap();
     fs::write(&newer_exe, b"MZnew").unwrap();
 
-    let removed = cleanup_update_cache("2.0.0-alpha", dir.path(), Some("Kapsul-2.0.0-alpha-Portable.exe"));
+    let removed = cleanup_update_cache("2.0.1-alpha", dir.path(), Some("Kapsul-2.0.1-alpha-Portable.exe"));
     assert_eq!(removed, 1);
     assert!(!old_exe.exists());
     assert!(good_exe.exists());

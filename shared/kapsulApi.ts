@@ -94,7 +94,7 @@ export interface KapsulApi {
     openExternal: (url: string) => Promise<void>;
   };
   apps: {
-    scan: () => Promise<AppScanResult>;
+    scan: (forceRefresh?: boolean) => Promise<AppScanResult>;
     getIcons: (
       items: Array<{ id: string; iconPath?: string }>,
       forceRefresh?: boolean
@@ -289,6 +289,9 @@ export interface KapsulApi {
     setFocusable: (focusable: boolean) => void;
     sendToBottom: () => void;
     getPathForFile: (file: File) => string;
+    onNativeFileDrop?: (
+      cb: (ev: { type: 'over' | 'drop' | 'leave'; x: number; y: number; paths: string[] }) => void
+    ) => () => void;
     onChanged: (cb: (state: DesktopGroupsState) => void) => () => void;
   };
   folder: {
@@ -375,7 +378,7 @@ export interface KapsulApi {
     pickExe: () => Promise<string | null>;
   };
   usage: {
-    snapshot: (range: UsageRange) => Promise<UsageSnapshot>;
+    snapshot: (range: UsageRange, boostActive?: boolean) => Promise<UsageSnapshot>;
     sampleNow: () => Promise<{ ok: boolean }>;
     reset: () => Promise<{ ok: boolean }>;
   };

@@ -30,8 +30,8 @@ import {
 } from 'lucide-react';
 import { TodoWidgetBody, WeatherWidgetBody } from './DesktopGroupWidgets';
 import { GroupHeaderIconGlyph } from './GroupHeaderIconGlyph';
-import { SystemIconGlyph } from './LiveDesktopPreview';
-import { getLocaleTag } from '../i18n';
+import { SystemIconGlyph } from './SystemIconGlyph';
+import { getLocaleTag } from '../i18n/localeTag';
 import type {
   ActiveWallpaperInfo,
   AppLanguage,
@@ -770,10 +770,10 @@ export function DesktopOverlayApp() {
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
-        void window.kapsul.actions.undo();
+        void window.kapsul.actions.undo().catch(() => {});
       } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
         e.preventDefault();
-        void window.kapsul.actions.redo();
+        void window.kapsul.actions.redo().catch(() => {});
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -795,6 +795,36 @@ export function DesktopOverlayApp() {
   // Track previous rects so Win32 SetWindowRgn never clips roll-up or elastic reflow mid-animation
   const prevRectsRef = useRef<Map<string, DesktopGroupRect>>(new Map());
   const regionDelayTimerRef = useRef<number | null>(null);
+  const groupsLatestRef = useRef<DesktopGroupWindow[]>([]);
+  groupsLatestRef.current = groups;
+
+  // Native Tauri v2 OS drag-and-drop bridge for adding Windows Explorer files/folders into Desktop Groups
+  useEffect(() => {
+    const sub = window.kapsul?.groups?.onNativeFileDrop;
+    if (!sub) return;
+    return sub((ev) => {
+      if (ev.type === 'leave') {
+        setDropHighlightGroupId(null);
+        return;
+      }
+      const dpr = window.devicePixelRatio || 1;
+      const dipX = ev.x / dpr;
+      const dipY = ev.y / dpr;
+      const hit = groupsLatestRef.current.find((g) => {
+        if (g.kind === 'todo' || g.kind === 'weather' || g.isPasswordLocked) return false;
+        const effH = g.collapsed ? HEADER_HEIGHT : g.height;
+        return dipX >= g.x && dipX <= g.x + g.width && dipY >= g.y && dipY <= g.y + effH;
+      });
+      if (ev.type === 'over') {
+        setDropHighlightGroupId(hit?.id ?? null);
+        return;
+      }
+      setDropHighlightGroupId(null);
+      if (hit && ev.paths.length > 0) {
+        void window.kapsul.groups.addItems(hit.id, ev.paths).catch(() => {});
+      }
+    });
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.add('kapsul-overlay-mode');

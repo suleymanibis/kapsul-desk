@@ -124,6 +124,9 @@ jobs:
         run: |
           $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
           $ver = $pkg.version
+          if ($ver -match '-' -and "${{ inputs.action }}" -ne "dry-run") {
+            throw "Refusing to publish prerelease version '$ver' to Microsoft Store."
+          }
           $storeVer = ($ver -replace '-.*$', '') + ".0"
           cargo build --release -p kapsul-desk --features custom-protocol
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

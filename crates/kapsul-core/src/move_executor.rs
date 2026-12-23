@@ -167,23 +167,33 @@ fn is_path_directory(path: &Path) -> bool {
 fn relative_segments_inside_root(root: &Path, target_dir: &Path) -> Option<Vec<std::ffi::OsString>> {
     let root_norm = root.to_string_lossy().replace('/', "\\");
     let target_norm = target_dir.to_string_lossy().replace('/', "\\");
-    let root_lower = root_norm.trim_end_matches('\\').to_lowercase();
-    let target_lower = target_norm.trim_end_matches('\\').to_lowercase();
-    if target_lower == root_lower {
-        return Some(Vec::new());
-    }
-    let prefix = format!("{root_lower}\\");
-    if !target_lower.starts_with(&prefix) {
-        return None;
-    }
-    let rel = &target_norm[root_norm.trim_end_matches('\\').len() + 1..];
-    let segments: Vec<std::ffi::OsString> = rel
+    let root_parts: Vec<&str> = root_norm
+        .trim_end_matches('\\')
         .split('\\')
-        .filter(|s| !s.is_empty() && *s != ".")
-        .map(std::ffi::OsString::from)
+        .filter(|s| !s.is_empty())
         .collect();
-    if segments.iter().any(|s| s == "..") {
+    let target_parts: Vec<&str> = target_norm
+        .trim_end_matches('\\')
+        .split('\\')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if root_parts.is_empty() || target_parts.len() < root_parts.len() {
         return None;
+    }
+    for (r, t) in root_parts.iter().zip(target_parts.iter()) {
+        if r.to_lowercase() != t.to_lowercase() {
+            return None;
+        }
+    }
+    let mut segments = Vec::with_capacity(target_parts.len() - root_parts.len());
+    for seg in &target_parts[root_parts.len()..] {
+        if *seg == "." {
+            continue;
+        }
+        if *seg == ".." {
+            return None;
+        }
+        segments.push(std::ffi::OsString::from(*seg));
     }
     Some(segments)
 }

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use regex::Regex;
 
@@ -102,17 +103,70 @@ pub fn normalize_for_protection_check(target_path: &str) -> String {
     }
 }
 
+struct ProtectedPathsCache {
+    home_dir: String,
+    users_dir: String,
+    win_roots: Vec<String>,
+    allowed_win_prefixes: Vec<String>,
+    protected_prefixes: Vec<String>,
+}
+
+fn protected_paths_cache() -> &'static ProtectedPathsCache {
+    static CACHE: OnceLock<ProtectedPathsCache> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let sys_root = system_root_normalized();
+        let sys_drive = system_drive_normalized();
+        let home_dir = user_home_dir_normalized();
+        let users_dir = parent_windows_dir(&home_dir);
+
+        let win_roots = if sys_root == "c:\\windows" {
+            vec![sys_root.clone()]
+        } else {
+            vec![sys_root.clone(), "c:\\windows".to_string()]
+        };
+
+        let mut allowed_win_prefixes = Vec::with_capacity(win_roots.len() * ALLOWED_WINDOWS_SUBDIRS.len());
+        for wr in &win_roots {
+            for sub in ALLOWED_WINDOWS_SUBDIRS {
+                allowed_win_prefixes.push(format!("{wr}\\{sub}\\"));
+            }
+        }
+
+        let protected_prefixes = vec![
+            format!("{sys_root}\\system32"),
+            format!("{sys_root}\\syswow64"),
+            format!("{sys_root}\\winsxs"),
+            format!("{sys_drive}\\program files"),
+            format!("{sys_drive}\\program files (x86)"),
+            format!("{sys_drive}\\boot"),
+            format!("{sys_drive}\\recovery"),
+            "c:\\windows\\system32".to_string(),
+            "c:\\windows\\syswow64".to_string(),
+            "c:\\windows\\winsxs".to_string(),
+            "c:\\program files".to_string(),
+            "c:\\program files (x86)".to_string(),
+            "c:\\boot".to_string(),
+            "c:\\recovery".to_string(),
+        ];
+
+        ProtectedPathsCache {
+            home_dir,
+            users_dir,
+            win_roots,
+            allowed_win_prefixes,
+            protected_prefixes,
+        }
+    })
+}
+
 fn is_under_root(normalized: &str, root: &str) -> bool {
     if root.is_empty() {
         return false;
     }
-    normalized == root || normalized.starts_with(&format!("{root}\\"))
-}
-
-fn is_allowed_windows_temp_subpath(normalized: &str, win_root: &str) -> bool {
-    ALLOWED_WINDOWS_SUBDIRS
-        .iter()
-        .any(|sub| normalized.starts_with(&format!("{win_root}\\{sub}\\")))
+    normalized == root
+        || (normalized.len() > root.len()
+            && normalized.starts_with(root)
+            && normalized.as_bytes()[root.len()] == b'\\')
 }
 
 /// Returns `true` when `target_path` must NEVER be mutated, deleted, or moved by Kapsul.
@@ -129,24 +183,21 @@ pub fn is_protected_path(target_path: &str) -> bool {
         return true;
     }
 
-    let sys_root = system_root_normalized();
-    let sys_drive = system_drive_normalized();
-    let home_dir = user_home_dir_normalized();
-    let users_dir = parent_windows_dir(&home_dir);
+    let cache = protected_paths_cache();
 
-    if normalized == home_dir || (!users_dir.is_empty() && normalized == users_dir) {
+    if normalized == cache.home_dir
+        || (!cache.users_dir.is_empty() && normalized == cache.users_dir)
+    {
         return true;
     }
 
     // Default-deny everything under SystemRoot / C:\Windows except strictly inside safe temp/log subdirs.
-    let win_roots = if sys_root == "c:\\windows" {
-        vec![sys_root.clone()]
-    } else {
-        vec![sys_root.clone(), "c:\\windows".to_string()]
-    };
-    for win_root in &win_roots {
+    for win_root in &cache.win_roots {
         if is_under_root(&normalized, win_root) {
-            return !is_allowed_windows_temp_subpath(&normalized, win_root);
+            return !cache
+                .allowed_win_prefixes
+                .iter()
+                .any(|prefix| normalized.starts_with(prefix.as_str()));
         }
     }
 
@@ -154,33 +205,14 @@ pub fn is_protected_path(target_path: &str) -> bool {
         return true;
     }
 
-    let protected_prefixes = [
-        format!("{sys_root}\\system32"),
-        format!("{sys_root}\\syswow64"),
-        format!("{sys_root}\\winsxs"),
-        format!("{sys_drive}\\program files"),
-        format!("{sys_drive}\\program files (x86)"),
-        format!("{sys_drive}\\boot"),
-        format!("{sys_drive}\\recovery"),
-        "c:\\windows\\system32".to_string(),
-        "c:\\windows\\syswow64".to_string(),
-        "c:\\windows\\winsxs".to_string(),
-        "c:\\program files".to_string(),
-        "c:\\program files (x86)".to_string(),
-        "c:\\boot".to_string(),
-        "c:\\recovery".to_string(),
-    ];
-
-    protected_prefixes
+    cache
+        .protected_prefixes
         .iter()
         .any(|prefix| is_under_root(&normalized, prefix))
 }
 
-/// Returns `true` if `path` is a symbolic link or Windows reparse point (NTFS junction/mount point).
-pub fn is_symlink_or_reparse_point(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
+/// Returns `true` if already-fetched `fs::Metadata` represents a symlink or Windows reparse point.
+pub fn is_metadata_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }
@@ -192,6 +224,14 @@ pub fn is_symlink_or_reparse_point(path: &Path) -> bool {
         }
     }
     false
+}
+
+/// Returns `true` if `path` is a symbolic link or Windows reparse point (NTFS junction/mount point).
+pub fn is_symlink_or_reparse_point(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    is_metadata_symlink_or_reparse_point(&meta)
 }
 
 /// Checks if a single filename component is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`, `LPT1-9`).
@@ -395,65 +435,93 @@ pub fn is_protected_registry_path(reg_path: &str) -> bool {
     true
 }
 
+/// Pre-compiled whitelist matcher avoiding per-file regex compilation in hot loops.
+#[derive(Debug, Default)]
+pub struct CompiledWhitelist {
+    wildcards: Vec<Regex>,
+    prefixes: Vec<String>,
+}
+
+impl CompiledWhitelist {
+    pub fn new(whitelist_patterns: &[String]) -> Self {
+        let mut wildcards = Vec::new();
+        let mut prefixes = Vec::new();
+        for raw in whitelist_patterns {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > 260 || trimmed.contains('\0') {
+                continue;
+            }
+            if trimmed.contains('*') || trimmed.contains('?') {
+                let mut collapsed = String::with_capacity(trimmed.len());
+                let mut prev_star = false;
+                for ch in trimmed.chars() {
+                    if ch == '*' {
+                        if !prev_star {
+                            collapsed.push('*');
+                            prev_star = true;
+                        }
+                    } else {
+                        prev_star = false;
+                        collapsed.push(if ch == '/' { '\\' } else { ch });
+                    }
+                }
+                let lower = collapsed.to_lowercase();
+                let mut rx_body = String::with_capacity(lower.len() * 2 + 6);
+                rx_body.push_str("(?i)^");
+                for ch in lower.chars() {
+                    match ch {
+                        '*' => rx_body.push_str(".*"),
+                        '?' => rx_body.push('.'),
+                        _ => rx_body.push_str(&regex::escape(&ch.to_string())),
+                    }
+                }
+                rx_body.push('$');
+                if let Ok(rx) = Regex::new(&rx_body) {
+                    wildcards.push(rx);
+                }
+            } else {
+                let norm_pattern = normalize_for_protection_check(trimmed);
+                if !norm_pattern.is_empty() {
+                    prefixes.push(norm_pattern);
+                }
+            }
+        }
+        Self { wildcards, prefixes }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.wildcards.is_empty() && self.prefixes.is_empty()
+    }
+
+    pub fn matches(&self, target_path: &str) -> bool {
+        if self.is_empty() || target_path.trim().is_empty() || target_path.contains('\0') {
+            return false;
+        }
+        let normalized = normalize_for_protection_check(target_path);
+        if normalized.is_empty() {
+            return false;
+        }
+        for rx in &self.wildcards {
+            if rx.is_match(&normalized) {
+                return true;
+            }
+        }
+        for norm_pattern in &self.prefixes {
+            if is_under_root(&normalized, norm_pattern) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Whitelist matcher: supports exact paths, directory prefixes, and `*` / `?` wildcards.
 /// Uses Rust's linear-time `regex` engine so adversarial wildcard patterns cannot ReDoS.
 pub fn matches_whitelist(target_path: &str, whitelist_patterns: &[String]) -> bool {
     if whitelist_patterns.is_empty() || target_path.trim().is_empty() || target_path.contains('\0') {
         return false;
     }
-    let normalized = normalize_for_protection_check(target_path);
-    if normalized.is_empty() {
-        return false;
-    }
-
-    for raw in whitelist_patterns {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.len() > 260 || trimmed.contains('\0') {
-            continue;
-        }
-
-        if trimmed.contains('*') || trimmed.contains('?') {
-            let mut collapsed = String::with_capacity(trimmed.len());
-            let mut prev_star = false;
-            for ch in trimmed.chars() {
-                if ch == '*' {
-                    if !prev_star {
-                        collapsed.push('*');
-                        prev_star = true;
-                    }
-                } else {
-                    prev_star = false;
-                    collapsed.push(if ch == '/' { '\\' } else { ch });
-                }
-            }
-            let lower = collapsed.to_lowercase();
-            let mut rx_body = String::with_capacity(lower.len() * 2 + 6);
-            rx_body.push_str("(?i)^");
-            for ch in lower.chars() {
-                match ch {
-                    '*' => rx_body.push_str(".*"),
-                    '?' => rx_body.push('.'),
-                    _ => rx_body.push_str(&regex::escape(&ch.to_string())),
-                }
-            }
-            rx_body.push('$');
-            if let Ok(rx) = Regex::new(&rx_body) {
-                if rx.is_match(&normalized) {
-                    return true;
-                }
-            }
-            continue;
-        }
-
-        let norm_pattern = normalize_for_protection_check(trimmed);
-        if !norm_pattern.is_empty()
-            && (normalized == norm_pattern || normalized.starts_with(&format!("{norm_pattern}\\")))
-        {
-            return true;
-        }
-    }
-
-    false
+    CompiledWhitelist::new(whitelist_patterns).matches(target_path)
 }
 
 #[cfg(test)]

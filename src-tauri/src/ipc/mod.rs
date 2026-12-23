@@ -103,10 +103,19 @@ pub async fn system_get_telemetry(force_refresh: Option<bool>) -> Result<SystemT
 #[tauri::command]
 pub fn system_open_external(app: AppHandle, url: String) -> Result<(), String> {
     let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Blocked invalid external URL.".into());
+    }
     let lower = trimmed.to_ascii_lowercase();
-    let allowed = lower.starts_with("https://")
-        || lower.starts_with("http://")
-        || lower.starts_with("ms-windows-store://");
+    let allowed = if lower == "ms-settings:startupapps" {
+        true
+    } else if let Ok(parsed) = url::Url::parse(trimmed) {
+        matches!(parsed.scheme(), "https" | "ms-windows-store")
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+    } else {
+        false
+    };
     if !allowed {
         return Err("Blocked unsupported external URL scheme.".into());
     }
@@ -150,6 +159,7 @@ pub fn settings_update(
 
     let should_apply_auto_launch = patch.launch_at_startup;
     let should_sync_desktop_groups = patch.desktop_groups_enabled.is_some();
+    let should_sync_global_hotkey = patch.global_palette_shortcut.is_some();
     let should_sync_context_menu =
         patch.desktop_context_menu_enabled.is_some() || patch.language.is_some();
     let should_sync_desktop_watcher =
@@ -229,6 +239,32 @@ pub fn settings_update(
 
     if let Ok(mut rt) = state.runtime.lock() {
         rt.sync_from_settings(&updated);
+    }
+
+    if should_sync_desktop_groups {
+        if let Ok(mut ww) = state.wallpaper_watcher.lock() {
+            if updated.desktop_groups_enabled {
+                let h_wp = app.clone();
+                ww.start(move |info| {
+                    let _ = h_wp.emit("groups:wallpaper-changed", &info.data_url);
+                    let _ = h_wp.emit("groups:wallpaper-info-changed", &info);
+                });
+            } else {
+                ww.stop();
+            }
+        }
+    }
+
+    if should_sync_global_hotkey {
+        if let Ok(mut hk) = state.global_hotkey.lock() {
+            *hk = None;
+            if updated.global_palette_shortcut.unwrap_or(true) {
+                let h_hk = app.clone();
+                *hk = kapsul_win32::power_events::GlobalHotkeyListener::start_alt_space(move || {
+                    let _ = crate::windows::create_or_show_main_window(&h_hk, true);
+                });
+            }
+        }
     }
 
     if should_sync_desktop_groups || should_sync_context_menu {

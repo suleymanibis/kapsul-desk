@@ -47,7 +47,7 @@ impl UndoRedoManager {
     }
 
     pub fn push(&self, op: UndoRedoOperation) {
-        let mut s = self.state.lock().expect("undo_redo lock");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.undo_stack.push(op);
         if s.undo_stack.len() > MAX_UNDO_STACK_SIZE {
             s.undo_stack.remove(0);
@@ -56,7 +56,7 @@ impl UndoRedoManager {
     }
 
     pub fn seed_undo(&self, ops: Vec<UndoRedoOperation>) {
-        let mut s = self.state.lock().expect("undo_redo lock");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let existing: HashSet<String> = s.undo_stack.iter().map(|o| o.id.clone()).collect();
         let mut combined: Vec<UndoRedoOperation> = ops
             .into_iter()
@@ -71,7 +71,7 @@ impl UndoRedoManager {
     }
 
     pub fn sync_history_manual_undo(&self, transaction_id: &str, op: UndoRedoOperation) {
-        let mut s = self.state.lock().expect("undo_redo lock");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.undo_stack.retain(|o| o.id != transaction_id);
         s.redo_stack.retain(|o| o.id != transaction_id);
         s.redo_stack.push(op);
@@ -81,7 +81,7 @@ impl UndoRedoManager {
     }
 
     pub fn sync_history_manual_redo(&self, transaction_id: &str, op: UndoRedoOperation) {
-        let mut s = self.state.lock().expect("undo_redo lock");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.redo_stack.retain(|o| o.id != transaction_id);
         s.undo_stack.retain(|o| o.id != transaction_id);
         s.undo_stack.push(op);
@@ -91,19 +91,19 @@ impl UndoRedoManager {
     }
 
     pub fn get_status(&self) -> UndoRedoStatus {
-        let s = self.state.lock().expect("undo_redo lock");
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         status_from_state(&s)
     }
 
     pub fn clear(&self) {
-        let mut s = self.state.lock().expect("undo_redo lock");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.undo_stack.clear();
         s.redo_stack.clear();
     }
 
     pub async fn undo(&self) -> UndoRedoActionResult {
         let op = {
-            let mut s = self.state.lock().expect("undo_redo lock");
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if s.busy {
                 return UndoRedoActionResult {
                     ok: false,
@@ -128,7 +128,7 @@ impl UndoRedoManager {
 
         let result = (op.undo)().await;
 
-        let mut s = self.state.lock().expect("undo_redo lock");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.busy = false;
         match result {
             Ok(()) => {
@@ -157,7 +157,7 @@ impl UndoRedoManager {
 
     pub async fn redo(&self) -> UndoRedoActionResult {
         let op = {
-            let mut s = self.state.lock().expect("undo_redo lock");
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if s.busy {
                 return UndoRedoActionResult {
                     ok: false,
@@ -182,7 +182,7 @@ impl UndoRedoManager {
 
         let result = (op.redo)().await;
 
-        let mut s = self.state.lock().expect("undo_redo lock");
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.busy = false;
         match result {
             Ok(()) => {

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use kapsul_core::QuickPaths;
 
@@ -27,49 +28,55 @@ fn user_home_dir() -> PathBuf {
 
 /// Resolves real Windows Known Folder paths via `SHGetKnownFolderPath`,
 /// supporting OneDrive Known Folder Move and custom redirected user directories.
+/// Cached in-process after first resolution to avoid repeated COM shell calls on 5s telemetry ticks.
 pub fn get_known_windows_paths() -> QuickPaths {
-    let home = user_home_dir();
+    static CACHED: OnceLock<QuickPaths> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let home = user_home_dir();
 
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::Shell::{
-            FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures,
-        };
+            #[cfg(windows)]
+            {
+                use windows::Win32::UI::Shell::{
+                    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures,
+                };
 
-        let desktop = known_folder(&FOLDERID_Desktop)
-            .unwrap_or_else(|| home.join("Desktop"))
-            .to_string_lossy()
-            .into_owned();
-        let downloads = known_folder(&FOLDERID_Downloads)
-            .unwrap_or_else(|| home.join("Downloads"))
-            .to_string_lossy()
-            .into_owned();
-        let documents = known_folder(&FOLDERID_Documents)
-            .unwrap_or_else(|| home.join("Documents"))
-            .to_string_lossy()
-            .into_owned();
-        let pictures = known_folder(&FOLDERID_Pictures)
-            .unwrap_or_else(|| home.join("Pictures"))
-            .to_string_lossy()
-            .into_owned();
+                let desktop = known_folder(&FOLDERID_Desktop)
+                    .unwrap_or_else(|| home.join("Desktop"))
+                    .to_string_lossy()
+                    .into_owned();
+                let downloads = known_folder(&FOLDERID_Downloads)
+                    .unwrap_or_else(|| home.join("Downloads"))
+                    .to_string_lossy()
+                    .into_owned();
+                let documents = known_folder(&FOLDERID_Documents)
+                    .unwrap_or_else(|| home.join("Documents"))
+                    .to_string_lossy()
+                    .into_owned();
+                let pictures = known_folder(&FOLDERID_Pictures)
+                    .unwrap_or_else(|| home.join("Pictures"))
+                    .to_string_lossy()
+                    .into_owned();
 
-        QuickPaths {
-            desktop,
-            downloads,
-            documents,
-            pictures,
-        }
-    }
+                QuickPaths {
+                    desktop,
+                    downloads,
+                    documents,
+                    pictures,
+                }
+            }
 
-    #[cfg(not(windows))]
-    {
-        QuickPaths {
-            desktop: home.join("Desktop").to_string_lossy().into_owned(),
-            downloads: home.join("Downloads").to_string_lossy().into_owned(),
-            documents: home.join("Documents").to_string_lossy().into_owned(),
-            pictures: home.join("Pictures").to_string_lossy().into_owned(),
-        }
-    }
+            #[cfg(not(windows))]
+            {
+                QuickPaths {
+                    desktop: home.join("Desktop").to_string_lossy().into_owned(),
+                    downloads: home.join("Downloads").to_string_lossy().into_owned(),
+                    documents: home.join("Documents").to_string_lossy().into_owned(),
+                    pictures: home.join("Pictures").to_string_lossy().into_owned(),
+                }
+            }
+        })
+        .clone()
 }
 
 /// Resolves `%APPDATA%\kapsul-desk\kapsul-state` (100% compatible with Electron `v1.9.18`).

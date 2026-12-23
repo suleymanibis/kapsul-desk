@@ -24,14 +24,8 @@ pub async fn updater_check(state: State<'_, AppState>) -> Result<UpdateState, St
 
 #[tauri::command]
 pub async fn updater_download(state: State<'_, AppState>) -> Result<UpdateState, String> {
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_add(1);
-    }
-    let res = state.updater.download_update().await;
-    if let Ok(mut rt) = state.runtime.lock() {
-        rt.active_jobs = rt.active_jobs.saturating_sub(1);
-    }
-    Ok(res)
+    let _job = state.begin_active_job();
+    Ok(state.updater.download_update().await)
 }
 
 #[tauri::command]
@@ -51,7 +45,8 @@ pub fn updater_install(
             }
             let handle = app.clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                crate::tray::destroy_tray(&handle);
                 handle.exit(0);
             });
             UpdaterInstallResponse {

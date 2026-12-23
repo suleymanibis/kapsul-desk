@@ -17,8 +17,8 @@ use crate::cleaner::types::{
     CleanerHost, CleanerRuleDefinition,
 };
 use crate::safety::{
-    is_protected_path, is_protected_registry_path, is_safe_steam_redist_path,
-    is_symlink_or_reparse_point, matches_whitelist, normalize_for_protection_check,
+    CompiledWhitelist, is_protected_path, is_protected_registry_path, is_safe_steam_redist_path,
+    is_symlink_or_reparse_point, normalize_for_protection_check,
 };
 use crate::storage::now_iso;
 use crate::types::{
@@ -27,6 +27,24 @@ use crate::types::{
 };
 
 pub const CLEANER_ENGINE_VERSION: &str = "2.0-declarative";
+
+fn top_sample_files(commands: &[CleanerCommandItem], limit: usize) -> Vec<JunkFileEntry> {
+    if commands.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut indices: Vec<usize> = (0..commands.len()).collect();
+    if indices.len() > limit {
+        indices.select_nth_unstable_by_key(limit - 1, |&idx| {
+            std::cmp::Reverse(commands[idx].size_bytes)
+        });
+        indices.truncate(limit);
+    }
+    indices.sort_by_key(|&idx| std::cmp::Reverse(commands[idx].size_bytes));
+    indices
+        .into_iter()
+        .map(|idx| to_junk_file_entry(&commands[idx]))
+        .collect()
+}
 
 fn to_junk_file_entry(cmd: &CleanerCommandItem) -> JunkFileEntry {
     JunkFileEntry {
@@ -127,10 +145,11 @@ fn preview_single_cleaner(
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut commands: Vec<CleanerCommandItem> = Vec::new();
 
+    let compiled_whitelist = CompiledWhitelist::new(whitelist_patterns);
     for (cmds, _) in action_results {
         for cmd in cmds {
             if cmd.command != JunkActionCommandKind::WinregDelete
-                && matches_whitelist(&cmd.path, whitelist_patterns)
+                && compiled_whitelist.matches(&cmd.path)
             {
                 continue;
             }
@@ -140,8 +159,7 @@ fn preview_single_cleaner(
         }
     }
 
-    let mut sorted = commands.clone();
-    sorted.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
+    let sample_files = top_sample_files(&commands, 150);
 
     let mut label_agg: BTreeMap<String, (u64, usize)> = BTreeMap::new();
     let mut command_kinds: Vec<JunkActionCommandKind> = Vec::new();
@@ -177,7 +195,6 @@ fn preview_single_cleaner(
 
     let total_size_bytes = commands.iter().map(|c| c.size_bytes).sum();
     let file_count = commands.len();
-    let sample_files = sorted.iter().take(150).map(to_junk_file_entry).collect();
 
     CleanerCategoryPreview {
         definition: def,
@@ -441,6 +458,7 @@ impl CleanerWorker {
 
             let mut safe_delete_cmds: Vec<CleanerCommandItem> = Vec::new();
             let mut specialized_cmds: Vec<CleanerCommandItem> = Vec::new();
+            let compiled_whitelist = CompiledWhitelist::new(&opts.whitelist_patterns);
 
             for cmd in &preview.commands {
                 let norm_key = norm_exclusion_key(
@@ -464,7 +482,7 @@ impl CleanerWorker {
                     continue;
                 }
 
-                if matches_whitelist(&cmd.path, &opts.whitelist_patterns) {
+                if compiled_whitelist.matches(&cmd.path) {
                     skipped_files += 1;
                     processed_files += 1;
                     continue;
@@ -793,11 +811,9 @@ impl CleanerWorker {
                     .into_iter()
                     .filter(|c| !completed_ids.contains(&c.id))
                     .collect();
-                let mut sorted_rem = remaining.clone();
-                sorted_rem.sort_by_key(|a| std::cmp::Reverse(a.size_bytes));
                 let file_count = remaining.len();
                 let total_size_bytes = remaining.iter().map(|c| c.size_bytes).sum();
-                let sample_files = sorted_rem.iter().take(150).map(to_junk_file_entry).collect();
+                let sample_files = top_sample_files(&remaining, 150);
                 working_previews.insert(
                     cat_id,
                     CleanerCategoryPreview {

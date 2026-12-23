@@ -53,8 +53,11 @@ describe('Tauri kapsulBridge adapter', () => {
     await api.system.getTelemetry(true);
     expect(invoke).toHaveBeenCalledWith('system_get_telemetry', { forceRefresh: true });
 
-    await api.apps.scan();
-    expect(invoke).toHaveBeenCalledWith('apps_scan', undefined);
+    await api.apps.scan(true);
+    expect(invoke).toHaveBeenCalledWith('apps_scan', { forceRefresh: true });
+
+    await api.usage.snapshot('7d', true);
+    expect(invoke).toHaveBeenCalledWith('usage_snapshot', { range: '7d', boostActive: true });
 
     await api.groups.getState();
     expect(invoke).toHaveBeenCalledWith('groups_get_state', undefined);
@@ -78,6 +81,16 @@ describe('Tauri kapsulBridge adapter', () => {
     expect(listen).toHaveBeenCalledWith('window:maximized-changed', expect.any(Function));
     dispose();
     expect(unlisten).toHaveBeenCalledTimes(1);
+
+    // Native Tauri OS drag-drop listener registers all 3 events and cleans up
+    const dropCb = vi.fn();
+    const disposeDrop = api.groups.onNativeFileDrop?.(dropCb);
+    await Promise.resolve();
+    expect(listen).toHaveBeenCalledWith('tauri://drag-over', expect.any(Function));
+    expect(listen).toHaveBeenCalledWith('tauri://drag-drop', expect.any(Function));
+    expect(listen).toHaveBeenCalledWith('tauri://drag-leave', expect.any(Function));
+    disposeDrop?.();
+    expect(unlisten).toHaveBeenCalledTimes(4);
   });
 
   it('propagates Tauri backend errors directly without swallowing failures', async () => {

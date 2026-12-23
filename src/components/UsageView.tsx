@@ -418,7 +418,7 @@ export function UsageView({
       const reqId = ++snapshotReqRef.current;
       if (!silent) setLoading(true);
       try {
-        const snap = await window.kapsul.usage.snapshot(r);
+        const snap = await window.kapsul.usage.snapshot(r, true);
         if (reqId !== snapshotReqRef.current) return;
         setSnapshot(snap);
         const targets = snap.items
@@ -450,7 +450,9 @@ export function UsageView({
   useEffect(() => {
     void loadSnapshot(range, false);
     const id = window.setInterval(() => {
-      void loadSnapshot(range, true);
+      if (!document.hidden) {
+        void loadSnapshot(range, true);
+      }
     }, 10000);
     return () => {
       snapshotReqRef.current++;
@@ -459,10 +461,14 @@ export function UsageView({
   }, [range, loadSnapshot]);
 
   const handleReset = async () => {
-    await window.kapsul.usage.reset();
-    setConfirmReset(false);
-    onToast(ui.statsResetToast);
-    await loadSnapshot(range, false);
+    try {
+      await window.kapsul.usage.reset();
+      setConfirmReset(false);
+      onToast(ui.statsResetToast);
+      await loadSnapshot(range, false);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : ui.telemetryReadFailed, true);
+    }
   };
 
   const getRamValue = (item: AppUsageSummary) => (item.liveRamBytes > 0 ? item.liveRamBytes : item.avgRamBytes);

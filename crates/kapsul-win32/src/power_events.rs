@@ -171,12 +171,15 @@ fn start_win32(callback: Arc<dyn Fn(PowerSessionEvent) + Send + Sync>) -> Option
             let _ = tx.send(hwnd.0 as isize);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            let _ = WTSUnRegisterSessionNotification(hwnd);
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            }
             drop(Box::from_raw(boxed));
         })
         .ok()?;
@@ -326,12 +329,14 @@ fn start_display_listener_win32(
             let _ = tx.send(hwnd.0 as isize);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            }
             drop(Box::from_raw(boxed));
         })
         .ok()?;
@@ -341,4 +346,169 @@ fn start_display_listener_win32(
         return None;
     }
     Some(DisplayChangeListener { hwnd })
+}
+
+
+/// Dedicated hidden message window registering a system-wide Win32 hotkey (`Alt+Space`)
+/// for the Command Palette (~0% idle CPU, zero external crates).
+pub struct GlobalHotkeyListener {
+    #[cfg(windows)]
+    hwnd: isize,
+}
+
+impl GlobalHotkeyListener {
+    pub fn start_alt_space<F>(on_trigger: F) -> Option<Self>
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        #[cfg(windows)]
+        {
+            start_hotkey_listener_win32(Arc::new(on_trigger))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = on_trigger;
+            None
+        }
+    }
+
+    pub fn stop(&self) {
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+            if self.hwnd != 0 {
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(self.hwnd as *mut std::ffi::c_void),
+                        WM_CLOSE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            }
+        }
+    }
+}
+
+impl Drop for GlobalHotkeyListener {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(windows)]
+fn start_hotkey_listener_win32(callback: Arc<dyn Fn() + Send + Sync>) -> Option<GlobalHotkeyListener> {
+    use std::sync::mpsc;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
+        GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, IsWindow, MSG, PostQuitMessage,
+        RegisterClassW, SetWindowLongPtrW, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_HOTKEY,
+        WNDCLASSW,
+    };
+    use windows::core::PCWSTR;
+
+    const HOTKEY_ID: i32 = 1;
+
+    struct HotkeyCbBox {
+        cb: Arc<dyn Fn() + Send + Sync>,
+    }
+
+    unsafe extern "system" fn hotkey_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const HotkeyCbBox;
+        match msg {
+            WM_HOTKEY => {
+                if !ptr.is_null() && wparam.0 == HOTKEY_ID as usize {
+                    ((*ptr).cb)();
+                }
+                LRESULT(0)
+            }
+            WM_CLOSE => {
+                let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    let (tx, rx) = mpsc::channel::<isize>();
+    std::thread::Builder::new()
+        .name("kapsul-hotkey-listener".into())
+        .spawn(move || unsafe {
+            let class_name: Vec<u16> = "KapsulHotkeyMsgWindow"
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
+            let hinstance = GetModuleHandleW(PCWSTR::null()).unwrap_or_default();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(hotkey_wnd_proc),
+                hInstance: hinstance.into(),
+                lpszClassName: PCWSTR(class_name.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+
+            let Ok(hwnd) = CreateWindowExW(
+                Default::default(),
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR::null(),
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                None,
+                hinstance,
+                None,
+            ) else {
+                let _ = tx.send(0);
+                return;
+            };
+
+            if RegisterHotKey(hwnd, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, u32::from(VK_SPACE.0)).is_err()
+            {
+                let _ = DestroyWindow(hwnd);
+                let _ = tx.send(0);
+                return;
+            }
+
+            let boxed = Box::into_raw(Box::new(HotkeyCbBox { cb: callback }));
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, boxed as isize);
+            let _ = tx.send(hwnd.0 as isize);
+
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
+            if IsWindow(hwnd).as_bool() {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            }
+            drop(Box::from_raw(boxed));
+        })
+        .ok()?;
+
+    let hwnd = rx.recv().ok()?;
+    if hwnd == 0 {
+        return None;
+    }
+    Some(GlobalHotkeyListener { hwnd })
 }

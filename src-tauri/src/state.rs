@@ -8,6 +8,7 @@ use kapsul_core::{
 use kapsul_win32::desktop_icons::DesktopIconService;
 use kapsul_win32::overlay_bridge::OverlayBridge;
 use kapsul_win32::paths::get_kapsul_state_dir;
+use kapsul_win32::power_events::GlobalHotkeyListener;
 use kapsul_win32::store_identity::ProcessIdentity;
 use kapsul_win32::wallpaper::WallpaperWatcher;
 
@@ -50,6 +51,18 @@ impl RuntimeFlags {
     }
 }
 
+pub struct ActiveJobGuard {
+    runtime: Arc<Mutex<RuntimeFlags>>,
+}
+
+impl Drop for ActiveJobGuard {
+    fn drop(&mut self) {
+        if let Ok(mut rt) = self.runtime.lock() {
+            rt.active_jobs = rt.active_jobs.saturating_sub(1);
+        }
+    }
+}
+
 pub struct AppState {
     pub storage: Arc<StorageManager>,
     pub undo_redo: UndoRedoManager,
@@ -59,6 +72,7 @@ pub struct AppState {
     pub anti_scramble: Arc<AntiScrambleService>,
     pub weather: Arc<WeatherService>,
     pub wallpaper_watcher: Mutex<WallpaperWatcher>,
+    pub global_hotkey: Mutex<Option<GlobalHotkeyListener>>,
     pub updater: Arc<AppUpdaterService>,
     pub cleaner: Arc<CleanerWorker>,
     pub winget: Arc<WingetService>,
@@ -67,7 +81,7 @@ pub struct AppState {
     pub identity: ProcessIdentity,
     pub overlay: Mutex<OverlayBridge>,
     pub desktop_icons: Arc<DesktopIconService>,
-    pub runtime: Mutex<RuntimeFlags>,
+    pub runtime: Arc<Mutex<RuntimeFlags>>,
 }
 
 impl AppState {
@@ -100,6 +114,7 @@ impl AppState {
             anti_scramble: Arc::new(AntiScrambleService::new()),
             weather: Arc::new(WeatherService::new()),
             wallpaper_watcher: Mutex::new(WallpaperWatcher::new()),
+            global_hotkey: Mutex::new(None),
             updater,
             cleaner: Arc::new(CleanerWorker::new()),
             winget: Arc::new(WingetService::new()),
@@ -108,8 +123,17 @@ impl AppState {
             identity,
             overlay: Mutex::new(OverlayBridge::new()),
             desktop_icons,
-            runtime: Mutex::new(runtime),
+            runtime: Arc::new(Mutex::new(runtime)),
         })
+    }
+
+    pub fn begin_active_job(&self) -> ActiveJobGuard {
+        if let Ok(mut rt) = self.runtime.lock() {
+            rt.active_jobs = rt.active_jobs.saturating_add(1);
+        }
+        ActiveJobGuard {
+            runtime: Arc::clone(&self.runtime),
+        }
     }
 
     pub fn is_quitting(&self) -> bool {

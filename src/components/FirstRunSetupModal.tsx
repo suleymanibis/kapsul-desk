@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Check, Globe, ShieldCheck, Sparkles } from 'lucide-react';
 import {
@@ -157,6 +157,13 @@ export function FirstRunSetupModal({
   const [step, setStep] = useState<1 | 2>(1);
   const [selectedLang, setSelectedLang] = useState<AppLanguage>(language || 'en');
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setStep(1);
+      setSelectedLang(language || 'en');
+    }
+  }, [open, language]);
 
   if (!open) return null;
 

@@ -43,12 +43,14 @@ pub use groups::{
 pub use updater::{
     DOWNLOAD_STALL_TIMEOUT_SECS, ExeVerificationResult, GITHUB_OWNER, GITHUB_REPO,
     GitHubReleaseAsset, LATEST_RELEASE_API, LATEST_RELEASE_WEB_URL, MAX_CHECKSUM_BYTES,
-    MICROSOFT_STORE_CATALOG_API, MICROSOFT_STORE_DEEP_LINK, MICROSOFT_STORE_PFN_PREFIX,
-    MICROSOFT_STORE_PRODUCT_ID, MICROSOFT_STORE_UPDATES_URI, MICROSOFT_STORE_WEB_URL,
-    ParsedSemver, RELEASES_PAGE_URL, StoreCatalogResult, cleanup_update_cache, compare_semver,
-    compute_file_sha256, is_trusted_download_url, normalize_store_version, normalize_version,
-    parse_content_range_start, parse_semver, parse_sha256_sums, parse_store_catalog_version,
-    sanitize_asset_filename, select_release_asset, verify_windows_executable,
+    MAX_UPDATE_DOWNLOAD_BYTES, MICROSOFT_STORE_CATALOG_API, MICROSOFT_STORE_DEEP_LINK,
+    MICROSOFT_STORE_PFN_PREFIX, MICROSOFT_STORE_PRODUCT_ID, MICROSOFT_STORE_UPDATES_URI,
+    MICROSOFT_STORE_WEB_URL, MIN_REAL_EXE_BYTES, ParsedSemver, RELEASES_PAGE_URL,
+    StoreCatalogResult, cleanup_update_cache, compare_semver, compute_appx_four_part_version,
+    compute_file_sha256, is_prerelease_version, is_trusted_download_url, normalize_store_version,
+    normalize_version, parse_content_range_start, parse_semver, parse_sha256_sums,
+    parse_store_catalog_version, sanitize_asset_filename, select_release_asset,
+    verify_windows_executable,
 };
 
 pub use apps::{
@@ -101,9 +103,10 @@ pub use move_executor::{
     safe_move_with_ops, undo_history_transaction, undo_history_transaction_with_ops,
 };
 pub use safety::{
-    is_protected_path, is_protected_registry_path, is_reserved_windows_name,
-    is_safe_regex_pattern, is_safe_steam_redist_path, is_symlink_or_reparse_point,
-    matches_whitelist, normalize_for_protection_check,
+    CompiledWhitelist, is_metadata_symlink_or_reparse_point, is_protected_path,
+    is_protected_registry_path, is_reserved_windows_name, is_safe_regex_pattern,
+    is_safe_steam_redist_path, is_symlink_or_reparse_point, matches_whitelist,
+    normalize_for_protection_check,
 };
 pub use storage::{
     SaveGroupProfileInput, SaveZoneProfileInput, StorageError, StorageManager, now_iso,

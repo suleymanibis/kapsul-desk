@@ -1177,6 +1177,7 @@ pub fn extract_command_arguments(command: &str, target_path: &str) -> String {
     }
     if !target_path.is_empty()
         && trimmed.len() >= target_path.len()
+        && trimmed.is_char_boundary(target_path.len())
         && trimmed[..target_path.len()].eq_ignore_ascii_case(target_path)
     {
         return trimmed[target_path.len()..].trim().to_string();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import type {
   AntiScrambleStatus,
@@ -29,20 +29,38 @@ import { TitleBar, type ActiveTab } from './components/TitleBar';
 import { HomeHub } from './components/HomeHub';
 import { FloatingDock } from './components/FloatingDock';
 import { DiskRail } from './components/DiskRail';
-import { AppsView } from './components/AppsView';
-import { DesktopView } from './components/DesktopView';
-import { FolderOrganizerView } from './components/FolderOrganizerView';
-import { CleanerView } from './components/CleanerView';
-import { StartupView } from './components/StartupView';
-import { UsageView } from './components/UsageView';
-import { SettingsView } from './components/SettingsView';
-import { AboutView } from './components/AboutView';
 import { UpdateBanner, UpdateModal } from './components/UpdateBanner';
-import { CommandPalette, type CommandPaletteQuickAction } from './components/CommandPalette';
-import { OnboardingTour } from './components/OnboardingTour';
-import { FirstRunSetupModal } from './components/FirstRunSetupModal';
+import type { CommandPaletteQuickAction } from './components/CommandPalette';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { formatBytes } from './utils/format';
+
+const AppsView = lazy(() => import('./components/AppsView').then((m) => ({ default: m.AppsView })));
+const DesktopView = lazy(() =>
+  import('./components/DesktopView').then((m) => ({ default: m.DesktopView }))
+);
+const FolderOrganizerView = lazy(() =>
+  import('./components/FolderOrganizerView').then((m) => ({ default: m.FolderOrganizerView }))
+);
+const CleanerView = lazy(() =>
+  import('./components/CleanerView').then((m) => ({ default: m.CleanerView }))
+);
+const StartupView = lazy(() =>
+  import('./components/StartupView').then((m) => ({ default: m.StartupView }))
+);
+const UsageView = lazy(() => import('./components/UsageView').then((m) => ({ default: m.UsageView })));
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const AboutView = lazy(() => import('./components/AboutView').then((m) => ({ default: m.AboutView })));
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const OnboardingTour = lazy(() =>
+  import('./components/OnboardingTour').then((m) => ({ default: m.OnboardingTour }))
+);
+const FirstRunSetupModal = lazy(() =>
+  import('./components/FirstRunSetupModal').then((m) => ({ default: m.FirstRunSetupModal }))
+);
 
 interface ToastState {
   message: string;
@@ -644,6 +662,8 @@ export function App() {
   );
 
   const lang = settings.language;
+  const langRef = useRef<AppLanguage>(lang);
+  langRef.current = lang;
   const ui = UI[lang];
   const resolvedTheme: 'dark' | 'light' =
     settings.theme === 'system'
@@ -701,15 +721,15 @@ export function App() {
     }
   }, []);
 
-  const loadTelemetry = useCallback(async (forceRefresh = false) => {
-    setTelemetryLoading(true);
+  const loadTelemetry = useCallback(async (forceRefresh = false, silent = false) => {
+    if (!silent) setTelemetryLoading(true);
     try {
       const t = await window.kapsul.system.getTelemetry(forceRefresh);
       setTelemetry(t);
     } catch {
       // ignore
     } finally {
-      setTelemetryLoading(false);
+      if (!silent) setTelemetryLoading(false);
     }
   }, []);
 
@@ -760,12 +780,12 @@ export function App() {
   }, []);
 
   const scanApps = useCallback(
-    async (options?: { silent?: boolean }): Promise<AppScanResult | null> => {
+    async (options?: { silent?: boolean; forceRefresh?: boolean }): Promise<AppScanResult | null> => {
       const silent = Boolean(options?.silent);
       const reqId = ++scanAppsReqRef.current;
       if (!silent) setAppsLoading(true);
       try {
-        const res = await window.kapsul.apps.scan();
+        const res = await window.kapsul.apps.scan(options?.forceRefresh);
         if (reqId !== scanAppsReqRef.current) return null;
         setAppScan(res);
 
@@ -789,7 +809,7 @@ export function App() {
         if (reqId !== scanAppsReqRef.current) return null;
         if (!silent) {
           showToast(
-            err instanceof Error ? err.message : UI[lang].scanFailed,
+            err instanceof Error ? err.message : UI[langRef.current].scanFailed,
             'error'
           );
         }
@@ -800,7 +820,7 @@ export function App() {
         }
       }
     },
-    [lang, showToast]
+    [showToast]
   );
 
   const clearUninstallPollTimer = useCallback(() => {
@@ -831,7 +851,7 @@ export function App() {
 
     uninstallCheckBusyRef.current = true;
     try {
-      const fresh = await scanApps({ silent: true });
+      const fresh = await scanApps({ silent: true, forceRefresh: true });
       if (fresh) {
         const presentIds = new Set(fresh.apps.map((a) => a.id));
         const removedNames: string[] = [];
@@ -901,13 +921,13 @@ export function App() {
       setDesktopData(res);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : UI[lang].desktopScanFailed,
+        err instanceof Error ? err.message : UI[langRef.current].desktopScanFailed,
         'error'
       );
     } finally {
       setDesktopLoading(false);
     }
-  }, [lang, showToast]);
+  }, [showToast]);
 
   const scanJunk = useCallback(async () => {
     setJunkLoading(true);
@@ -916,13 +936,13 @@ export function App() {
       setJunkScan(res);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : UI[lang].junkScanFailed,
+        err instanceof Error ? err.message : UI[langRef.current].junkScanFailed,
         'error'
       );
     } finally {
       setJunkLoading(false);
     }
-  }, [lang, showToast]);
+  }, [showToast]);
 
   useEffect(() => {
     void loadSettingsAndWatch();
@@ -993,13 +1013,13 @@ export function App() {
 
     const telemetryInterval = setInterval(() => {
       if (!document.hidden) {
-        void loadTelemetry();
+        void loadTelemetry(false, true);
       }
-    }, 5000);
+    }, 10000);
 
     const onVisibilityChange = () => {
       if (!document.hidden) {
-        void loadTelemetry();
+        void loadTelemetry(false, true);
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1026,7 +1046,7 @@ export function App() {
       unsubUndoRedo?.();
       unsubUptime?.();
     };
-  }, [loadSettingsAndWatch, loadTelemetry, loadHistory, loadProfiles, loadHealthSummary, scanApps, analyzeDesktop, showToast]);
+  }, [loadSettingsAndWatch, loadTelemetry, loadHistory, loadProfiles, loadHealthSummary, scanApps, showToast]);
 
   useEffect(() => {
     if (activeTab === 'desktop' && !desktopData && !desktopLoading) {
@@ -1049,76 +1069,92 @@ export function App() {
   }, [activeTab, junkScan, junkLoading, scanJunk]);
 
   const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
-    const updated = await window.kapsul.settings.update(patch);
-    setSettings(updated);
-    const [ws, fws, anti] = await Promise.all([
-      window.kapsul.autowatch.status(),
-      window.kapsul.folderwatch.status(),
-      window.kapsul.antiscramble.status(),
-    ]);
-    setWatchStatus(ws);
-    setFolderWatchStatus(fws);
-    setAntiScrambleStatus(anti);
-    const nextUi = UI[updated.language];
-    if (patch.autoWatchDesktop !== undefined) {
-      showToast(nextUi.autoWatchDesktopToggled(updated.autoWatchDesktop));
-    } else if (patch.autoWatchFolder !== undefined) {
-      showToast(nextUi.autoWatchFolderToggled(updated.autoWatchFolder));
-    } else if (patch.autoWatchFolderPaths !== undefined) {
-      const count = updated.autoWatchFolderPaths?.length ?? 1;
-      showToast(nextUi.watchedFoldersUpdated(count));
-    } else if (patch.antiScrambleDesktop !== undefined) {
-      showToast(nextUi.antiScrambleToggled(updated.antiScrambleDesktop));
-    } else if (patch.desktopGroupsEnabled !== undefined) {
-      showToast(nextUi.desktopGroupsToggled(updated.desktopGroupsEnabled));
-    } else if (patch.desktopContextMenuEnabled !== undefined) {
-      showToast(nextUi.desktopContextMenuToggled(updated.desktopContextMenuEnabled));
+    try {
+      const updated = await window.kapsul.settings.update(patch);
+      setSettings(updated);
+      const [ws, fws, anti] = await Promise.all([
+        window.kapsul.autowatch.status(),
+        window.kapsul.folderwatch.status(),
+        window.kapsul.antiscramble.status(),
+      ]);
+      setWatchStatus(ws);
+      setFolderWatchStatus(fws);
+      setAntiScrambleStatus(anti);
+      const nextUi = UI[updated.language];
+      if (patch.autoWatchDesktop !== undefined) {
+        showToast(nextUi.autoWatchDesktopToggled(updated.autoWatchDesktop));
+      } else if (patch.autoWatchFolder !== undefined) {
+        showToast(nextUi.autoWatchFolderToggled(updated.autoWatchFolder));
+      } else if (patch.autoWatchFolderPaths !== undefined) {
+        const count = updated.autoWatchFolderPaths?.length ?? 1;
+        showToast(nextUi.watchedFoldersUpdated(count));
+      } else if (patch.antiScrambleDesktop !== undefined) {
+        showToast(nextUi.antiScrambleToggled(updated.antiScrambleDesktop));
+      } else if (patch.desktopGroupsEnabled !== undefined) {
+        showToast(nextUi.desktopGroupsToggled(updated.desktopGroupsEnabled));
+      } else if (patch.desktopContextMenuEnabled !== undefined) {
+        showToast(nextUi.desktopContextMenuToggled(updated.desktopContextMenuEnabled));
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
   const handleRestoreIconsNow = async () => {
-    const res = await window.kapsul.antiscramble.restoreNow();
-    const anti = await window.kapsul.antiscramble.status();
-    setAntiScrambleStatus(anti);
-    if (res.restoredIcons > 0) {
-      showToast(ui.restoredIconsOk(res.restoredIcons));
-    } else {
-      showToast(ui.restoredIconsNeedLayout, 'error');
+    try {
+      const res = await window.kapsul.antiscramble.restoreNow();
+      const anti = await window.kapsul.antiscramble.status();
+      setAntiScrambleStatus(anti);
+      if (res.restoredIcons > 0) {
+        showToast(ui.restoredIconsOk(res.restoredIcons));
+      } else {
+        showToast(ui.restoredIconsNeedLayout, 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : ui.restoredIconsNeedLayout, 'error');
     }
   };
 
   const handleExportBackup = async () => {
-    const res = await window.kapsul.backup.exportJson();
-    if (res.canceled) return;
-    if (res.ok) {
-      showToast(ui.backupExported(res.filePath || ''));
-    } else {
-      showToast(res.error || ui.exportFailed, 'error');
+    try {
+      const res = await window.kapsul.backup.exportJson();
+      if (res.canceled) return;
+      if (res.ok) {
+        showToast(ui.backupExported(res.filePath || ''));
+      } else {
+        showToast(res.error || ui.exportFailed, 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : ui.exportFailed, 'error');
     }
   };
 
   const handleImportBackup = async () => {
-    const res = await window.kapsul.backup.importJson();
-    if (res.canceled) return;
-    if (res.ok && res.summary) {
-      await Promise.all([
-        loadSettingsAndWatch(),
-        scanApps(),
-        loadHistory(),
-        loadProfiles(),
-        window.kapsul.palette.getPinnedApps().then(setPalettePinnedIds).catch(() => {}),
-      ]);
-      void loadHealthSummary(false);
-      showToast(
-        ui.backupImported(
-          res.summary.profilesCount,
-          res.summary.rulesCount,
-          res.summary.overridesCount,
-          res.summary.favoritesCount
-        )
-      );
-    } else {
-      showToast(res.error || ui.importFailed, 'error');
+    try {
+      const res = await window.kapsul.backup.importJson();
+      if (res.canceled) return;
+      if (res.ok && res.summary) {
+        await Promise.all([
+          loadSettingsAndWatch(),
+          scanApps({ forceRefresh: true }),
+          loadHistory(),
+          loadProfiles(),
+          window.kapsul.palette.getPinnedApps().then(setPalettePinnedIds).catch(() => {}),
+        ]);
+        void loadHealthSummary(false);
+        showToast(
+          ui.backupImported(
+            res.summary.profilesCount,
+            res.summary.rulesCount,
+            res.summary.overridesCount,
+            res.summary.favoritesCount
+          )
+        );
+      } else {
+        showToast(res.error || ui.importFailed, 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : ui.importFailed, 'error');
     }
   };
 
@@ -1213,7 +1249,7 @@ export function App() {
     });
     if (res.ok) {
       if (res.method === 'uwp' || res.waited) {
-        const fresh = await scanApps({ silent: true });
+        const fresh = await scanApps({ silent: true, forceRefresh: true });
         const stillPresent = Boolean(fresh && fresh.apps.some((a) => a.id === app.id));
         if (!stillPresent) {
           void loadHealthSummary(false);
@@ -1346,70 +1382,98 @@ export function App() {
   }, [analyzeDesktop, loadHistory]);
 
   const handleOpenAppFolder = useCallback((p: string) => {
-    void window.kapsul.apps.openFolder(p);
+    void window.kapsul.apps.openFolder(p).catch(() => {});
   }, []);
 
   const handleCleanerError = useCallback((msg: string) => showToast(msg, 'error'), [showToast]);
 
   const handleResetOverrides = async () => {
-    await window.kapsul.settings.resetOverrides();
-    await scanApps();
-    showToast(ui.overridesReset);
+    try {
+      await window.kapsul.settings.resetOverrides();
+      await scanApps({ forceRefresh: true });
+      showToast(ui.overridesReset);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
   };
 
   const handleClearHistory = async () => {
-    await window.kapsul.settings.clearHistory();
-    await loadHistory();
-    showToast(ui.historyCleared);
+    try {
+      await window.kapsul.settings.clearHistory();
+      await loadHistory();
+      showToast(ui.historyCleared);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
   };
 
   const handleCheckUpdates = async () => {
-    const next = await window.kapsul.updater.check();
-    setUpdateState(next);
-    if (next.status === 'available' && next.release) {
-      setDismissedUpdateVersion(null);
-      showToast(ui.updateAvailable(next.release.version));
-    } else if (next.status === 'downloaded' && next.release) {
-      setDismissedUpdateVersion(null);
-      showToast(ui.updateAlreadyDownloaded(next.release.version));
-    } else if (next.status === 'up-to-date' && next.pendingStoreVersion) {
-      showToast(ui.updatePendingStore(next.pendingStoreVersion));
-    } else if (next.status === 'up-to-date') {
-      showToast(ui.updateLatest(next.currentVersion));
-    } else if (next.status === 'error') {
-      showToast(next.errorMessage || ui.updateCheckFailed, 'error');
+    try {
+      const next = await window.kapsul.updater.check();
+      setUpdateState(next);
+      if (next.status === 'available' && next.release) {
+        setDismissedUpdateVersion(null);
+        showToast(ui.updateAvailable(next.release.version));
+      } else if (next.status === 'downloaded' && next.release) {
+        setDismissedUpdateVersion(null);
+        showToast(ui.updateAlreadyDownloaded(next.release.version));
+      } else if (next.status === 'up-to-date' && next.pendingStoreVersion) {
+        showToast(ui.updatePendingStore(next.pendingStoreVersion));
+      } else if (next.status === 'up-to-date') {
+        showToast(ui.updateLatest(next.currentVersion));
+      } else if (next.status === 'error') {
+        showToast(next.errorMessage || ui.updateCheckFailed, 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : ui.updateCheckFailed, 'error');
     }
   };
 
   const handleDownloadUpdate = async () => {
-    setDismissedUpdateVersion(null);
-    const next = await window.kapsul.updater.download();
-    setUpdateState(next);
-    if (next.status === 'downloaded' && next.release) {
-      showToast(ui.updateDownloaded(next.release.version));
-    } else if (next.status === 'error') {
-      showToast(next.errorMessage || ui.downloadFailed, 'error');
+    try {
+      setDismissedUpdateVersion(null);
+      const next = await window.kapsul.updater.download();
+      setUpdateState(next);
+      if (next.status === 'downloaded' && next.release) {
+        showToast(ui.updateDownloaded(next.release.version));
+      } else if (next.status === 'error') {
+        showToast(next.errorMessage || ui.downloadFailed, 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : ui.downloadFailed, 'error');
     }
   };
 
   const handleCancelDownload = async () => {
-    const next = await window.kapsul.updater.cancel();
-    setUpdateState(next);
-    showToast(ui.downloadCancelled);
+    try {
+      const next = await window.kapsul.updater.cancel();
+      setUpdateState(next);
+      showToast(ui.downloadCancelled);
+    } catch {
+      // ignore
+    }
   };
 
   const handleInstallUpdate = async () => {
-    const res = await window.kapsul.updater.install();
-    if (!res.ok) {
-      showToast(res.error || ui.installerStartFailed, 'error');
+    try {
+      const res = await window.kapsul.updater.install();
+      if (!res.ok) {
+        showToast(res.error || ui.installerStartFailed, 'error');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : ui.installerStartFailed, 'error');
     }
   };
 
   const handleSkipUpdateVersion = async (version: string) => {
-    const next = await window.kapsul.updater.skip(version);
-    setUpdateState(next);
-    setSettings((prev) => ({ ...prev, skippedUpdateVersion: version }));
-    showToast(ui.updateSkipped(version));
+    try {
+      const next = await window.kapsul.updater.skip(version);
+      setUpdateState(next);
+      setSettings((prev) => ({ ...prev, skippedUpdateVersion: version }));
+      showToast(ui.updateSkipped(version));
+    } catch {
+      // ignore
+    }
   };
 
   const handleSavePinnedApps = useCallback(
@@ -1600,6 +1664,7 @@ export function App() {
                   />
                 )}
 
+                <Suspense fallback={null}>
                 {activeTab === 'apps' && (
               <AppsView
                 scanResult={appScan}
@@ -1610,7 +1675,7 @@ export function App() {
                 onClearInitialFilter={() => setAppsInitialFilter(null)}
                 wingetCheckNonce={wingetCheckNonce}
                 onConsumeWingetCheck={() => setWingetCheckNonce(0)}
-                onRescan={scanApps}
+                onRescan={() => scanApps({ forceRefresh: true })}
                 onLaunch={handleLaunchApp}
                 onUninstall={handleUninstallApp}
                 onOpenFolder={handleOpenAppFolder}
@@ -1717,6 +1782,7 @@ export function App() {
                 onOpenUpdateModal={() => setUpdateModalOpen(true)}
               />
             )}
+                </Suspense>
               </ErrorBoundary>
             </div>
           </main>
@@ -1724,6 +1790,7 @@ export function App() {
           <FloatingDock activeTab={activeTab} onSelectTab={setActiveTab} />
         </div>
 
+        <Suspense fallback={null}>
         {paletteOpen && (
           <CommandPalette
             open={paletteOpen}
@@ -1749,7 +1816,7 @@ export function App() {
           />
         )}
 
-        {updateState && (
+        {updateState && updateModalOpen && (
           <UpdateModal
             open={updateModalOpen}
             state={updateState}
@@ -1762,38 +1829,43 @@ export function App() {
           />
         )}
 
-        <FirstRunSetupModal
-          open={firstRunSetupOpen}
-          language={settings.language}
-          installMode={updateState?.installMode ?? 'installer'}
-          onSelectLanguage={(nextLang) => {
-            void handleUpdateSettings({ language: nextLang });
-          }}
-          onComplete={({ language: chosenLang, autoCheckUpdates, startTour }) => {
-            setFirstRunSetupOpen(false);
-            void handleUpdateSettings({
-              language: chosenLang,
-              autoCheckUpdates,
-              updateCheckPrompted: true,
-              ...(startTour ? {} : { onboardingCompleted: true }),
-            });
-            if (startTour) {
-              setTourOpen(true);
-            }
-          }}
-        />
+        {firstRunSetupOpen && (
+          <FirstRunSetupModal
+            open={firstRunSetupOpen}
+            language={settings.language}
+            installMode={updateState?.installMode ?? 'installer'}
+            onSelectLanguage={(nextLang) => {
+              void handleUpdateSettings({ language: nextLang });
+            }}
+            onComplete={({ language: chosenLang, autoCheckUpdates, startTour }) => {
+              setFirstRunSetupOpen(false);
+              void handleUpdateSettings({
+                language: chosenLang,
+                autoCheckUpdates,
+                updateCheckPrompted: true,
+                ...(startTour ? {} : { onboardingCompleted: true }),
+              });
+              if (startTour) {
+                setTourOpen(true);
+              }
+            }}
+          />
+        )}
 
-        <OnboardingTour
-          open={tourOpen}
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          onFinish={() => {
-            setTourOpen(false);
-            if (!settings.onboardingCompleted) {
-              void handleUpdateSettings({ onboardingCompleted: true });
-            }
-          }}
-        />
+        {tourOpen && (
+          <OnboardingTour
+            open={tourOpen}
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            onFinish={() => {
+              setTourOpen(false);
+              if (!settings.onboardingCompleted) {
+                void handleUpdateSettings({ onboardingCompleted: true });
+              }
+            }}
+          />
+        )}
+        </Suspense>
 
         {toast && (
           <div className={`toast ${toast.kind}`} role="status" aria-live="polite">

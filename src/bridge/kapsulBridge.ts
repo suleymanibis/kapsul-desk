@@ -94,7 +94,7 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
       openExternal: (url) => invoke('system_open_external', { url }),
     },
     apps: {
-      scan: () => invoke('apps_scan'),
+      scan: (forceRefresh) => invoke('apps_scan', { forceRefresh }),
       getIcons: (items, forceRefresh) => invoke('apps_get_icons', { items, forceRefresh }),
       launch: (target) => invoke('apps_launch', { target }),
       openFolder: (targetPath) => invoke('apps_open_folder', { targetPath }),
@@ -189,6 +189,33 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
         const withPath = file as File & { path?: string };
         return typeof withPath.path === 'string' ? withPath.path : '';
       },
+      onNativeFileDrop: (cb) => {
+        type NativeDragPayload = { paths?: string[]; position?: { x: number; y: number } };
+        const u1 = listenTauriEvent<NativeDragPayload>(tauri, 'tauri://drag-over', (p) => {
+          cb({
+            type: 'over',
+            x: p?.position?.x ?? 0,
+            y: p?.position?.y ?? 0,
+            paths: p?.paths ?? [],
+          });
+        });
+        const u2 = listenTauriEvent<NativeDragPayload>(tauri, 'tauri://drag-drop', (p) => {
+          cb({
+            type: 'drop',
+            x: p?.position?.x ?? 0,
+            y: p?.position?.y ?? 0,
+            paths: p?.paths ?? [],
+          });
+        });
+        const u3 = listenTauriEvent<unknown>(tauri, 'tauri://drag-leave', () => {
+          cb({ type: 'leave', x: 0, y: 0, paths: [] });
+        });
+        return () => {
+          u1();
+          u2();
+          u3();
+        };
+      },
       onChanged: (cb) => listenTauriEvent(tauri, 'groups:changed', cb),
     },
     folder: {
@@ -242,7 +269,7 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
       pickExe: () => invoke('startup_pick_exe'),
     },
     usage: {
-      snapshot: (range) => invoke('usage_snapshot', { range }),
+      snapshot: (range, boostActive) => invoke('usage_snapshot', { range, boostActive }),
       sampleNow: () => invoke('usage_sample_now'),
       reset: () => invoke('usage_reset'),
     },

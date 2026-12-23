@@ -174,6 +174,14 @@ pub fn folder_open_path(app: AppHandle, target_path: String) -> Result<(), Strin
     if trimmed.is_empty() {
         return Ok(());
     }
+    // Reject UNC network paths and non-existent paths to prevent arbitrary remote execution.
+    if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        return Err("UNC network paths are not allowed.".into());
+    }
+    let path = Path::new(trimmed);
+    if !path.is_dir() {
+        return Err("Target directory does not exist.".into());
+    }
     app.opener()
         .open_path(trimmed.to_string(), None::<&str>)
         .map_err(|e| e.to_string())

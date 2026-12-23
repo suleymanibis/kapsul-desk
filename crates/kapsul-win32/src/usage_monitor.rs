@@ -255,17 +255,24 @@ fn sample_gpu_utilization_pdh() -> HashMap<u32, f64> {
                 )
             };
             if rc == PDH_MORE_DATA && buf_size > 0 && item_count > 0 {
-                let mut raw = vec![0u8; buf_size as usize];
+                // Allocate 8-byte aligned buffer to satisfy PDH_FMT_COUNTERVALUE_ITEM_W alignment.
+                let word_count = (buf_size as usize).div_ceil(std::mem::size_of::<u64>());
+                let mut raw = vec![0u64; word_count];
+                let mut alloc_bytes = (raw.len() * std::mem::size_of::<u64>()) as u32;
                 let rc2 = unsafe {
                     PdhGetFormattedCounterArrayW(
                         counter,
                         PDH_FMT_DOUBLE,
-                        &mut buf_size,
+                        &mut alloc_bytes,
                         &mut item_count,
                         Some(raw.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>()),
                     )
                 };
-                if rc2 == 0 {
+                let needed_bytes = (item_count as usize)
+                    .checked_mul(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>());
+                if rc2 == 0
+                    && needed_bytes.is_some_and(|n| n <= raw.len() * std::mem::size_of::<u64>())
+                {
                     let items = unsafe {
                         std::slice::from_raw_parts(
                             raw.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),

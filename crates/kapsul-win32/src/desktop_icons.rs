@@ -115,7 +115,9 @@ impl DesktopIconService {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         tx.send(IconCommand::ReadState { reply: reply_tx })
             .map_err(|_| Win32Error::WorkerUnavailable)?;
-        reply_rx.recv().map_err(|_| Win32Error::WorkerUnavailable)?
+        reply_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| Win32Error::WorkerUnavailable)?
     }
 
     pub fn position_icons(
@@ -135,7 +137,9 @@ impl DesktopIconService {
             reply: reply_tx,
         })
         .map_err(|_| Win32Error::WorkerUnavailable)?;
-        reply_rx.recv().map_err(|_| Win32Error::WorkerUnavailable)?
+        reply_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| Win32Error::WorkerUnavailable)?
     }
 }
 

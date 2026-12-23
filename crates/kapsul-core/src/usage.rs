@@ -466,9 +466,14 @@ impl UsageTrackerStore {
         }
         self.last_save = Some(Instant::now());
         let _ = fs::create_dir_all(&self.data_dir);
-        let payload = PersistedUsageFile {
+        #[derive(Serialize)]
+        struct BorrowedUsageFile<'a> {
+            version: u32,
+            records: &'a BTreeMap<String, PersistedAppRecord>,
+        }
+        let payload = BorrowedUsageFile {
             version: 1,
-            records: self.records.clone(),
+            records: &self.records,
         };
         let Ok(json) = serde_json::to_string(&payload) else {
             return;

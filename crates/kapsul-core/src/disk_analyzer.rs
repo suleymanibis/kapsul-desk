@@ -9,7 +9,8 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::safety::{
-    is_protected_path, is_symlink_or_reparse_point, normalize_for_protection_check,
+    is_metadata_symlink_or_reparse_point, is_protected_path, is_symlink_or_reparse_point,
+    normalize_for_protection_check,
 };
 use crate::storage::now_iso;
 use crate::types::{
@@ -198,12 +199,12 @@ pub fn analyze_duplicates_and_large_files(options: &DiskAnalyzeOptions) -> DiskA
 
         for entry in entries.flatten() {
             let full = entry.path();
-            if is_symlink_or_reparse_point(&full) {
-                continue;
-            }
             let Ok(meta) = fs::symlink_metadata(&full) else {
                 continue;
             };
+            if is_metadata_symlink_or_reparse_point(&meta) {
+                continue;
+            }
             let name = entry.file_name().to_string_lossy().into_owned();
             if meta.is_dir() {
                 if depth >= max_depth {
@@ -479,12 +480,12 @@ fn measure_dir_size_recursive(dir_path: &Path) -> (u64, usize) {
         };
         for entry in entries.flatten() {
             let full = entry.path();
-            if is_symlink_or_reparse_point(&full) {
-                continue;
-            }
             let Ok(meta) = fs::symlink_metadata(&full) else {
                 continue;
             };
+            if is_metadata_symlink_or_reparse_point(&meta) {
+                continue;
+            }
             if meta.is_dir() {
                 stack.push(full);
             } else if meta.is_file() {
@@ -541,12 +542,12 @@ pub fn scan_stale_node_modules(options: &StaleNodeModulesOptions) -> StaleNodeMo
         };
         for entry in entries.flatten() {
             let full = entry.path();
-            if is_symlink_or_reparse_point(&full) {
-                continue;
-            }
             let Ok(meta) = fs::symlink_metadata(&full) else {
                 continue;
             };
+            if is_metadata_symlink_or_reparse_point(&meta) {
+                continue;
+            }
             if !meta.is_dir() {
                 continue;
             }

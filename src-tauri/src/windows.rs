@@ -164,13 +164,9 @@ fn attach_main_window_handlers(win: &WebviewWindow) {
     });
 }
 
-/// Ensures the transparent `#overlay` window exists and is attached to the native Win32 bridge.
+/// Ensures the transparent `#overlay` window exists, matches current work area/DPI,
+/// and is attached to the native Win32 bridge.
 pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize, String> {
-    if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let hwnd = existing.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        return Ok(hwnd);
-    }
-
     let snapshot = state
         .desktop_icons
         .read_state()
@@ -184,6 +180,13 @@ pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize,
     let work_y = f64::from(snapshot.work_y) / scale;
     let work_w = (f64::from(snapshot.work_width) / scale).max(640.0);
     let work_h = (f64::from(snapshot.work_height) / scale).max(400.0);
+
+    if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        let _ = existing.set_position(tauri::LogicalPosition::new(work_x, work_y));
+        let _ = existing.set_size(tauri::LogicalSize::new(work_w, work_h));
+        let hwnd = existing.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        return Ok(hwnd);
+    }
 
     let win = WebviewWindowBuilder::new(
         app,

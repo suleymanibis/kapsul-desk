@@ -1,10 +1,10 @@
 # STATE.md — Kapsül Mevcut Durum
 
-**Son Sürüm:** `v2.0.0-alpha` (Pre-release, Rust/Tauri v2, Portable `.exe` + Store `.appx` + `SHA256SUMS.txt` — `main` dalı Faz 8 cutover ile tamamen Rust/Tauri v2'ye geçti)
+**Son Sürüm:** `v2.0.1-alpha` (Pre-release, Rust/Tauri v2, NSIS Setup `.exe` + Portable `.exe` + Store `.appx` (`2.0.0.9001`) + `SHA256SUMS.txt`; son kararlı `latest` sürüm: `v1.9.18`)
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`)
 **WinGet PR:** `microsoft/winget-pkgs#503465`
-**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 9/9 Vitest (frontend/shared/bridge) · `npm run build` OK · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 64/64 geçti (53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`)
+**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 9/9 Vitest · `npm run build` 0 uyarı · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 68/68 geçti (56 `kapsul-core` + 11 `kapsul-win32` + 1 `kapsul-desk` = toplam **77/77**)
 
 ## Tamamlananlar (v1.0 → v1.9.18)
 - **Masaüstü Grup Pencereleri (Fences modu):** Tek katmanlı şeffaf overlay (`#overlay`), çift yönlü sürükle-bırak, 24px ızgara hizalama, çakışma önleme / elastik kaydırma, Windows sistem ikonları, 5 dosya grubu sınırı.
@@ -74,6 +74,11 @@
   - `tests/core.test.ts` + `tests/bridge.test.ts` sıfır-Electron frontend/shared/i18n/varlık/CI/bridge paketine (`9` Vitest) sadeleştirildi; `.github/workflows/{ci,release,store-sync}.yml` Rust/Tauri v2 hattına geçirildi.
   - `ARCHITECTURE.md`, `DECISIONS.md`, `README.md`, `SECURITY.md`, `RUST_PLAN.md`, `.ai/GEMINI.md`, `.ai/STATE.md` güncellendi ve `feat/rust-migration` → `main` birleştirildi (yeni Release oluşturulmadı).
 
+- **v2.0.1-alpha Kapsamlı Bakım & Sertleştirme (TAMAMLANDI):**
+  - Güvenlik/Altyapı: strict CSP, katalog doğrulamalı `apps_uninstall`, `url::Url` izin listeli `system_open_external`, UNC korumalı `folder_open_path`, traversal korumalı `startup`/`subfolder`, hizalı Win32 PDH/VerQueryValue tamponları, `ERROR_MORE_DATA`/UTF-8 Türkçe `'İ'` panik düzeltmeleri, `power_events` `-1` döngü + `GlobalHotkeyListener` (`Alt+Space`), `ActiveJobGuard`, `Condvar` `DesktopAutoWatcher`, metadata doğrulamalı `StorageManager` önbelleği + `.corrupt.<ts>` yedekleme.
+  - Güncelleyici: ön sürüm/kararlı kanal ayrımı, çapraz mod asset yedeği kaldırımı, PE başlık + 2 MB / 256 MB boyut sınırı, hop-bazlı HTTPS yönlendirme güveni, fail-closed `SHA256SUMS.txt`, saf Rust `--apply-portable-update` (geri alma + yeniden başlatma), Win32 `ShellExecuteW` UAC kurulumu, 4 parçalı APPX eşleme (`2.0.1-alpha` → `2.0.0.9001`, `2.0.1` → `2.0.1.0`), 6 dilde Store 10.2.5 uyumu.
+  - UI & Performans: `TitleBar` sürükleme (`core:window:allow-start-dragging`), native Tauri OS sürükle-bırak + DPI DIP dönüşümü, `LiveDesktopPreview` DPI düzeltmesi, `App` lazy-loading (`591.70 kB` → `107.74 kB`, `-81.8%`), `#overlay` ayrıştırma (`312.89 kB` → `101.97 kB`, `-67.4%`), `--autostart` boşta RAM `8.07 MB` → `3.52 MB` (`-56.4%`), Portable `9.50 MB`, Store APPX `4.15 MB`, `KAPSUL_SMOKE_TEST=1` `33 ms`, `--spike` `668 ms`.
+
 ## Sıradaki Yapılacaklar
-- Temiz Windows 10/11 VM üzerinde `%100/%125/%150` DPI + çift monitör ve `v1.9.18` → `v2.0.0` yerinde yükseltme kullanıcı doğrulaması.
-- Kullanıcı onayladığında kararlı `v2.0.0` sürüm etiketi ve GitHub/Store yayını.
+- `v2.0.1-alpha` üzerinde 3 paketin (Portable, NSIS Setup, imzalı/Store APPX) kurulum/çalıştırma/kaldırma ve `v1.9.18` / `v2.0.1-alpha` → `v2.0.1` güncelleme akışlarının kullanıcı tarafından doğrulanması.
+- Tüm nihai çıkış koşulları doğrulandığında `v2.0.1` (`APPX 2.0.1.0`) kararlı `latest` sürümünün yayınlanması.

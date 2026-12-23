@@ -41,14 +41,14 @@ Please **do not** open a public GitHub issue for security vulnerabilities, espec
 Every GitHub Release ships a `SHA256SUMS.txt` file covering the NSIS Installer, Portable `.exe`, and Microsoft Store `.appx`. Verify before running:
 
 ```powershell
-Get-FileHash .\Kapsul-2.0.0-alpha-Portable.exe -Algorithm SHA256
+Get-FileHash .\Kapsul-2.0.1-alpha-Portable.exe -Algorithm SHA256
 ```
 
 Compare the output against `SHA256SUMS.txt` on the corresponding [GitHub Release](https://github.com/suleymanibis/kapsul-desk/releases).
 
 ## Security & Safety Design Summary
 
-- **Native Rust + Tauri v2 isolation:** Minimal Tauri v2 capability ACL (`src-tauri/capabilities/`), single typed `window.kapsul` bridge, and zero runtime `powershell.exe`, `reg.exe`, `tasklist`, or dynamic C# compilation.
+- **Native Rust + Tauri v2 isolation:** Strict Content Security Policy (`script-src 'self'; object-src 'none'`), minimal Tauri v2 capability ACL (`src-tauri/capabilities/`), single typed `window.kapsul` bridge, catalog-verified app uninstalls, allowlisted external URLs, and zero runtime `powershell.exe`, `reg.exe`, `tasklist`, or dynamic C# compilation.
 - **Destructive operation guardrails:** Recycle Bin is the default deletion mode; Permanent Delete and Secure Shred require explicit confirmation. Extended-length/device path prefixes (`\\?\`, `\\.\`), system roots, `.git` metadata, and symlinks/Windows junctions (`FILE_ATTRIBUTE_REPARSE_POINT`) are blocked across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
 - **ReDoS-immune matching & Registry allowlist:** Custom glob/regex rules execute on Rust's guaranteed linear-time `regex` engine; registry cleanup enforces a default-deny HKCU MRU allowlist (`is_protected_registry_path`).
 - **Database operations:** SQLite `VACUUM` (`rusqlite`) is placed under **Advanced** and disabled by default.

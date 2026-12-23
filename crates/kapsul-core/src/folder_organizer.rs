@@ -10,7 +10,9 @@ use regex::Regex;
 use crate::categories::{FileDomainCategory, categorize_file_extension};
 use crate::crypto::turkish_lowercase;
 use crate::move_executor::{ApplyMovesParams, apply_planned_moves};
-use crate::safety::{is_reserved_windows_name, is_safe_regex_pattern, is_symlink_or_reparse_point};
+use crate::safety::{
+    is_protected_path, is_reserved_windows_name, is_safe_regex_pattern, is_symlink_or_reparse_point,
+};
 use crate::storage::{StorageError, StorageManager, now_iso, random_hex};
 use crate::types::{
     ApplyPlanResult, BucketSummary, BulkRenameCaseMode, BulkRenameOptions, BulkRenamePreviewItem,
@@ -1109,9 +1111,30 @@ pub fn rename_subfolders_batch(
             continue;
         }
         let from = PathBuf::from(full_path);
+        let from_str = from.to_string_lossy();
+        let parent_norm = crate::safety::normalize_for_protection_check(&parent_dir.to_string_lossy());
+        let from_norm = crate::safety::normalize_for_protection_check(&from_str);
+        let inside_parent = !parent_norm.is_empty()
+            && from_norm.len() > parent_norm.len()
+            && from_norm.starts_with(&parent_norm)
+            && from_norm.as_bytes()[parent_norm.len()] == b'\\';
+        if !inside_parent || is_protected_path(&from_str) || is_symlink_or_reparse_point(&from) {
+            errors.push(MovePathError {
+                path: full_path.clone(),
+                message: "Korumalı veya hedef klasör dışındaki yol atlandı.".into(),
+            });
+            continue;
+        }
         let dir = from.parent().unwrap_or(parent_dir).to_path_buf();
         let trimmed = new_name.trim().to_string();
         let to = dir.join(&trimmed);
+        if is_protected_path(&to.to_string_lossy()) {
+            errors.push(MovePathError {
+                path: full_path.clone(),
+                message: "Korumalı hedef yolu engellendi.".into(),
+            });
+            continue;
+        }
         if to == from {
             continue;
         }
@@ -1238,11 +1261,18 @@ pub fn rename_subfolders_batch(
 }
 
 pub fn create_subfolder(parent_dir: &Path, folder_name: &str) -> Result<PathBuf, String> {
+    let parent_str = parent_dir.to_string_lossy();
+    if is_protected_path(&parent_str) || is_symlink_or_reparse_point(parent_dir) {
+        return Err("Korumalı veya geçersiz üst klasör.".into());
+    }
     if let Some(err_msg) = validate_new_folder_name(folder_name) {
         return Err(err_msg.into());
     }
     let trimmed = folder_name.trim();
     let full_path = parent_dir.join(trimmed);
+    if is_protected_path(&full_path.to_string_lossy()) {
+        return Err("Korumalı klasör yolu engellendi.".into());
+    }
     if full_path.exists() {
         return Err(format!("\"{trimmed}\" adında klasör zaten var."));
     }

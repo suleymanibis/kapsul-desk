@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 35
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      store_version: ${{ steps.meta.outputs.store_version }}
       tag: ${{ steps.meta.outputs.tag }}
 
     steps:
@@ -57,34 +58,72 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Resolve version and validate tag
+      - name: Resolve version and validate all manifests against tag
         id: meta
         shell: pwsh
         run: |
           $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
+          $tauriConf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $cargoToml = Get-Content -Raw "Cargo.toml"
+          $cargoMatch = [regex]::Match($cargoToml, '(?ms)\[workspace\.package\].*?version\s*=\s*"([^"]+)"')
+          if (-not $cargoMatch.Success) { throw "Could not parse workspace.package.version from Cargo.toml" }
+          $cargoVersion = $cargoMatch.Groups[1].Value
+
           $version = $pkg.version
-          $storeVersion = ($version -replace '-.*$', '') + ".0"
+          if ($tauriConf.version -ne $version) {
+            throw "Version mismatch: package.json='$version' vs src-tauri/tauri.conf.json='$($tauriConf.version)'"
+          }
+          if ($cargoVersion -ne $version) {
+            throw "Version mismatch: package.json='$version' vs Cargo.toml='$cargoVersion'"
+          }
+
           $tag = ""
           if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}".StartsWith("refs/tags/")) {
             $tag = "${{ github.ref_name }}"
-            if ($tag -ne "v$version") {
-              throw "Tag '$tag' does not match package.json version 'v$version'."
-            }
           } elseif ("${{ inputs.tag }}".Trim().Length -gt 0) {
             $tag = "${{ inputs.tag }}".Trim()
           } else {
             $tag = "v$version"
           }
+          if ($tag -ne "v$version") {
+            throw "Tag '$tag' does not match manifest version 'v$version'."
+          }
+
+          # Derive strictly monotonic 4-part APPX version so prerelease & final never collide:
+          #   2.0.1-alpha -> 2.0.0.9001, 2.0.1 -> 2.0.1.0
+          if ($version -match '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$') {
+            $maj = [int]$Matches[1]; $min = [int]$Matches[2]; $pat = [int]$Matches[3]; $pre = $Matches[4]
+            if ([string]::IsNullOrEmpty($pre)) {
+              $storeVersion = "$maj.$min.$pat.0"
+            } else {
+              $lower = $pre.ToLowerInvariant()
+              $baseOffset = 9000
+              $numPart = $lower -replace '^alpha', ''
+              if ($lower.StartsWith('rc')) { $baseOffset = 9200; $numPart = $lower -replace '^rc', '' }
+              elseif ($lower.StartsWith('beta')) { $baseOffset = 9100; $numPart = $lower -replace '^beta', '' }
+              $iter = 1
+              $numClean = $numPart.TrimStart('.', '-')
+              if ($numClean -match '^\d+$') { $iter = [Math]::Min(99, [Math]::Max(1, [int]$numClean)) }
+              $rev = $baseOffset + $iter
+              $storeVersion = if ($pat -gt 0) { "$maj.$min.$($pat - 1).$rev" } elseif ($min -gt 0) { "$maj.$($min - 1).999.$rev" } else { "$($maj - 1).999.999.$rev" }
+            }
+          } else {
+            throw "Invalid SemVer version '$version'"
+          }
+
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "store_version=$storeVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Preparing release $tag (version=$version, store=$storeVersion)"
+          Write-Host "Preparing release $tag (version=$version, appx=$storeVersion)"
 
       - name: TypeScript typecheck
         run: npm run typecheck
 
       - name: Run Vitest frontend & shared tests
         run: npm test
+
+      - name: Build production frontend bundle
+        run: npm run build
 
       - name: Rust clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -95,13 +134,14 @@ jobs:
       - name: Build Portable, NSIS Installer & Microsoft Store APPX
         shell: pwsh
         run: |
-          & scripts/build-release.ps1 -Version "${{ steps.meta.outputs.version }}" -StoreVersion "${{ steps.meta.outputs.store_version }}"
+          & scripts/build-release.ps1 -Version "${{ steps.meta.outputs.version }}" -StoreVersion "${{ steps.meta.outputs.store_version }}" -RequireNsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify PE executables & Store APPX manifest
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
+          $storeVer = "${{ steps.meta.outputs.store_version }}"
           $setup = "release/Kapsul-Setup-$ver.exe"
           $portable = "release/Kapsul-$ver-Portable.exe"
           $appx = "release/Kapsul-$ver-Store.appx"
@@ -125,7 +165,7 @@ jobs:
             throw "Invalid APPX/ZIP header: $appx"
           }
 
-          node scripts/store-publish.mjs publish --dry-run --force --package "$appx"
+          node scripts/store-publish.mjs publish --dry-run --force --package "$appx" --expected-version "$storeVer"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Get-Content "release/SHA256SUMS.txt"
@@ -150,6 +190,7 @@ jobs:
           $tag = "${{ steps.meta.outputs.tag }}"
           $setup = "release/Kapsul-Setup-$ver.exe"
           $portable = "release/Kapsul-$ver-Portable.exe"
+          $appx = "release/Kapsul-$ver-Store.appx"
           $sums = "release/SHA256SUMS.txt"
           $isPrerelease = $tag -match '-'
 
@@ -159,12 +200,12 @@ jobs:
 
           if ($exists) {
             Write-Host "Release $tag already exists — uploading refreshed assets..."
-            gh release upload $tag $setup $portable $sums --repo "${{ github.repository }}" --clobber
+            gh release upload $tag $setup $portable $appx $sums --repo "${{ github.repository }}" --clobber
           } else {
             Write-Host "Creating GitHub Release $tag..."
-            $args = @("release", "create", $tag, $setup, $portable, $sums, "--repo", "${{ github.repository }}", "--title", "Kapsül $tag", "--generate-notes")
-            if ($isPrerelease) { $args += "--prerelease" }
-            & gh @args
+            $ghArgs = @("release", "create", $tag, $setup, $portable, $appx, $sums, "--repo", "${{ github.repository }}", "--title", "Kapsül $tag", "--generate-notes")
+            if ($isPrerelease) { $ghArgs += "--prerelease" }
+            & gh @ghArgs
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
