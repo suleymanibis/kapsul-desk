@@ -1,5 +1,8 @@
 pub mod desktop_icons;
 pub mod overlay_bridge;
+pub mod paths;
+pub mod store_identity;
+pub mod system_info;
 
 use thiserror::Error;
 

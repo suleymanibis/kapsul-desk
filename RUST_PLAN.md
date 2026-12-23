@@ -251,12 +251,13 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
   3. `IFolderView2` STA thread PoC (`crates/kapsul-win32/src/desktop_icons.rs`): dedicated `COINIT_APARTMENTTHREADED` thread üzerinde `IShellWindows` → `IFolderView2` masaüstü ikon okuma ve `SelectAndPositionItems` konumlandırma.
 - **Doğrulama Sonucu:** `cargo clippy --workspace --all-targets -- -D warnings` (0 uyarı), `cargo test --workspace` (3/3), `kapsul-desk.exe --spike` canlı koşu OK (`dpi=120`, `1920x1080`, `work=1920x1020`, `rgn=(60,60,850,335)` — 125% DPI piksel doğruluğu, 0 PowerShell, 0 C# DLL). **Sıradaki adım: Faz 1.**
 
-### Faz 1 — Çekirdek (`kapsul-core`) & `window.kapsul` Adaptörü
+### Faz 1 — Çekirdek (`kapsul-core`) & `window.kapsul` Adaptörü — ✅ TAMAMLANDI
 - **Kapsam:**
   - `types.rs` (`shared/types.ts` ile tam Serde eşlemesi), `storage.rs` (atomik `state.json`), `crypto.rs` (`scrypt` cross-compat), `backup`, `diagnostics`, `undo_redo`.
-  - `src/bridge/kapsulBridge.ts` (24 ad alanı iskeleti) + `window`, `system`, `settings`, `palette`, `backup`, `about` komutları.
-  - `main.rs` AUMID, single-instance, Tray iskeleti ve 30sn idle WebView2 kapanma mekanizması.
-- **Çıkış Kriteri:** Mevcut gerçek `state.json` dosyası sıfır hata ile okunuyor/yazılıyor; Electron `scrypt` hash'leri Rust'ta doğrulanıyor; ana pencere, Ayarlar, Hakkında, Komut Paleti ve DiskRail canlı çalışıyor.
+  - `kapsul-win32::{paths, store_identity, system_info}` (`SHGetKnownFolderPath`, `GetCurrentPackageFullName` + AUMID, 15sn önbellekli native disk/RAM/ekran telemetrisi).
+  - `src/bridge/kapsulBridge.ts` (tüm ad alanları) + `window`, `system`, `settings`, `palette`, `actions`, `backup`, `about` komutları.
+  - `src-tauri`: AUMID, single-instance, 6 dilli Tray, `--autostart` ve 30sn idle WebView2 kapanma mekanizması.
+- **Doğrulama Sonucu:** `npm run typecheck` (0 hata), `npm test` (101/101), `npm run build` (OK), `cargo clippy --workspace --all-targets -- -D warnings` (0 uyarı), `cargo test --workspace` (20/20 — 4 Node `scrypt` golden vektörü + gerçek Electron `v1.9.18` `state.json` fixture dahil), `kapsul-desk.exe --spike` (`KAPSUL_SPIKE_OK`, exit 0) ve `KAPSUL_SMOKE_TEST=1` (`SMOKE_EXIT_OK`, exit 0). **Sıradaki adım: Faz 2.**
 
 ### Faz 2 — Dosya Sistemi, Klasör Düzenleyici & Oto-Gözcü
 - **Kapsam:**
@@ -354,4 +355,4 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
 1. **Sürüm Numarası:** `v2.0.0-alpha` (aynı `kapsul-desk` reposu; tüm fazlar tamamlanınca test için GitHub Release olarak yayınlanacak, ara fazlarda release yok).
 2. **WebView2 Dağıtım Modu:** **Evergreen Bootstrapper** (`downloadBootstrapper` — `src-tauri/tauri.conf.json`).
 3. **Çalışma Dalı:** `feat/rust-migration` (`main` kararlı `v1.9.18` olarak korunur).
-4. **Faz Süreci:** Faz 0 tamamlandı (GO). Her faz ayrı sohbette yürütülür ve her faz sonunda `ARCHITECTURE.md`, `.ai/STATE.md`, `RUST_PLAN.md` ve gerekirse `.ai/GEMINI.md` güncellenir.
+4. **Faz Süreci:** Faz 0 (GO) ve Faz 1 tamamlandı. Her faz ayrı sohbette yürütülür ve her faz sonunda `ARCHITECTURE.md`, `.ai/STATE.md`, `RUST_PLAN.md` ve gerekirse `.ai/GEMINI.md` güncellenir.

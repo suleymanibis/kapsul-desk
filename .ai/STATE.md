@@ -4,7 +4,7 @@
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`)
 **WinGet PR:** `microsoft/winget-pkgs#503465`
-**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 99/99 geçti · `windows-latest` CI doğrulandı · Electron smoke OK
+**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 101/101 geçti · `cargo clippy` 0 uyarı · `cargo test` 20/20 geçti · Tauri `--spike` & smoke OK
 
 ## Tamamlananlar (v1.0 → v1.9.18)
 - **Masaüstü Grup Pencereleri (Fences modu):** Tek katmanlı şeffaf overlay (`#overlay`), çift yönlü sürükle-bırak, 24px ızgara hizalama, çakışma önleme / elastik kaydırma, Windows sistem ikonları, 5 dosya grubu sınırı.
@@ -36,10 +36,16 @@
   - `#overlay` Win32 PoC: Tauri şeffaf WebView2 penceresi + native `SetWindowRgn` (`CreateRoundRectRgn`/`CombineRgn`) + `GetDpiForWindow` + `Progman`/`WorkerW` owner + `WS_EX_TOOLWINDOW`/`WS_EX_NOACTIVATE` + 5 `SetWinEventHook` + `HWND_BOTTOM` Z-order; 0 PowerShell, 0 runtime C#.
   - `IFolderView2` STA PoC: Dedicated `COINIT_APARTMENTTHREADED` OS thread üzerinde `IShellWindows::FindWindowSW(SWC_DESKTOP)` → `IServiceProvider` → `IShellBrowser` → `IFolderView2` + `IShellFolder` okuma ve `SelectAndPositionItems` konumlandırma.
   - Doğrulama: `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 3/3 geçti · canlı `kapsul-desk.exe --spike` geçti (`KAPSUL_SPIKE_OK hwnd=132602 dpi=120 screen=1920x1080 work=1920x1020 rgn=(60,60,850,335)` — 125% DPI piksel doğruluğu kanıtlandı).
+- **Faz 1 — Çekirdek (`kapsul-core`) & `window.kapsul` Adaptörü (TAMAMLANDI):**
+  - `crates/kapsul-core`: `types.rs` (`shared/types.ts` 1:1 `camelCase` Serde + `DesktopGroupWindow::sanitized_for_renderer` + `AppSettingsPatch` double-option), `storage.rs` (BOM-güvenli, `fsync` + yeniden denemeli atomik `%APPDATA%\kapsul-desk\kapsul-state\state.json` + Electron `v1.9.18` fixture uyumu), `crypto.rs` (Node.js `crypto.scryptSync(p, saltHex, 32)` ile birebir golden-test uyumlu hash/doğrulama + `KPS-XXXX-XXXX-XXXX` kurtarma + Türkçe güvenlik sorusu normalizasyonu), `backup.rs` (prototype-pollution korumalı taşınabilir JSON export/import), `diagnostics.rs` (PII-free JSON + path redaction), `undo_redo.rs` (50 adımlık async global `Ctrl+Z`/`Ctrl+Y` yığını).
+  - `crates/kapsul-win32`: `paths.rs` (`SHGetKnownFolderPath`), `store_identity.rs` (`GetCurrentPackageFullName` MSIX tespiti + `SetCurrentProcessExplicitAppUserModelID`), `system_info.rs` (sıfır alt-süreçli 15sn önbellekli `GetDiskFreeSpaceExW`/RAM/ekran telemetrisi).
+  - `src-tauri`: AUMID başlangıç ataması, `tauri-plugin-single-instance`, `tauri-plugin-dialog`, `tauri-plugin-opener`, 6 dilli `tray.rs`, `--autostart` WebView2 yaratmama, 30sn gizli WebView2 yok etme (`windows.rs`, `ExitRequested` korumalı), Faz 1 IPC (`window`, `system`, `settings`, `palette`, `actions`, `backup`, `about`).
+  - `src/bridge/kapsulBridge.ts` + `src/main.tsx` + `tests/bridge.test.ts`: Tüm 25 üst düzey `window.kapsul` ad alanı için sıfır bileşen değişikliğiyle Tauri v2 adaptörü.
+  - Doğrulama: `npm run typecheck` 0 hata · `npm test` 101/101 · `npm run build` OK · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 20/20 (16 `kapsul-core` + 4 `kapsul-win32`) · `kapsul-desk.exe --spike` (`KAPSUL_SPIKE_OK`, exit 0) · `KAPSUL_SMOKE_TEST=1` (`SMOKE_EXIT_OK`, exit 0).
 
 ## Sıradaki Yapılacaklar
-- **Faz 1 — Çekirdek (`kapsul-core`) & `window.kapsul` Adaptörü (`feat/rust-migration`):**
-  - `types.rs` (`shared/types.ts` 1:1 Serde), `storage.rs` (atomik `state.json`), `crypto.rs` (Node `scrypt` golden-test uyumlu), `backup`, `diagnostics`, `undo_redo`.
-  - `src/bridge/kapsulBridge.ts` (24 ad alanı adaptörü) + `window`, `system`, `settings`, `palette`, `backup`, `about` Tauri komutları.
-  - `src-tauri/src/main.rs` AUMID, single-instance, Tray iskeleti ve 30 sn idle WebView2 yok etme mekanizması.
+- **Faz 2 — Dosya Sistemi, Klasör Düzenleyici & Oto-Gözcü (`feat/rust-migration`):**
+  - `categorizer`, `shortcutResolver` (COM `IShellLinkW`), `moveExecutor` (2 aşamalı undo/redo + noktalı klasör + ENOSPC/kilit kurtarma).
+  - `folderOrganizer`, `subfolderManager`, `folderWatcher` (maks 2 klasör `notify` izleyici, yarım indirme atlama).
+  - IPC: `folder:*`, `subfolder:*`, `history:*`, `folderwatch:*` (+ `actions:*` geçmiş eşitlemesi).
 - Faz 7'de temiz Windows 10/11 VM üzerinde %100 / %125 / %150 DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme doğrulaması.

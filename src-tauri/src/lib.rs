@@ -1,126 +1,17 @@
-use std::sync::Mutex;
+mod ipc;
+mod state;
+mod tray;
+mod windows;
 
-use kapsul_core::{
-    DesktopGroupRect, DesktopViewSnapshot, PositionIconTarget, PositionIconsResult,
-};
-use kapsul_win32::desktop_icons::DesktopIconService;
-use kapsul_win32::overlay_bridge::OverlayBridge;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use kapsul_core::{DesktopGroupRect, PositionIconTarget};
+use kapsul_win32::store_identity::ProcessIdentity;
+use tauri::{AppHandle, Manager, RunEvent};
 
-struct SpikeState {
-    overlay: Mutex<OverlayBridge>,
-    desktop_icons: DesktopIconService,
-}
+use crate::state::AppState;
+use crate::tray::ensure_tray;
+use crate::windows::{create_or_show_main_window, ensure_overlay_window};
 
-fn ensure_overlay_window(app: &AppHandle, state: &SpikeState) -> Result<isize, String> {
-    if let Some(existing) = app.get_webview_window("overlay") {
-        let hwnd = existing.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        return Ok(hwnd);
-    }
-
-    let snapshot = state
-        .desktop_icons
-        .read_state()
-        .map_err(|e| format!("read desktop metrics failed: {e}"))?;
-    let scale = if snapshot.dpi >= 96 {
-        f64::from(snapshot.dpi) / 96.0
-    } else {
-        1.0
-    };
-    let work_x = f64::from(snapshot.work_x) / scale;
-    let work_y = f64::from(snapshot.work_y) / scale;
-    let work_w = (f64::from(snapshot.work_width) / scale).max(640.0);
-    let work_h = (f64::from(snapshot.work_height) / scale).max(400.0);
-
-    let win = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("index.html#overlay".into()))
-        .title("Kapsul Desktop Overlay")
-        .position(work_x, work_y)
-        .inner_size(work_w, work_h)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .skip_taskbar(true)
-        .resizable(false)
-        .visible(false)
-        .build()
-        .map_err(|e| format!("failed to build overlay window: {e}"))?;
-
-    let hwnd = win.hwnd().map_err(|e| e.to_string())?.0 as isize;
-    let mut bridge = state.overlay.lock().map_err(|_| "overlay lock poisoned".to_string())?;
-    bridge.attach(hwnd).map_err(|e| e.to_string())?;
-    // Start fully click-through until renderer pushes group rectangles.
-    bridge.set_regions(&[], None).map_err(|e| e.to_string())?;
-
-    Ok(hwnd)
-}
-
-#[tauri::command]
-fn spike_overlay_sync_regions(
-    app: AppHandle,
-    state: State<'_, SpikeState>,
-    rects: Vec<DesktopGroupRect>,
-) -> Result<(), String> {
-    let _ = ensure_overlay_window(&app, &state)?;
-    let bridge = state.overlay.lock().map_err(|_| "overlay lock poisoned".to_string())?;
-    bridge.set_regions(&rects, None).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn spike_overlay_set_interactive(
-    app: AppHandle,
-    state: State<'_, SpikeState>,
-    interactive: bool,
-) -> Result<(), String> {
-    let _ = ensure_overlay_window(&app, &state)?;
-    let bridge = state.overlay.lock().map_err(|_| "overlay lock poisoned".to_string())?;
-    if interactive {
-        bridge.set_full_interactive().map_err(|e| e.to_string())
-    } else {
-        bridge.set_regions(&[], None).map_err(|e| e.to_string())
-    }
-}
-
-#[tauri::command]
-fn spike_overlay_set_focusable(
-    app: AppHandle,
-    state: State<'_, SpikeState>,
-    focusable: bool,
-) -> Result<(), String> {
-    let _ = ensure_overlay_window(&app, &state)?;
-    let bridge = state.overlay.lock().map_err(|_| "overlay lock poisoned".to_string())?;
-    bridge.set_focusable(focusable).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn spike_overlay_send_to_bottom(
-    app: AppHandle,
-    state: State<'_, SpikeState>,
-) -> Result<(), String> {
-    let _ = ensure_overlay_window(&app, &state)?;
-    let bridge = state.overlay.lock().map_err(|_| "overlay lock poisoned".to_string())?;
-    bridge.send_to_bottom().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn spike_desktop_read_icons(state: State<'_, SpikeState>) -> Result<DesktopViewSnapshot, String> {
-    state.desktop_icons.read_state().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn spike_desktop_position_icons(
-    state: State<'_, SpikeState>,
-    targets: Vec<PositionIconTarget>,
-    disable_auto_arrange: bool,
-    restore_flags: bool,
-    target_flags: u32,
-) -> Result<PositionIconsResult, String> {
-    state
-        .desktop_icons
-        .position_icons(targets, disable_auto_arrange, restore_flags, target_flags)
-        .map_err(|e| e.to_string())
-}
-
-fn run_automated_spike_verification(app: &AppHandle, state: &SpikeState) -> Result<(), String> {
+fn run_automated_spike_verification(app: &AppHandle, state: &AppState) -> Result<(), String> {
     // 1. Verify STA COM IFolderView2 read + safe no-op round-trip reposition.
     let snapshot = state
         .desktop_icons
@@ -168,6 +59,7 @@ fn run_automated_spike_verification(app: &AppHandle, state: &SpikeState) -> Resu
 
     let sample_rects = vec![
         DesktopGroupRect {
+            id: Some("spike-1".into()),
             x: 48.0,
             y: 48.0,
             width: 320.0,
@@ -175,6 +67,7 @@ fn run_automated_spike_verification(app: &AppHandle, state: &SpikeState) -> Resu
             radius: Some(16.0),
         },
         DesktopGroupRect {
+            id: Some("spike-2".into()),
             x: 400.0,
             y: 48.0,
             width: 280.0,
@@ -196,10 +89,11 @@ fn run_automated_spike_verification(app: &AppHandle, state: &SpikeState) -> Resu
         return Err("SetWindowRgn did not produce an active region box".into());
     };
     if right <= left || bottom <= top {
-        return Err(format!("degenerate overlay region box: ({left},{top})-({right},{bottom})"));
+        return Err(format!(
+            "degenerate overlay region box: ({left},{top})-({right},{bottom})"
+        ));
     }
 
-    // Test interactive full region, focusable toggle, and empty click-through region.
     bridge
         .set_full_interactive()
         .map_err(|e| format!("set_full_interactive failed: {e}"))?;
@@ -235,32 +129,66 @@ fn run_automated_spike_verification(app: &AppHandle, state: &SpikeState) -> Resu
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let spike_mode = std::env::args().any(|a| a == "--spike")
+pub fn run(identity: ProcessIdentity) {
+    let args: Vec<String> = std::env::args().collect();
+    let spike_mode = args.iter().any(|a| a == "--spike")
         || std::env::var("KAPSUL_SPIKE_TEST").ok().as_deref() == Some("1");
+    let is_autostart = args.iter().any(|a| a == "--autostart");
+    let is_smoke = std::env::var("KAPSUL_SMOKE_TEST").ok().as_deref() == Some("1");
 
-    let desktop_icons = DesktopIconService::start().expect("failed to start COM STA desktop service");
+    let app_state = AppState::initialize(identity).expect("failed to initialize Kapsul AppState");
 
-    let app = tauri::Builder::default()
-        .manage(SpikeState {
-            overlay: Mutex::new(OverlayBridge::new()),
-            desktop_icons,
-        })
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init());
+
+    // Register single-instance lock for normal runs (skipped during isolated --spike runs).
+    if !spike_mode {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let open_palette = argv.iter().any(|a| a == "--palette");
+            let _ = create_or_show_main_window(app, open_palette);
+        }));
+    }
+
+    let app = builder
+        .manage(app_state)
         .invoke_handler(tauri::generate_handler![
-            spike_overlay_sync_regions,
-            spike_overlay_set_interactive,
-            spike_overlay_set_focusable,
-            spike_overlay_send_to_bottom,
-            spike_desktop_read_icons,
-            spike_desktop_position_icons,
+            ipc::window_minimize,
+            ipc::window_maximize,
+            ipc::window_close,
+            ipc::window_is_maximized,
+            ipc::system_get_telemetry,
+            ipc::system_open_external,
+            ipc::settings_get,
+            ipc::settings_update,
+            ipc::settings_get_auto_launch_status,
+            ipc::settings_open_data_dir,
+            ipc::settings_reset_overrides,
+            ipc::settings_clear_history,
+            ipc::palette_get_pinned_apps,
+            ipc::palette_save_pinned_apps,
+            ipc::actions_status,
+            ipc::actions_undo,
+            ipc::actions_redo,
+            ipc::backup_export,
+            ipc::backup_import,
+            ipc::about_get_info,
+            ipc::about_export_diagnostics,
+            ipc::spike_overlay_sync_regions,
+            ipc::spike_overlay_set_interactive,
+            ipc::spike_overlay_set_focusable,
+            ipc::spike_overlay_send_to_bottom,
+            ipc::spike_desktop_read_icons,
+            ipc::spike_desktop_position_icons,
         ])
         .setup(move |app| {
+            let handle = app.handle().clone();
+            let state = handle.state::<AppState>();
+
             if spike_mode {
-                if let Some(main_win) = app.get_webview_window("main") {
-                    let _ = main_win.hide();
+                if let Ok(mut rt) = state.runtime.lock() {
+                    rt.is_quitting = true;
                 }
-                let handle = app.handle().clone();
-                let state = handle.state::<SpikeState>();
                 match run_automated_spike_verification(&handle, &state) {
                     Ok(()) => {
                         if let Ok(mut bridge) = state.overlay.lock() {
@@ -276,19 +204,57 @@ pub fn run() {
                         handle.exit(1);
                     }
                 }
+                return Ok(());
             }
+
+            let keep_tray = state.should_keep_tray();
+            if keep_tray {
+                ensure_tray(&handle);
+            }
+
+            // On --autostart in tray mode, never create the main WebView2 (~5–10 MB RAM).
+            let start_silent_in_tray = is_autostart && keep_tray && !is_smoke;
+            if !start_silent_in_tray {
+                create_or_show_main_window(&handle, false)
+                    .map_err(std::io::Error::other)?;
+            }
+
+            if is_smoke {
+                let smoke_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                    if let Some(st) = smoke_handle.try_state::<AppState>() {
+                        if let Ok(mut rt) = st.runtime.lock() {
+                            rt.is_quitting = true;
+                        }
+                    }
+                    smoke_handle.exit(0);
+                });
+            }
+
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building Kapsul Tauri host");
 
-    app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event {
-            if let Some(state) = app_handle.try_state::<SpikeState>() {
+    app.run(move |app_handle, event| match event {
+        RunEvent::ExitRequested { api, .. } => {
+            if !spike_mode && !is_smoke {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    if !state.is_quitting() && state.should_keep_tray() {
+                        // Keep Rust core + Tray alive even after the main WebView2 is destroyed at 30s idle.
+                        api.prevent_exit();
+                    }
+                }
+            }
+        }
+        RunEvent::Exit => {
+            if let Some(state) = app_handle.try_state::<AppState>() {
                 if let Ok(mut bridge) = state.overlay.lock() {
                     bridge.detach();
                 }
             }
         }
+        _ => {}
     });
 }

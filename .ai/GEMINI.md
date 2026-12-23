@@ -12,7 +12,7 @@
 - `shared/` — Ortak tipler (`types.ts`), şablonlar, kategori/layout motoru.
 - `src/` — React UI (`components/`, `i18n/`, `styles/index.css`, `utils/format.ts`).
 - `build/` — İkonlar (`icon.ico`, `icon.png`), NSIS dil seçici (`installer.nsh`) ve Store manifest (`appx/appxmanifest.xml`).
-- `tests/` — Vitest regresyon paketi (`core.test.ts` + `destructive.fs.test.ts` + `adversarial.test.ts`, 99 test).
+- `tests/` — Vitest regresyon paketi (`core.test.ts` + `destructive.fs.test.ts` + `adversarial.test.ts` + `bridge.test.ts`, 101 test) ve Cargo workspace testleri (20 test).
 - `.ai/` — Yapay zekâ çalışma dosyaları (`GEMINI.md`, `STATE.md`, `skills/`).
 
 ## Token Tasarrufu & Çalışma Kuralları
@@ -24,7 +24,7 @@
 - **Paketleme komutları:**
   - `npm run dist:exe` → NSIS Setup + Portable `.exe` (`CSC_IDENTITY_AUTO_DISCOVERY=false`)
   - `npm run dist:msix` → Microsoft Store `.appx`
-  - Smoke test: `$env:KAPSUL_SMOKE_TEST="1"; npx electron .`
+  - Smoke test: `$env:KAPSUL_SMOKE_TEST="1"; npx electron .` (Electron) · `$env:KAPSUL_SMOKE_TEST="1"; cargo run -p kapsul-desk` (Tauri)
   - Rust Faz 0+ spike: `cargo run -p kapsul-desk -- --spike`
 - **Sürüm Yayınlama Politikası (v1.9.18 sonrası):** Çok sık GitHub Release oluşturma; olağan geliştirmeleri yalnızca ilgili dala commit + push et, yeni tag/Release sadece kullanıcı açıkça istediğinde oluştur.
 

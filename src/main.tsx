@@ -1,6 +1,9 @@
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ensureKapsulBridge } from './bridge/kapsulBridge';
 import './styles/index.css';
+
+ensureKapsulBridge();
 
 const App = lazy(() => import('./App').then((m) => ({ default: m.App })));
 const DesktopOverlayApp = lazy(() =>

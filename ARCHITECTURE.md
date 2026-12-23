@@ -22,6 +22,7 @@ kapsul-desk/
 │                             # groupTemplates.ts, zonePatterns.ts, appHelpers.ts, wingetMatch.ts
 ├─ src/
 │  ├─ App.tsx                 # Ana sekme yönlendirme, global Ctrl+Z/Y, toast, tur
+│  ├─ bridge/kapsulBridge.ts  # Tauri v2 window.kapsul adaptörü (25 ad alanı, sıfır bileşen değişikliği)
 │  ├─ components/             # 27 React bileşeni (HomeHub, TitleBar, FloatingDock, DiskRail,
 │  │                          # DesktopView, DesktopGroupsStudio, DesktopOverlayApp,
 │  │                          # DesktopGroupWidgets, GroupHeaderIconGlyph, DesktopZonesStudio,
@@ -34,12 +35,12 @@ kapsul-desk/
 ├─ build/                     # icon.ico, icon.png, installer.nsh, appx/appxmanifest.xml, store-assets/
 ├─ Cargo.toml                 # [feat/rust-migration] Rust workspace kökü (v2.0.0-alpha)
 ├─ crates/
-│  ├─ kapsul-core/            # OS-bağımsız çekirdek: types.rs (DesktopGroupRect, DPI region scaling, desktop snapshot)
-│  └─ kapsul-win32/           # Saf Win32/COM katmanı (0 PowerShell/C#): overlay_bridge.rs (SetWindowRgn/WinEventHook/HWND_BOTTOM), desktop_icons.rs (STA COM IFolderView2)
-├─ src-tauri/                 # Tauri v2 host (Evergreen Bootstrapper, main + #overlay WebView2, --spike doğrulayıcı)
+│  ├─ kapsul-core/            # OS-bağımsız çekirdek: types.rs (1:1 shared/types.ts + DPI scaling), storage.rs (atomik state.json), crypto.rs (Node scrypt golden-compat), backup.rs (JSON yedek doğrulama), diagnostics.rs (PII-free), undo_redo.rs (global Ctrl+Z/Y yığını)
+│  └─ kapsul-win32/           # Saf Win32/COM katmanı (0 PowerShell/C#): overlay_bridge.rs (SetWindowRgn/WinEventHook/HWND_BOTTOM), desktop_icons.rs (STA COM IFolderView2), paths.rs (SHGetKnownFolderPath), store_identity.rs (MSIX GetCurrentPackageFullName + AUMID), system_info.rs (15sn önbellekli GetDiskFreeSpaceExW/RAM/ekranlar)
+├─ src-tauri/                 # Tauri v2 host (Evergreen Bootstrapper, AUMID, single-instance, 6-dilli Tray, 30sn idle WebView2 yok etme, --autostart, --spike, Faz 1 IPC: window/system/settings/palette/actions/backup/about)
 ├─ .ai/                       # GEMINI.md, STATE.md, skills/ (yapay zekâ çalışma dosyaları)
 ├─ scripts/store-publish.mjs  # Partner Center paket yayınlama yardımcısı
-└─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) + adversarial.test.ts (6) = 99 test
+└─ tests/                     # core.test.ts (87) + destructive.fs.test.ts (6) + adversarial.test.ts (6) + bridge.test.ts (2) = 101 Vitest + 20 Rust test
 ```
 
 ## Veri Modelleri (`state.json` + `shared/types.ts`)

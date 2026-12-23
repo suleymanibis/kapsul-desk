@@ -1,9 +1,1602 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+// ============================================================================
+// App Categories & Language / Theme Enums
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppCategoryId {
+    Dev,
+    Browsers,
+    Games,
+    Creative,
+    Communication,
+    Productivity,
+    Security,
+    Utilities,
+    Other,
+}
+
+impl AppCategoryId {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "dev" => Some(Self::Dev),
+            "browsers" => Some(Self::Browsers),
+            "games" => Some(Self::Games),
+            "creative" => Some(Self::Creative),
+            "communication" => Some(Self::Communication),
+            "productivity" => Some(Self::Productivity),
+            "security" => Some(Self::Security),
+            "utilities" => Some(Self::Utilities),
+            "other" => Some(Self::Other),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    Tr,
+    #[default]
+    En,
+    De,
+    Es,
+    Fr,
+    Pt,
+}
+
+impl AppLanguage {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "tr" => Some(Self::Tr),
+            "en" => Some(Self::En),
+            "de" => Some(Self::De),
+            "es" => Some(Self::Es),
+            "fr" => Some(Self::Fr),
+            "pt" => Some(Self::Pt),
+            _ => None,
+        }
+    }
+
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::Tr => "tr",
+            Self::En => "en",
+            Self::De => "de",
+            Self::Es => "es",
+            Self::Fr => "fr",
+            Self::Pt => "pt",
+        }
+    }
+
+    pub fn locale_tag(self) -> &'static str {
+        match self {
+            Self::Tr => "tr-TR",
+            Self::En => "en-US",
+            Self::De => "de-DE",
+            Self::Es => "es-ES",
+            Self::Fr => "fr-FR",
+            Self::Pt => "pt-BR",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppTheme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+impl AppTheme {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::System => "system",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum FolderAutoWatchMode {
+    #[default]
+    SmartCategory,
+    CustomRules,
+    ByExtension,
+}
+
+impl FolderAutoWatchMode {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "smart-category" => Some(Self::SmartCategory),
+            "custom-rules" => Some(Self::CustomRules),
+            "by-extension" => Some(Self::ByExtension),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DefaultCleanMode {
+    #[default]
+    Trash,
+    Permanent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoLaunchMode {
+    Store,
+    Registry,
+    Dev,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AutoLaunchState {
+    Enabled,
+    Disabled,
+    DisabledByUser,
+    DisabledByPolicy,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoLaunchStatus {
+    pub mode: AutoLaunchMode,
+    pub supported: bool,
+    pub enabled: bool,
+    pub state: AutoLaunchState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+// ============================================================================
+// App Settings (Mirrors `AppSettings` and `DEFAULT_SETTINGS`)
+// ============================================================================
+
+fn default_auto_watch_delay_ms() -> u32 {
+    2000
+}
+
+fn default_true_opt() -> Option<bool> {
+    Some(true)
+}
+
+fn default_false_opt() -> Option<bool> {
+    Some(false)
+}
+
+fn default_uptime_threshold_hours() -> u32 {
+    4
+}
+
+fn default_uptime_max_notifications() -> u32 {
+    3
+}
+
+fn default_uptime_interval_minutes() -> u32 {
+    30
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    #[serde(default)]
+    pub language: AppLanguage,
+    #[serde(default)]
+    pub theme: AppTheme,
+    #[serde(default)]
+    pub auto_watch_desktop: bool,
+    #[serde(default = "default_auto_watch_delay_ms")]
+    pub auto_watch_delay_ms: u32,
+    #[serde(default)]
+    pub auto_watch_folder: bool,
+    #[serde(default)]
+    pub auto_watch_folder_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_watch_folder_paths: Option<Vec<String>>,
+    #[serde(default)]
+    pub auto_watch_folder_mode: FolderAutoWatchMode,
+    #[serde(default)]
+    pub auto_watch_folder_prefix_numbers: bool,
+    #[serde(default)]
+    pub anti_scramble_desktop: bool,
+    #[serde(default)]
+    pub desktop_groups_enabled: bool,
+    #[serde(default = "default_true_opt", skip_serializing_if = "Option::is_none")]
+    pub desktop_groups_grid_snap: Option<bool>,
+    #[serde(default)]
+    pub desktop_context_menu_enabled: bool,
+    #[serde(default)]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub launch_at_startup: bool,
+    #[serde(default)]
+    pub default_clean_mode: DefaultCleanMode,
+    #[serde(default)]
+    pub auto_check_updates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_check_prompted: Option<bool>,
+    #[serde(default)]
+    pub skipped_update_version: Option<String>,
+    #[serde(default = "default_false_opt", skip_serializing_if = "Option::is_none")]
+    pub global_palette_shortcut: Option<bool>,
+    #[serde(default)]
+    pub uptime_alerts_enabled: bool,
+    #[serde(default = "default_uptime_threshold_hours")]
+    pub uptime_threshold_hours: u32,
+    #[serde(default = "default_uptime_max_notifications")]
+    pub uptime_max_notifications: u32,
+    #[serde(default = "default_uptime_interval_minutes")]
+    pub uptime_interval_minutes: u32,
+    #[serde(default = "default_false_opt", skip_serializing_if = "Option::is_none")]
+    pub onboarding_completed: Option<bool>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            language: AppLanguage::En,
+            theme: AppTheme::Dark,
+            auto_watch_desktop: false,
+            auto_watch_delay_ms: 2000,
+            auto_watch_folder: false,
+            auto_watch_folder_path: String::new(),
+            auto_watch_folder_paths: Some(Vec::new()),
+            auto_watch_folder_mode: FolderAutoWatchMode::SmartCategory,
+            auto_watch_folder_prefix_numbers: false,
+            anti_scramble_desktop: false,
+            desktop_groups_enabled: false,
+            desktop_groups_grid_snap: Some(true),
+            desktop_context_menu_enabled: false,
+            minimize_to_tray: false,
+            launch_at_startup: false,
+            default_clean_mode: DefaultCleanMode::Trash,
+            auto_check_updates: false,
+            update_check_prompted: Some(false),
+            skipped_update_version: None,
+            global_palette_shortcut: Some(false),
+            uptime_alerts_enabled: false,
+            uptime_threshold_hours: 4,
+            uptime_max_notifications: 3,
+            uptime_interval_minutes: 30,
+            onboarding_completed: Some(false),
+        }
+    }
+}
+
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
+/// Partial update patch sent by `settings:update`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsPatch {
+    pub language: Option<AppLanguage>,
+    pub theme: Option<AppTheme>,
+    pub auto_watch_desktop: Option<bool>,
+    pub auto_watch_delay_ms: Option<u32>,
+    pub auto_watch_folder: Option<bool>,
+    pub auto_watch_folder_path: Option<String>,
+    pub auto_watch_folder_paths: Option<Vec<String>>,
+    pub auto_watch_folder_mode: Option<FolderAutoWatchMode>,
+    pub auto_watch_folder_prefix_numbers: Option<bool>,
+    pub anti_scramble_desktop: Option<bool>,
+    pub desktop_groups_enabled: Option<bool>,
+    pub desktop_groups_grid_snap: Option<bool>,
+    pub desktop_context_menu_enabled: Option<bool>,
+    pub minimize_to_tray: Option<bool>,
+    pub launch_at_startup: Option<bool>,
+    pub default_clean_mode: Option<DefaultCleanMode>,
+    pub auto_check_updates: Option<bool>,
+    pub update_check_prompted: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub skipped_update_version: Option<Option<String>>,
+    pub global_palette_shortcut: Option<bool>,
+    pub uptime_alerts_enabled: Option<bool>,
+    pub uptime_threshold_hours: Option<u32>,
+    pub uptime_max_notifications: Option<u32>,
+    pub uptime_interval_minutes: Option<u32>,
+    pub onboarding_completed: Option<bool>,
+}
+
+impl AppSettings {
+    pub fn apply_patch(&mut self, patch: AppSettingsPatch) {
+        if let Some(v) = patch.language {
+            self.language = v;
+        }
+        if let Some(v) = patch.theme {
+            self.theme = v;
+        }
+        if let Some(v) = patch.auto_watch_desktop {
+            self.auto_watch_desktop = v;
+        }
+        if let Some(v) = patch.auto_watch_delay_ms {
+            self.auto_watch_delay_ms = v;
+        }
+        if let Some(v) = patch.auto_watch_folder {
+            self.auto_watch_folder = v;
+        }
+        if let Some(v) = patch.auto_watch_folder_path {
+            self.auto_watch_folder_path = v;
+        }
+        if let Some(v) = patch.auto_watch_folder_paths {
+            self.auto_watch_folder_paths = Some(v);
+        }
+        if let Some(v) = patch.auto_watch_folder_mode {
+            self.auto_watch_folder_mode = v;
+        }
+        if let Some(v) = patch.auto_watch_folder_prefix_numbers {
+            self.auto_watch_folder_prefix_numbers = v;
+        }
+        if let Some(v) = patch.anti_scramble_desktop {
+            self.anti_scramble_desktop = v;
+        }
+        if let Some(v) = patch.desktop_groups_enabled {
+            self.desktop_groups_enabled = v;
+        }
+        if let Some(v) = patch.desktop_groups_grid_snap {
+            self.desktop_groups_grid_snap = Some(v);
+        }
+        if let Some(v) = patch.desktop_context_menu_enabled {
+            self.desktop_context_menu_enabled = v;
+        }
+        if let Some(v) = patch.minimize_to_tray {
+            self.minimize_to_tray = v;
+        }
+        if let Some(v) = patch.launch_at_startup {
+            self.launch_at_startup = v;
+        }
+        if let Some(v) = patch.default_clean_mode {
+            self.default_clean_mode = v;
+        }
+        if let Some(v) = patch.auto_check_updates {
+            self.auto_check_updates = v;
+        }
+        if let Some(v) = patch.update_check_prompted {
+            self.update_check_prompted = Some(v);
+        }
+        if let Some(v) = patch.skipped_update_version {
+            self.skipped_update_version = v;
+        }
+        if let Some(v) = patch.global_palette_shortcut {
+            self.global_palette_shortcut = Some(v);
+        }
+        if let Some(v) = patch.uptime_alerts_enabled {
+            self.uptime_alerts_enabled = v;
+        }
+        if let Some(v) = patch.uptime_threshold_hours {
+            self.uptime_threshold_hours = v;
+        }
+        if let Some(v) = patch.uptime_max_notifications {
+            self.uptime_max_notifications = v;
+        }
+        if let Some(v) = patch.uptime_interval_minutes {
+            self.uptime_interval_minutes = v;
+        }
+        if let Some(v) = patch.onboarding_completed {
+            self.onboarding_completed = Some(v);
+        }
+    }
+
+    pub fn should_keep_tray(&self) -> bool {
+        self.minimize_to_tray
+            || self.auto_watch_desktop
+            || self.auto_watch_folder
+            || self.anti_scramble_desktop
+            || self.desktop_groups_enabled
+            || self.uptime_alerts_enabled
+            || self.global_palette_shortcut.unwrap_or(false)
+    }
+}
+
+// ============================================================================
+// Folder Rules & History Transactions
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomFolderRule {
+    pub id: String,
+    pub folder_name: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_age_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size_mb: Option<f64>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HistoryTransactionKind {
+    Desktop,
+    Folder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMove {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryTransaction {
+    pub id: String,
+    pub kind: HistoryTransactionKind,
+    pub label: String,
+    pub root_path: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub undone: bool,
+    #[serde(default)]
+    pub moves: Vec<HistoryMove>,
+    #[serde(default)]
+    pub created_dirs: Vec<String>,
+}
+
+// ============================================================================
+// Desktop Zones & Watch Events
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ZonePatternId {
+    CommandQuad,
+    DevWorkbench,
+    GamerArena,
+    EdgeMinimal,
+    SixDeck,
+}
+
+impl ZonePatternId {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "command-quad" => Some(Self::CommandQuad),
+            "dev-workbench" => Some(Self::DevWorkbench),
+            "gamer-arena" => Some(Self::GamerArena),
+            "edge-minimal" => Some(Self::EdgeMinimal),
+            "six-deck" => Some(Self::SixDeck),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ZoneWallpaperTheme {
+    CurrentWallpaper,
+    ObsidianGrid,
+    MidnightSlate,
+    AmberStudio,
+    CustomImage,
+}
+
+impl ZoneWallpaperTheme {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "current-wallpaper" => Some(Self::CurrentWallpaper),
+            "obsidian-grid" => Some(Self::ObsidianGrid),
+            "midnight-slate" => Some(Self::MidnightSlate),
+            "amber-studio" => Some(Self::AmberStudio),
+            "custom-image" => Some(Self::CustomImage),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SemanticDesktopGroup {
+    Dev,
+    Browsers,
+    Games,
+    Creative,
+    Communication,
+    Productivity,
+    Security,
+    Utilities,
+    Other,
+    Folders,
+    Documents,
+    Media,
+    System,
+    Misc,
+}
+
+impl SemanticDesktopGroup {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "dev" => Some(Self::Dev),
+            "browsers" => Some(Self::Browsers),
+            "games" => Some(Self::Games),
+            "creative" => Some(Self::Creative),
+            "communication" => Some(Self::Communication),
+            "productivity" => Some(Self::Productivity),
+            "security" => Some(Self::Security),
+            "utilities" => Some(Self::Utilities),
+            "other" => Some(Self::Other),
+            "folders" => Some(Self::Folders),
+            "documents" => Some(Self::Documents),
+            "media" => Some(Self::Media),
+            "system" => Some(Self::System),
+            "misc" => Some(Self::Misc),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopZoneDef {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    pub accent: String,
+    pub x_pct: f64,
+    pub y_pct: f64,
+    pub w_pct: f64,
+    pub h_pct: f64,
+    #[serde(default)]
+    pub match_groups: Vec<SemanticDesktopGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_fallback: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneVisualStyle {
+    pub theme: ZoneWallpaperTheme,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_image_path: Option<String>,
+    pub panel_opacity: f64,
+    #[serde(default)]
+    pub show_subtitles: bool,
+    #[serde(default)]
+    pub show_grid_overlay: bool,
+    #[serde(default)]
+    pub apply_wallpaper: bool,
+    #[serde(default)]
+    pub apply_icon_positions: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopZoneSnapshotIcon {
+    pub name: String,
+    pub parsing_path: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopZoneSnapshot {
+    pub id: String,
+    pub created_at: String,
+    pub label: String,
+    #[serde(default)]
+    pub original_wallpaper_path: String,
+    #[serde(default)]
+    pub original_wallpaper_style: String,
+    #[serde(default)]
+    pub original_tile_wallpaper: String,
+    #[serde(default)]
+    pub original_folder_flags: u32,
+    #[serde(default)]
+    pub icons: Vec<DesktopZoneSnapshotIcon>,
+    #[serde(default)]
+    pub restored: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveZoneProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
+    pub pattern_id: ZonePatternId,
+    #[serde(default)]
+    pub zones: Vec<DesktopZoneDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<ZoneVisualStyle>,
+    #[serde(default)]
+    pub manual_overrides: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_height: Option<u32>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedZoneProfile {
+    pub id: String,
+    pub name: String,
+    pub pattern_id: ZonePatternId,
+    #[serde(default)]
+    pub zones: Vec<DesktopZoneDef>,
+    pub style: ZoneVisualStyle,
+    #[serde(default)]
+    pub manual_overrides: BTreeMap<String, String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoWatchEvent {
+    pub id: String,
+    pub timestamp: String,
+    pub icon_name: String,
+    pub zone_title: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderAutoWatchEvent {
+    pub id: String,
+    pub timestamp: String,
+    pub file_name: String,
+    pub target_bucket: String,
+    pub folder_path: String,
+    pub transaction_id: String,
+}
+
+// ============================================================================
+// Desktop Groups, Appearance & Widgets
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SystemDesktopIconId {
+    ThisPc,
+    RecycleBin,
+    ControlPanel,
+    UserFiles,
+    Network,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupItemStorageMode {
+    Vaulted,
+    Reference,
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGroupItem {
+    pub id: String,
+    pub name: String,
+    pub current_path: String,
+    pub original_path: String,
+    pub storage_mode: DesktopGroupItemStorageMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_icon_id: Option<SystemDesktopIconId>,
+    pub is_directory: bool,
+    pub extension: String,
+    pub added_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupKind {
+    #[default]
+    Files,
+    Todo,
+    Weather,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupSurfaceTheme {
+    Dark,
+    Light,
+    Tinted,
+}
+
+impl DesktopGroupSurfaceTheme {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            "tinted" => Some(Self::Tinted),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupBorderStyle {
+    Subtle,
+    Accent,
+    None,
+}
+
+impl DesktopGroupBorderStyle {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "subtle" => Some(Self::Subtle),
+            "accent" => Some(Self::Accent),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupShadowStyle {
+    Soft,
+    Deep,
+    None,
+}
+
+impl DesktopGroupShadowStyle {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "soft" => Some(Self::Soft),
+            "deep" => Some(Self::Deep),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopGroupHeaderStyle {
+    Bar,
+    Minimal,
+    AutoHide,
+}
+
+impl DesktopGroupHeaderStyle {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "bar" => Some(Self::Bar),
+            "minimal" => Some(Self::Minimal),
+            "auto-hide" => Some(Self::AutoHide),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupTitleAlign {
+    Left,
+    Center,
+}
+
+impl DesktopGroupTitleAlign {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "left" => Some(Self::Left),
+            "center" => Some(Self::Center),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupHeaderIcon {
+    Dot,
+    Folder,
+    Apps,
+    Gamepad,
+    Code,
+    Star,
+    Briefcase,
+    Music,
+    Image,
+    Shield,
+    None,
+}
+
+impl DesktopGroupHeaderIcon {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "dot" => Some(Self::Dot),
+            "folder" => Some(Self::Folder),
+            "apps" => Some(Self::Apps),
+            "gamepad" => Some(Self::Gamepad),
+            "code" => Some(Self::Code),
+            "star" => Some(Self::Star),
+            "briefcase" => Some(Self::Briefcase),
+            "music" => Some(Self::Music),
+            "image" => Some(Self::Image),
+            "shield" => Some(Self::Shield),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupViewMode {
+    Grid,
+    List,
+}
+
+impl DesktopGroupViewMode {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "grid" => Some(Self::Grid),
+            "list" => Some(Self::List),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopGroupIconSize {
+    Sm,
+    Md,
+    Lg,
+}
+
+impl DesktopGroupIconSize {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "sm" => Some(Self::Sm),
+            "md" => Some(Self::Md),
+            "lg" => Some(Self::Lg),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopGroupSortOrder {
+    Manual,
+    NameAsc,
+    NameDesc,
+    Type,
+    Recent,
+}
+
+impl DesktopGroupSortOrder {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s {
+            "manual" => Some(Self::Manual),
+            "name-asc" => Some(Self::NameAsc),
+            "name-desc" => Some(Self::NameDesc),
+            "type" => Some(Self::Type),
+            "recent" => Some(Self::Recent),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGroupAppearanceFields {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_theme: Option<DesktopGroupSurfaceTheme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blur_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blur_strength: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_style: Option<DesktopGroupBorderStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_style: Option<DesktopGroupShadowStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_style: Option<DesktopGroupHeaderStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_align: Option<DesktopGroupTitleAlign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_icon: Option<DesktopGroupHeaderIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_item_count: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_mode: Option<DesktopGroupViewMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_size: Option<DesktopGroupIconSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_lines: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_order: Option<DesktopGroupSortOrder>,
+}
+
+pub fn clamp_blur_strength(value: f64) -> u32 {
+    if !value.is_finite() {
+        return 20;
+    }
+    value.round().clamp(6.0, 32.0) as u32
+}
+
+pub fn clamp_corner_radius(value: f64) -> u32 {
+    if !value.is_finite() {
+        return 12;
+    }
+    value.round().clamp(0.0, 24.0) as u32
+}
+
+impl DesktopGroupAppearanceFields {
+    pub fn sanitize(&self) -> Self {
+        Self {
+            surface_theme: self.surface_theme,
+            blur_enabled: self.blur_enabled,
+            blur_strength: self.blur_strength.map(|v| v.clamp(6, 32)),
+            corner_radius: self.corner_radius.map(|v| v.clamp(0, 24)),
+            border_style: self.border_style,
+            shadow_style: self.shadow_style,
+            header_style: self.header_style,
+            title_align: self.title_align,
+            header_icon: self.header_icon,
+            show_item_count: self.show_item_count,
+            view_mode: self.view_mode,
+            icon_size: self.icon_size,
+            label_lines: self.label_lines.filter(|&v| v <= 2),
+            sort_order: self.sort_order,
+        }
+    }
+
+    pub fn from_untrusted_json(obj: &serde_json::Map<String, Value>) -> Self {
+        let mut out = Self::default();
+        if let Some(s) = obj.get("surfaceTheme").and_then(Value::as_str) {
+            out.surface_theme = DesktopGroupSurfaceTheme::from_str_opt(s);
+        }
+        if let Some(b) = obj.get("blurEnabled").and_then(Value::as_bool) {
+            out.blur_enabled = Some(b);
+        }
+        if let Some(n) = obj.get("blurStrength").and_then(Value::as_f64) {
+            if n.is_finite() {
+                out.blur_strength = Some(clamp_blur_strength(n));
+            }
+        }
+        if let Some(n) = obj.get("cornerRadius").and_then(Value::as_f64) {
+            if n.is_finite() {
+                out.corner_radius = Some(clamp_corner_radius(n));
+            }
+        }
+        if let Some(s) = obj.get("borderStyle").and_then(Value::as_str) {
+            out.border_style = DesktopGroupBorderStyle::from_str_opt(s);
+        }
+        if let Some(s) = obj.get("shadowStyle").and_then(Value::as_str) {
+            out.shadow_style = DesktopGroupShadowStyle::from_str_opt(s);
+        }
+        if let Some(s) = obj.get("headerStyle").and_then(Value::as_str) {
+            out.header_style = DesktopGroupHeaderStyle::from_str_opt(s);
+        }
+        if let Some(s) = obj.get("titleAlign").and_then(Value::as_str) {
+            out.title_align = DesktopGroupTitleAlign::from_str_opt(s);
+        }
+        if let Some(s) = obj.get("headerIcon").and_then(Value::as_str) {
+            out.header_icon = DesktopGroupHeaderIcon::from_str_opt(s);
+        }
+        if let Some(b) = obj.get("showItemCount").and_then(Value::as_bool) {
+            out.show_item_count = Some(b);
+        }
+        if let Some(s) = obj.get("viewMode").and_then(Value::as_str) {
+            out.view_mode = DesktopGroupViewMode::from_str_opt(s);
+        }
+        if let Some(s) = obj.get("iconSize").and_then(Value::as_str) {
+            out.icon_size = DesktopGroupIconSize::from_str_opt(s);
+        }
+        if let Some(n) = obj.get("labelLines").and_then(Value::as_u64) {
+            if n <= 2 {
+                out.label_lines = Some(n as u8);
+            }
+        }
+        if let Some(s) = obj.get("sortOrder").and_then(Value::as_str) {
+            out.sort_order = DesktopGroupSortOrder::from_str_opt(s);
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopTodoItem {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub completed: bool,
+    pub due_date: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopWeatherMode {
+    Auto,
+    #[default]
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopWeatherUnit {
+    #[default]
+    C,
+    F,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopWeatherConfig {
+    #[serde(default)]
+    pub mode: DesktopWeatherMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_location_consent: Option<bool>,
+    #[serde(default)]
+    pub city: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+    #[serde(default)]
+    pub unit: DesktopWeatherUnit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGroupProfileSlot {
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DesktopGroupKind>,
+    pub color: String,
+    pub bg_opacity: f64,
+    #[serde(flatten)]
+    pub appearance: DesktopGroupAppearanceFields,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
+    pub x_pct: f64,
+    pub y_pct: f64,
+    pub w_pct: f64,
+    pub h_pct: f64,
+    #[serde(default)]
+    pub match_groups: Vec<SemanticDesktopGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_fallback: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_item_keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_config: Option<DesktopWeatherConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedDesktopGroupProfile {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub groups: Vec<DesktopGroupProfileSlot>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopGroupWindow {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<DesktopGroupKind>,
+    pub x: f64,
+    pub y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_y: Option<f64>,
+    pub width: f64,
+    pub height: f64,
+    pub color: String,
+    pub bg_opacity: f64,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(flatten)]
+    pub appearance: DesktopGroupAppearanceFields,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_groups: Option<Vec<SemanticDesktopGroup>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_fallback: Option<bool>,
+    #[serde(default)]
+    pub items: Vec<DesktopGroupItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_items: Option<Vec<DesktopTodoItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_config: Option<DesktopWeatherConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_protected: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_key_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_key_salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_question: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_answer_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security_answer_salt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_recovery: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_password_locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_item_count: Option<usize>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl DesktopGroupWindow {
+    /// Returns a renderer-safe copy with all password/recovery hashes & salts stripped.
+    /// When locked, hides `items` and exposes only `hidden_item_count`.
+    pub fn sanitized_for_renderer(&self, unlocked: bool) -> Self {
+        let protected = self.password_protected.unwrap_or(false);
+        let locked_by_password = protected && !unlocked;
+        let has_recovery = (self.recovery_key_hash.is_some() && self.recovery_key_salt.is_some())
+            || (self.security_question.is_some()
+                && self.security_answer_hash.is_some()
+                && self.security_answer_salt.is_some());
+
+        let mut safe = self.clone();
+        safe.password_hash = None;
+        safe.password_salt = None;
+        safe.recovery_key_hash = None;
+        safe.recovery_key_salt = None;
+        safe.security_answer_hash = None;
+        safe.security_answer_salt = None;
+        safe.has_recovery = Some(has_recovery);
+        safe.is_password_locked = Some(locked_by_password);
+        if locked_by_password {
+            safe.hidden_item_count = Some(self.items.len());
+            safe.items = Vec::new();
+        } else {
+            safe.hidden_item_count = None;
+        }
+        safe
+    }
+}
+
+// ============================================================================
+// Persisted User Data (`state.json`)
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedUserData {
+    #[serde(default)]
+    pub category_overrides: BTreeMap<String, AppCategoryId>,
+    #[serde(default)]
+    pub favorites: Vec<String>,
+    #[serde(default)]
+    pub palette_pinned_apps: Option<Vec<String>>,
+    #[serde(default = "default_custom_folder_rules")]
+    pub custom_folder_rules: Vec<CustomFolderRule>,
+    #[serde(default)]
+    pub history: Vec<HistoryTransaction>,
+    #[serde(default)]
+    pub zone_snapshots: Vec<DesktopZoneSnapshot>,
+    #[serde(default)]
+    pub settings: AppSettings,
+    #[serde(default)]
+    pub active_zone_profile: Option<ActiveZoneProfile>,
+    #[serde(default)]
+    pub saved_zone_profiles: Vec<NamedZoneProfile>,
+    #[serde(default)]
+    pub saved_group_profiles: Vec<NamedDesktopGroupProfile>,
+    #[serde(default)]
+    pub desktop_groups: Vec<DesktopGroupWindow>,
+    #[serde(default)]
+    pub auto_watch_events: Vec<AutoWatchEvent>,
+    #[serde(default)]
+    pub folder_watch_events: Vec<FolderAutoWatchEvent>,
+    #[serde(default)]
+    pub last_junk_cleaned_at: Option<String>,
+}
+
+pub fn default_custom_folder_rules() -> Vec<CustomFolderRule> {
+    vec![
+        CustomFolderRule {
+            id: "rule-design".into(),
+            folder_name: "Tasarim_Kaynaklari".into(),
+            extensions: vec![
+                "fig", "psd", "ai", "xd", "sketch", "svg", "eps", "blend",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            name_pattern: None,
+            min_age_days: None,
+            min_size_mb: None,
+            enabled: true,
+        },
+        CustomFolderRule {
+            id: "rule-data".into(),
+            folder_name: "Veri_ve_Tablolar".into(),
+            extensions: vec![
+                "csv", "xlsx", "xls", "sql", "sqlite", "db", "parquet", "json",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            name_pattern: None,
+            min_age_days: None,
+            min_size_mb: None,
+            enabled: true,
+        },
+        CustomFolderRule {
+            id: "rule-docs".into(),
+            folder_name: "Belgeler_ve_PDF".into(),
+            extensions: vec!["pdf", "docx", "doc", "pptx", "txt", "md", "rtf"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            name_pattern: None,
+            min_age_days: None,
+            min_size_mb: None,
+            enabled: true,
+        },
+        CustomFolderRule {
+            id: "rule-media".into(),
+            folder_name: "Medya_Dosyalari".into(),
+            extensions: vec![
+                "png", "jpg", "jpeg", "webp", "gif", "mp4", "mkv", "mov", "mp3", "wav",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            name_pattern: None,
+            min_age_days: None,
+            min_size_mb: None,
+            enabled: true,
+        },
+    ]
+}
+
+impl Default for PersistedUserData {
+    fn default() -> Self {
+        Self {
+            category_overrides: BTreeMap::new(),
+            favorites: Vec::new(),
+            palette_pinned_apps: None,
+            custom_folder_rules: default_custom_folder_rules(),
+            history: Vec::new(),
+            zone_snapshots: Vec::new(),
+            settings: AppSettings::default(),
+            active_zone_profile: None,
+            saved_zone_profiles: Vec::new(),
+            saved_group_profiles: Vec::new(),
+            desktop_groups: Vec::new(),
+            auto_watch_events: Vec::new(),
+            folder_watch_events: Vec::new(),
+            last_junk_cleaned_at: None,
+        }
+    }
+}
+
+// ============================================================================
+// Portable Backup Types
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortableAppSettings {
+    pub language: AppLanguage,
+    pub theme: AppTheme,
+    pub auto_watch_desktop: bool,
+    pub auto_watch_delay_ms: u32,
+    pub auto_watch_folder: bool,
+    pub auto_watch_folder_mode: FolderAutoWatchMode,
+    pub auto_watch_folder_prefix_numbers: bool,
+    pub anti_scramble_desktop: bool,
+    pub minimize_to_tray: bool,
+    pub launch_at_startup: bool,
+    pub default_clean_mode: DefaultCleanMode,
+    pub auto_check_updates: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_palette_shortcut: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_alerts_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_threshold_hours: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_max_notifications: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uptime_interval_minutes: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KapsulBackupPayload {
+    pub schema_version: u32,
+    pub app_version: String,
+    pub exported_at: String,
+    pub settings: PortableAppSettings,
+    pub custom_folder_rules: Vec<CustomFolderRule>,
+    pub category_overrides: BTreeMap<String, AppCategoryId>,
+    pub favorites: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette_pinned_apps: Option<Option<Vec<String>>>,
+    pub saved_zone_profiles: Vec<NamedZoneProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_group_profiles: Option<Vec<NamedDesktopGroupProfile>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupExportResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canceled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupImportSummary {
+    pub rules_count: usize,
+    pub overrides_count: usize,
+    pub favorites_count: usize,
+    pub profiles_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupImportResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canceled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<BackupImportSummary>,
+}
+
+// ============================================================================
+// System Telemetry, About & Diagnostics, Undo/Redo, Updater State
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemDriveType {
+    Fixed,
+    Removable,
+    Network,
+    Cdrom,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemDriveInfo {
+    pub letter: String,
+    pub mount: String,
+    pub label: String,
+    pub drive_type: SystemDriveType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_system: Option<String>,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub used_bytes: u64,
+    pub used_pct: u8,
+    pub is_system: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickPaths {
+    pub desktop: String,
+    pub downloads: String,
+    pub documents: String,
+    pub pictures: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemTelemetry {
+    pub hostname: String,
+    pub username: String,
+    pub os_version: String,
+    pub uptime_seconds: u64,
+    pub total_mem_bytes: u64,
+    pub free_mem_bytes: u64,
+    pub disk_free_bytes: u64,
+    pub disk_total_bytes: u64,
+    pub drives: Vec<SystemDriveInfo>,
+    pub quick_paths: QuickPaths,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeAboutInfo {
+    pub app_version: String,
+    pub electron_version: String,
+    pub node_version: String,
+    pub chrome_version: String,
+    pub data_dir: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticsExportResult {
+    pub canceled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoRedoStatus {
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub next_undo_label: Option<String>,
+    pub next_redo_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UndoRedoDirection {
+    Undo,
+    Redo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoRedoActionResult {
+    pub ok: bool,
+    pub direction: UndoRedoDirection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub status: UndoRedoStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    Available,
+    UpToDate,
+    Downloading,
+    Downloaded,
+    Installing,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateInstallMode {
+    Installer,
+    Portable,
+    Store,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StoreUpdateAvailability {
+    Live,
+    PendingCertification,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateReleaseInfo {
+    pub version: String,
+    pub tag_name: String,
+    pub name: String,
+    pub notes: String,
+    pub published_at: String,
+    pub release_url: String,
+    pub asset_name: Option<String>,
+    pub download_url: Option<String>,
+    pub asset_size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_sha256: Option<String>,
+    pub install_mode: UpdateInstallMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_availability: Option<StoreUpdateAvailability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_live_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateState {
+    pub status: UpdateStatus,
+    pub current_version: String,
+    pub install_mode: UpdateInstallMode,
+    pub release: Option<UpdateReleaseInfo>,
+    pub skipped_version: Option<String>,
+    pub percent: f64,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub bytes_per_sec: u64,
+    pub downloaded_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_sha256: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_store_version: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub error_message: Option<String>,
+}
+
+// ============================================================================
+// Phase 0 Overlay Region & Desktop Icon Coordinate Types
+// ============================================================================
 
 /// CSS-pixel bounding box of an overlay group window (mirrors `DesktopGroupRect` in `shared/types.ts`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopGroupRect {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -118,6 +1711,7 @@ mod tests {
     #[test]
     fn scales_rects_at_100_125_150_dpi() {
         let input = vec![DesktopGroupRect {
+            id: Some("g1".into()),
             x: 100.0,
             y: 40.0,
             width: 300.0,
@@ -166,6 +1760,7 @@ mod tests {
     fn filters_empty_and_clamps_invalid_values() {
         let input = vec![
             DesktopGroupRect {
+                id: None,
                 x: -12.0,
                 y: 10.0,
                 width: 20.0,
@@ -173,6 +1768,7 @@ mod tests {
                 radius: Some(50.0),
             },
             DesktopGroupRect {
+                id: None,
                 x: 0.0,
                 y: 0.0,
                 width: 0.0,
@@ -180,6 +1776,7 @@ mod tests {
                 radius: Some(10.0),
             },
             DesktopGroupRect {
+                id: None,
                 x: f64::NAN,
                 y: 10.0,
                 width: 100.0,
@@ -195,5 +1792,69 @@ mod tests {
         assert_eq!(result[0].width, 20);
         assert_eq!(result[0].height, 16);
         assert_eq!(result[0].radius, 8);
+    }
+
+    #[test]
+    fn desktop_group_sanitized_strips_secrets_and_hides_locked_items() {
+        let group = DesktopGroupWindow {
+            id: "grp-1".into(),
+            title: "Secret".into(),
+            kind: Some(DesktopGroupKind::Files),
+            x: 10.0,
+            y: 20.0,
+            anchor_x: None,
+            anchor_y: None,
+            width: 300.0,
+            height: 240.0,
+            color: "#6b8cae".into(),
+            bg_opacity: 0.72,
+            locked: false,
+            collapsed: false,
+            appearance: DesktopGroupAppearanceFields::default(),
+            match_groups: None,
+            is_fallback: None,
+            items: vec![DesktopGroupItem {
+                id: "i1".into(),
+                name: "secret.pdf".into(),
+                current_path: "C:\\vault\\secret.pdf".into(),
+                original_path: "C:\\Desktop\\secret.pdf".into(),
+                storage_mode: DesktopGroupItemStorageMode::Vaulted,
+                system_icon_id: None,
+                is_directory: false,
+                extension: ".pdf".into(),
+                added_at: "2026-01-01T00:00:00.000Z".into(),
+            }],
+            todo_items: None,
+            weather_config: None,
+            password_protected: Some(true),
+            password_hash: Some("deadbeef".into()),
+            password_salt: Some("cafebabe".into()),
+            recovery_key_hash: Some("112233".into()),
+            recovery_key_salt: Some("445566".into()),
+            security_question: Some("City?".into()),
+            security_answer_hash: Some("778899".into()),
+            security_answer_salt: Some("aabbcc".into()),
+            has_recovery: None,
+            is_password_locked: None,
+            hidden_item_count: None,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+        };
+
+        let locked_view = group.sanitized_for_renderer(false);
+        assert!(locked_view.password_hash.is_none());
+        assert!(locked_view.password_salt.is_none());
+        assert!(locked_view.recovery_key_hash.is_none());
+        assert!(locked_view.security_answer_hash.is_none());
+        assert_eq!(locked_view.has_recovery, Some(true));
+        assert_eq!(locked_view.is_password_locked, Some(true));
+        assert_eq!(locked_view.hidden_item_count, Some(1));
+        assert!(locked_view.items.is_empty());
+
+        let unlocked_view = group.sanitized_for_renderer(true);
+        assert!(unlocked_view.password_hash.is_none());
+        assert_eq!(unlocked_view.is_password_locked, Some(false));
+        assert_eq!(unlocked_view.hidden_item_count, None);
+        assert_eq!(unlocked_view.items.len(), 1);
     }
 }

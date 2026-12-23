@@ -11,19 +11,7 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "label": "main",
-        "title": "Kapsul",
-        "width": 1200,
-        "height": 780,
-        "minWidth": 960,
-        "minHeight": 640,
-        "decorations": false,
-        "transparent": false,
-        "visible": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }
