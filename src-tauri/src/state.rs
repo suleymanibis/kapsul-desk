@@ -1,11 +1,18 @@
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use kapsul_core::{AppLanguage, AppSettings, AppTheme, StorageManager, UndoRedoManager};
+use kapsul_core::{
+    AppLanguage, AppSettings, AppTheme, CleanerWorker, StorageManager, UndoRedoManager,
+};
 use kapsul_win32::desktop_icons::DesktopIconService;
 use kapsul_win32::overlay_bridge::OverlayBridge;
 use kapsul_win32::paths::get_kapsul_state_dir;
 use kapsul_win32::store_identity::ProcessIdentity;
+
+use crate::services::folder_watcher::FolderAutoWatcher;
+use crate::services::uptime_service::UptimeService;
+use crate::services::usage_service::UsageService;
+use crate::services::winget::WingetService;
 
 pub struct RuntimeFlags {
     pub is_quitting: bool,
@@ -38,8 +45,13 @@ impl RuntimeFlags {
 }
 
 pub struct AppState {
-    pub storage: StorageManager,
+    pub storage: Arc<StorageManager>,
     pub undo_redo: UndoRedoManager,
+    pub folder_watcher: FolderAutoWatcher,
+    pub cleaner: Arc<CleanerWorker>,
+    pub winget: Arc<WingetService>,
+    pub usage: Arc<UsageService>,
+    pub uptime: Arc<UptimeService>,
     pub identity: ProcessIdentity,
     pub overlay: Mutex<OverlayBridge>,
     pub desktop_icons: DesktopIconService,
@@ -51,15 +63,22 @@ impl AppState {
         let data_dir = std::env::var_os("KAPSUL_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(get_kapsul_state_dir);
-        let storage = StorageManager::new(data_dir);
+        let storage = Arc::new(StorageManager::new(data_dir));
         let user_data = storage.load_user_data();
         let runtime = RuntimeFlags::from_settings(&user_data.settings);
         let desktop_icons = DesktopIconService::start()
             .map_err(|e| format!("failed to start COM STA desktop service: {e}"))?;
 
+        let usage = Arc::new(UsageService::new(storage.data_dir().to_path_buf()));
+
         Ok(Self {
             storage,
             undo_redo: UndoRedoManager::new(),
+            folder_watcher: FolderAutoWatcher::new(),
+            cleaner: Arc::new(CleanerWorker::new()),
+            winget: Arc::new(WingetService::new()),
+            usage,
+            uptime: Arc::new(UptimeService::new()),
             identity,
             overlay: Mutex::new(OverlayBridge::new()),
             desktop_icons,

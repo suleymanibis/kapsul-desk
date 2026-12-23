@@ -12,7 +12,7 @@
 - `shared/` — Ortak tipler (`types.ts`), şablonlar, kategori/layout motoru.
 - `src/` — React UI (`components/`, `i18n/`, `styles/index.css`, `utils/format.ts`).
 - `build/` — İkonlar (`icon.ico`, `icon.png`), NSIS dil seçici (`installer.nsh`) ve Store manifest (`appx/appxmanifest.xml`).
-- `tests/` — Vitest regresyon paketi (`core.test.ts` + `destructive.fs.test.ts` + `adversarial.test.ts` + `bridge.test.ts`, 101 test) ve Cargo workspace testleri (20 test).
+- `tests/` — Vitest regresyon paketi (`core.test.ts` + `destructive.fs.test.ts` + `adversarial.test.ts` + `bridge.test.ts`, 101 test) ve Cargo workspace testleri (51 test).
 - `.ai/` — Yapay zekâ çalışma dosyaları (`GEMINI.md`, `STATE.md`, `skills/`).
 
 ## Token Tasarrufu & Çalışma Kuralları
@@ -36,3 +36,4 @@
   3. `RUST_PLAN.md` (faz durumu ve kilitli kararlar)
   4. `.ai/GEMINI.md` (yeni çalışma kuralı veya ortam notu varsa)
 - **Yerel MSVC Bağlayıcı Notu (Windows):** Bu makinede VS 18 Community `14.52` dizininde `msvcrt.lib` eksik olduğundan `rustc` varsayılan linklemede `LNK1104` verebilir. Cargo komutlarından önce `VS BuildTools 14.51.36231` + `Windows Kits 10.0.26100.0` yollarını `PATH`/`LIB`/`INCLUDE` içine ekle (`.cargo/config.toml` içine sabit makine yolu yazma; CI bozulmasın).
+- **Test Sandbox Notu (Windows):** `ShellWindows` COM (`desktop_icons`), NTFS `symlink`/junction (`destructive.fs.test.ts`) ve `tasklist.exe` testleri standart sandbox içinde `E_ACCESSDENIED`/`EPERM` verebilir; tam Windows entegrasyon doğrulaması için bu hedefleri sandbox dışında koş (güncel crate'ler indirildikten sonra `cargo clippy --offline` / `cargo test --offline` sandbox içinde çalışır).

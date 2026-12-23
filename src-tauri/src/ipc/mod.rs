@@ -1,14 +1,24 @@
+pub mod apps;
+pub mod cleaner;
+pub mod folder;
+
+pub use apps::*;
+pub use cleaner::*;
+pub use folder::*;
+
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use kapsul_core::{
-    AppSettings, AppSettingsPatch, AutoLaunchMode, AutoLaunchState, AutoLaunchStatus,
-    BackupExportResult, BackupImportResult, BackupImportSummary, DesktopGroupRect,
-    DesktopViewSnapshot, DiagnosticsBuildParams, DiagnosticsExportResult, PositionIconTarget,
-    PositionIconsResult, RuntimeAboutInfo, SystemTelemetry, UndoRedoActionResult, UndoRedoStatus,
-    build_diagnostics_report, build_portable_backup, parse_and_validate_backup,
+    AppSettings, AppSettingsPatch, AutoLaunchStatus, BackupExportResult, BackupImportResult,
+    BackupImportSummary, DesktopGroupRect, DesktopViewSnapshot, DiagnosticsBuildParams,
+    DiagnosticsExportResult, PositionIconTarget, PositionIconsResult, RuntimeAboutInfo,
+    SystemTelemetry, UndoRedoActionResult, UndoRedoStatus, build_diagnostics_report,
+    build_portable_backup, normalize_watched_folder_paths, parse_and_validate_backup,
 };
 use kapsul_win32::paths::get_known_windows_paths;
+use kapsul_win32::startup::{apply_auto_launch_win32, get_auto_launch_status_win32};
 use kapsul_win32::system_info::{
     get_cpu_count, get_os_release_string, get_process_rss_bytes, get_system_telemetry,
     get_uptime_seconds, list_diagnostic_displays,
@@ -18,6 +28,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::services::folder_watcher::FolderWatcherConfig;
+use crate::services::uptime_service::UptimeConfig;
 use crate::state::AppState;
 use crate::tray::{destroy_tray, ensure_tray, refresh_tray_menu};
 use crate::windows::{MAIN_WINDOW_LABEL, ensure_overlay_window};
@@ -111,12 +123,66 @@ pub fn settings_get(state: State<'_, AppState>) -> AppSettings {
 pub fn settings_update(
     app: AppHandle,
     state: State<'_, AppState>,
-    patch: AppSettingsPatch,
+    mut patch: AppSettingsPatch,
 ) -> Result<AppSettings, String> {
+    let default_dl = get_known_windows_paths().downloads;
+    if let Some(paths) = patch.auto_watch_folder_paths.as_deref() {
+        let cleaned = normalize_watched_folder_paths(Some(paths), None, &default_dl);
+        patch.auto_watch_folder_path = cleaned.first().cloned().or_else(|| Some(String::new()));
+        patch.auto_watch_folder_paths = Some(cleaned);
+    } else if let Some(single) = patch.auto_watch_folder_path.as_deref() {
+        let cleaned = normalize_watched_folder_paths(None, Some(single), &default_dl);
+        patch.auto_watch_folder_path = cleaned.first().cloned().or_else(|| Some(String::new()));
+        patch.auto_watch_folder_paths = Some(cleaned);
+    }
+
+    let should_reconfigure_watcher = patch.auto_watch_folder.is_some()
+        || patch.auto_watch_folder_path.is_some()
+        || patch.auto_watch_folder_paths.is_some()
+        || patch.auto_watch_folder_mode.is_some()
+        || patch.auto_watch_folder_prefix_numbers.is_some()
+        || patch.auto_watch_delay_ms.is_some();
+
+    let should_apply_auto_launch = patch.launch_at_startup;
+    let should_reconfigure_uptime = patch.uptime_alerts_enabled.is_some()
+        || patch.uptime_threshold_hours.is_some()
+        || patch.uptime_max_notifications.is_some()
+        || patch.uptime_interval_minutes.is_some()
+        || patch.language.is_some();
+
     let updated = state
         .storage
         .update_app_settings(patch)
         .map_err(|e| e.to_string())?;
+
+    if let Some(enabled) = should_apply_auto_launch {
+        let _ = apply_auto_launch_win32(enabled, state.identity.is_store_package);
+    }
+
+    if should_reconfigure_uptime {
+        state.uptime.configure(UptimeConfig {
+            enabled: updated.uptime_alerts_enabled,
+            threshold_hours: updated.uptime_threshold_hours,
+            max_notifications: updated.uptime_max_notifications,
+            interval_minutes: updated.uptime_interval_minutes,
+            lang: updated.language,
+        });
+    }
+
+    if should_reconfigure_watcher {
+        state.folder_watcher.configure(
+            Arc::clone(&state.storage),
+            FolderWatcherConfig {
+                enabled: updated.auto_watch_folder,
+                target_path: Some(updated.auto_watch_folder_path.clone()),
+                target_paths: updated.auto_watch_folder_paths.clone(),
+                mode: updated.auto_watch_folder_mode,
+                prefix_numbers: updated.auto_watch_folder_prefix_numbers,
+                delay_ms: Some(updated.auto_watch_delay_ms),
+                stability_check_ms: None,
+            },
+        );
+    }
 
     if let Ok(mut rt) = state.runtime.lock() {
         rt.sync_from_settings(&updated);
@@ -134,43 +200,7 @@ pub fn settings_update(
 
 #[tauri::command]
 pub fn settings_get_auto_launch_status(state: State<'_, AppState>) -> AutoLaunchStatus {
-    let settings = state.storage.load_user_data().settings;
-    if state.identity.is_store_package {
-        AutoLaunchStatus {
-            mode: AutoLaunchMode::Store,
-            supported: true,
-            enabled: settings.launch_at_startup,
-            state: if settings.launch_at_startup {
-                AutoLaunchState::Enabled
-            } else {
-                AutoLaunchState::Disabled
-            },
-            registered_command: None,
-            error: None,
-        }
-    } else if cfg!(debug_assertions) {
-        AutoLaunchStatus {
-            mode: AutoLaunchMode::Dev,
-            supported: false,
-            enabled: false,
-            state: AutoLaunchState::Unsupported,
-            registered_command: None,
-            error: None,
-        }
-    } else {
-        AutoLaunchStatus {
-            mode: AutoLaunchMode::Registry,
-            supported: true,
-            enabled: settings.launch_at_startup,
-            state: if settings.launch_at_startup {
-                AutoLaunchState::Enabled
-            } else {
-                AutoLaunchState::Disabled
-            },
-            registered_command: None,
-            error: None,
-        }
-    }
+    get_auto_launch_status_win32(state.identity.is_store_package)
 }
 
 #[tauri::command]
@@ -379,6 +409,25 @@ pub async fn backup_import(
     if let Ok(mut rt) = state.runtime.lock() {
         rt.sync_from_settings(&next_data.settings);
     }
+    state.folder_watcher.configure(
+        Arc::clone(&state.storage),
+        FolderWatcherConfig {
+            enabled: next_data.settings.auto_watch_folder,
+            target_path: Some(next_data.settings.auto_watch_folder_path.clone()),
+            target_paths: next_data.settings.auto_watch_folder_paths.clone(),
+            mode: next_data.settings.auto_watch_folder_mode,
+            prefix_numbers: next_data.settings.auto_watch_folder_prefix_numbers,
+            delay_ms: Some(next_data.settings.auto_watch_delay_ms),
+            stability_check_ms: None,
+        },
+    );
+    state.uptime.configure(UptimeConfig {
+        enabled: next_data.settings.uptime_alerts_enabled,
+        threshold_hours: next_data.settings.uptime_threshold_hours,
+        max_notifications: next_data.settings.uptime_max_notifications,
+        interval_minutes: next_data.settings.uptime_interval_minutes,
+        lang: next_data.settings.language,
+    });
     if next_data.settings.should_keep_tray() {
         ensure_tray(&app);
         refresh_tray_menu(&app);

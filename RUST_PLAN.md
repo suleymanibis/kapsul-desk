@@ -259,27 +259,27 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
   - `src-tauri`: AUMID, single-instance, 6 dilli Tray, `--autostart` ve 30sn idle WebView2 kapanma mekanizması.
 - **Doğrulama Sonucu:** `npm run typecheck` (0 hata), `npm test` (101/101), `npm run build` (OK), `cargo clippy --workspace --all-targets -- -D warnings` (0 uyarı), `cargo test --workspace` (20/20 — 4 Node `scrypt` golden vektörü + gerçek Electron `v1.9.18` `state.json` fixture dahil), `kapsul-desk.exe --spike` (`KAPSUL_SPIKE_OK`, exit 0) ve `KAPSUL_SMOKE_TEST=1` (`SMOKE_EXIT_OK`, exit 0). **Sıradaki adım: Faz 2.**
 
-### Faz 2 — Dosya Sistemi, Klasör Düzenleyici & Oto-Gözcü
+### Faz 2 — Dosya Sistemi, Klasör Düzenleyici & Oto-Gözcü — ✅ TAMAMLANDI
 - **Kapsam:**
-  - `windowsPaths`, `categorizer`, `shortcutResolver` (COM `IShellLinkW`), `moveExecutor` (2 aşamalı undo/redo + noktalı klasör + ENOSPC/kilit kurtarma).
-  - `folderOrganizer`, `subfolderManager`, `folderWatcher` (maks 2 klasör, yarım indirme atlama).
-  - IPC: `folder:*`, `subfolder:*`, `history:*`, `actions:*`, `folderwatch:*`.
-- **Çıkış Kriteri:** Klasörler sekmesindeki 4 alt sekme (`Dosyaları Düzenle`, `Alt Klasörler`, `Oto-Gözcü`, `Geçmiş`) + global `Ctrl+Z`/`Ctrl+Y` eksiksiz çalışıyor; Rust `moveExecutor` rollback testleri geçiyor.
+  - `windowsPaths` (Faz 1'den hazır), `categorizer` (`kapsul-core::categories`), `shortcutResolver` (`kapsul-win32::shell_links`, COM `IShellLinkW` + `IPersistFile`), `moveExecutor` (`kapsul-core::move_executor`, 2 aşamalı undo/redo + noktalı klasör + `EXDEV`/`ENOSPC`/kilit kurtarma), `safety.rs` (`is_protected_path` + reparse/junction + linear-time regex).
+  - `folderOrganizer`, `subfolderManager` (`kapsul-core::folder_organizer`), `folderWatcher` (`src-tauri::services::folder_watcher`, `notify` v6.1.1 maks 2 klasör, yarım indirme atlama).
+  - IPC: `folder:*`, `subfolder:*`, `history:*`, `folderwatch:status` (+ `actions:*` geçmiş eşitlemesi, `settings_update` ve `backup_import` canlı izleyici senkronu).
+- **Doğrulama Sonucu:** `npm run typecheck` (0 hata), `npm run build` (OK), `npm test` (101/101), `cargo clippy --offline --workspace --all-targets -- -D warnings` (0 uyarı), `cargo test` (35/35 — 28 `kapsul-core` + 6 `kapsul-win32` + 1 `kapsul-desk` gerçek `notify` testi). **Sıradaki adım: Faz 3.**
 
-### Faz 3 — Deklaratif Temizlik Motoru & Disk Analizörü
+### Faz 3 — Deklaratif Temizlik Motoru & Disk Analizörü — ✅ TAMAMLANDI
 - **Kapsam:**
-  - `kapsul-core::cleaner`: tüm 14 kategori, 7 komut (`delete`, `truncate`, `sqlite-vacuum` via `rusqlite`, `json-prune`, `ini-prune`, `winreg-delete`, `empty-recycle-bin`), kriptografik Shred, `MoveFileExW` reboot kuyruğu, glob whitelist, özel `cleaners/*.json` yükleyici, `CreateToolhelp32Snapshot` açık uygulama uyarısı.
-  - `kapsul-core::disk_analyzer`: Rayon paralel 3 aşamalı SHA-256 çift/büyük dosya + `node_modules` tarama/temizleme.
-  - IPC: `junk:*` (`junk:progress` event + cancel), `disk:*`.
-- **Çıkış Kriteri:** Tüm destructive & adversarial güvenlik testleri (junction, korumalı yol, exclusive lock, >260 char, ReDoS/bozuk JSON, varsayılan-red Registry) `cargo test` altında geçiyor.
+  - `kapsul-core::cleaner`: tüm 14 kategori (`sqlite-vacuum` `advanced` ve varsayılan kapalı), 7 komut (`delete`, `truncate`, `sqlite-vacuum` via `rusqlite`, `json-prune`, `ini-prune`, `winreg-delete`, `empty-recycle-bin`), kriptografik `OsRng` Shred + ad gizleme, `MoveFileExW` reboot kuyruğu, lineer zamanlı glob whitelist, özel `cleaners/*.json` yükleyici, `CreateToolhelp32Snapshot` açık uygulama uyarısı (`kapsul-win32::process_list`), varsayılan-red HKCU Explorer MRU kayıt defteri izin listesi (`kapsul-win32::registry_cleaner`), `SHFileOperationW` toplu Trash & COM Recycle Bin (`kapsul-win32::file_ops`).
+  - `kapsul-core::disk_analyzer`: Rayon paralel 3 aşamalı (boyut → baş/son 64KB SHA-256 → tam SHA-256) çift/büyük dosya + eski `node_modules` tarama/temizleme.
+  - IPC: `junk:*` (`junk:progress` 90ms throttle + cancel + `active_jobs`), `disk:*`.
+- **Doğrulama Sonucu:** `crates/kapsul-core/tests/phase3_cleaner_disk.rs` 8/8 geçti (SQLite VACUUM, JSON/INI prune, truncate, Shred, korumalı yol & HKCU MRU allowlist, exclusive file lock + reboot erteleme, >260 karakter yol, ReDoS/glob fuzz, 3 aşamalı duplicate + `node_modules`); 0 PowerShell / 0 `reg.exe` / 0 `tasklist`.
 
-### Faz 4 — Uygulamalar, WinGet, Başlangıç, Kullanım & Sağlık
+### Faz 4 — Uygulamalar, WinGet, Başlangıç, Kullanım & Sağlık — ✅ TAMAMLANDI
 - **Kapsam:**
-  - `appScanner` (Registry + Start Menu + UWP/Appx + 30sn önbellek), `icon_extractor` (`SHGetFileInfoW`/`IImageList` PNG önbellek), `appUninstaller`, `leftoverScanner`.
-  - `wingetUpdater` (streaming `winget:progress` + iptal).
-  - `startupManager`, `usageTracker` (uyarlanabilir aralık + isteğe bağlı GPU + `WM_POWERBROADCAST` uyku/kilit duraklatma), `pcHealthService`, `systemInfo` (`GetDiskFreeSpaceExW` 15sn önbellek), `autoLaunchService`, `windowActivator`, `uptimeNotifier`.
-  - IPC: `apps:*`, `winget:*`, `startup:*`, `usage:*`, `health:*`, `uptime:*`.
-- **Çıkış Kriteri:** Uygulamalar, Başlangıç, Kullanım ve Ana Merkez sekmeleri 0 PowerShell / 0 C# DLL ile çalışıyor; boşta CPU <%0.2.
+  - `appScanner` (`kapsul-win32::app_scanner`: Registry 64/32/HKCU + Start Menu `.lnk` + COM `FOLDERID_AppsFolder` UWP + Steam/Epic/Riot + 30sn önbellek + Node SHA-1 ID uyumu), `icon_extractor` (`SHGetFileInfoW`/`GetDIBits` PNG + 600 LRU önbellek + idle temizlik), `appUninstaller` (`ShellExecuteExW` + WinRT `PackageManager`), `leftoverScanner` (`kapsul-core::leftover_scanner`, salt-okunur tarama + kara liste/symlink korumalı temizlik).
+  - `wingetUpdater` (`src-tauri::services::winget` + `kapsul-core::winget`: `CREATE_NO_WINDOW` streaming `winget:progress` + `CancellationToken` iptali + EN/TR ayrıştırıcı).
+  - `startupManager` & `autoLaunchService` (`kapsul-win32::startup`: Run/StartupApproved/Startup klasörü + `GetFileVersionInfoW` + WinRT `StartupTask`), `usageTracker` (`kapsul-core::usage` + `kapsul-win32::{usage_monitor,power_events}` + `src-tauri::services::usage_service`: 10s/20s/45s uyarlanabilir aralık, yalnızca Kullanım sekmesinde PDH GPU, `WM_POWERBROADCAST` + `WTSRegisterSessionNotification` uyku/kilit duraklatma), `pcHealthService` (`kapsul-core::health`), `windowActivator` (`kapsul-win32::window_activator`), `uptimeNotifier` (`kapsul-core::uptime` + `src-tauri::services::uptime_service`, 6 dil).
+  - IPC: `apps:*`, `winget:*`, `startup:*`, `usage:*`, `health:getSummary`, `uptime:*` (23 komut) + `settings_get_auto_launch_status`/`settings_update` bağlantısı.
+- **Doğrulama Sonucu:** 0 PowerShell / 0 C# DLL · `npm run typecheck` (0 hata), `npm test` (101/101), `npm run build` (OK), `cargo clippy --offline --workspace --all-targets -- -D warnings` (0 uyarı), `cargo test --offline --workspace` (51/51 — 42 `kapsul-core` + 8 `kapsul-win32` + 1 `kapsul-desk`). **Sıradaki adım: Faz 5.**
 
 ### Faz 5 — Masaüstü Grupları (Fences), Widget'lar, Duvar Kağıdı & Bölgeler
 - **Kapsam:**
@@ -355,4 +355,4 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
 1. **Sürüm Numarası:** `v2.0.0-alpha` (aynı `kapsul-desk` reposu; tüm fazlar tamamlanınca test için GitHub Release olarak yayınlanacak, ara fazlarda release yok).
 2. **WebView2 Dağıtım Modu:** **Evergreen Bootstrapper** (`downloadBootstrapper` — `src-tauri/tauri.conf.json`).
 3. **Çalışma Dalı:** `feat/rust-migration` (`main` kararlı `v1.9.18` olarak korunur).
-4. **Faz Süreci:** Faz 0 (GO) ve Faz 1 tamamlandı. Her faz ayrı sohbette yürütülür ve her faz sonunda `ARCHITECTURE.md`, `.ai/STATE.md`, `RUST_PLAN.md` ve gerekirse `.ai/GEMINI.md` güncellenir.
+4. **Faz Süreci:** Faz 0 (GO), Faz 1, Faz 2, Faz 3 ve Faz 4 tamamlandı. Her faz ayrı sohbette yürütülür ve her faz sonunda `ARCHITECTURE.md`, `.ai/STATE.md`, `RUST_PLAN.md` ve gerekirse `.ai/GEMINI.md` güncellenir.

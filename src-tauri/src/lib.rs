@@ -1,12 +1,17 @@
 mod ipc;
+mod services;
 mod state;
 mod tray;
 mod windows;
+
+use std::sync::Arc;
 
 use kapsul_core::{DesktopGroupRect, PositionIconTarget};
 use kapsul_win32::store_identity::ProcessIdentity;
 use tauri::{AppHandle, Manager, RunEvent};
 
+use crate::services::folder_watcher::FolderWatcherConfig;
+use crate::services::uptime_service::UptimeConfig;
 use crate::state::AppState;
 use crate::tray::ensure_tray;
 use crate::windows::{create_or_show_main_window, ensure_overlay_window};
@@ -174,6 +179,55 @@ pub fn run(identity: ProcessIdentity) {
             ipc::backup_import,
             ipc::about_get_info,
             ipc::about_export_diagnostics,
+            ipc::folder_pick,
+            ipc::folder_stats,
+            ipc::folder_plan,
+            ipc::folder_apply,
+            ipc::folder_get_rules,
+            ipc::folder_save_rules,
+            ipc::folder_open_path,
+            ipc::subfolder_list,
+            ipc::subfolder_preview_bulk_rename,
+            ipc::subfolder_rename_batch,
+            ipc::subfolder_create,
+            ipc::subfolder_move,
+            ipc::subfolder_auto_group_plan,
+            ipc::history_list,
+            ipc::history_undo,
+            ipc::history_redo,
+            ipc::folderwatch_status,
+            ipc::junk_scan,
+            ipc::junk_cancel,
+            ipc::junk_clean,
+            ipc::disk_analyze,
+            ipc::disk_trash_files,
+            ipc::disk_scan_node_modules,
+            ipc::disk_clean_node_modules,
+            ipc::apps_scan,
+            ipc::apps_get_icons,
+            ipc::apps_launch,
+            ipc::apps_open_folder,
+            ipc::apps_set_category,
+            ipc::apps_toggle_favorite,
+            ipc::apps_uninstall,
+            ipc::apps_scan_leftovers,
+            ipc::apps_clean_leftovers,
+            ipc::winget_availability,
+            ipc::winget_check,
+            ipc::winget_upgrade,
+            ipc::winget_upgrade_all,
+            ipc::winget_cancel,
+            ipc::startup_list,
+            ipc::startup_toggle,
+            ipc::startup_add,
+            ipc::startup_remove,
+            ipc::startup_pick_exe,
+            ipc::usage_snapshot,
+            ipc::usage_sample_now,
+            ipc::usage_reset,
+            ipc::health_get_summary,
+            ipc::uptime_status,
+            ipc::uptime_test,
             ipc::spike_overlay_sync_regions,
             ipc::spike_overlay_set_interactive,
             ipc::spike_overlay_set_focusable,
@@ -210,6 +264,36 @@ pub fn run(identity: ProcessIdentity) {
             let keep_tray = state.should_keep_tray();
             if keep_tray {
                 ensure_tray(&handle);
+            }
+
+            ipc::seed_history_undo_stack(&state);
+            ipc::wire_folder_watcher_events(handle.clone(), &state);
+            state.uptime.attach_app(handle.clone());
+
+            if !is_smoke {
+                let data = state.storage.load_user_data();
+                state.usage.start();
+                state.uptime.configure(UptimeConfig {
+                    enabled: data.settings.uptime_alerts_enabled,
+                    threshold_hours: data.settings.uptime_threshold_hours,
+                    max_notifications: data.settings.uptime_max_notifications,
+                    interval_minutes: data.settings.uptime_interval_minutes,
+                    lang: data.settings.language,
+                });
+                if data.settings.auto_watch_folder {
+                    state.folder_watcher.configure(
+                        Arc::clone(&state.storage),
+                        FolderWatcherConfig {
+                            enabled: true,
+                            target_path: Some(data.settings.auto_watch_folder_path),
+                            target_paths: data.settings.auto_watch_folder_paths,
+                            mode: data.settings.auto_watch_folder_mode,
+                            prefix_numbers: data.settings.auto_watch_folder_prefix_numbers,
+                            delay_ms: Some(data.settings.auto_watch_delay_ms),
+                            stability_check_ms: None,
+                        },
+                    );
+                }
             }
 
             // On --autostart in tray mode, never create the main WebView2 (~5–10 MB RAM).
@@ -250,6 +334,10 @@ pub fn run(identity: ProcessIdentity) {
         }
         RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                state.folder_watcher.stop();
+                state.usage.stop();
+                state.uptime.stop();
+                state.winget.cancel_batch();
                 if let Ok(mut bridge) = state.overlay.lock() {
                     bridge.detach();
                 }

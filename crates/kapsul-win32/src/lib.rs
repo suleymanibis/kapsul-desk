@@ -1,8 +1,19 @@
+pub mod app_scanner;
+pub mod app_uninstaller;
 pub mod desktop_icons;
+pub mod file_ops;
+pub mod icon_extractor;
 pub mod overlay_bridge;
 pub mod paths;
+pub mod power_events;
+pub mod process_list;
+pub mod registry_cleaner;
+pub mod shell_links;
+pub mod startup;
 pub mod store_identity;
 pub mod system_info;
+pub mod usage_monitor;
+pub mod window_activator;
 
 use thiserror::Error;
 

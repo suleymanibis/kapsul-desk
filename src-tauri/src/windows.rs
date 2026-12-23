@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use kapsul_core::UsageSamplingMode;
+use kapsul_win32::icon_extractor::clear_icon_cache;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::state::AppState;
@@ -62,6 +64,7 @@ pub fn schedule_idle_reclaim(app: AppHandle) {
                 let visible = win.is_visible().unwrap_or(false);
                 if !visible {
                     let _ = win.destroy();
+                    clear_icon_cache();
                 }
             }
         }
@@ -72,6 +75,9 @@ pub fn schedule_idle_reclaim(app: AppHandle) {
 /// never created (`--autostart`) or reclaimed after 30s in tray.
 pub fn create_or_show_main_window(app: &AppHandle, open_palette: bool) -> Result<(), String> {
     cancel_idle_reclaim(app);
+    if let Some(state) = app.try_state::<AppState>() {
+        state.usage.set_mode(UsageSamplingMode::Window);
+    }
 
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = win.show();
@@ -141,6 +147,7 @@ fn attach_main_window_handlers(win: &WebviewWindow) {
                 if !state.is_quitting() && state.should_keep_tray() {
                     api.prevent_close();
                     ensure_tray(&app_handle);
+                    state.usage.set_mode(UsageSamplingMode::Background);
                     if let Some(w) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
                         let _ = w.hide();
                     }

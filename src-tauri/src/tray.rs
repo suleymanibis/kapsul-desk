@@ -92,6 +92,7 @@ pub fn ensure_tray(app: &AppHandle) {
                     if let Ok(mut rt) = state.runtime.lock() {
                         rt.is_quitting = true;
                     }
+                    state.folder_watcher.stop();
                     if let Ok(mut bridge) = state.overlay.lock() {
                         bridge.detach();
                     }

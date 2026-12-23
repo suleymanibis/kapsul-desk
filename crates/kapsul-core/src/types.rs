@@ -7,7 +7,7 @@ use serde_json::Value;
 // App Categories & Language / Theme Enums
 // ============================================================================
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppCategoryId {
     Dev,
@@ -1702,6 +1702,999 @@ pub struct PositionIconTarget {
 pub struct PositionIconsResult {
     pub positioned: usize,
     pub unplaced: Vec<String>,
+}
+
+// ============================================================================
+// Phase 2: Categorizer, Folder Organizer, Subfolder Manager & Folder Watcher
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppSource {
+    Registry,
+    #[serde(rename = "startmenu")]
+    StartMenu,
+    Uwp,
+    Steam,
+    Epic,
+    Riot,
+    Desktop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FolderMode {
+    SmartCategory,
+    ByExtension,
+    ByDate,
+    BySize,
+    CustomRules,
+}
+
+impl FolderMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SmartCategory => "smart-category",
+            Self::ByExtension => "by-extension",
+            Self::ByDate => "by-date",
+            Self::BySize => "by-size",
+            Self::CustomRules => "custom-rules",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderAnalyzeOptions {
+    pub mode: FolderMode,
+    #[serde(default)]
+    pub include_subfolders: bool,
+    #[serde(default)]
+    pub group_rare_extensions: bool,
+    #[serde(default)]
+    pub prefix_numbers: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_rules: Option<Vec<CustomFolderRule>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderBreakdownItem {
+    pub label: String,
+    pub count: usize,
+    pub size_bytes: u64,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderStats {
+    pub folder_path: String,
+    pub total_files: usize,
+    pub total_folders: usize,
+    pub total_size_bytes: u64,
+    pub breakdown: Vec<FolderBreakdownItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedMove {
+    pub id: String,
+    pub source_path: String,
+    pub target_dir: String,
+    pub target_path: String,
+    pub file_name: String,
+    pub bucket: String,
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub is_directory: bool,
+    pub reason: String,
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision_rename: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedEntry {
+    pub name: String,
+    pub full_path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BucketSummary {
+    pub name: String,
+    pub count: usize,
+    pub total_size_bytes: u64,
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizePlan {
+    pub root_path: String,
+    pub pattern_id: String,
+    pub pattern_name: String,
+    pub moves: Vec<PlannedMove>,
+    pub skipped: Vec<SkippedEntry>,
+    pub buckets: Vec<BucketSummary>,
+    pub total_files: usize,
+    pub total_size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovePathError {
+    pub path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyPlanResult {
+    pub transaction_id: String,
+    pub moved_count: usize,
+    pub failed_count: usize,
+    pub errors: Vec<MovePathError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoResult {
+    pub transaction_id: String,
+    pub restored_count: usize,
+    pub failed_count: usize,
+    pub removed_dirs: usize,
+    pub errors: Vec<MovePathError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedoResult {
+    pub transaction_id: String,
+    pub reapplied_count: usize,
+    pub failed_count: usize,
+    pub errors: Vec<MovePathError>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SubfolderCategoryGroup {
+    #[serde(rename = "Projeler_ve_Kod")]
+    ProjelerVeKod,
+    #[serde(rename = "Medya_ve_Tasarim")]
+    MedyaVeTasarim,
+    Belgeler,
+    #[serde(rename = "Oyun_ve_Uygulama")]
+    OyunVeUygulama,
+    #[serde(rename = "Arsiv_ve_Yedek")]
+    ArsivVeYedek,
+    #[serde(rename = "Bos_Klasorler")]
+    BosKlasorler,
+    Diger,
+}
+
+impl SubfolderCategoryGroup {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProjelerVeKod => "Projeler_ve_Kod",
+            Self::MedyaVeTasarim => "Medya_ve_Tasarim",
+            Self::Belgeler => "Belgeler",
+            Self::OyunVeUygulama => "Oyun_ve_Uygulama",
+            Self::ArsivVeYedek => "Arsiv_ve_Yedek",
+            Self::BosKlasorler => "Bos_Klasorler",
+            Self::Diger => "Diger",
+        }
+    }
+
+    pub fn order(self) -> u32 {
+        match self {
+            Self::ProjelerVeKod => 1,
+            Self::MedyaVeTasarim => 2,
+            Self::Belgeler => 3,
+            Self::OyunVeUygulama => 4,
+            Self::ArsivVeYedek => 5,
+            Self::BosKlasorler => 6,
+            Self::Diger => 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubfolderEntry {
+    pub name: String,
+    pub full_path: String,
+    pub file_count: usize,
+    pub subfolder_count: usize,
+    pub total_size_bytes: u64,
+    pub modified_at: String,
+    pub dominant_group: SubfolderCategoryGroup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BulkRenameCaseMode {
+    Keep,
+    Lower,
+    Upper,
+    Title,
+    Slug,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkRenameOptions {
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
+    #[serde(default)]
+    pub find_text: String,
+    #[serde(default)]
+    pub replace_text: String,
+    pub case_mode: BulkRenameCaseMode,
+    #[serde(default)]
+    pub add_numbering: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkRenamePreviewItem {
+    pub full_path: String,
+    pub old_name: String,
+    pub new_name: String,
+    pub changed: bool,
+    pub conflict: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkRenameResult {
+    pub transaction_id: String,
+    pub renamed_count: usize,
+    pub failed_count: usize,
+    pub errors: Vec<MovePathError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderAutoWatchStatus {
+    pub running: bool,
+    pub watched_dir: String,
+    pub watched_dirs: Vec<String>,
+    pub max_folders: usize,
+    pub mode: FolderAutoWatchMode,
+    pub prefix_numbers: bool,
+    pub recent_events: Vec<FolderAutoWatchEvent>,
+}
+
+// ============================================================================
+// Phase 3: Declarative Junk Cleaner & Disk Analyzer
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JunkCategoryId {
+    UserTemp,
+    WindowsTemp,
+    RecycleBin,
+    BrowserCache,
+    AppCaches,
+    WindowsLogs,
+    ThumbnailCache,
+    CrashDumps,
+    SqliteVacuum,
+    ExplorerMru,
+    OldInstallers,
+    EmptyFolders,
+    DevCaches,
+    GamerCaches,
+}
+
+impl JunkCategoryId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UserTemp => "user-temp",
+            Self::WindowsTemp => "windows-temp",
+            Self::RecycleBin => "recycle-bin",
+            Self::BrowserCache => "browser-cache",
+            Self::AppCaches => "app-caches",
+            Self::WindowsLogs => "windows-logs",
+            Self::ThumbnailCache => "thumbnail-cache",
+            Self::CrashDumps => "crash-dumps",
+            Self::SqliteVacuum => "sqlite-vacuum",
+            Self::ExplorerMru => "explorer-mru",
+            Self::OldInstallers => "old-installers",
+            Self::EmptyFolders => "empty-folders",
+            Self::DevCaches => "dev-caches",
+            Self::GamerCaches => "gamer-caches",
+        }
+    }
+
+    pub fn from_custom_str(s: &str) -> Option<Self> {
+        match s {
+            "user-temp" => Some(Self::UserTemp),
+            "windows-temp" => Some(Self::WindowsTemp),
+            "browser-cache" => Some(Self::BrowserCache),
+            "app-caches" => Some(Self::AppCaches),
+            "windows-logs" => Some(Self::WindowsLogs),
+            "thumbnail-cache" => Some(Self::ThumbnailCache),
+            "crash-dumps" => Some(Self::CrashDumps),
+            "sqlite-vacuum" => Some(Self::SqliteVacuum),
+            "explorer-mru" => Some(Self::ExplorerMru),
+            "old-installers" => Some(Self::OldInstallers),
+            "empty-folders" => Some(Self::EmptyFolders),
+            "dev-caches" => Some(Self::DevCaches),
+            "gamer-caches" => Some(Self::GamerCaches),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JunkCategoryGroup {
+    Standard,
+    Advanced,
+    Developer,
+    Gamer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JunkCleanMode {
+    Trash,
+    Permanent,
+    Shred,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JunkRisk {
+    Safe,
+    Review,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JunkActionCommandKind {
+    Delete,
+    Truncate,
+    JsonPrune,
+    IniPrune,
+    WinregDelete,
+    SqliteVacuum,
+    EmptyRecycleBin,
+}
+
+impl JunkActionCommandKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Delete => "delete",
+            Self::Truncate => "truncate",
+            Self::JsonPrune => "json-prune",
+            Self::IniPrune => "ini-prune",
+            Self::WinregDelete => "winreg-delete",
+            Self::SqliteVacuum => "sqlite-vacuum",
+            Self::EmptyRecycleBin => "empty-recycle-bin",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkSubBreakdown {
+    pub label: String,
+    pub size_bytes: u64,
+    pub file_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkFileEntry {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_directory: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<JunkActionCommandKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkCategoryScan {
+    pub id: JunkCategoryId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<JunkCategoryGroup>,
+    pub title: String,
+    pub description: String,
+    pub risk: JunkRisk,
+    pub default_selected: bool,
+    pub file_count: usize,
+    pub total_size_bytes: u64,
+    pub sample_files: Vec<JunkFileEntry>,
+    pub all_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breakdown: Option<Vec<JunkSubBreakdown>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_apps: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_commands: Option<Vec<JunkActionCommandKind>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkScanResult {
+    pub categories: Vec<JunkCategoryScan>,
+    pub total_reclaimable_bytes: u64,
+    pub total_files: usize,
+    pub scanned_at: String,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_rules_loaded: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkCleanResult {
+    pub cleaned_files: usize,
+    pub skipped_files: usize,
+    pub failed_files: usize,
+    pub freed_bytes: u64,
+    pub mode: JunkCleanMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
+    pub duration_ms: u64,
+    pub errors: Vec<MovePathError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shredded_files: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vacuumed_dbs: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_files: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_cleaned: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_pruned: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_to_reboot: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkCleanProgress {
+    pub active_category_id: JunkCategoryId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_command: Option<JunkActionCommandKind>,
+    pub processed_files: usize,
+    pub total_files: usize,
+    pub percent: u8,
+    pub cleaned_files: usize,
+    pub skipped_files: usize,
+    pub freed_bytes: u64,
+    pub current_file: String,
+    pub elapsed_ms: u64,
+    pub rate_files_per_sec: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateFileItem {
+    pub path: String,
+    pub name: String,
+    pub directory: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+    pub created_at: String,
+    pub is_original: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    pub hash: String,
+    pub size_bytes: u64,
+    pub wasted_bytes: u64,
+    pub files: Vec<DuplicateFileItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LargeFileItem {
+    pub path: String,
+    pub name: String,
+    pub directory: String,
+    pub extension: String,
+    pub size_bytes: u64,
+    pub modified_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskAnalysisResult {
+    pub roots: Vec<String>,
+    pub duplicate_groups: Vec<DuplicateGroup>,
+    pub large_files: Vec<LargeFileItem>,
+    pub total_scanned_files: usize,
+    pub stage1_candidates: usize,
+    pub stage2_candidates: usize,
+    pub total_wasted_bytes: u64,
+    pub total_large_bytes: u64,
+    pub scanned_at: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskCleanResult {
+    pub cleaned_count: usize,
+    pub failed_count: usize,
+    pub freed_bytes: u64,
+    pub errors: Vec<MovePathError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaleNodeModulesEntry {
+    pub path: String,
+    pub project_name: String,
+    pub project_path: String,
+    pub size_bytes: u64,
+    pub file_count: usize,
+    pub days_untouched: u64,
+    pub last_modified_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaleNodeModulesScanResult {
+    pub root_path: String,
+    pub min_days: u64,
+    pub entries: Vec<StaleNodeModulesEntry>,
+    pub total_size_bytes: u64,
+    pub scanned_at: String,
+    pub duration_ms: u64,
+}
+
+// ============================================================================
+// Phase 4: Apps, WinGet, Leftovers, Startup, Usage, Health & Uptime
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SystemCriticalLevel {
+    None,
+    Warning,
+    Critical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SystemCriticalReasonKey {
+    DriverHardware,
+    WindowsCore,
+    SecurityAv,
+    RuntimeDev,
+    OemVendor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLaunchType {
+    Exe,
+    Lnk,
+    Uri,
+    Uwp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApp {
+    pub id: String,
+    pub name: String,
+    pub publisher: String,
+    pub version: String,
+    pub category: AppCategoryId,
+    pub category_auto: AppCategoryId,
+    pub category_overridden: bool,
+    pub sources: Vec<AppSource>,
+    pub launch_target: String,
+    pub launch_type: AppLaunchType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_date: Option<String>,
+    pub is_game: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_favorite: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_badge: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uninstall_string: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet_uninstall_string: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_app_id: Option<String>,
+    pub system_critical_level: SystemCriticalLevel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_critical_reason_key: Option<SystemCriticalReasonKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppScanStats {
+    pub total: usize,
+    pub games: usize,
+    pub by_category: BTreeMap<AppCategoryId, usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppScanResult {
+    pub apps: Vec<InstalledApp>,
+    pub scanned_at: String,
+    pub duration_ms: u64,
+    pub stats: AppScanStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppLaunchResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_existing: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppUninstallMethod {
+    Registry,
+    Steam,
+    Uwp,
+    Settings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUninstallResult {
+    pub ok: bool,
+    pub method: AppUninstallMethod,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waited: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeftoverRootKind {
+    Appdata,
+    Localappdata,
+    Programdata,
+    InstallLocation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LeftoverConfidence {
+    High,
+    Medium,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftoverCandidate {
+    pub path: String,
+    pub name: String,
+    pub root_kind: LeftoverRootKind,
+    pub size_bytes: u64,
+    pub file_count: usize,
+    pub confidence: LeftoverConfidence,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftoverScanResult {
+    pub app_name: String,
+    pub candidates: Vec<LeftoverCandidate>,
+    pub total_size_bytes: u64,
+    pub scanned_at: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftoverCleanResult {
+    pub cleaned_count: usize,
+    pub failed_count: usize,
+    pub freed_bytes: u64,
+    pub errors: Vec<MovePathError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetAvailability {
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetUpgradeItem {
+    pub id: String,
+    pub name: String,
+    pub current_version: String,
+    pub available_version: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetCheckResult {
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winget_version: Option<String>,
+    pub upgrades: Vec<WingetUpgradeItem>,
+    pub checked_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WingetUpgradeProgressStatus {
+    Running,
+    Success,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetUpgradeProgress {
+    pub active_id: String,
+    pub active_name: String,
+    pub completed: usize,
+    pub total: usize,
+    pub status: WingetUpgradeProgressStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetUpgradeResult {
+    pub ok: bool,
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetBatchUpgradeResult {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled: Option<bool>,
+    pub results: Vec<WingetUpgradeResult>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartupScope {
+    HkcuRun,
+    HklmRun,
+    HklmRun32,
+    UserFolder,
+    CommonFolder,
+}
+
+impl StartupScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HkcuRun => "hkcu-run",
+            Self::HklmRun => "hklm-run",
+            Self::HklmRun32 => "hklm-run32",
+            Self::UserFolder => "user-folder",
+            Self::CommonFolder => "common-folder",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartupImpact {
+    Low,
+    Medium,
+    High,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupAppEntry {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub target_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<String>,
+    pub scope: StartupScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_detail: Option<String>,
+    pub enabled: bool,
+    pub can_toggle: bool,
+    pub can_delete: bool,
+    pub publisher: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_path: Option<String>,
+    pub impact: StartupImpact,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact_estimated: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddStartupAppInput {
+    pub name: String,
+    pub target_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupOpResult {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UsageRange {
+    Today,
+    #[serde(rename = "7d")]
+    SevenDays,
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUsageSummary {
+    pub key: String,
+    pub display_name: String,
+    pub process_name: String,
+    pub executable_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_path: Option<String>,
+    pub category: AppCategoryId,
+    pub is_running_now: bool,
+    pub is_foreground_now: bool,
+    pub active_seconds: u64,
+    pub running_seconds: u64,
+    pub avg_ram_bytes: u64,
+    pub peak_ram_bytes: u64,
+    pub live_ram_bytes: u64,
+    pub avg_cpu_pct: f64,
+    pub live_cpu_pct: f64,
+    pub avg_gpu_pct: f64,
+    pub live_gpu_pct: f64,
+    pub storage_bytes: u64,
+    pub sample_count: u64,
+    pub last_seen_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageTimelinePoint {
+    pub key: String,
+    pub label: String,
+    pub active_seconds: u64,
+    pub running_seconds: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_current: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSnapshot {
+    pub range: UsageRange,
+    pub items: Vec<AppUsageSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<Vec<UsageTimelinePoint>>,
+    pub total_active_seconds: u64,
+    pub total_running_seconds: u64,
+    pub live_total_ram_bytes: u64,
+    pub live_total_cpu_pct: f64,
+    pub live_total_gpu_pct: f64,
+    pub last_sampled_at: Option<String>,
+    pub tracking_active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnusedHeavyAppEntry {
+    pub id: String,
+    pub name: String,
+    pub publisher: String,
+    pub size_bytes: u64,
+    pub days_since_used: Option<u64>,
+    pub category: AppCategoryId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HighImpactStartupSummary {
+    pub id: String,
+    pub name: String,
+    pub scope: StartupScope,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PcHealthStatus {
+    Good,
+    Attention,
+    Warning,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PcHealthSummary {
+    pub status: PcHealthStatus,
+    pub unused_heavy_apps: Vec<UnusedHeavyAppEntry>,
+    pub unused_heavy_total_bytes: u64,
+    pub high_impact_startup_apps: Vec<HighImpactStartupSummary>,
+    pub pending_junk_bytes: u64,
+    pub pending_junk_files: usize,
+    pub last_junk_cleaned_at: Option<String>,
+    pub computed_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UptimeAlertStatus {
+    pub enabled: bool,
+    pub threshold_hours: u32,
+    pub max_notifications: u32,
+    pub interval_minutes: u32,
+    pub uptime_seconds: u64,
+    pub sent_count: u32,
+    pub last_sent_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UptimeNotificationPayload {
+    pub title: String,
+    pub body: String,
+    pub uptime_seconds: u64,
+    pub notification_index: u32,
+    pub max_notifications: u32,
+    pub timestamp: String,
 }
 
 #[cfg(test)]

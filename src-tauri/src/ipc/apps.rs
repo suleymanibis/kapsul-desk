@@ -1,0 +1,436 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use kapsul_core::{
+    AddStartupAppInput, AppCategoryId, AppLaunchResult, AppLaunchType, AppScanResult,
+    AppUninstallResult, LeftoverCleanResult, LeftoverScanResult, PcHealthBuildInput,
+    PcHealthSummary, ScanLeftoversInput, StartupAppEntry, StartupOpResult, StartupScope,
+    UptimeAlertStatus, UptimeNotificationPayload, UsageRange, UsageSnapshot, WingetAvailability,
+    WingetBatchUpgradeResult, WingetCheckResult, WingetUpgradeResult, build_pc_health_summary,
+    clean_leftover_paths, scan_app_leftovers,
+};
+use kapsul_win32::app_scanner::{invalidate_app_scan_cache, scan_installed_apps_win32};
+use kapsul_win32::app_uninstaller::{
+    launch_application_win32, open_folder_or_select_win32, uninstall_application_win32,
+};
+use kapsul_win32::file_ops::trash_single_path_win32;
+use kapsul_win32::icon_extractor::get_file_icons_batch;
+use kapsul_win32::startup::{
+    add_startup_app_win32, list_startup_apps_win32, remove_startup_app_win32,
+    toggle_startup_app_win32,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
+
+use crate::ipc::OkResult;
+use crate::ipc::cleaner::run_junk_scan_sync;
+use crate::state::AppState;
+use crate::windows::MAIN_WINDOW_LABEL;
+
+fn file_path_to_pathbuf(fp: FilePath) -> Option<PathBuf> {
+    fp.into_path().ok()
+}
+
+// ============================================================================
+// Installed Apps & Leftovers Commands (`apps:*`)
+// ============================================================================
+
+#[tauri::command]
+pub async fn apps_scan(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<AppScanResult, String> {
+    let user_data = state.storage.load_user_data();
+    let force = force_refresh.unwrap_or(false);
+    let usage = Arc::clone(&state.usage);
+
+    tokio::task::spawn_blocking(move || {
+        let res = scan_installed_apps_win32(&user_data, force);
+        usage.seed_installed_apps(&res.apps);
+        res
+    })
+    .await
+    .map_err(|e| format!("apps scan failed: {e}"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IconBatchRequestItem {
+    pub id: String,
+    pub icon_path: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apps_get_icons(
+    items: Vec<IconBatchRequestItem>,
+    force_refresh: Option<bool>,
+) -> Result<HashMap<String, String>, String> {
+    let force = force_refresh.unwrap_or(false);
+    let pairs: Vec<(String, Option<String>)> = items
+        .into_iter()
+        .map(|i| (i.id, i.icon_path))
+        .collect();
+    tokio::task::spawn_blocking(move || get_file_icons_batch(&pairs, force))
+        .await
+        .map_err(|e| format!("icon batch failed: {e}"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppLaunchTarget {
+    pub launch_target: String,
+    pub launch_type: AppLaunchType,
+    pub name: Option<String>,
+    pub prefer_focus_existing: Option<bool>,
+}
+
+#[tauri::command]
+pub async fn apps_launch(target: AppLaunchTarget) -> Result<AppLaunchResult, String> {
+    let prefer_focus = target.prefer_focus_existing.unwrap_or(true);
+    tokio::task::spawn_blocking(move || {
+        launch_application_win32(
+            &target.launch_target,
+            target.launch_type,
+            target.name.as_deref(),
+            prefer_focus,
+        )
+    })
+    .await
+    .map_err(|e| format!("app launch failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn apps_open_folder(target_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || open_folder_or_select_win32(&target_path))
+        .await
+        .map_err(|e| format!("open folder failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn apps_set_category(
+    state: State<'_, AppState>,
+    app_id: String,
+    category: Option<AppCategoryId>,
+) -> Result<OkResult, String> {
+    state
+        .storage
+        .set_app_category_override(&app_id, category)
+        .map_err(|e| e.to_string())?;
+    invalidate_app_scan_cache();
+    Ok(OkResult { ok: true })
+}
+
+#[derive(Debug, Serialize)]
+pub struct ToggleFavoriteResult {
+    pub favorites: Vec<String>,
+}
+
+#[tauri::command]
+pub fn apps_toggle_favorite(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<ToggleFavoriteResult, String> {
+    let data = state
+        .storage
+        .toggle_app_favorite(&app_id)
+        .map_err(|e| e.to_string())?;
+    invalidate_app_scan_cache();
+    Ok(ToggleFavoriteResult {
+        favorites: data.favorites,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUninstallTarget {
+    #[allow(dead_code)]
+    pub name: String,
+    pub launch_type: AppLaunchType,
+    pub launch_target: String,
+    pub uninstall_string: Option<String>,
+    pub steam_app_id: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apps_uninstall(target: AppUninstallTarget) -> Result<AppUninstallResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let res = uninstall_application_win32(
+            target.launch_type,
+            &target.launch_target,
+            target.uninstall_string.as_deref(),
+            target.steam_app_id.as_deref(),
+        );
+        invalidate_app_scan_cache();
+        res
+    })
+    .await
+    .map_err(|e| format!("uninstall failed: {e}"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanLeftoversPayload {
+    pub name: String,
+    pub publisher: Option<String>,
+    pub install_location: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apps_scan_leftovers(
+    target: ScanLeftoversPayload,
+) -> Result<LeftoverScanResult, String> {
+    tokio::task::spawn_blocking(move || {
+        scan_app_leftovers(&ScanLeftoversInput {
+            name: target.name,
+            publisher: target.publisher,
+            install_location: target.install_location,
+            roots: None,
+        })
+    })
+    .await
+    .map_err(|e| format!("leftover scan failed: {e}"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanLeftoversPayload {
+    pub paths: Vec<String>,
+    pub allowed_install_location: Option<String>,
+}
+
+#[tauri::command]
+pub async fn apps_clean_leftovers(
+    payload: CleanLeftoversPayload,
+) -> Result<LeftoverCleanResult, String> {
+    tokio::task::spawn_blocking(move || {
+        clean_leftover_paths(
+            &payload.paths,
+            payload.allowed_install_location.as_deref(),
+            None,
+            trash_single_path_win32,
+        )
+    })
+    .await
+    .map_err(|e| format!("leftover clean failed: {e}"))
+}
+
+// ============================================================================
+// WinGet Updater Commands (`winget:*`)
+// ============================================================================
+
+#[tauri::command]
+pub async fn winget_availability(state: State<'_, AppState>) -> Result<WingetAvailability, String> {
+    Ok(state.winget.check_availability().await)
+}
+
+#[tauri::command]
+pub async fn winget_check(state: State<'_, AppState>) -> Result<WingetCheckResult, String> {
+    Ok(state.winget.check_upgrades().await)
+}
+
+#[tauri::command]
+pub async fn winget_upgrade(
+    state: State<'_, AppState>,
+    id: String,
+    name: Option<String>,
+) -> Result<WingetUpgradeResult, String> {
+    if let Ok(mut rt) = state.runtime.lock() {
+        rt.active_jobs = rt.active_jobs.saturating_add(1);
+    }
+    let res = state.winget.upgrade_package(&id, name.as_deref()).await;
+    if let Ok(mut rt) = state.runtime.lock() {
+        rt.active_jobs = rt.active_jobs.saturating_sub(1);
+    }
+    Ok(res)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WingetPackageInput {
+    pub id: String,
+    pub name: String,
+}
+
+#[tauri::command]
+pub async fn winget_upgrade_all(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    packages: Vec<WingetPackageInput>,
+) -> Result<WingetBatchUpgradeResult, String> {
+    if let Ok(mut rt) = state.runtime.lock() {
+        rt.active_jobs = rt.active_jobs.saturating_add(1);
+    }
+    let pairs: Vec<(String, String)> = packages.into_iter().map(|p| (p.id, p.name)).collect();
+    let res = state
+        .winget
+        .upgrade_batch(pairs, |progress| {
+            let _ = app.emit("winget:progress", progress);
+        })
+        .await;
+    if let Ok(mut rt) = state.runtime.lock() {
+        rt.active_jobs = rt.active_jobs.saturating_sub(1);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn winget_cancel(state: State<'_, AppState>) -> OkResult {
+    state.winget.cancel_batch();
+    OkResult { ok: true }
+}
+
+// ============================================================================
+// Startup Manager Commands (`startup:*`)
+// ============================================================================
+
+#[tauri::command]
+pub async fn startup_list() -> Result<Vec<StartupAppEntry>, String> {
+    tokio::task::spawn_blocking(list_startup_apps_win32)
+        .await
+        .map_err(|e| format!("startup list failed: {e}"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupToggleEntry {
+    pub name: String,
+    pub scope: StartupScope,
+}
+
+#[tauri::command]
+pub async fn startup_toggle(
+    entry: StartupToggleEntry,
+    enabled: bool,
+) -> Result<StartupOpResult, String> {
+    tokio::task::spawn_blocking(move || toggle_startup_app_win32(&entry.name, entry.scope, enabled))
+        .await
+        .map_err(|e| format!("startup toggle failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn startup_add(input: AddStartupAppInput) -> Result<StartupOpResult, String> {
+    tokio::task::spawn_blocking(move || add_startup_app_win32(&input))
+        .await
+        .map_err(|e| format!("startup add failed: {e}"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupRemoveEntry {
+    pub name: String,
+    pub scope: StartupScope,
+    pub command: String,
+}
+
+#[tauri::command]
+pub async fn startup_remove(entry: StartupRemoveEntry) -> Result<StartupOpResult, String> {
+    tokio::task::spawn_blocking(move || {
+        remove_startup_app_win32(&entry.name, entry.scope, &entry.command)
+    })
+    .await
+    .map_err(|e| format!("startup remove failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn startup_pick_exe(app: AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Başlangıç Uygulaması Seç")
+        .add_filter("Uygulamalar", &["exe", "lnk", "bat", "cmd"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    Ok(rx
+        .await
+        .ok()
+        .flatten()
+        .and_then(file_path_to_pathbuf)
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
+// ============================================================================
+// Usage Telemetry Commands (`usage:*`)
+// ============================================================================
+
+#[tauri::command]
+pub fn usage_snapshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    range: UsageRange,
+) -> UsageSnapshot {
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        if win.is_visible().unwrap_or(false) {
+            state.usage.boost_active_mode();
+        }
+    }
+    state.usage.get_snapshot(range)
+}
+
+#[tauri::command]
+pub async fn usage_sample_now(state: State<'_, AppState>) -> Result<OkResult, String> {
+    state.usage.sample_once(true).await;
+    Ok(OkResult { ok: true })
+}
+
+#[tauri::command]
+pub fn usage_reset(state: State<'_, AppState>) -> OkResult {
+    state.usage.reset();
+    OkResult { ok: true }
+}
+
+// ============================================================================
+// PC Health Summary Command (`health:*`)
+// ============================================================================
+
+#[tauri::command]
+pub async fn health_get_summary(
+    state: State<'_, AppState>,
+    force_junk_scan: Option<bool>,
+) -> Result<PcHealthSummary, String> {
+    let force_junk = force_junk_scan.unwrap_or(false);
+    let user_data = state.storage.load_user_data();
+    let usage_snap = state.usage.get_snapshot(UsageRange::All);
+
+    // Only run junk scan if explicitly requested (startup never runs disk junk scan)
+    let junk_scan = if force_junk {
+        Some(run_junk_scan_sync(&state, Vec::new()))
+    } else {
+        state.cleaner.last_scan_snapshot()
+    };
+
+    let ud_clone = user_data.clone();
+    let (apps_res, startup_apps) = tokio::task::spawn_blocking(move || {
+        let apps = scan_installed_apps_win32(&ud_clone, false);
+        let startups = list_startup_apps_win32();
+        (apps, startups)
+    })
+    .await
+    .map_err(|e| format!("health summary failed: {e}"))?;
+
+    Ok(build_pc_health_summary(PcHealthBuildInput {
+        apps: &apps_res.apps,
+        usage_items: &usage_snap.items,
+        startup_apps: &startup_apps,
+        junk_scan: junk_scan.as_ref(),
+        last_junk_cleaned_at: user_data.last_junk_cleaned_at.as_deref(),
+        now_ms: None,
+    }))
+}
+
+// ============================================================================
+// PC Uptime Notification Commands (`uptime:*`)
+// ============================================================================
+
+#[tauri::command]
+pub fn uptime_status(state: State<'_, AppState>) -> UptimeAlertStatus {
+    state.uptime.get_status()
+}
+
+#[tauri::command]
+pub fn uptime_test(state: State<'_, AppState>) -> UptimeNotificationPayload {
+    state.uptime.trigger_test_notification()
+}
