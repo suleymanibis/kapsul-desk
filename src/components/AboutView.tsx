@@ -463,7 +463,7 @@ export function AboutView({
                 <dt>{ui.runtimeLabel}</dt>
                 <dd className="mono">
                   {info
-                    ? `Electron ${info.electronVersion} · Chrome ${info.chromeVersion.split('.')[0]} · Node ${info.nodeVersion}`
+                    ? `${info.electronVersion} · ${info.chromeVersion} · ${info.nodeVersion}`
                     : '—'}
                 </dd>
               </div>

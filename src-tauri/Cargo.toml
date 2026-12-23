@@ -1,0 +1,38 @@
+[package]
+name = "kapsul-desk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kapsul — Windows Desktop Organizer, App Manager, Startup Manager & Cleaner"
+
+[lib]
+name = "kapsul_desk_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono.workspace = true
+futures-util.workspace = true
+kapsul-core.workspace = true
+kapsul-win32.workspace = true
+notify.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

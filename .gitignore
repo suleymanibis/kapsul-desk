@@ -1,10 +1,12 @@
 node_modules/
 dist/
-dist-electron/
 release/
 release-*/
 store-assets/
 .vitest/
+target/
+src-tauri/target/
+src-tauri/gen/schemas/
 *.log
 .DS_Store
 Thumbs.db

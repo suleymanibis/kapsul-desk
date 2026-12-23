@@ -87,13 +87,13 @@ jobs:
           echo "target_tag=$TAG" >> "$GITHUB_OUTPUT"
 
   reconcile-and-publish:
-    name: Build APPX & Sync to Microsoft Store
+    name: Build Rust APPX & Sync to Microsoft Store
     needs: check-drift
     if: >-
       (github.event_name == 'schedule' && needs.check-drift.outputs.needs_sync == 'true' && needs.check-drift.outputs.creds_configured == 'true') ||
       (github.event_name == 'workflow_dispatch' && (inputs.action == 'sync' || inputs.action == 'dry-run'))
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout target tag
@@ -107,16 +107,28 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Build production bundles
+      - name: Build production frontend bundle
         run: npm run build
 
-      - name: Package Microsoft Store APPX
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win appx --x64 --publish never --config.directories.output=release
+      - name: Build Rust release binary & Package Microsoft Store APPX
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
+          $ver = $pkg.version
+          $storeVer = ($ver -replace '-.*$', '') + ".0"
+          cargo build --release -p kapsul-desk --features custom-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & scripts/build-msix.ps1 -Version $storeVer -ExePath "target/release/kapsul-desk.exe" -OutPath "release/Kapsul-$ver-Store.appx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish or Dry-Run Microsoft Store Submission
         shell: pwsh
