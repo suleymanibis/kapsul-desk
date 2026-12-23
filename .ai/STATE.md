@@ -1,10 +1,10 @@
 # STATE.md — Kapsül Mevcut Durum
 
-**Son Sürüm:** `v2.0.0-alpha` (Pre-release, Rust/Tauri v2, Portable `.exe` + Store `.appx` + `SHA256SUMS.txt` — `main` dalı kararlı `v1.9.18`)
+**Son Sürüm:** `v2.0.0-alpha` (Pre-release, Rust/Tauri v2, Portable `.exe` + Store `.appx` + `SHA256SUMS.txt` — `main` dalı Faz 8 cutover ile tamamen Rust/Tauri v2'ye geçti)
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`)
 **WinGet PR:** `microsoft/winget-pkgs#503465`
-**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 101/101 geçti · `npm run build` OK · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 64/64 geçti (53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`)
+**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 9/9 Vitest (frontend/shared/bridge) · `npm run build` OK · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 64/64 geçti (53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`)
 
 ## Tamamlananlar (v1.0 → v1.9.18)
 - **Masaüstü Grup Pencereleri (Fences modu):** Tek katmanlı şeffaf overlay (`#overlay`), çift yönlü sürükle-bırak, 24px ızgara hizalama, çakışma önleme / elastik kaydırma, Windows sistem ikonları, 5 dosya grubu sınırı.
@@ -69,7 +69,11 @@
   - Doğrulama: `npm run typecheck` (0 hata) · `npm test` (101/101) · `npm run build` (OK) · `cargo clippy --workspace --all-targets -- -D warnings` (0 uyarı) · `cargo test --workspace` (64/64 — 53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`) · güvenlik denetimi 0 `powershell.exe` / 0 `reg.exe` / 0 `tasklist` / 0 runtime C#.
   - Release Benchmark (`[profile.release]` `lto="thin"`, `opt-level="s"`, `strip=true`, `tauri/custom-protocol`): `Kapsul-2.0.0-alpha-Portable.exe` **9.42 MB** (hedef <15 MB), `Kapsul-2.0.0-alpha-Store.appx` **4.10 MB** (`MakeAppx` doğrulamalı, `PK` + `MZ` geçerli), `--spike` OK (`dpi=120`, exit 0), `KAPSUL_SMOKE_TEST=1` OK (exit 0), `--autostart` boşta özel bellek **8.07 MB** (40.64 MB working set).
 
+- **Faz 8 — Electron Temizliği & Cutover (TAMAMLANDI):**
+  - `electron/`, `tsconfig.electron.json`, `Kapsul-Baslat.bat`, `electron` / `electron-builder` bağımlılıkları ve geçici `kapsulBridge.ts` fallback dalları kaldırıldı; `KapsulApi` `shared/kapsulApi.ts` içine taşındı, `AboutView.tsx` runtime etiketi `Tauri · WebView2 · Rust (native)` biçimine alındı.
+  - `tests/core.test.ts` + `tests/bridge.test.ts` sıfır-Electron frontend/shared/i18n/varlık/CI/bridge paketine (`9` Vitest) sadeleştirildi; `.github/workflows/{ci,release,store-sync}.yml` Rust/Tauri v2 hattına geçirildi.
+  - `ARCHITECTURE.md`, `DECISIONS.md`, `README.md`, `SECURITY.md`, `RUST_PLAN.md`, `.ai/GEMINI.md`, `.ai/STATE.md` güncellendi ve `feat/rust-migration` → `main` birleştirildi (yeni Release oluşturulmadı).
+
 ## Sıradaki Yapılacaklar
-- **Faz 8 — Electron Temizliği & Cutover:**
-  - Temiz Windows 10/11 VM üzerinde `%100/%125/%150` DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme kullanıcı testi.
-  - `electron/`, `tsconfig.electron.json`, `electron-builder` temizliği ve `feat/rust-migration` → `main` birleştirmesi.
+- Temiz Windows 10/11 VM üzerinde `%100/%125/%150` DPI + çift monitör ve `v1.9.18` → `v2.0.0` yerinde yükseltme kullanıcı doğrulaması.
+- Kullanıcı onayladığında kararlı `v2.0.0` sürüm etiketi ve GitHub/Store yayını.

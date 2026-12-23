@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createTauriKapsulApi, type TauriGlobalApi } from '../src/bridge/kapsulBridge';
 
 describe('Tauri kapsulBridge adapter', () => {
-  it('maps Phase 1 commands to snake_case Tauri commands and forwards arguments', async () => {
+  it('exposes all 25 window.kapsul namespaces and forwards commands/events cleanly', async () => {
     const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => ({ cmd, args }));
     const unlisten = vi.fn();
     const listen = vi.fn(async () => unlisten);
@@ -14,7 +14,6 @@ describe('Tauri kapsulBridge adapter', () => {
 
     const api = createTauriKapsulApi(tauri);
 
-    // Verify all 25 exposed top-level namespaces exist (matches preload.ts)
     expect(Object.keys(api).sort()).toEqual([
       'about',
       'actions',
@@ -54,6 +53,15 @@ describe('Tauri kapsulBridge adapter', () => {
     await api.system.getTelemetry(true);
     expect(invoke).toHaveBeenCalledWith('system_get_telemetry', { forceRefresh: true });
 
+    await api.apps.scan();
+    expect(invoke).toHaveBeenCalledWith('apps_scan', undefined);
+
+    await api.groups.getState();
+    expect(invoke).toHaveBeenCalledWith('groups_get_state', undefined);
+
+    await api.updater.check();
+    expect(invoke).toHaveBeenCalledWith('updater_check', undefined);
+
     await api.palette.savePinnedApps(['app-1']);
     expect(invoke).toHaveBeenCalledWith('palette_save_pinned_apps', { appIds: ['app-1'] });
 
@@ -72,21 +80,15 @@ describe('Tauri kapsulBridge adapter', () => {
     expect(unlisten).toHaveBeenCalledTimes(1);
   });
 
-  it('returns safe fallback only when an unmigrated command is not found', async () => {
-    const invoke = vi.fn(async (cmd: string) => {
-      if (cmd === 'apps_scan') {
-        throw new Error('Command apps_scan not found');
-      }
+  it('propagates Tauri backend errors directly without swallowing failures', async () => {
+    const invoke = vi.fn(async () => {
       throw new Error('Real runtime failure');
     });
     const api = createTauriKapsulApi({
       core: { invoke: invoke as TauriGlobalApi['core']['invoke'] },
     });
 
-    const scan = await api.apps.scan();
-    expect(scan.apps).toEqual([]);
-    expect(scan.stats.total).toBe(0);
-
+    await expect(api.apps.scan()).rejects.toThrow('Real runtime failure');
     await expect(api.settings.get()).rejects.toThrow('Real runtime failure');
   });
 });

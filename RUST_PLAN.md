@@ -309,11 +309,12 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
   - Harici `powershell.exe` / C# derleme çağrısı: **0**
 - **Kalan Manuel VM Matrisi (Alpha Testi):** Temiz Windows 10/11 `%100/%125/%150` DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme kullanıcı doğrulaması.
 
-### Faz 8 — Electron Temizliği & Cutover
+### Faz 8 — Electron Temizliği & Cutover — ✅ TAMAMLANDI
 - **Kapsam:**
-  - `electron/`, `tsconfig.electron.json`, `electron-builder` bağımlılıkları ve eski geçici adaptör dallarının temizlenmesi.
-  - `ARCHITECTURE.md`, `DECISIONS.md`, `.ai/GEMINI.md`, `.ai/STATE.md`, `README.md`, `SECURITY.md` güncellenmesi.
-  - `feat/rust-migration` → `main` birleştirmesi (yeni GitHub Release yalnızca kullanıcı açıkça istediğinde kesilir).
+  - `electron/`, `tsconfig.electron.json`, `Kapsul-Baslat.bat`, `electron` / `electron-builder` bağımlılıkları ve eski geçici `kapsulBridge.ts` fallback dalları temizlendi; `KapsulApi` `shared/kapsulApi.ts` içine taşındı ve `AboutView.tsx` runtime satırı Tauri/WebView2/Rust biçimine geçirildi.
+  - `tests/core.test.ts` ve `tests/bridge.test.ts` saf frontend/shared/i18n/varlık/CI/bridge regresyon paketine (`9` Vitest) sadeleştirildi; `.github/workflows/{ci,release,store-sync}.yml` tamamen Rust/Tauri v2 hattına geçirildi.
+  - `ARCHITECTURE.md`, `DECISIONS.md`, `.ai/GEMINI.md`, `.ai/STATE.md`, `README.md`, `SECURITY.md` ve `RUST_PLAN.md` güncellendi.
+  - `feat/rust-migration` → `main` birleştirmesi tamamlandı (yeni GitHub Release oluşturulmadı).
 
 ---
 
@@ -347,5 +348,5 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
 
 1. **Sürüm Numarası:** `v2.0.0-alpha` (aynı `kapsul-desk` reposu; tüm fazlar tamamlanınca test için GitHub Release olarak yayınlanacak, ara fazlarda release yok).
 2. **WebView2 Dağıtım Modu:** **Evergreen Bootstrapper** (`downloadBootstrapper` — `src-tauri/tauri.conf.json`).
-3. **Çalışma Dalı:** `feat/rust-migration` (`main` kararlı `v1.9.18` olarak korunur).
-4. **Faz Süreci:** Faz 0 (GO), Faz 1, Faz 2, Faz 3, Faz 4, Faz 5, Faz 6 ve Faz 7 tamamlandı; `v2.0.0-alpha` pre-release yayınlandı. Sıradaki adım Faz 8 (Electron temizliği & `main` cutover). Her faz sonunda `ARCHITECTURE.md`, `.ai/STATE.md`, `RUST_PLAN.md` ve gerekirse `.ai/GEMINI.md` güncellenir.
+3. **Çalışma Dalı:** `feat/rust-migration` → `main` cutover tamamlandı (`v1.9.18` geçmişi git tag'lerinde ve `suleymanibis/kapsul-desk-backup` reposunda korunur).
+4. **Faz Süreci:** Faz 0 (GO) → Faz 8'in tamamı bitti; Electron tamamen kaldırıldı ve `main` dalı Rust + Tauri v2 mimarisine geçti. Yeni GitHub Release yalnızca kullanıcı açıkça istediğinde kesilir.

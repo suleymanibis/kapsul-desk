@@ -4,11 +4,9 @@ on:
   push:
     branches:
       - main
-      - feat/rust-migration
   pull_request:
     branches:
       - main
-      - feat/rust-migration
   workflow_dispatch:
 
 permissions:
@@ -48,10 +46,10 @@ jobs:
       - name: TypeScript typecheck
         run: npm run typecheck
 
-      - name: Run Vitest unit & integration tests
+      - name: Run Vitest frontend & shared tests
         run: npm test
 
-      - name: Build production frontend bundles
+      - name: Build production frontend bundle
         run: npm run build
 
       - name: Rust clippy (deny warnings)
@@ -60,10 +58,8 @@ jobs:
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
-      - name: Verify compiled outputs
+      - name: Verify compiled frontend output
         shell: pwsh
         run: |
           if (-not (Test-Path "dist/index.html")) { throw "Missing dist/index.html" }
-          if (-not (Test-Path "dist-electron/electron/main.js")) { throw "Missing dist-electron/electron/main.js" }
-          if (-not (Test-Path "dist-electron/electron/preload.js")) { throw "Missing dist-electron/electron/preload.js" }
-          Write-Host "CI Node + Rust verification passed."
+          Write-Host "CI Frontend + Rust verification passed."

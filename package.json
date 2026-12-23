@@ -1,106 +1,22 @@
 {
   "name": "kapsul-desk",
-  "version": "1.9.18",
+  "version": "2.0.0-alpha",
   "license": "MIT",
   "author": "Kapsul",
   "description": "Kapsül — Akıllı Uygulama Kataloğu, Masaüstü Düzenleyici, Temizleyici ve Klasör Kategorileyici",
-  "main": "dist-electron/electron/main.js",
   "scripts": {
-    "dev": "concurrently -k \"npm:dev:vite\" \"npm:dev:electron\"",
+    "dev": "vite",
     "dev:vite": "vite",
-    "dev:electron": "tsc -p tsconfig.electron.json && wait-on http://localhost:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .",
-    "build": "tsc -p tsconfig.electron.json && vite build",
-    "start": "npm run build && electron .",
-    "dist:exe": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win",
-    "dist:msix": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win appx --x64 --publish never",
+    "dev:tauri": "cargo tauri dev",
+    "build": "vite build",
+    "start": "cargo run -p kapsul-desk",
+    "dist:release": "powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1",
+    "dist:msix": "powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1",
     "store:status": "node scripts/store-publish.mjs status",
     "store:dry-run": "node scripts/store-publish.mjs publish --dry-run --force",
     "store:publish": "node scripts/store-publish.mjs publish",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit"
-  },
-  "build": {
-    "appId": "com.kapsul.desk",
-    "productName": "Kapsul",
-    "directories": {
-      "output": "release",
-      "buildResources": "build"
-    },
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "build/icon.png",
-        "to": "icon.png"
-      },
-      {
-        "from": "build/icon.ico",
-        "to": "icon.ico"
-      }
-    ],
-    "win": {
-      "icon": "build/icon.ico",
-      "target": [
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    },
-    "portable": {
-      "artifactName": "Kapsul-${version}-Portable.exe"
-    },
-    "nsis": {
-      "artifactName": "Kapsul-Setup-${version}.exe",
-      "oneClick": false,
-      "allowElevation": true,
-      "allowToChangeInstallationDirectory": true,
-      "deleteAppDataOnUninstall": false,
-      "runAfterFinish": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "installerLanguages": [
-        "en_US",
-        "tr_TR",
-        "de_DE",
-        "es_ES",
-        "fr_FR",
-        "pt_BR"
-      ],
-      "include": "build/installer.nsh"
-    },
-    "appx": {
-      "applicationId": "Kapsul",
-      "identityName": "SuleymanIbis.Kapsl",
-      "publisher": "CN=05ADAFF0-D3E1-4A6B-8530-E6143C840426",
-      "publisherDisplayName": "Suleyman Ibis",
-      "displayName": "Kapsül",
-      "backgroundColor": "#070708",
-      "minVersion": "10.0.17763.0",
-      "maxVersionTested": "10.0.22621.0",
-      "customManifestPath": "build/appx/appxmanifest.xml",
-      "languages": [
-        "tr-TR",
-        "en-US",
-        "de-DE",
-        "es-ES",
-        "fr-FR",
-        "pt-BR"
-      ],
-      "showNameOnTiles": false,
-      "artifactName": "Kapsul-${version}-Store.appx"
-    }
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -112,13 +28,8 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
-    "concurrently": "^9.1.2",
-    "cross-env": "^7.0.3",
-    "electron": "^45.7.0",
-    "electron-builder": "^26.18.1",
     "typescript": "^5.8.3",
     "vite": "^6.4.6",
-    "vitest": "^5.1.2",
-    "wait-on": "^8.0.3"
+    "vitest": "^5.1.2"
   }
 }

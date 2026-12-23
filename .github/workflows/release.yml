@@ -24,9 +24,9 @@ concurrency:
 
 jobs:
   build-and-release:
-    name: Build & Publish Windows Binaries
+    name: Build & Publish Windows Binaries (Rust / Tauri v2)
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -43,6 +43,17 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@cargo-tauri
+
       - name: Install dependencies
         run: npm ci
 
@@ -52,6 +63,7 @@ jobs:
         run: |
           $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
           $version = $pkg.version
+          $storeVersion = ($version -replace '-.*$', '') + ".0"
           $tag = ""
           if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}".StartsWith("refs/tags/")) {
             $tag = "${{ github.ref_name }}"
@@ -64,29 +76,29 @@ jobs:
             $tag = "v$version"
           }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "store_version=$storeVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Preparing release $tag (package.json $version)"
+          Write-Host "Preparing release $tag (version=$version, store=$storeVersion)"
 
       - name: TypeScript typecheck
         run: npm run typecheck
 
-      - name: Run unit & integration tests
+      - name: Run Vitest frontend & shared tests
         run: npm test
 
-      - name: Build production bundles
-        run: npm run build
+      - name: Rust clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Package Windows Installer & Portable executables
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win --publish never --config.directories.output=release
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
 
-      - name: Package Microsoft Store APPX
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win appx --x64 --publish never --config.directories.output=release
+      - name: Build Portable, NSIS Installer & Microsoft Store APPX
+        shell: pwsh
+        run: |
+          & scripts/build-release.ps1 -Version "${{ steps.meta.outputs.version }}" -StoreVersion "${{ steps.meta.outputs.store_version }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify PE executables & Store APPX manifest, generate SHA256SUMS.txt
+      - name: Verify PE executables & Store APPX manifest
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
@@ -97,31 +109,25 @@ jobs:
           foreach ($bin in @($setup, $portable)) {
             if (-not (Test-Path $bin)) { throw "Expected binary not found: $bin" }
             $item = Get-Item $bin
-            if ($item.Length -lt 20MB) { throw "Binary too small ($($item.Length) bytes): $bin" }
+            if ($item.Length -lt 2MB) { throw "Binary too small ($($item.Length) bytes): $bin" }
             $bytes = [System.IO.File]::ReadAllBytes($item.FullName)[0..1]
             if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
               throw "Invalid Windows MZ executable header: $bin"
             }
-            Write-Host "Verified $($item.Name) ($([Math]::Round($item.Length / 1MB, 1)) MB)"
+            Write-Host "Verified $($item.Name) ($([Math]::Round($item.Length / 1MB, 2)) MB)"
           }
 
           if (-not (Test-Path $appx)) { throw "Expected Store APPX not found: $appx" }
           $appxItem = Get-Item $appx
-          if ($appxItem.Length -lt 20MB) { throw "Store APPX too small ($($appxItem.Length) bytes): $appx" }
+          if ($appxItem.Length -lt 2MB) { throw "Store APPX too small ($($appxItem.Length) bytes): $appx" }
           $appxBytes = [System.IO.File]::ReadAllBytes($appxItem.FullName)[0..1]
           if ($appxBytes[0] -ne 0x50 -or $appxBytes[1] -ne 0x4B) {
             throw "Invalid APPX/ZIP header: $appx"
           }
 
-          # Pre-flight manifest & Store ZIP verification via store-publish engine
           node scripts/store-publish.mjs publish --dry-run --force --package "$appx"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $hashes = @($setup, $portable, $appx) | ForEach-Object {
-            $h = Get-FileHash -Path $_ -Algorithm SHA256
-            "$($h.Hash.ToLowerInvariant())  $(Split-Path $_ -Leaf)"
-          }
-          $hashes | Out-File -FilePath "release/SHA256SUMS.txt" -Encoding ascii
           Get-Content "release/SHA256SUMS.txt"
 
       - name: Upload build artifacts
@@ -145,6 +151,7 @@ jobs:
           $setup = "release/Kapsul-Setup-$ver.exe"
           $portable = "release/Kapsul-$ver-Portable.exe"
           $sums = "release/SHA256SUMS.txt"
+          $isPrerelease = $tag -match '-'
 
           $exists = $false
           gh release view $tag --repo "${{ github.repository }}" *> $null
@@ -155,16 +162,16 @@ jobs:
             gh release upload $tag $setup $portable $sums --repo "${{ github.repository }}" --clobber
           } else {
             Write-Host "Creating GitHub Release $tag..."
-            gh release create $tag $setup $portable $sums `
-              --repo "${{ github.repository }}" `
-              --title "Kapsül $tag" `
-              --generate-notes
+            $args = @("release", "create", $tag, $setup, $portable, $sums, "--repo", "${{ github.repository }}", "--title", "Kapsül $tag", "--generate-notes")
+            if ($isPrerelease) { $args += "--prerelease" }
+            & gh @args
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   publish-microsoft-store:
     name: Auto-Publish to Microsoft Store
     needs: build-and-release
+    if: ${{ !contains(needs.build-and-release.outputs.tag, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 

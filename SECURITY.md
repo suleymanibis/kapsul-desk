@@ -2,11 +2,12 @@
 
 ## Supported Versions
 
-Security fixes are released on the latest `1.9.x` line (GitHub Releases & Microsoft Store):
+Security fixes are released on the latest active release lines (GitHub Releases & Microsoft Store):
 
 | Version | Supported |
 | :--- | :--- |
-| `1.9.x` (latest) | Yes |
+| `2.0.x` (Rust / Tauri v2, latest) | Yes |
+| `1.9.x` (legacy maintenance) | Security backports until 2.0 stable |
 | `< 1.9.0` | No — please upgrade to the latest release |
 
 ## Reporting a Vulnerability
@@ -17,7 +18,7 @@ Please **do not** open a public GitHub issue for security vulnerabilities, espec
 - Registry allowlist bypasses (`winreg-delete`)
 - Vault password hashing (`scrypt`), recovery flow, or renderer secret exposure
 - Auto-updater download verification, SHA-256 checksum checks, or privilege escalation
-- Preload/IPC boundary (`contextIsolation` / `window.kapsul`) or external URL handling
+- Tauri v2 capability/IPC boundary (`window.kapsul`) or external URL handling
 
 ### How to Report Privately
 
@@ -40,16 +41,16 @@ Please **do not** open a public GitHub issue for security vulnerabilities, espec
 Every GitHub Release ships a `SHA256SUMS.txt` file covering the NSIS Installer, Portable `.exe`, and Microsoft Store `.appx`. Verify before running:
 
 ```powershell
-Get-FileHash .\Kapsul-Setup-1.9.17.exe -Algorithm SHA256
+Get-FileHash .\Kapsul-2.0.0-alpha-Portable.exe -Algorithm SHA256
 ```
 
 Compare the output against `SHA256SUMS.txt` on the corresponding [GitHub Release](https://github.com/suleymanibis/kapsul-desk/releases).
 
 ## Security & Safety Design Summary
 
-- **Electron isolation:** `contextIsolation: true`, `nodeIntegration: false`, single typed preload bridge (`window.kapsul`).
-- **Destructive operation guardrails:** Recycle Bin is the default deletion mode; Permanent Delete and Secure Shred require explicit confirmation. Extended-length/device path prefixes (`\\?\`, `\\.\`), system roots, `.git` metadata, and symlinks/Windows junctions are blocked across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
-- **Registry allowlist:** Default-deny HKCU MRU allowlist (`isProtectedRegistryPath`).
-- **Database operations:** SQLite `VACUUM` is placed under **Advanced** and disabled by default.
+- **Native Rust + Tauri v2 isolation:** Minimal Tauri v2 capability ACL (`src-tauri/capabilities/`), single typed `window.kapsul` bridge, and zero runtime `powershell.exe`, `reg.exe`, `tasklist`, or dynamic C# compilation.
+- **Destructive operation guardrails:** Recycle Bin is the default deletion mode; Permanent Delete and Secure Shred require explicit confirmation. Extended-length/device path prefixes (`\\?\`, `\\.\`), system roots, `.git` metadata, and symlinks/Windows junctions (`FILE_ATTRIBUTE_REPARSE_POINT`) are blocked across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
+- **ReDoS-immune matching & Registry allowlist:** Custom glob/regex rules execute on Rust's guaranteed linear-time `regex` engine; registry cleanup enforces a default-deny HKCU MRU allowlist (`is_protected_registry_path`).
+- **Database operations:** SQLite `VACUUM` (`rusqlite`) is placed under **Advanced** and disabled by default.
 - **Secure Shred disclosure:** Overwriting does not guarantee irreversible physical erasure on SSD/NVMe drives due to wear-leveling and TRIM; this limitation is surfaced directly in the UI.
 - **Zero telemetry:** No accounts, analytics, or crash telemetry. Optional network endpoints are documented in [README.md](README.md#network--privacy).
