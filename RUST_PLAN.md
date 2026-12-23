@@ -293,7 +293,7 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
   - `kapsul-core::updater` + `src-tauri::services::updater` + `src-tauri::ipc::updater`: GitHub Releases + `SHA256SUMS.txt` + `MZ` doğrulama + `Range` resume + 60sn stall timeout + güvenilir HTTPS alan filtresi; Store (`GetCurrentPackageFullName`) için salt DisplayCatalog Politika 10.2.5 modu (GitHub fallback/indirme/kurulum kapalı).
   - `kapsul-win32::shell_links`: Start Menu `Kapsul.lnk` COM `IShellLinkW` + `IPropertyStore` (`PKEY_AppUserModel_ID`) AUMID/ikon eşitleme ve bayat `electron.exe` kısayol temizliği.
   - Paketleme hatları: `src-tauri/tauri.conf.json` (6 dilli NSIS), `scripts/build-msix.ps1` (`MakeAppx.exe` manifest doğrulamalı), `scripts/build-release.ps1` (Portable `.exe` + opsiyonel NSIS + Store `.appx` + `SHA256SUMS.txt`), `.github/workflows/ci.yml` (Rust clippy + `cargo test`).
-- **Doğrulama Sonucu:** `crates/kapsul-core/tests/phase6_updater.rs` (4/4) geçti; `Kapsul-2.0.0-alpha-Portable.exe` (9.13 MB) ve `Kapsul-2.0.0-alpha-Store.appx` (3.81 MB, `MakeAppx` doğrulamalı) + `SHA256SUMS.txt` temiz üretildi.
+- **Doğrulama Sonucu:** `crates/kapsul-core/tests/phase6_updater.rs` (4/4) geçti; `Kapsul-2.0.0-alpha-Portable.exe` (9.42 MB) ve `Kapsul-2.0.0-alpha-Store.appx` (4.10 MB, `MakeAppx` doğrulamalı) + `SHA256SUMS.txt` temiz üretildi.
 
 ### Faz 7 — Kapsamlı Doğrulama, Güvenlik Denetimi & Benchmark — ✅ TAMAMLANDI (`v2.0.0-alpha`)
 - **Test Kapısı Sonuçları:**
@@ -303,8 +303,8 @@ React bileşenlerinin (`src/components/*`) **hiçbirinde** doğrudan Tauri impor
   - Canlı doğrulama: `Kapsul-2.0.0-alpha-Portable.exe --spike` (`KAPSUL_SPIKE_OK`, `dpi=120`, exit 0) · `KAPSUL_SMOKE_TEST=1` (exit 0)
   - Güvenlik denetimi: `crates/` ve `src-tauri/src/` genelinde **0** `powershell.exe`, **0** `reg.exe`, **0** `tasklist`, **0** `Add-Type` / runtime C# çağrısı; Store modunda GitHub erişimi kapalı.
 - **Ölçülen Benchmark Sonuçları (`v2.0.0-alpha`, `lto="thin"`, `opt-level="s"`, `strip=true`):**
-  - Portable tek `.exe`: **9.13 MB** (hedef <15 MB — Electron ~110 MB'a göre %92 küçülme)
-  - Store `.appx`: **3.81 MB** (Electron ~110 MB'a göre %96.5 küçülme)
+  - Portable tek `.exe`: **9.42 MB** (hedef <15 MB — Electron ~110 MB'a göre %91.4 küçülme)
+  - Store `.appx`: **4.10 MB** (Electron ~110 MB'a göre %96.3 küçülme)
   - `--autostart` boşta özel bellek: **8.07 MB** (working set 40.64 MB)
   - Harici `powershell.exe` / C# derleme çağrısı: **0**
 - **Kalan Manuel VM Matrisi (Alpha Testi):** Temiz Windows 10/11 `%100/%125/%150` DPI + çift monitör ve `v1.9.18` → `v2.0.0-alpha` yerinde yükseltme kullanıcı doğrulaması.

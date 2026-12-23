@@ -20,8 +20,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
   }
 
-  # Build release binary with bundled frontendDist
-  cargo build --release -p kapsul-desk
+  # Build release binary with bundled frontendDist (tauri/custom-protocol embeds ../dist)
+  cargo build --release -p kapsul-desk --features custom-protocol
   if ($LASTEXITCODE -ne 0) { throw "Cargo release build failed." }
 
   $releaseBin = "target\release\kapsul-desk.exe"

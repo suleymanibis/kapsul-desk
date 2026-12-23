@@ -9,6 +9,10 @@ description = "Kapsul — Windows Desktop Organizer, App Manager, Startup Manage
 name = "kapsul_desk_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

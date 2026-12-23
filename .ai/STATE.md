@@ -67,7 +67,7 @@
   - Paketleme & CI: `src-tauri/tauri.conf.json` (6 dilli NSIS dil seçici), `scripts/build-msix.ps1` (Windows SDK `MakeAppx.exe` manifest doğrulamalı), `scripts/build-release.ps1` (Portable `.exe` + opsiyonel NSIS + Store `.appx` + `SHA256SUMS.txt`), `.github/workflows/ci.yml` (Rust clippy + `cargo test`).
 - **Faz 7 — Doğrulama, Güvenlik Denetimi, Release Build & Benchmark (TAMAMLANDI — `v2.0.0-alpha`):**
   - Doğrulama: `npm run typecheck` (0 hata) · `npm test` (101/101) · `npm run build` (OK) · `cargo clippy --workspace --all-targets -- -D warnings` (0 uyarı) · `cargo test --workspace` (64/64 — 53 `kapsul-core` + 10 `kapsul-win32` + 1 `kapsul-desk`) · güvenlik denetimi 0 `powershell.exe` / 0 `reg.exe` / 0 `tasklist` / 0 runtime C#.
-  - Release Benchmark (`[profile.release]` `lto="thin"`, `opt-level="s"`, `strip=true`): `Kapsul-2.0.0-alpha-Portable.exe` **9.13 MB** (hedef <15 MB), `Kapsul-2.0.0-alpha-Store.appx` **3.81 MB** (`MakeAppx` doğrulamalı, `PK` + `MZ` geçerli), `--spike` OK (`dpi=120`, exit 0), `KAPSUL_SMOKE_TEST=1` OK (exit 0), `--autostart` boşta özel bellek **8.07 MB** (40.64 MB working set).
+  - Release Benchmark (`[profile.release]` `lto="thin"`, `opt-level="s"`, `strip=true`, `tauri/custom-protocol`): `Kapsul-2.0.0-alpha-Portable.exe` **9.42 MB** (hedef <15 MB), `Kapsul-2.0.0-alpha-Store.appx` **4.10 MB** (`MakeAppx` doğrulamalı, `PK` + `MZ` geçerli), `--spike` OK (`dpi=120`, exit 0), `KAPSUL_SMOKE_TEST=1` OK (exit 0), `--autostart` boşta özel bellek **8.07 MB** (40.64 MB working set).
 
 ## Sıradaki Yapılacaklar
 - **Faz 8 — Electron Temizliği & Cutover:**
