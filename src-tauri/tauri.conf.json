@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Kapsul",
-  "version": "2.0.1-alpha",
+  "version": "2.0.1",
   "identifier": "com.kapsul.desk",
   "build": {
     "beforeDevCommand": "npm run dev:vite",

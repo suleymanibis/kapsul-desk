@@ -10,13 +10,16 @@ import {
   ChevronUp,
   CloudSun,
   Copy,
+  FolderPlus,
   Grid2x2,
   KeyRound,
   Layers,
   LayoutGrid,
   List,
   Lock,
+  Monitor,
   MousePointerClick,
+  Move,
   Paintbrush,
   Palette,
   Pin,
@@ -76,6 +79,7 @@ interface DesktopGroupsStudioProps {
   settings: AppSettings;
   liveDesktop: LiveDesktopState | null;
   wallpaperUrl?: string | null;
+  focusGroupRequest?: { groupId: string; nonce: number } | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onDesktopMutated?: () => void;
   onToast: (msg: string, isError?: boolean) => void;
@@ -353,6 +357,22 @@ const UI: Record<
     toastStyleAppliedAll: (count: number) => string;
     toastStyleAlreadySynced: string;
     toastStyleReset: string;
+    subTabLayout: string;
+    subTabItems: string;
+    quickSnapLabel: string;
+    snapTL: string;
+    snapTR: string;
+    snapCenter: string;
+    snapBL: string;
+    snapBR: string;
+    sizePresetsLabel: string;
+    sizeCompact: string;
+    sizeStandard: string;
+    sizeWide: string;
+    addFilesBtn: string;
+    pullSystemIconsBtn: string;
+    toastFilesAdded: (count: number) => string;
+    toastSystemIconsAdded: (count: number) => string;
   }
 > = {
   tr: {
@@ -514,6 +534,22 @@ const UI: Record<
     toastStyleAppliedAll: (n) => `Stil ${n} gruba daha uygulandı.`,
     toastStyleAlreadySynced: 'Tüm gruplar zaten aynı stilde.',
     toastStyleReset: 'Grup görünümü varsayılana sıfırlandı.',
+    subTabLayout: 'Düzen',
+    subTabItems: 'İçerik',
+    quickSnapLabel: 'Hızlı Konum Hizalama',
+    snapTL: 'Sol Üst',
+    snapTR: 'Sağ Üst',
+    snapCenter: 'Ortala',
+    snapBL: 'Sol Alt',
+    snapBR: 'Sağ Alt',
+    sizePresetsLabel: 'Hızlı Boyut',
+    sizeCompact: 'Kompakt',
+    sizeStandard: 'Standart',
+    sizeWide: 'Geniş',
+    addFilesBtn: 'Öğe Ekle',
+    pullSystemIconsBtn: 'Sistem İkonları',
+    toastFilesAdded: (n) => `${n} öğe gruba eklendi.`,
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} sistem ikonu gruba alındı.` : 'Masaüstünde alınacak sistem ikonu yok.'),
   },
   en: {
     defaultPrivateTitle: 'Private Vault',
@@ -674,6 +710,22 @@ const UI: Record<
     toastStyleAppliedAll: (n) => `Style applied to ${n} other group${n === 1 ? '' : 's'}.`,
     toastStyleAlreadySynced: 'All groups already use this style.',
     toastStyleReset: 'Group appearance reset to default.',
+    subTabLayout: 'Layout',
+    subTabItems: 'Items',
+    quickSnapLabel: 'Quick Position Snap',
+    snapTL: 'Top Left',
+    snapTR: 'Top Right',
+    snapCenter: 'Center',
+    snapBL: 'Bottom Left',
+    snapBR: 'Bottom Right',
+    sizePresetsLabel: 'Quick Size',
+    sizeCompact: 'Compact',
+    sizeStandard: 'Standard',
+    sizeWide: 'Wide',
+    addFilesBtn: 'Add Items',
+    pullSystemIconsBtn: 'System Icons',
+    toastFilesAdded: (n) => `Added ${n} item${n === 1 ? '' : 's'} to group.`,
+    toastSystemIconsAdded: (n) => (n > 0 ? `Pulled ${n} system icon${n === 1 ? '' : 's'}.` : 'No visible system icons left on Desktop.'),
   },
   de: {
     defaultPrivateTitle: 'Privater Tresor',
@@ -834,6 +886,22 @@ const UI: Record<
     toastStyleAppliedAll: (n) => `Stil auf ${n} weitere Gruppe${n === 1 ? '' : 'n'} angewendet.`,
     toastStyleAlreadySynced: 'Alle Gruppen nutzen bereits diesen Stil.',
     toastStyleReset: 'Gruppendarstellung zurückgesetzt.',
+    subTabLayout: 'Layout',
+    subTabItems: 'Inhalt',
+    quickSnapLabel: 'Schnellposition',
+    snapTL: 'Oben links',
+    snapTR: 'Oben rechts',
+    snapCenter: 'Mitte',
+    snapBL: 'Unten links',
+    snapBR: 'Unten rechts',
+    sizePresetsLabel: 'Schnellgröße',
+    sizeCompact: 'Kompakt',
+    sizeStandard: 'Standard',
+    sizeWide: 'Breit',
+    addFilesBtn: 'Elemente hinzufügen',
+    pullSystemIconsBtn: 'Systemsymbole',
+    toastFilesAdded: (n) => `${n} Element${n === 1 ? '' : 'e'} zur Gruppe hinzugefügt.`,
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} Systemsymbole hinzugefügt.` : 'Keine Systemsymbole auf dem Desktop.'),
   },
   es: {
     defaultPrivateTitle: 'Bóveda privada',
@@ -994,6 +1062,22 @@ const UI: Record<
     toastStyleAppliedAll: (n) => `Estilo aplicado a ${n} grupo${n === 1 ? '' : 's'} más.`,
     toastStyleAlreadySynced: 'Todos los grupos ya usan este estilo.',
     toastStyleReset: 'Apariencia del grupo restablecida.',
+    subTabLayout: 'Diseño',
+    subTabItems: 'Contenido',
+    quickSnapLabel: 'Posición rápida',
+    snapTL: 'Arriba izq.',
+    snapTR: 'Arriba der.',
+    snapCenter: 'Centro',
+    snapBL: 'Abajo izq.',
+    snapBR: 'Abajo der.',
+    sizePresetsLabel: 'Tamaño rápido',
+    sizeCompact: 'Compacto',
+    sizeStandard: 'Estándar',
+    sizeWide: 'Ancho',
+    addFilesBtn: 'Añadir elementos',
+    pullSystemIconsBtn: 'Iconos del sistema',
+    toastFilesAdded: (n) => `Se añadieron ${n} elemento${n === 1 ? '' : 's'} al grupo.`,
+    toastSystemIconsAdded: (n) => (n > 0 ? `Se añadieron ${n} iconos del sistema.` : 'No hay iconos del sistema visibles en el escritorio.'),
   },
   fr: {
     defaultPrivateTitle: 'Coffre privé',
@@ -1154,6 +1238,22 @@ const UI: Record<
     toastStyleAppliedAll: (n) => `Style appliqué à ${n} autre${n > 1 ? 's' : ''} groupe${n > 1 ? 's' : ''}.`,
     toastStyleAlreadySynced: 'Tous les groupes utilisent déjà ce style.',
     toastStyleReset: 'Apparence du groupe réinitialisée.',
+    subTabLayout: 'Disposition',
+    subTabItems: 'Contenu',
+    quickSnapLabel: 'Position rapide',
+    snapTL: 'Haut gauche',
+    snapTR: 'Haut droite',
+    snapCenter: 'Centre',
+    snapBL: 'Bas gauche',
+    snapBR: 'Bas droite',
+    sizePresetsLabel: 'Taille rapide',
+    sizeCompact: 'Compact',
+    sizeStandard: 'Standard',
+    sizeWide: 'Large',
+    addFilesBtn: 'Ajouter',
+    pullSystemIconsBtn: 'Icônes système',
+    toastFilesAdded: (n) => `${n} élément${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} au groupe.`,
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} icônes système ajoutées.` : 'Aucune icône système visible sur le bureau.'),
   },
   pt: {
     defaultPrivateTitle: 'Cofre privado',
@@ -1314,6 +1414,22 @@ const UI: Record<
     toastStyleAppliedAll: (n) => `Estilo aplicado a mais ${n} grupo${n === 1 ? '' : 's'}.`,
     toastStyleAlreadySynced: 'Todos os grupos já usam este estilo.',
     toastStyleReset: 'Aparência do grupo redefinida.',
+    subTabLayout: 'Layout',
+    subTabItems: 'Itens',
+    quickSnapLabel: 'Posição rápida',
+    snapTL: 'Topo esq.',
+    snapTR: 'Topo dir.',
+    snapCenter: 'Centro',
+    snapBL: 'Base esq.',
+    snapBR: 'Base dir.',
+    sizePresetsLabel: 'Tamanho rápido',
+    sizeCompact: 'Compacto',
+    sizeStandard: 'Padrão',
+    sizeWide: 'Largo',
+    addFilesBtn: 'Adicionar itens',
+    pullSystemIconsBtn: 'Ícones do sistema',
+    toastFilesAdded: (n) => `${n} ite${n === 1 ? 'm adicionado' : 'ns adicionados'} ao grupo.`,
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} ícones do sistema adicionados.` : 'Nenhum ícone do sistema visível na Área de Trabalho.'),
   },
 };
 
@@ -1321,6 +1437,7 @@ export function DesktopGroupsStudio({
   settings,
   liveDesktop,
   wallpaperUrl,
+  focusGroupRequest,
   onUpdateSettings,
   onDesktopMutated,
   onToast,
@@ -1334,7 +1451,14 @@ export function DesktopGroupsStudio({
   });
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'group' | 'layouts' | 'options'>('group');
-  const [groupSubTab, setGroupSubTab] = useState<'appearance' | 'content'>('appearance');
+  const [groupSubTab, setGroupSubTab] = useState<'appearance' | 'layout' | 'items'>('appearance');
+
+  useEffect(() => {
+    if (!focusGroupRequest?.groupId) return;
+    setSelectedGroupId(focusGroupRequest.groupId);
+    setInspectorTab('group');
+    setGroupSubTab('appearance');
+  }, [focusGroupRequest]);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
   const [hoverTemplateId, setHoverTemplateId] = useState<DesktopGroupTemplateId | null>(null);
@@ -1815,6 +1939,74 @@ export function DesktopGroupsStudio({
     }
   };
 
+  const handleQuickSnap = async (
+    group: DesktopGroupWindow,
+    corner: 'tl' | 'tr' | 'center' | 'bl' | 'br'
+  ) => {
+    const waW = state.workArea?.width || 1920;
+    const waH = state.workArea?.height || 1032;
+    const margin = 16;
+    const effH = group.collapsed ? 36 : group.height;
+    let x = margin;
+    let y = margin;
+    if (corner === 'tr') {
+      x = Math.max(margin, waW - group.width - margin);
+      y = margin;
+    } else if (corner === 'bl') {
+      x = margin;
+      y = Math.max(margin, waH - effH - margin);
+    } else if (corner === 'br') {
+      x = Math.max(margin, waW - group.width - margin);
+      y = Math.max(margin, waH - effH - margin);
+    } else if (corner === 'center') {
+      x = Math.max(margin, Math.round((waW - group.width) / 2));
+      y = Math.max(margin, Math.round((waH - effH) / 2));
+    }
+    try {
+      await window.kapsul.groups.update(group.id, { x, y });
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
+    }
+  };
+
+  const handleQuickSize = async (group: DesktopGroupWindow, preset: 'compact' | 'standard' | 'wide') => {
+    const dims =
+      preset === 'compact'
+        ? { width: 264, height: 216 }
+        : preset === 'wide'
+          ? { width: 528, height: 336 }
+          : { width: 360, height: 288 };
+    try {
+      await window.kapsul.groups.update(group.id, dims);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
+    }
+  };
+
+  const handlePickAndAddFiles = async (groupId: string) => {
+    try {
+      const paths = await window.kapsul.groups.pickFiles();
+      if (!paths || paths.length === 0) return;
+      const res = await window.kapsul.groups.addItems(groupId, paths);
+      if (res.addedCount > 0) {
+        onDesktopMutated?.();
+        onToast(ui.toastFilesAdded(res.addedCount));
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
+    }
+  };
+
+  const handlePullSystemIcons = async (groupId: string) => {
+    try {
+      const res = await window.kapsul.groups.addSystemIcons(groupId);
+      if (res.addedCount > 0) onDesktopMutated?.();
+      onToast(ui.toastSystemIconsAdded(res.addedCount));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
+    }
+  };
+
   const isSelectedLocked = Boolean(selectedGroup?.isPasswordLocked);
   const selectedAppearance = useMemo(
     () => (selectedGroup ? resolveGroupAppearance(selectedGroup) : null),
@@ -2155,7 +2347,7 @@ export function DesktopGroupsStudio({
                       </button>
                     </div>
 
-                    {/* Clean 2-Tab Sub-Switcher: Appearance vs Header & Content */}
+                    {/* Clean 3-Tab Sub-Switcher: Appearance / Layout / Items & Position */}
                     <div className="desk-subtab-bar">
                       <button
                         type="button"
@@ -2167,40 +2359,61 @@ export function DesktopGroupsStudio({
                       </button>
                       <button
                         type="button"
-                        className={groupSubTab === 'content' ? 'active' : ''}
-                        onClick={() => setGroupSubTab('content')}
+                        className={groupSubTab === 'layout' ? 'active' : ''}
+                        onClick={() => setGroupSubTab('layout')}
                       >
                         <LayoutGrid size={11.5} />
-                        <span>{ui.subTabContent}</span>
+                        <span>{ui.subTabLayout}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={groupSubTab === 'items' ? 'active' : ''}
+                        onClick={() => setGroupSubTab('items')}
+                      >
+                        <Move size={11.5} />
+                        <span>{ui.subTabItems}</span>
                       </button>
                     </div>
 
                     {groupSubTab === 'appearance' ? (
                       <div className="desk-style-stack">
-                        {/* Quick Style Presets */}
-                        <div className="field-label">
-                          <span>{ui.stylePresetsLabel}</span>
-                          <div className="desk-preset-row">
-                            {DESKTOP_GROUP_STYLE_PRESETS.map((preset) => {
-                              const isActivePreset =
-                                selectedAppearance.surfaceTheme === preset.patch.surfaceTheme &&
-                                selectedAppearance.blurEnabled === preset.patch.blurEnabled &&
-                                selectedAppearance.cornerRadius === preset.patch.cornerRadius &&
-                                selectedAppearance.borderStyle === preset.patch.borderStyle &&
-                                selectedAppearance.headerStyle === preset.patch.headerStyle;
-                              return (
-                                <button
-                                  key={preset.id}
-                                  type="button"
-                                  className={`desk-preset-chip ${isActivePreset ? 'active' : ''}`}
-                                  onClick={() =>
-                                    void window.kapsul.groups.update(selectedGroup.id, preset.patch)
-                                  }
-                                >
-                                  {preset.names[lang]}
-                                </button>
-                              );
-                            })}
+                        {/* Quick Style Presets with visual swatch indicator */}
+                        <div className="desk-panel-section">
+                          <div className="field-label">
+                            <span>{ui.stylePresetsLabel}</span>
+                            <div className="desk-preset-row">
+                              {DESKTOP_GROUP_STYLE_PRESETS.map((preset) => {
+                                const isActivePreset =
+                                  selectedAppearance.surfaceTheme === preset.patch.surfaceTheme &&
+                                  selectedAppearance.blurEnabled === preset.patch.blurEnabled &&
+                                  selectedAppearance.cornerRadius === preset.patch.cornerRadius &&
+                                  selectedAppearance.borderStyle === preset.patch.borderStyle &&
+                                  selectedAppearance.headerStyle === preset.patch.headerStyle;
+                                const dotColor =
+                                  preset.patch.surfaceTheme === 'light'
+                                    ? '#e4e4e7'
+                                    : preset.patch.surfaceTheme === 'tinted'
+                                      ? selectedGroup.color
+                                      : '#27272a';
+                                return (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    className={`desk-preset-chip ${isActivePreset ? 'active' : ''}`}
+                                    onClick={() =>
+                                      void window.kapsul.groups.update(selectedGroup.id, preset.patch)
+                                    }
+                                  >
+                                    <span
+                                      className="desk-preset-dot"
+                                      style={{ background: dotColor }}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{preset.names[lang]}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
 
@@ -2548,7 +2761,7 @@ export function DesktopGroupsStudio({
                           </button>
                         </div>
                       </div>
-                    ) : (
+                    ) : groupSubTab === 'layout' ? (
                       <div className="desk-style-stack">
                         {/* Header Bar Style */}
                         <div className="field-label">
@@ -2785,6 +2998,90 @@ export function DesktopGroupsStudio({
                               </div>
                             </div>
                           </>
+                        )}
+
+                      </div>
+                    ) : (
+                      <div className="desk-style-stack">
+                        {/* Quick Position Snap & Size Presets */}
+                        <div className="desk-panel-section">
+                          <div className="field-label">
+                            <span>{ui.quickSnapLabel}</span>
+                            <div className="desk-snap-grid">
+                              {(
+                                [
+                                  ['tl', ui.snapTL],
+                                  ['tr', ui.snapTR],
+                                  ['center', ui.snapCenter],
+                                  ['bl', ui.snapBL],
+                                  ['br', ui.snapBR],
+                                ] as const
+                              ).map(([corner, label]) => (
+                                <button
+                                  key={corner}
+                                  type="button"
+                                  className="desk-snap-btn"
+                                  disabled={selectedGroup.locked}
+                                  onClick={() => void handleQuickSnap(selectedGroup, corner)}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="field-label">
+                            <span>{ui.sizePresetsLabel}</span>
+                            <div className="desk-seg-group">
+                              <button
+                                type="button"
+                                disabled={selectedGroup.locked}
+                                onClick={() => void handleQuickSize(selectedGroup, 'compact')}
+                              >
+                                {ui.sizeCompact}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={selectedGroup.locked}
+                                onClick={() => void handleQuickSize(selectedGroup, 'standard')}
+                              >
+                                {ui.sizeStandard}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={selectedGroup.locked}
+                                onClick={() => void handleQuickSize(selectedGroup, 'wide')}
+                              >
+                                {ui.sizeWide}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Quick Item Import Actions for File Groups */}
+                        {(!selectedGroup.kind || selectedGroup.kind === 'files') && !isSelectedLocked && (
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ flex: 1 }}
+                              disabled={busy}
+                              onClick={() => void handlePickAndAddFiles(selectedGroup.id)}
+                            >
+                              <FolderPlus size={12} />
+                              <span>{ui.addFilesBtn}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ flex: 1 }}
+                              disabled={busy}
+                              onClick={() => void handlePullSystemIcons(selectedGroup.id)}
+                            >
+                              <Monitor size={12} />
+                              <span>{ui.pullSystemIconsBtn}</span>
+                            </button>
+                          </div>
                         )}
 
                         {/* Selected Group Contents / Widget Summary */}

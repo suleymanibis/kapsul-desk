@@ -8,7 +8,7 @@ use kapsul_core::{
 use kapsul_win32::desktop_icons::DesktopIconService;
 use kapsul_win32::overlay_bridge::OverlayBridge;
 use kapsul_win32::paths::get_kapsul_state_dir;
-use kapsul_win32::power_events::GlobalHotkeyListener;
+use kapsul_win32::power_events::{DisplayChangeListener, GlobalHotkeyListener};
 use kapsul_win32::store_identity::ProcessIdentity;
 use kapsul_win32::wallpaper::WallpaperWatcher;
 
@@ -29,6 +29,7 @@ pub struct RuntimeFlags {
     pub language: AppLanguage,
     pub theme: AppTheme,
     pub open_palette_on_load: bool,
+    pub pending_customize_group_id: Option<String>,
 }
 
 impl RuntimeFlags {
@@ -41,6 +42,7 @@ impl RuntimeFlags {
             language: settings.language,
             theme: settings.theme,
             open_palette_on_load: false,
+            pending_customize_group_id: None,
         }
     }
 
@@ -72,6 +74,7 @@ pub struct AppState {
     pub anti_scramble: Arc<AntiScrambleService>,
     pub weather: Arc<WeatherService>,
     pub wallpaper_watcher: Mutex<WallpaperWatcher>,
+    pub display_listener: Mutex<Option<DisplayChangeListener>>,
     pub global_hotkey: Mutex<Option<GlobalHotkeyListener>>,
     pub updater: Arc<AppUpdaterService>,
     pub cleaner: Arc<CleanerWorker>,
@@ -114,6 +117,7 @@ impl AppState {
             anti_scramble: Arc::new(AntiScrambleService::new()),
             weather: Arc::new(WeatherService::new()),
             wallpaper_watcher: Mutex::new(WallpaperWatcher::new()),
+            display_listener: Mutex::new(None),
             global_hotkey: Mutex::new(None),
             updater,
             cleaner: Arc::new(CleanerWorker::new()),

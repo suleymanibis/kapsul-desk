@@ -6,7 +6,6 @@ import {
   Folder,
   FolderOpen,
   History,
-  LayoutDashboard,
   Play,
   RefreshCw,
   RotateCcw,
@@ -26,7 +25,6 @@ import type {
 import { DESKTOP_PATTERNS } from '@shared/categories';
 import { DESKTOP_PATTERN_I18N, useI18n } from '../i18n';
 import { formatBytes, formatRelativeTime } from '../utils/format';
-import { DesktopZonesStudio } from './DesktopZonesStudio';
 import { DesktopGroupsStudio } from './DesktopGroupsStudio';
 import { FoldersLivePreview } from './LiveDesktopPreview';
 import { ConfirmModal } from './ConfirmModal';
@@ -38,6 +36,7 @@ interface DesktopViewProps {
   watchStatus: AutoWatchStatus | null;
   antiScrambleStatus: AntiScrambleStatus | null;
   loading: boolean;
+  focusGroupRequest?: { groupId: string; nonce: number } | null;
   onRefresh: () => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onRestoreIconsNow: () => Promise<void>;
@@ -189,19 +188,23 @@ export function DesktopView({
   desktopData,
   history,
   settings,
-  watchStatus,
-  antiScrambleStatus,
   loading,
+  focusGroupRequest,
   onRefresh,
   onUpdateSettings,
-  onRestoreIconsNow,
   onApplyComplete,
   onUndo,
 }: DesktopViewProps) {
   const { lang, t } = useI18n();
   const ui = UI[lang];
   const patText = DESKTOP_PATTERN_I18N[lang];
-  const [subMode, setSubMode] = useState<'groups' | 'zones' | 'folders'>('groups');
+  const [subMode, setSubMode] = useState<'groups' | 'folders'>('groups');
+
+  useEffect(() => {
+    if (focusGroupRequest?.groupId) {
+      setSubMode('groups');
+    }
+  }, [focusGroupRequest]);
   const [liveDesktop, setLiveDesktop] = useState<LiveDesktopState | null>(null);
   const [liveWallpaperUrl, setLiveWallpaperUrl] = useState<string | null>(null);
   const [patternId, setPatternId] = useState<DesktopPatternId>('smart-categories');
@@ -333,11 +336,7 @@ export function DesktopView({
         <div className="page-title-block">
           <h1>{t('desktopHeading')}</h1>
           <p>
-            {subMode === 'groups'
-              ? t('desktopDescGroups')
-              : subMode === 'zones'
-                ? t('desktopDescZones')
-                : t('desktopDescFolders')}
+            {subMode === 'groups' ? t('desktopDescGroups') : t('desktopDescFolders')}
           </p>
         </div>
         <div className="page-actions" data-tour="desktop-modes">
@@ -349,14 +348,6 @@ export function DesktopView({
             >
               <AppWindow size={13} />
               {t('modeGroups')}
-            </button>
-            <button
-              type="button"
-              className={subMode === 'zones' ? 'active' : ''}
-              onClick={() => setSubMode('zones')}
-            >
-              <LayoutDashboard size={13} />
-              {t('modeZones')}
             </button>
             <button
               type="button"
@@ -375,20 +366,11 @@ export function DesktopView({
           settings={settings}
           liveDesktop={liveDesktop}
           wallpaperUrl={liveWallpaperUrl || liveDesktop?.wallpaperPreviewDataUrl || null}
+          focusGroupRequest={focusGroupRequest}
           onUpdateSettings={onUpdateSettings}
           onDesktopMutated={() => {
             void onRefresh();
           }}
-          onToast={onApplyComplete}
-        />
-      ) : subMode === 'zones' ? (
-        <DesktopZonesStudio
-          settings={settings}
-          wallpaperUrl={liveWallpaperUrl || liveDesktop?.wallpaperPreviewDataUrl || null}
-          watchStatus={watchStatus}
-          antiScrambleStatus={antiScrambleStatus}
-          onUpdateSettings={onUpdateSettings}
-          onRestoreIconsNow={onRestoreIconsNow}
           onToast={onApplyComplete}
         />
       ) : (

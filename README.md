@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.18/Kapsul-Setup-1.9.18.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v1.9.18/Kapsul-1.9.18-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1/Kapsul-Setup-2.0.1.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1/Kapsul-2.0.1-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -30,12 +30,12 @@
 
 Kapsül is a free, open-source (MIT) desktop utility for Windows 10 and 11. It is built **local-first** with no accounts, no ads, and zero telemetry — every optional network call is documented transparently below.
 
-- **Organize Your Desktop** — Group desktop shortcuts and folders into translucent floating capsule windows (up to 5 file groups plus To-Do and Weather widgets) with deep visual customization (surface themes, blur intensity, corner radius, borders, headers, grid/list view, live sorting, custom profiles, and `scrypt` password-locked private vaults) or wallpaper zones.
+- **Organize Your Desktop** — Group desktop shortcuts and folders into translucent floating capsule windows (up to 5 file groups plus To-Do and Weather widgets) with deep visual customization (surface themes, blur intensity, corner radius, borders, headers, grid/list view, live sorting, quick position/size snap, right-click Customize, custom profiles, and `scrypt` password-locked private vaults) or folder-based auto-organization.
 - **Sort Folders Automatically** — Clean up Downloads, Documents, or any folder by file type, date, size, glob, or regex rules. Watch up to 2 folders automatically while safely skipping unfinished browser downloads.
 - **Manage Installed Apps** — Pin favorite apps to the top, inspect real size and usage history, filter out Windows system components, update apps via WinGet on demand, and scan for leftovers after uninstalling.
 - **Declarative Command-Based Cleaner & Disk Analyzer** — Preview before cleaning across 14 categories (temp files, multi-profile browser & desktop app caches, log truncation, Explorer MRU history, developer & gamer caches, plus an **Advanced** section for browser SQLite `VACUUM` disabled by default). Defaults to **Recycle Bin**, with explicit confirmation for **Permanent Delete** and **Secure Shred** (including clear SSD/NVMe wear-leveling & TRIM disclosure), running-app detection, custom JSON cleaner rules, and duplicate/large file or stale `node_modules` analysis.
 - **Track System Health, Drives & Startup** — Live collapsible left Drives Rail, compact health overview, startup manager with boot-impact estimates, live RAM/CPU/GPU stats, PC uptime alerts, and hourly/daily app activity.
-- **Move Fast with Keyboard Shortcuts** — Open the Command Palette (`Ctrl+K` or `Alt+Space`) to launch apps, switch group/zone profiles, or run quick actions, and undo/redo file and vault operations anytime with `Ctrl+Z` / `Ctrl+Y`.
+- **Move Fast with Keyboard Shortcuts** — Open the Command Palette (`Ctrl+K` or `Alt+Space`) to launch apps, switch group profiles, or run quick actions, and undo/redo file and vault operations anytime with `Ctrl+Z` / `Ctrl+Y`.
 - **Clean Monochrome Look & 6 Languages** — Strict monochrome Dark and Light themes with full localization in **Turkish, English, German, Spanish, French, and Portuguese**.
 
 ---
@@ -57,7 +57,7 @@ Kapsül collects **no analytics, crash reports, advertising IDs, or personal tel
 
 ## Development Transparency & Safety
 
-- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) live in native Rust (`crates/kapsul-core` + `crates/kapsul-win32`), are **manually reviewed line by line**, and are validated on `windows-latest` CI by automated unit, real-filesystem, fuzz, and partial-failure rollback regression tests (`cargo test --workspace` + Vitest `npm test`, **77 passing tests**: 68 Rust + 9 Vitest).
+- **AI-Assisted Development with Manual Verification:** Kapsül is developed as an open-source student engineering project with AI assistance. Critical destructive modules (Cleaner safety guards, deletion/shredding/truncation actions, Folder Organizer, Subfolder Manager, Move Executor, and Vault Undo/Redo) live in native Rust (`crates/kapsul-core` + `crates/kapsul-win32`), are **manually reviewed line by line**, and are validated on `windows-latest` CI by automated unit, real-filesystem, fuzz, and partial-failure rollback regression tests (`cargo test --workspace` + Vitest `npm test`, **79 passing tests**: 70 Rust + 9 Vitest).
 - **Destructive Safety Guardrails:**
   - Protected path checks normalize Windows extended-length/device prefixes (`\\?\`, `\\.\`) and trailing dots/spaces, blocking system directories, user profile roots, and `.git` metadata.
   - Symlinks and Windows NTFS junctions are never followed or mutated across Cleaner, Folder Organizer, Subfolder Manager, and Move Executor.
@@ -265,7 +265,7 @@ npm start
 | `npm test` | Run Vitest frontend, shared, i18n & Tauri bridge tests |
 | `npm run build` | Build production Vite frontend bundle (`dist/`) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint all Rust crates with zero warnings |
-| `cargo test --workspace` | Run Rust core, Win32, cleaner, disk & updater tests (`68` tests) |
+| `cargo test --workspace` | Run Rust core, Win32, cleaner, disk & updater tests (`70` tests) |
 | `npm run dist:release` | Build Portable `.exe`, NSIS Setup (if `cargo-tauri` present), Store `.appx` & `SHA256SUMS.txt` |
 | `npm run dist:msix` | Build unsigned Microsoft Store `.appx` package via `MakeAppx.exe` |
 

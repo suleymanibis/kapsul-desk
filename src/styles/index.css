@@ -4186,9 +4186,50 @@ body.kapsul-overlay-mode #root {
   text-align: center;
   padding: 10px;
   border-radius: 9px;
-  border: 1px dashed rgba(255, 255, 255, 0.12);
-  color: rgba(228, 228, 231, 0.58);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  color: rgba(228, 228, 231, 0.62);
   font-size: 11px;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.dg-empty.drop-ready {
+  border-color: rgba(255, 255, 255, 0.65);
+  border-width: 1.5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.dg-drop-ghost-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 66px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+  animation: dgItemPopIn 0.14s ease both;
+}
+
+.dg-grid.view-list .dg-drop-ghost-slot {
+  flex-direction: row;
+  min-height: 30px;
+  padding: 4px 10px;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.dg-window.theme-light .dg-drop-ghost-slot {
+  border-color: rgba(9, 9, 11, 0.55);
+  background: rgba(9, 9, 11, 0.08);
+  color: #09090b;
 }
 
 .dg-grid {
@@ -4236,12 +4277,31 @@ body.kapsul-overlay-mode #root {
 .dg-item.drop-before::before {
   content: '';
   position: absolute;
-  left: -3px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
+  left: -4px;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
   border-radius: 99px;
-  background: #f4f4f5;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+}
+
+.dg-item.drop-after::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 99px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+}
+
+.dg-window.theme-light .dg-item.drop-before::before,
+.dg-window.theme-light .dg-item.drop-after::after {
+  background: #09090b;
+  box-shadow: 0 0 6px rgba(9, 9, 11, 0.35);
 }
 
 .dg-item.removing {
@@ -9799,12 +9859,21 @@ body.kapsul-overlay-mode #root {
 }
 
 .dg-grid.view-list .dg-item.drop-before::before {
-  left: 6px;
-  right: 6px;
-  top: -2px;
+  left: 4px;
+  right: 4px;
+  top: -3px;
   bottom: auto;
   width: auto;
-  height: 2px;
+  height: 3px;
+}
+
+.dg-grid.view-list .dg-item.drop-after::after {
+  left: 4px;
+  right: 4px;
+  bottom: -3px;
+  top: auto;
+  width: auto;
+  height: 3px;
 }
 
 /* Overlay Inline Quick Style Drawer Upgrades */
@@ -9882,26 +9951,26 @@ body.kapsul-overlay-mode #root {
 /* Studio Inspector Personalization Controls */
 .desk-subtab-bar {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
   padding: 3px;
-  border-radius: 8px;
-  background: var(--bg-subtle);
+  border-radius: 9px;
+  background: var(--bg-inset);
   border: 1px solid var(--border-hairline);
 }
 
 .desk-subtab-bar button {
-  height: 27px;
+  height: 28px;
   border: none;
   border-radius: 6px;
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -9911,10 +9980,10 @@ body.kapsul-overlay-mode #root {
 }
 
 .desk-subtab-bar button.active {
-  background: var(--bg-card);
-  color: var(--ink-primary);
+  background: var(--ink-primary);
+  color: var(--accent-ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .desk-style-stack {
@@ -9924,21 +9993,25 @@ body.kapsul-overlay-mode #root {
 }
 
 .desk-preset-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 5px;
   margin-top: 2px;
 }
 
 .desk-preset-chip {
-  height: 25px;
+  height: 28px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--border-hairline);
-  background: var(--bg-subtle);
+  background: var(--bg-inset);
   color: var(--ink-secondary);
   font-size: 11px;
   font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
@@ -9951,7 +10024,7 @@ body.kapsul-overlay-mode #root {
 .desk-preset-chip.active {
   background: var(--ink-primary);
   border-color: var(--ink-primary);
-  color: var(--bg-root);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -9961,7 +10034,7 @@ body.kapsul-overlay-mode #root {
   gap: 2px;
   padding: 2px;
   border-radius: 7px;
-  background: var(--bg-subtle);
+  background: var(--bg-inset);
   border: 1px solid var(--border-hairline);
   margin-top: 2px;
 }
@@ -9969,7 +10042,7 @@ body.kapsul-overlay-mode #root {
 .desk-seg-group button {
   flex: 1;
   min-width: 0;
-  height: 24px;
+  height: 25px;
   padding: 0 6px;
   border: none;
   border-radius: 5px;
@@ -9994,7 +10067,7 @@ body.kapsul-overlay-mode #root {
 
 .desk-seg-group button.active {
   background: var(--ink-primary);
-  color: var(--bg-root);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -10012,11 +10085,11 @@ body.kapsul-overlay-mode #root {
 }
 
 .desk-icon-pick-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   border: 1px solid var(--border-hairline);
-  background: var(--bg-subtle);
+  background: var(--bg-inset);
   color: var(--ink-secondary);
   display: inline-flex;
   align-items: center;
@@ -10034,7 +10107,7 @@ body.kapsul-overlay-mode #root {
 .desk-icon-pick-btn.active {
   background: var(--ink-primary);
   border-color: var(--ink-primary);
-  color: var(--bg-root);
+  color: var(--accent-ink);
 }
 
 .desk-style-footer {
@@ -10043,6 +10116,55 @@ body.kapsul-overlay-mode #root {
   gap: 6px;
   padding-top: 4px;
   border-top: 1px solid var(--border-hairline);
+}
+
+.desk-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+
+.desk-preset-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  flex-shrink: 0;
+}
+
+.desk-snap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.desk-snap-btn {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--ink-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.desk-snap-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+  background: var(--bg-card-hover);
+}
+
+.desk-snap-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Live Desktop Preview Mirrors of Group Personalization */

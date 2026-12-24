@@ -68,6 +68,15 @@ describe('Tauri kapsulBridge adapter', () => {
     await api.groups.getState();
     expect(invoke).toHaveBeenCalledWith('groups_get_state', undefined);
 
+    await api.groups.openCustomize('grp-1');
+    expect(invoke).toHaveBeenCalledWith('groups_open_customize', { groupId: 'grp-1' });
+
+    await api.groups.takePendingCustomize();
+    expect(invoke).toHaveBeenCalledWith('groups_take_pending_customize', undefined);
+
+    await api.groups.pickFiles();
+    expect(invoke).toHaveBeenCalledWith('groups_pick_files', undefined);
+
     await api.updater.check();
     expect(invoke).toHaveBeenCalledWith('updater_check', undefined);
 

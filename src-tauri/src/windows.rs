@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use kapsul_core::UsageSamplingMode;
 use kapsul_win32::icon_extractor::clear_icon_cache;
+use kapsul_win32::overlay_bridge::get_primary_monitor_work_area;
 use kapsul_win32::wallpaper::invalidate_wallpaper_cache;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -167,38 +168,29 @@ fn attach_main_window_handlers(win: &WebviewWindow) {
     });
 }
 
-/// Ensures the transparent `#overlay` window exists, matches current work area/DPI,
-/// and is attached to the native Win32 bridge.
+/// Ensures the transparent `#overlay` window exists, matches current physical work area/DPI,
+/// and is attached to the native Win32 bridge without ever activating or flashing window chrome.
 pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize, String> {
-    let snapshot = state
-        .desktop_icons
-        .read_state()
-        .map_err(|e| format!("read desktop metrics failed: {e}"))?;
-    let scale = if snapshot.dpi >= 96 {
-        f64::from(snapshot.dpi) / 96.0
-    } else {
-        1.0
-    };
-    let work_x = f64::from(snapshot.work_x) / scale;
-    let work_y = f64::from(snapshot.work_y) / scale;
-    let work_w = (f64::from(snapshot.work_width) / scale).max(640.0);
-    let work_h = (f64::from(snapshot.work_height) / scale).max(400.0);
-
     if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        let _ = existing.set_position(tauri::LogicalPosition::new(work_x, work_y));
-        let _ = existing.set_size(tauri::LogicalSize::new(work_w, work_h));
         let hwnd = existing.hwnd().map_err(|e| e.to_string())?.0 as isize;
         return Ok(hwnd);
     }
 
+    let work = get_primary_monitor_work_area();
+    let scale = work.scale();
+    let init_w = (f64::from(work.work_width) / scale).max(640.0);
+    let init_h = (f64::from(work.work_height) / scale).max(400.0);
+
+    // Empty title prevents Windows DWM / Snap Assist / Alt-Tab helpers from ever surfacing a
+    // "Kapsul Desktop Overlay" label during drag or focus transitions.
     let win = WebviewWindowBuilder::new(
         app,
         OVERLAY_WINDOW_LABEL,
         WebviewUrl::App("index.html#overlay".into()),
     )
-    .title("Kapsul Desktop Overlay")
-    .position(work_x, work_y)
-    .inner_size(work_w, work_h)
+    .title("")
+    .position(0.0, 0.0)
+    .inner_size(init_w, init_h)
     .decorations(false)
     .transparent(true)
     .shadow(false)
@@ -214,22 +206,45 @@ pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize,
         .lock()
         .map_err(|_| "overlay lock poisoned".to_string())?;
     bridge.attach(hwnd).map_err(|e| e.to_string())?;
+    bridge
+        .resize_to_work_area(work)
+        .map_err(|e| e.to_string())?;
     bridge.set_regions(&[], None).map_err(|e| e.to_string())?;
 
     Ok(hwnd)
 }
 
+/// Resizes and repositions the live `#overlay` HWND in exact physical pixels after a
+/// display resolution, DPI scale, or taskbar work-area change.
+pub fn sync_overlay_bounds(app: &AppHandle, state: &AppState) {
+    if app.get_webview_window(OVERLAY_WINDOW_LABEL).is_none() {
+        return;
+    }
+    let work = get_primary_monitor_work_area();
+    if let Ok(bridge) = state.overlay.lock() {
+        let _ = bridge.resize_to_work_area(work);
+        let _ = bridge.send_to_bottom();
+    }
+}
+
 /// Shows or destroys the `#overlay` window based on `settings.desktop_groups_enabled` and group count.
+/// Never calls Tauri's activating `win.show()` on an existing overlay; uses Win32 `SW_SHOWNOACTIVATE`.
 pub fn sync_overlay_visibility(app: &AppHandle, state: &AppState) {
     let data = state.storage.load_user_data();
     let should_show = data.settings.desktop_groups_enabled && !data.desktop_groups.is_empty();
     if should_show {
+        let existed = app.get_webview_window(OVERLAY_WINDOW_LABEL).is_some();
         if ensure_overlay_window(app, state).is_ok() {
-            if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-                let _ = win.show();
-            }
-            if let Ok(bridge) = state.overlay.lock() {
-                let _ = bridge.send_to_bottom();
+            if !existed {
+                if let Ok(bridge) = state.overlay.lock() {
+                    let _ = bridge.show_no_activate();
+                }
+            } else if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+                if !win.is_visible().unwrap_or(true) {
+                    if let Ok(bridge) = state.overlay.lock() {
+                        let _ = bridge.show_no_activate();
+                    }
+                }
             }
         }
     } else {
@@ -240,4 +255,31 @@ pub fn sync_overlay_visibility(app: &AppHandle, state: &AppState) {
             let _ = win.destroy();
         }
     }
+}
+
+/// Opens (or focuses) the main window and directs it to the Desktop Groups customizer
+/// for `group_id` (persisted in `RuntimeFlags` so cold-start from tray also receives it).
+pub fn open_main_window_for_group_customize(app: &AppHandle, group_id: String) -> Result<(), String> {
+    let already_open = app.get_webview_window(MAIN_WINDOW_LABEL).is_some();
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut rt) = state.runtime.lock() {
+            rt.pending_customize_group_id = Some(group_id.clone());
+        }
+    }
+    create_or_show_main_window(app, false)?;
+    if already_open {
+        if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+            let _ = win.emit("groups:open-customize", &group_id);
+        }
+    } else {
+        let app_clone = app.clone();
+        let gid = group_id;
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            if let Some(w) = app_clone.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = w.emit("groups:open-customize", &gid);
+            }
+        });
+    }
+    Ok(())
 }

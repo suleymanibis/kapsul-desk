@@ -359,6 +359,16 @@ describe('Shared & Frontend Core Regression Suite', () => {
     ).toBe('visual-studio-code');
     expect(
       matchAppToUsage(
+        mk({
+          name: 'Microsoft Visual Studio Code (User)',
+          launchTarget: 'C:\\Users\\Dev\\Start Menu\\VSCode.lnk',
+          iconPath: 'C:\\Users\\Dev\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe,0',
+        }),
+        usageItems
+      )?.key
+    ).toBe('visual-studio-code');
+    expect(
+      matchAppToUsage(
         mk({ id: 'untracked', name: 'Blender', launchTarget: 'C:\\Blender\\blender.exe', installLocation: 'C:\\Blender' }),
         usageItems
       )

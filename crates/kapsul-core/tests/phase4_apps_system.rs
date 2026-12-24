@@ -347,6 +347,9 @@ fn usage_tracker_and_pc_health_and_uptime_notifier_work_end_to_end() {
     };
     assert!(match_app_to_usage(&active_app, &snap.items).is_some());
 
+    let now_ms = Utc::now().timestamp_millis();
+    let tracked_90d_ago = now_ms - 90 * 86_400_000;
+    let empty_ua = HashMap::new();
     let health = build_pc_health_summary(PcHealthBuildInput {
         apps: &[old_app, active_app],
         usage_items: &snap.items,
@@ -391,7 +394,10 @@ fn usage_tracker_and_pc_health_and_uptime_notifier_work_end_to_end() {
             custom_rules_loaded: None,
         }),
         last_junk_cleaned_at: None,
-        now_ms: Some(Utc::now().timestamp_millis()),
+        now_ms: Some(now_ms),
+        tracking_since_ms: Some(tracked_90d_ago),
+        running_processes: &[],
+        user_assist_last_used: &empty_ua,
     });
     assert_eq!(health.status, PcHealthStatus::Attention);
     assert_eq!(health.unused_heavy_apps.len(), 1);
@@ -430,4 +436,144 @@ fn usage_tracker_and_pc_health_and_uptime_notifier_work_end_to_end() {
 
     let _ = Local::now();
     let _ = BTreeMap::<String, AppUsageSummary>::new();
+}
+
+#[test]
+fn pc_health_prevents_false_60_day_unused_positives() {
+    let day_ms = 86_400_000i64;
+    let now_ms = chrono::DateTime::parse_from_rfc3339("2026-12-20T12:00:00Z")
+        .unwrap()
+        .timestamp_millis();
+
+    let make_heavy_app = |id: &str,
+                          name: &str,
+                          launch: &str,
+                          icon: Option<&str>,
+                          install_loc: Option<&str>,
+                          install_date: Option<&str>| InstalledApp {
+        id: id.into(),
+        name: name.into(),
+        publisher: "Publisher".into(),
+        version: "1.0".into(),
+        category: AppCategoryId::Productivity,
+        category_auto: AppCategoryId::Productivity,
+        category_overridden: false,
+        sources: vec![AppSource::Registry],
+        launch_target: launch.into(),
+        launch_type: AppLaunchType::Lnk,
+        install_location: install_loc.map(String::from),
+        icon_path: icon.map(String::from),
+        icon_data_url: None,
+        size_bytes: Some(1_200 * 1024 * 1024),
+        install_date: install_date.map(String::from),
+        is_game: false,
+        is_favorite: None,
+        platform_badge: None,
+        uninstall_string: None,
+        quiet_uninstall_string: None,
+        steam_app_id: None,
+        system_critical_level: SystemCriticalLevel::None,
+        system_critical_reason_key: None,
+    };
+
+    let running_app = make_heavy_app(
+        "discord",
+        "Discord",
+        "C:\\Users\\Test\\Start Menu\\Discord.lnk",
+        Some("C:\\Users\\Test\\AppData\\Local\\Discord\\app-1.0.9165\\Discord.exe,0"),
+        None,
+        Some("2024-01-10"),
+    );
+    let ua_recent_app = make_heavy_app(
+        "photoshop",
+        "Adobe Photoshop 2025",
+        "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Photoshop.lnk",
+        Some("C:\\Program Files\\Adobe\\Adobe Photoshop 2025\\Photoshop.exe"),
+        Some("C:\\Program Files\\Adobe\\Adobe Photoshop 2025"),
+        Some("2025-01-15"),
+    );
+    let recent_install = make_heavy_app(
+        "new-game",
+        "Brand New Game",
+        "steam://rungameid/99999",
+        None,
+        Some("D:\\Games\\BrandNewGame"),
+        Some("2026-12-10"),
+    );
+    let truly_stale = make_heavy_app(
+        "old-suite",
+        "Legacy Studio",
+        "C:\\Program Files\\LegacyStudio\\LegacyStudio.exe",
+        None,
+        Some("C:\\Program Files\\LegacyStudio"),
+        Some("2023-05-01"),
+    );
+    let unknown_short_window = make_heavy_app(
+        "unseen-yet",
+        "Unseen Editor",
+        "C:\\Program Files\\UnseenEditor\\Editor.exe",
+        None,
+        Some("C:\\Program Files\\UnseenEditor"),
+        Some("2024-03-01"),
+    );
+
+    let running = vec![(
+        "discord".to_string(),
+        "c:\\users\\test\\appdata\\local\\discord\\app-1.0.9165\\discord.exe".to_string(),
+    )];
+    let mut ua = HashMap::new();
+    ua.insert(
+        "c:\\program files\\adobe\\adobe photoshop 2025\\photoshop.exe".to_string(),
+        now_ms - 2 * day_ms,
+    );
+    ua.insert(
+        "c:\\program files\\legacystudio\\legacystudio.exe".to_string(),
+        now_ms - 80 * day_ms,
+    );
+
+    let apps = vec![
+        running_app,
+        ua_recent_app,
+        recent_install,
+        truly_stale,
+        unknown_short_window,
+    ];
+
+    let short_track_summary = build_pc_health_summary(PcHealthBuildInput {
+        apps: &apps,
+        usage_items: &[],
+        startup_apps: &[],
+        junk_scan: None,
+        last_junk_cleaned_at: None,
+        now_ms: Some(now_ms),
+        tracking_since_ms: Some(now_ms - 5 * day_ms),
+        running_processes: &running,
+        user_assist_last_used: &ua,
+    });
+    let ids: Vec<&str> = short_track_summary
+        .unused_heavy_apps
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
+    assert_eq!(ids, vec!["old-suite"]);
+    assert_eq!(short_track_summary.unused_heavy_apps[0].days_since_used, Some(80));
+
+    let long_track_summary = build_pc_health_summary(PcHealthBuildInput {
+        apps: &apps,
+        usage_items: &[],
+        startup_apps: &[],
+        junk_scan: None,
+        last_junk_cleaned_at: None,
+        now_ms: Some(now_ms),
+        tracking_since_ms: Some(now_ms - 90 * day_ms),
+        running_processes: &running,
+        user_assist_last_used: &ua,
+    });
+    let mut long_ids: Vec<&str> = long_track_summary
+        .unused_heavy_apps
+        .iter()
+        .map(|a| a.id.as_str())
+        .collect();
+    long_ids.sort();
+    assert_eq!(long_ids, vec!["old-suite", "unseen-yet"]);
 }

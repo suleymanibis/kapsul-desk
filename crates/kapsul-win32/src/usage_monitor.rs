@@ -44,29 +44,73 @@ pub fn sample_processes_win32(include_gpu: bool) -> RawSamplePayload {
         QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+        EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow,
+        GetWindowThreadProcessId, IsWindowVisible,
     };
     use windows::core::PWSTR;
 
-    // 1. Foreground window PID
+    /// For UWP windows hosted inside `ApplicationFrameHost.exe`, resolves the real child
+    /// `CoreWindow` process PID so daily-used Store/UWP apps (WhatsApp, Spotify, etc.)
+    /// are credited instead of the ignored `ApplicationFrameHost` wrapper.
+    unsafe fn resolve_real_window_pid(hwnd: HWND) -> u32 {
+        let mut host_pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut host_pid));
+        if host_pid == 0 {
+            return 0;
+        }
+        let mut cls_buf = [0u16; 64];
+        let cls_len = GetClassNameW(hwnd, &mut cls_buf);
+        let is_uwp_frame = cls_len > 0
+            && String::from_utf16_lossy(&cls_buf[..cls_len as usize]) == "ApplicationFrameWindow";
+        if !is_uwp_frame {
+            return host_pid;
+        }
+        struct ChildSearch {
+            host_pid: u32,
+            found_pid: u32,
+        }
+        unsafe extern "system" fn enum_child(child: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam.0 as *mut ChildSearch);
+            let mut cpid = 0u32;
+            GetWindowThreadProcessId(child, Some(&mut cpid));
+            if cpid != 0 && cpid != ctx.host_pid {
+                ctx.found_pid = cpid;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut search = ChildSearch {
+            host_pid,
+            found_pid: 0,
+        };
+        let _ = EnumChildWindows(
+            hwnd,
+            Some(enum_child),
+            LPARAM((&mut search as *mut ChildSearch) as isize),
+        );
+        if search.found_pid != 0 {
+            search.found_pid
+        } else {
+            host_pid
+        }
+    }
+
+    // 1. Foreground window PID (UWP-aware)
     let fg_pid = unsafe {
         let fg = GetForegroundWindow();
         if !fg.is_invalid() && !fg.0.is_null() {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(fg, Some(&mut pid));
-            pid
+            resolve_real_window_pid(fg)
         } else {
             0
         }
     };
 
-    // 2. Collect PIDs that own a visible top-level window
+    // 2. Collect PIDs that own a visible top-level window (including UWP child PIDs)
     let mut window_pids: HashSet<u32> = HashSet::new();
     unsafe extern "system" fn enum_visible_pids(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if unsafe { IsWindowVisible(hwnd) }.as_bool() {
             let set = unsafe { &mut *(lparam.0 as *mut HashSet<u32>) };
-            let mut pid = 0u32;
-            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            let pid = unsafe { resolve_real_window_pid(hwnd) };
             if pid != 0 {
                 set.insert(pid);
             }
@@ -312,6 +356,230 @@ pub fn sample_processes_win32(_include_gpu: bool) -> RawSamplePayload {
         procs: Vec::new(),
         gpu_by_pid: HashMap::new(),
     }
+}
+
+fn rot13_ascii(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            'a'..='m' | 'A'..='M' => ((c as u8) + 13) as char,
+            'n'..='z' | 'N'..='Z' => ((c as u8) - 13) as char,
+            _ => c,
+        })
+        .collect()
+}
+
+/// Converts a Windows `FILETIME` (100-ns ticks since 1601-01-01 UTC) to Unix epoch milliseconds.
+fn filetime_to_unix_ms(ft: u64) -> Option<i64> {
+    const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+    if ft <= EPOCH_DIFF_100NS {
+        return None;
+    }
+    let unix_ms = (ft - EPOCH_DIFF_100NS) / 10_000;
+    // Sanity bounds: year 2000..2100
+    const MIN_MS: u64 = 946_684_800_000;
+    const MAX_MS: u64 = 4_102_444_800_000;
+    if !(MIN_MS..=MAX_MS).contains(&unix_ms) {
+        return None;
+    }
+    Some(unix_ms as i64)
+}
+
+/// Reads Windows Explorer's read-only `HKCU\...\Explorer\UserAssist\*\Count` launch history
+/// (zero admin privileges, zero subprocesses) and returns a map of lowercase decoded path/AUMID
+/// to most-recent launch timestamp in Unix milliseconds.
+#[cfg(windows)]
+pub fn read_windows_user_assist_last_used() -> HashMap<String, i64> {
+    use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, REG_BINARY, RegCloseKey, RegEnumKeyExW, RegEnumValueW,
+        RegOpenKeyExW,
+    };
+    use windows::core::{PCWSTR, PWSTR};
+
+    let mut out: HashMap<String, i64> = HashMap::new();
+    let root_wide: Vec<u16> =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\UserAssist"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+    let mut root_key = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(root_wide.as_ptr()), 0, KEY_READ, &mut root_key) }
+        .is_err()
+    {
+        return out;
+    }
+
+    let mut sub_idx = 0u32;
+    let mut sub_buf = [0u16; 256];
+    loop {
+        let mut sub_len = sub_buf.len() as u32;
+        let rc = unsafe {
+            RegEnumKeyExW(
+                root_key,
+                sub_idx,
+                PWSTR(sub_buf.as_mut_ptr()),
+                &mut sub_len,
+                None,
+                PWSTR::null(),
+                None,
+                None,
+            )
+        };
+        if rc == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        sub_idx += 1;
+        if rc.is_err() || sub_len == 0 {
+            continue;
+        }
+
+        let guid_name = String::from_utf16_lossy(&sub_buf[..sub_len as usize]);
+        let count_path: Vec<u16> = format!("{guid_name}\\Count")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut count_key = HKEY::default();
+        if unsafe { RegOpenKeyExW(root_key, PCWSTR(count_path.as_ptr()), 0, KEY_READ, &mut count_key) }
+            .is_err()
+        {
+            continue;
+        }
+
+        let mut val_idx = 0u32;
+        let mut name_buf = [0u16; 1024];
+        let mut data_buf = [0u8; 128];
+        loop {
+            let mut name_len = name_buf.len() as u32;
+            let mut data_len = data_buf.len() as u32;
+            let mut val_type = 0u32;
+            let vrc = unsafe {
+                RegEnumValueW(
+                    count_key,
+                    val_idx,
+                    PWSTR(name_buf.as_mut_ptr()),
+                    &mut name_len,
+                    None,
+                    Some(&mut val_type),
+                    Some(data_buf.as_mut_ptr()),
+                    Some(&mut data_len),
+                )
+            };
+            if vrc == ERROR_NO_MORE_ITEMS {
+                break;
+            }
+            val_idx += 1;
+            if vrc.is_err() || val_type != REG_BINARY.0 || data_len < 68 || name_len == 0 {
+                continue;
+            }
+            // Windows 7/10/11 UserAssist V5 struct: bytes 60..68 store the 64-bit FILETIME last-run timestamp.
+            let ft = u64::from_le_bytes([
+                data_buf[60],
+                data_buf[61],
+                data_buf[62],
+                data_buf[63],
+                data_buf[64],
+                data_buf[65],
+                data_buf[66],
+                data_buf[67],
+            ]);
+            let Some(ts_ms) = filetime_to_unix_ms(ft) else {
+                continue;
+            };
+            let encoded = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+            let decoded = rot13_ascii(&encoded).trim().to_lowercase();
+            if decoded.is_empty() || decoded.starts_with("ueme_") {
+                continue;
+            }
+            let entry = out.entry(decoded).or_insert(ts_ms);
+            if ts_ms > *entry {
+                *entry = ts_ms;
+            }
+        }
+        let _ = unsafe { RegCloseKey(count_key) };
+    }
+
+    let _ = unsafe { RegCloseKey(root_key) };
+    out
+}
+
+#[cfg(not(windows))]
+pub fn read_windows_user_assist_last_used() -> HashMap<String, i64> {
+    HashMap::new()
+}
+
+/// Lists all currently running processes as `(exe_stem_lower, full_image_path_lower)`
+/// so active apps (even tray/background helpers) are never falsely flagged as unused.
+#[cfg(windows)]
+pub fn list_running_process_images() -> Vec<(String, String)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    let mut out = Vec::new();
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return out;
+    };
+    let mut pe = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut path_buf = vec![0u16; 1024];
+
+    if unsafe { Process32FirstW(snap, &mut pe).is_ok() } {
+        loop {
+            let pid = pe.th32ProcessID;
+            if pid > 4 {
+                let len = pe
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(pe.szExeFile.len());
+                let raw = String::from_utf16_lossy(&pe.szExeFile[..len]).to_ascii_lowercase();
+                let stem = raw.strip_suffix(".exe").unwrap_or(&raw).to_string();
+                let mut img = String::new();
+                if let Ok(handle) =
+                    unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+                {
+                    let mut plen = path_buf.len() as u32;
+                    if unsafe {
+                        QueryFullProcessImageNameW(
+                            handle,
+                            PROCESS_NAME_WIN32,
+                            PWSTR(path_buf.as_mut_ptr()),
+                            &mut plen,
+                        )
+                        .is_ok()
+                    } && plen > 0
+                    {
+                        img = String::from_utf16_lossy(&path_buf[..plen as usize])
+                            .to_ascii_lowercase();
+                    }
+                    let _ = unsafe { CloseHandle(handle) };
+                }
+                if !stem.is_empty() {
+                    out.push((stem, img));
+                }
+            }
+            if unsafe { Process32NextW(snap, &mut pe).is_err() } {
+                break;
+            }
+        }
+    }
+    let _ = unsafe { CloseHandle(snap) };
+    out
+}
+
+#[cfg(not(windows))]
+pub fn list_running_process_images() -> Vec<(String, String)> {
+    Vec::new()
 }
 
 #[cfg(test)]

@@ -251,8 +251,9 @@ fn start_display_listener_win32(
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
         GetMessageW, GetSystemMetrics, GetWindowLongPtrW, MSG, PostQuitMessage, RegisterClassW,
-        SM_CXSCREEN, SM_CYSCREEN, SetWindowLongPtrW, TranslateMessage, WM_CLOSE, WM_DESTROY,
-        WM_DISPLAYCHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+        SM_CXSCREEN, SM_CYSCREEN, SPI_SETWORKAREA, SetWindowLongPtrW, TranslateMessage, WM_CLOSE,
+        WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_SETTINGCHANGE, WNDCLASSW,
+        WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows::core::PCWSTR;
 
@@ -268,7 +269,16 @@ fn start_display_listener_win32(
     ) -> LRESULT {
         let user_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const DisplayCbBox;
         match msg {
-            WM_DISPLAYCHANGE => {
+            WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                if !user_ptr.is_null() {
+                    let cb_box = unsafe { &*user_ptr };
+                    let w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+                    let h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+                    (cb_box.cb)(w, h);
+                }
+                LRESULT(0)
+            }
+            WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => {
                 if !user_ptr.is_null() {
                     let cb_box = unsafe { &*user_ptr };
                     let w = unsafe { GetSystemMetrics(SM_CXSCREEN) };

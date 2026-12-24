@@ -16,7 +16,6 @@ import type {
   JunkCleanResult,
   JunkScanResult,
   NamedDesktopGroupProfile,
-  NamedZoneProfile,
   PcHealthSummary,
   SystemTelemetry,
   UndoRedoStatus,
@@ -602,8 +601,8 @@ export function App() {
   const [paletteEditFrequent, setPaletteEditFrequent] = useState(false);
   const [palettePinnedIds, setPalettePinnedIds] = useState<string[] | null>(null);
   const [usageSnapshotItems, setUsageSnapshotItems] = useState<AppUsageSummary[]>([]);
-  const [savedProfiles, setSavedProfiles] = useState<NamedZoneProfile[]>([]);
   const [savedGroupProfiles, setSavedGroupProfiles] = useState<NamedDesktopGroupProfile[]>([]);
+  const [focusGroupRequest, setFocusGroupRequest] = useState<{ groupId: string; nonce: number } | null>(null);
   const [healthSummary, setHealthSummary] = useState<PcHealthSummary | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
   const [folderJumpPath, setFolderJumpPath] = useState<string | null>(null);
@@ -747,11 +746,9 @@ export function App() {
 
   const loadProfiles = useCallback(async () => {
     try {
-      const [zoneList, groupList] = await Promise.all([
-        window.kapsul.zones.listProfiles().catch(() => [] as NamedZoneProfile[]),
-        window.kapsul.groups.listProfiles().catch(() => [] as NamedDesktopGroupProfile[]),
-      ]);
-      setSavedProfiles(zoneList);
+      const groupList = await window.kapsul.groups
+        .listProfiles()
+        .catch(() => [] as NamedDesktopGroupProfile[]);
       setSavedGroupProfiles(groupList);
     } catch {
       // ignore
@@ -991,13 +988,18 @@ export function App() {
         `Anti-Scramble: ${info.restoredIcons}`
       );
     });
-    const unsubProfileSwitched = window.kapsul.zones.onProfileSwitched((info) => {
-      void loadSettingsAndWatch();
-      void loadProfiles();
-      if (info.profileName) {
-        showToast(`${info.profileName} · ${info.positionedCount ?? 0}`);
-      }
-    });
+    const openGroupCustomize = (groupId: string) => {
+      if (!groupId) return;
+      setActiveTab('desktop');
+      setFocusGroupRequest({ groupId, nonce: Date.now() });
+    };
+    const unsubOpenCustomize = window.kapsul.groups.onOpenCustomize?.(openGroupCustomize);
+    void window.kapsul.groups
+      .takePendingCustomize?.()
+      .then((pendingId) => {
+        if (pendingId) openGroupCustomize(pendingId);
+      })
+      .catch(() => {});
     const unsubSettings = window.kapsul.settings.onChanged(() => {
       void loadSettingsAndWatch();
     });
@@ -1040,7 +1042,7 @@ export function App() {
       unsubWatch();
       unsubFolderWatch();
       unsubAntiScramble();
-      unsubProfileSwitched();
+      unsubOpenCustomize?.();
       unsubSettings();
       unsubUpdater();
       unsubUndoRedo?.();
@@ -1178,15 +1180,6 @@ export function App() {
 
   const handleSetTheme = (nextTheme: AppTheme) => {
     void handleUpdateSettings({ theme: nextTheme });
-  };
-
-  const handleApplyPaletteProfile = async (profileId: string) => {
-    const res = await window.kapsul.zones.applyProfile(profileId);
-    if (res.ok && res.profileName) {
-      showToast(ui.profileSwitched(res.profileName));
-    } else if (res.error) {
-      showToast(res.error, 'error');
-    }
   };
 
   const handleApplyPaletteGroupProfile = async (profileId: string) => {
@@ -1717,6 +1710,7 @@ export function App() {
                 watchStatus={watchStatus}
                 antiScrambleStatus={antiScrambleStatus}
                 loading={desktopLoading}
+                focusGroupRequest={focusGroupRequest}
                 onRefresh={handleDesktopRefresh}
                 onUpdateSettings={handleUpdateSettings}
                 onRestoreIconsNow={handleRestoreIconsNow}
@@ -1825,7 +1819,6 @@ export function App() {
             frequentApps={frequentApps}
             isCustomFrequent={palettePinnedIds !== null}
             icons={icons}
-            profiles={savedProfiles}
             groupProfiles={savedGroupProfiles}
             resolvedTheme={resolvedTheme}
             onClose={() => {
@@ -1834,7 +1827,6 @@ export function App() {
             }}
             onLaunchApp={(app) => void handleLaunchApp(app)}
             onSavePinnedApps={(ids) => void handleSavePinnedApps(ids)}
-            onApplyProfile={(profileId) => void handleApplyPaletteProfile(profileId)}
             onApplyGroupProfile={(profileId) => void handleApplyPaletteGroupProfile(profileId)}
             onNavigate={setActiveTab}
             onQuickAction={(act) => void handlePaletteQuickAction(act)}

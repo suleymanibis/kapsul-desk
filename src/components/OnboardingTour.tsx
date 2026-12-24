@@ -124,27 +124,27 @@ const TOUR_STEPS: TourStep[] = [
     preferredPlacement: 'bottom',
     copy: {
       tr: {
-        title: 'Masaüstü Grupları, Bölgeler & Klasörle',
+        title: 'Masaüstü Grupları & Klasörle',
         body: 'Üst şeritten cam grup pencereleri ve Yapılacaklar/Hava Durumu widgetları ekle; sağdaki Grup, Düzenler ve Ayarlar sekmelerinden şablon, özel profil ve görünümü sade biçimde yönet.',
       },
       en: {
-        title: 'Desktop Groups, Zones & Folders',
+        title: 'Desktop Groups & Folders',
         body: 'Add frosted group windows and To-Do/Weather widgets from the top bar, and manage templates, custom profiles, and options cleanly inside the right inspector tabs.',
       },
       de: {
-        title: 'Desktop-Gruppen, Zonen & Ordner',
+        title: 'Desktop-Gruppen & Ordner',
         body: 'Erstelle Gruppenfenster sowie Aufgaben-/Wetter-Widgets oben und verwalte Vorlagen, eigene Profile und Optionen übersichtlich in den rechten Inspektor-Tabs.',
       },
       es: {
-        title: 'Grupos, zonas y carpetas del escritorio',
+        title: 'Grupos y carpetas del escritorio',
         body: 'Añade ventanas de grupo y widgets de tareas o clima desde la barra superior, y gestiona plantillas, perfiles y opciones en las pestañas del panel derecho.',
       },
       fr: {
-        title: 'Groupes, zones et dossiers du bureau',
+        title: 'Groupes et dossiers du bureau',
         body: 'Ajoutez des groupes floutés et widgets Tâches/Météo depuis la barre supérieure, et gérez modèles, profils et options dans les onglets du panneau droit.',
       },
       pt: {
-        title: 'Grupos, zonas e pastas na Área de Trabalho',
+        title: 'Grupos e pastas na Área de Trabalho',
         body: 'Adicione janelas de grupo e widgets de Tarefas/Clima pela barra superior e gerencie modelos, perfis e opções nas abas organizadas do inspetor à direita.',
       },
     },

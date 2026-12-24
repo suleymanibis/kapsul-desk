@@ -11,7 +11,6 @@ import {
   FolderTree,
   Grid2x2,
   Info,
-  Layers,
   LayoutGrid,
   MonitorCog,
   Moon,
@@ -27,7 +26,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AppLanguage, InstalledApp, NamedDesktopGroupProfile, NamedZoneProfile } from '@shared/types';
+import type { AppLanguage, InstalledApp, NamedDesktopGroupProfile } from '@shared/types';
 import type { ActiveTab } from './TitleBar';
 import { CATEGORY_I18N, getLocaleTag } from '../i18n';
 import { getInitials, normalizeTurkishSearch } from '../utils/format';
@@ -48,13 +47,11 @@ export interface CommandPaletteProps {
   frequentApps: InstalledApp[];
   isCustomFrequent: boolean;
   icons: Record<string, string>;
-  profiles: NamedZoneProfile[];
   groupProfiles?: NamedDesktopGroupProfile[];
   resolvedTheme: 'dark' | 'light';
   onClose: () => void;
   onLaunchApp: (app: InstalledApp) => void;
   onSavePinnedApps: (ids: string[] | null) => void;
-  onApplyProfile: (profileId: string) => void;
   onApplyGroupProfile?: (profileId: string) => void;
   onNavigate: (tab: ActiveTab) => void;
   onQuickAction: (action: CommandPaletteQuickAction) => void;
@@ -454,13 +451,11 @@ export function CommandPalette({
   frequentApps,
   isCustomFrequent,
   icons,
-  profiles,
   groupProfiles = [],
   resolvedTheme,
   onClose,
   onLaunchApp,
   onSavePinnedApps,
-  onApplyProfile,
   onApplyGroupProfile,
   onNavigate,
   onQuickAction,
@@ -667,7 +662,7 @@ export function CommandPalette({
   }, [ui, onNavigate, onQuickAction, resolvedTheme]);
 
   const profileEntries = useMemo<PaletteEntry[]>(() => {
-    const groupItems: PaletteEntry[] = groupProfiles.map((profile) => {
+    return groupProfiles.map((profile) => {
       const count = profile.groups.length;
       return {
         id: `group-profile:${profile.id}`,
@@ -679,19 +674,7 @@ export function CommandPalette({
         onSelect: () => onApplyGroupProfile?.(profile.id),
       };
     });
-
-    const zoneItems: PaletteEntry[] = profiles.map((profile) => ({
-      id: `profile:${profile.id}`,
-      group: 'profiles',
-      label: profile.name,
-      meta: ui.zoneProfileMeta(profile.zones.length),
-      icon: <Layers size={14} />,
-      keywords: `${profile.name} ${profile.patternId} profile profil bolge zone masaustu desktop`,
-      onSelect: () => onApplyProfile(profile.id),
-    }));
-
-    return [...groupItems, ...zoneItems];
-  }, [groupProfiles, ui, onApplyGroupProfile, onApplyProfile, profiles]);
+  }, [groupProfiles, ui, onApplyGroupProfile]);
 
   const groupedResults = useMemo(() => {
     const trimmed = query.trim();

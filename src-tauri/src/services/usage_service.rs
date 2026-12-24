@@ -186,4 +186,11 @@ impl UsageService {
             st.reset();
         }
     }
+
+    pub fn earliest_tracked_ms(&self) -> Option<i64> {
+        self.store
+            .lock()
+            .ok()
+            .and_then(|mut st| st.earliest_tracked_ms())
+    }
 }

@@ -20,6 +20,7 @@ use kapsul_core::{
     compute_zone_layout_plan, is_ignored_desktop_entry_name, now_iso,
     redo_history_transaction, undo_history_transaction,
 };
+use kapsul_win32::overlay_bridge::get_primary_monitor_work_area;
 use kapsul_win32::paths::get_known_windows_paths;
 use kapsul_win32::shell_links::{read_url_shortcut_target, resolve_shortcut_targets_batch};
 use kapsul_win32::system_icons::{
@@ -37,7 +38,10 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::state::AppState;
 use crate::tray::refresh_tray_menu;
-use crate::windows::{ensure_overlay_window, sync_overlay_visibility};
+use crate::windows::{
+    OVERLAY_WINDOW_LABEL, ensure_overlay_window, open_main_window_for_group_customize,
+    sync_overlay_visibility,
+};
 
 fn get_desktop_dirs() -> (PathBuf, PathBuf) {
     let user = PathBuf::from(get_known_windows_paths().desktop);
@@ -46,25 +50,14 @@ fn get_desktop_dirs() -> (PathBuf, PathBuf) {
     (user, public)
 }
 
-pub fn get_primary_work_area_dips(state: &AppState) -> WorkAreaRect {
-    if let Ok(snap) = state.desktop_icons.read_state() {
-        let scale = if snap.dpi >= 96 {
-            f64::from(snap.dpi) / 96.0
-        } else {
-            1.0
-        };
-        return WorkAreaRect {
-            x: (f64::from(snap.work_x) / scale).round() as i32,
-            y: (f64::from(snap.work_y) / scale).round() as i32,
-            width: ((f64::from(snap.work_width) / scale).round() as i32).max(640),
-            height: ((f64::from(snap.work_height) / scale).round() as i32).max(400),
-        };
-    }
+pub fn get_primary_work_area_dips(_state: &AppState) -> WorkAreaRect {
+    let work = get_primary_monitor_work_area();
+    let scale = work.scale();
     WorkAreaRect {
-        x: 0,
-        y: 0,
-        width: 1920,
-        height: 1032,
+        x: (f64::from(work.work_x) / scale).round() as i32,
+        y: (f64::from(work.work_y) / scale).round() as i32,
+        width: ((f64::from(work.work_width) / scale).round() as i32).max(640),
+        height: ((f64::from(work.work_height) / scale).round() as i32).max(400),
     }
 }
 
@@ -1996,12 +1989,46 @@ pub fn groups_sync_regions(
     if !data.settings.desktop_groups_enabled {
         return Ok(());
     }
-    let _ = ensure_overlay_window(&app, &state)?;
+    if app.get_webview_window(OVERLAY_WINDOW_LABEL).is_none() {
+        let _ = ensure_overlay_window(&app, &state)?;
+    }
     let bridge = state
         .overlay
         .lock()
         .map_err(|_| "overlay lock poisoned".to_string())?;
     bridge.set_regions(&rects, None).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn groups_open_customize(app: AppHandle, group_id: String) -> Result<(), String> {
+    open_main_window_for_group_customize(&app, group_id)
+}
+
+#[tauri::command]
+pub fn groups_take_pending_customize(state: State<'_, AppState>) -> Option<String> {
+    state
+        .runtime
+        .lock()
+        .ok()
+        .and_then(|mut rt| rt.pending_customize_group_id.take())
+}
+
+#[tauri::command]
+pub async fn groups_pick_files(app: AppHandle) -> Result<Vec<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_files(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let paths = rx
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|fp| fp.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    Ok(paths)
 }
 
 #[tauri::command]

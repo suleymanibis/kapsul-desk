@@ -1,10 +1,10 @@
 # STATE.md — Kapsül Mevcut Durum
 
-**Son Sürüm:** `v2.0.1-alpha` (Pre-release, Rust/Tauri v2, NSIS Setup `.exe` + Portable `.exe` + Store `.appx` (`2.0.0.9001`) + `SHA256SUMS.txt`; son kararlı `latest` sürüm: `v1.9.18`)
+**Son Sürüm:** `v2.0.1` (Kararlı, Rust/Tauri v2, NSIS Setup `.exe` + Portable `.exe` + Store `.appx` (`2.0.1.0`) + `SHA256SUMS.txt`)
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`)
 **WinGet PR:** `microsoft/winget-pkgs#503465`
-**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 9/9 Vitest · `npm run build` 0 uyarı · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 68/68 geçti (56 `kapsul-core` + 11 `kapsul-win32` + 1 `kapsul-desk` = toplam **77/77**)
+**Test Durumu:** `npm run typecheck` 0 hata · `npm test` 9/9 Vitest · `npm run build` 0 uyarı · `cargo clippy --workspace --all-targets -- -D warnings` 0 uyarı · `cargo test --workspace` 71/71 geçti (58 `kapsul-core` + 12 `kapsul-win32` + 1 `kapsul-desk` = toplam **80/80**)
 
 ## Tamamlananlar (v1.0 → v1.9.18)
 - **Masaüstü Grup Pencereleri (Fences modu):** Tek katmanlı şeffaf overlay (`#overlay`), çift yönlü sürükle-bırak, 24px ızgara hizalama, çakışma önleme / elastik kaydırma, Windows sistem ikonları, 5 dosya grubu sınırı.
@@ -79,6 +79,19 @@
   - Güncelleyici: ön sürüm/kararlı kanal ayrımı, çapraz mod asset yedeği kaldırımı, PE başlık + 2 MB / 256 MB boyut sınırı, hop-bazlı HTTPS yönlendirme güveni, fail-closed `SHA256SUMS.txt`, saf Rust `--apply-portable-update` (geri alma + yeniden başlatma), Win32 `ShellExecuteW` UAC kurulumu, 4 parçalı APPX eşleme (`2.0.1-alpha` → `2.0.0.9001`, `2.0.1` → `2.0.1.0`), 6 dilde Store 10.2.5 uyumu.
   - UI & Performans: `TitleBar` sürükleme (`core:window:allow-start-dragging`), native Tauri OS sürükle-bırak + DPI DIP dönüşümü, `LiveDesktopPreview` DPI düzeltmesi, `App` lazy-loading (`591.70 kB` → `107.74 kB`, `-81.8%`), `#overlay` ayrıştırma (`312.89 kB` → `101.97 kB`, `-67.4%`), `--autostart` boşta RAM `8.07 MB` → `3.52 MB` (`-56.4%`), Portable `9.50 MB`, Store APPX `4.15 MB`, `KAPSUL_SMOKE_TEST=1` `33 ms`, `--spike` `668 ms`.
 
+- **v2.0.1-alpha Ayarlar Sekmesi Düzeltmeleri (`51f7221`, TAMAMLANDI):**
+  - `Alt+Space` kapalıyken çerçevesiz pencerede açılan Win32 sol üst sistem menüsü `SetWindowSubclass` (`WM_SYSCOMMAND` / `SC_KEYMENU`) + JS `keydown` ile kapatıldı; `global_palette_shortcut` varsayılanı `.unwrap_or(false)` yapıldı.
+  - Varsayılan silme modu (`defaultCleanMode`) Disk Analizi sekmesine de (`clean_analyzed_files` + kalıcı silme onay modalı) bağlandı, `CleanerView` `cleaning` reset hatası giderildi ve `.segmented button.active` kontrastı netleştirildi.
+  - `launchAtStartup` için açılışta `reconcile_auto_launch_on_startup_win32` (güncelleme/taşıma sonrası `HKCU\...\Run\Kapsul` onarımı, `DisabledByUser` korumalı) ve Windows login boot-race tepsi/overlay yeniden deneme döngüsü eklendi.
+  - PC Açık Kalma Bildirimleri için native Win32 `Shell_NotifyIconW` (`NIF_INFO`, Windows 10/11 Eylem Merkezi + uygulama ikonu) modülü (`crates/kapsul-win32/src/notifications.rs`) eklendi ve `uptime_test` async `spawn_blocking` ile bağlandı.
+  - Ayarlar sekmesinde `watchedDirs` yerelleştirilmiş metin sızıntısı, `anti_scramble` başlangıç çözünürlüğü, `backup_import` canlı servis senkronu ve buton hata yakalamaları giderildi (**79/79** test).
+
+- **v2.0.1 Kararlı Sürüm — Overlay/AppHangB1, DPI/Çözünürlük, Sürükle-Bırak, 60+ Gün Doğruluğu, Bölgeler Kaldırma & Grup UX Yenilemesi (TAMAMLANDI):**
+  - `overlay_bridge.rs` + `windows.rs` + `power_events.rs`: cross-thread AB-BA kilitlenmesi (`AppHangB1`) giderildi (`SWP_ASYNCWINDOWPOS` + `ShowWindowAsync`, `EVENT_SYSTEM_CAPTURESTART` fırtınası ve per-event thread spawn yerine tek birleştirici worker), `#overlay` pencere başlığı temizlendi ve `SW_SHOWNOACTIVATE` ile sürüklerken istenmeyen pencere/katman görünümü engellendi; zero-COM `get_primary_monitor_work_area()` + fiziksel piksel `resize_to_work_area()` + her zaman aktif `DisplayChangeListener` (`WM_DISPLAYCHANGE`/`WM_DPICHANGED`/`SPI_SETWORKAREA`) ile çözünürlük/DPI değişiminde tam ekran kapsama sağlandı.
+  - `DesktopOverlayApp.tsx` + `index.css`: iç ve harici sürükle-bırak için orta-nokta tabanlı kesin hedef konum hesabı, parlak yerleştirme çizgisi + hayalet slot önizlemesi ve manuel sıralamaya otomatik geçiş eklendi; `.desk-preset-chip`, `.desk-seg-group`, `.desk-subtab-bar`, `.desk-icon-pick-btn` içindeki tanımsız `--bg-root`/`--bg-subtle` değişkenleri `--accent-ink`/`--bg-inset` ile düzeltildi.
+  - `usage_monitor.rs` + `usage.rs` + `apps.rs` + `health.rs` + `shared/appHelpers.ts`: UWP `ApplicationFrameWindow` → `CoreWindow` PID çözümlemesi, salt-okunur Windows `UserAssist` geçmişi + aktif çalışan süreç eşleştirmesi + `iconPath`/çekirdek token iyileştirmesi + `< 60 gün` kurulum/izleme korumasıyla 60+ gün yanlış pozitifleri tamamen giderildi (`80/80` test).
+  - `DesktopView.tsx`, `tray.rs`, `CommandPalette.tsx`, `OnboardingTour.tsx`: Bölgeler (Zones) özelliği arayüz, tepsi, komut paleti ve turdan tamamen kaldırıldı (`DesktopZonesStudio.tsx` silindi; eski `state.json`/yedek alanları geriye uyumlu kaldı).
+  - `DesktopGroupsStudio.tsx` + `DesktopOverlayApp.tsx` + `ipc/desktop.rs`: Masaüstü → Gruplar özelleştirme alanı 3 temiz alt sekmeye (`Görünüm`, `Düzen`, `İçerik`) taşındı; görsel stil önizleme noktaları, 5 noktalı Hızlı Konum Hizalama, Hızlı Boyut önayarları, native dosya seçici (`+ Öğe Ekle`) ve Sistem İkonlarını Al düğmesi eklendi; masaüstü kapsül grubuna sağ tık → **Özelleştir** (`groups_open_customize`) 6 dilde bağlandı.
+
 ## Sıradaki Yapılacaklar
-- `v2.0.1-alpha` üzerinde 3 paketin (Portable, NSIS Setup, imzalı/Store APPX) kurulum/çalıştırma/kaldırma ve `v1.9.18` / `v2.0.1-alpha` → `v2.0.1` güncelleme akışlarının kullanıcı tarafından doğrulanması.
-- Tüm nihai çıkış koşulları doğrulandığında `v2.0.1` (`APPX 2.0.1.0`) kararlı `latest` sürümünün yayınlanması.
+- `v2.0.1` yayın sonrası kullanıcı geri bildirimleri, Microsoft Store (`2.0.1.0`) ve WinGet paket güncellemesi takibi.

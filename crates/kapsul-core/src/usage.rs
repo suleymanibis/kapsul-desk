@@ -128,6 +128,57 @@ fn friendly_process_names() -> &'static HashMap<&'static str, &'static str> {
             ("kapsul-desk", "Kapsül"),
             ("totalcmd64", "Total Commander"),
             ("qbittorrent", "qBittorrent"),
+            ("zoom", "Zoom"),
+            ("ms-teams", "Microsoft Teams"),
+            ("teams", "Microsoft Teams"),
+            ("vivaldi", "Vivaldi"),
+            ("arc", "Arc"),
+            ("zen", "Zen Browser"),
+            ("thunderbird", "Mozilla Thunderbird"),
+            ("figma", "Figma"),
+            ("resolve", "DaVinci Resolve"),
+            ("capcut", "CapCut"),
+            ("gimp-2.10", "GIMP"),
+            ("krita", "Krita"),
+            ("audacity", "Audacity"),
+            ("notepad++", "Notepad++"),
+            ("sublime_text", "Sublime Text"),
+            ("windsurf", "Windsurf"),
+            ("zed", "Zed"),
+            ("goland64", "GoLand"),
+            ("phpstorm64", "PhpStorm"),
+            ("postman", "Postman"),
+            ("dbeaver", "DBeaver"),
+            ("githubdesktop", "GitHub Desktop"),
+            ("gitkraken", "GitKraken"),
+            ("robloxplayerbeta", "Roblox"),
+            ("eadesktop", "EA app"),
+            ("upc", "Ubisoft Connect"),
+            ("battle.net", "Battle.net"),
+            ("galaxyclient", "GOG Galaxy"),
+            ("playnite.desktopapp", "Playnite"),
+            ("lghub", "Logitech G HUB"),
+            ("logioptionsplus_ui", "Logi Options+"),
+            ("icue", "CORSAIR iCUE"),
+            ("msiafterburner", "MSI Afterburner"),
+            ("anydesk", "AnyDesk"),
+            ("teamviewer", "TeamViewer"),
+            ("parsec", "Parsec"),
+            ("sharex", "ShareX"),
+            ("everything", "Everything"),
+            ("acrobat", "Adobe Acrobat"),
+            ("acrord32", "Adobe Acrobat Reader"),
+            ("soffice.bin", "LibreOffice"),
+            ("bitwarden", "Bitwarden"),
+            ("1password", "1Password"),
+            ("keepassxc", "KeePassXC"),
+            ("protonvpn", "Proton VPN"),
+            ("nordvpn", "NordVPN"),
+            ("filezilla", "FileZilla"),
+            ("winscp", "WinSCP"),
+            ("mpv", "mpv"),
+            ("potplayermini64", "PotPlayer"),
+            ("idman", "Internet Download Manager"),
         ]
         .into_iter()
         .collect()
@@ -962,6 +1013,24 @@ impl UsageTrackerStore {
         self.last_sampled_at = None;
         self.dirty = true;
         self.flush_save(true);
+    }
+
+    /// Returns the earliest tracked date across all recorded usage buckets (as UTC epoch ms),
+    /// allowing PC Health to avoid falsely marking apps "60+ days unused" before 60 days of tracking exist.
+    pub fn earliest_tracked_ms(&mut self) -> Option<i64> {
+        self.ensure_loaded();
+        let mut earliest: Option<NaiveDate> = None;
+        for rec in self.records.values() {
+            for day_key in rec.daily.keys() {
+                if let Ok(d) = NaiveDate::parse_from_str(day_key, "%Y-%m-%d") {
+                    earliest = Some(match earliest {
+                        Some(prev) if prev <= d => prev,
+                        _ => d,
+                    });
+                }
+            }
+        }
+        earliest.and_then(|d| d.and_hms_opt(0, 0, 0).map(|dt| dt.and_utc().timestamp_millis()))
     }
 
     pub fn now_unix_ms() -> u64 {

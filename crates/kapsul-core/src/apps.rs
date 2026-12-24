@@ -651,8 +651,28 @@ fn normalize_usage_token(value: &str) -> String {
         .to_string()
 }
 
+fn normalize_core_app_token(value: &str) -> String {
+    static EDITION_RX: OnceLock<Regex> = OnceLock::new();
+    static YEAR_RX: OnceLock<Regex> = OnceLock::new();
+    let lower = turkish_lowercase(value).replace('ı', "i");
+    let no_year = YEAR_RX
+        .get_or_init(|| Regex::new(r"\b20[1-3]\d\b").expect("rx"))
+        .replace_all(&lower, " ");
+    let stripped = EDITION_RX
+        .get_or_init(|| {
+            Regex::new(
+                r"(?i)\b(desktop|client|launcher|browser|edition|professional|plus|community|enterprise|ultimate|pro|user|setup|update|app|microsoft|adobe|jetbrains|google|mozilla)\b",
+            )
+            .expect("rx")
+        })
+        .replace_all(&no_year, " ");
+    normalize_usage_token(&stripped)
+}
+
 fn normalize_win_path_lower(raw: &str) -> String {
-    raw.trim()
+    let cleaned = clean_icon_path(raw);
+    cleaned
+        .trim()
         .trim_matches('"')
         .replace('/', "\\")
         .to_lowercase()
@@ -662,17 +682,174 @@ fn is_specific_install_dir(norm_dir: &str) -> bool {
     if norm_dir.len() < 6 {
         return false;
     }
-    norm_dir
-        .trim_end_matches('\\')
-        .split('\\')
-        .filter(|s| !s.is_empty())
-        .count()
-        >= 3
+    let clean = norm_dir.trim_end_matches('\\');
+    if matches!(
+        clean,
+        "c:\\windows"
+            | "c:\\windows\\system32"
+            | "c:\\windows\\syswow64"
+            | "c:\\program files"
+            | "c:\\program files (x86)"
+            | "c:\\programdata"
+    ) {
+        return false;
+    }
+    clean.split('\\').filter(|s| !s.is_empty()).count() >= 3
 }
 
 fn extract_path_basename(raw: &str) -> &str {
     let cleaned = raw.trim().trim_matches('"');
     cleaned.rsplit(['\\', '/']).next().unwrap_or("")
+}
+
+fn extract_parent_dir_prefix(norm_exe_path: &str) -> Option<String> {
+    if !norm_exe_path.ends_with(".exe") {
+        return None;
+    }
+    let (parent, _) = norm_exe_path.rsplit_once('\\')?;
+    let clean = parent.trim_end_matches('\\');
+    if is_specific_install_dir(clean) {
+        Some(format!("{clean}\\"))
+    } else {
+        None
+    }
+}
+
+fn collect_app_install_prefixes(app: &InstalledApp) -> Vec<String> {
+    let mut prefixes = Vec::new();
+    if let Some(loc) = app.install_location.as_deref() {
+        let norm = normalize_win_path_lower(loc);
+        let clean = norm.trim_end_matches('\\');
+        if is_specific_install_dir(clean) {
+            prefixes.push(format!("{clean}\\"));
+        }
+    }
+    let launch_norm = normalize_win_path_lower(&app.launch_target);
+    if let Some(p) = extract_parent_dir_prefix(&launch_norm) {
+        if !prefixes.contains(&p) {
+            prefixes.push(p);
+        }
+    }
+    if let Some(icon) = app.icon_path.as_deref() {
+        let icon_norm = normalize_win_path_lower(icon);
+        if let Some(p) = extract_parent_dir_prefix(&icon_norm) {
+            if !prefixes.contains(&p) {
+                prefixes.push(p);
+            }
+        }
+    }
+    prefixes
+}
+
+/// Checks whether an `InstalledApp` matches any currently running `(proc_stem_lower, full_exe_path_lower)`
+/// so actively running apps (including tray/background/UWP/child-launcher apps) are never flagged unused.
+pub fn is_app_running_in_processes(app: &InstalledApp, running: &[(String, String)]) -> bool {
+    if running.is_empty() {
+        return false;
+    }
+    let app_name_tok = normalize_usage_token(&app.name);
+    let app_core_tok = normalize_core_app_token(&app.name);
+    let app_launch_norm = normalize_win_path_lower(&app.launch_target);
+    let app_icon_norm = app
+        .icon_path
+        .as_deref()
+        .map(normalize_win_path_lower)
+        .unwrap_or_default();
+    let app_launch_base = normalize_usage_token(extract_path_basename(&app_launch_norm));
+    let app_icon_base = normalize_usage_token(extract_path_basename(&app_icon_norm));
+    let prefixes = collect_app_install_prefixes(app);
+
+    for (stem, exe_path) in running {
+        if !app_launch_norm.is_empty() && !exe_path.is_empty() && app_launch_norm == *exe_path {
+            return true;
+        }
+        if !app_icon_norm.is_empty()
+            && app_icon_norm.ends_with(".exe")
+            && !exe_path.is_empty()
+            && app_icon_norm == *exe_path
+        {
+            return true;
+        }
+        if !exe_path.is_empty() && prefixes.iter().any(|p| exe_path.starts_with(p)) {
+            return true;
+        }
+        let proc_tok = normalize_usage_token(stem);
+        if proc_tok.len() >= 3
+            && ((!app_launch_base.is_empty() && app_launch_base == proc_tok)
+                || (!app_icon_base.is_empty() && app_icon_base == proc_tok)
+                || (!app_name_tok.is_empty() && app_name_tok == proc_tok)
+                || (app_core_tok.len() >= 4 && app_core_tok == proc_tok))
+        {
+            return true;
+        }
+        if !exe_path.is_empty() && app_core_tok.len() >= 5 {
+            let folder_match = exe_path
+                .split('\\')
+                .any(|seg| normalize_usage_token(seg) == app_core_tok);
+            if folder_match {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Finds the most-recent launch timestamp (Unix ms) in Windows Explorer's `UserAssist` map
+/// matching this `InstalledApp` by exact path, install directory, basename, or app name.
+pub fn match_app_to_user_assist(
+    app: &InstalledApp,
+    user_assist: &HashMap<String, i64>,
+) -> Option<i64> {
+    if user_assist.is_empty() {
+        return None;
+    }
+    let app_name_tok = normalize_usage_token(&app.name);
+    let app_core_tok = normalize_core_app_token(&app.name);
+    let app_launch_norm = normalize_win_path_lower(&app.launch_target);
+    let app_icon_norm = app
+        .icon_path
+        .as_deref()
+        .map(normalize_win_path_lower)
+        .unwrap_or_default();
+    let app_launch_base = normalize_usage_token(extract_path_basename(&app_launch_norm));
+    let app_icon_base = normalize_usage_token(extract_path_basename(&app_icon_norm));
+    let prefixes = collect_app_install_prefixes(app);
+
+    let mut best_ts: Option<i64> = None;
+
+    for (ua_path, &ts_ms) in user_assist {
+        let ua_norm = ua_path.replace('/', "\\");
+        let ua_base = normalize_usage_token(extract_path_basename(&ua_norm));
+
+        let matched = (!app_launch_norm.is_empty() && ua_norm == app_launch_norm)
+            || (!app_icon_norm.is_empty()
+                && app_icon_norm.ends_with(".exe")
+                && ua_norm == app_icon_norm)
+            || prefixes.iter().any(|p| ua_norm.starts_with(p))
+            || (!app_launch_base.is_empty()
+                && app_launch_base.len() >= 3
+                && ua_base == app_launch_base)
+            || (!app_icon_base.is_empty()
+                && app_icon_base.len() >= 3
+                && ua_base == app_icon_base)
+            || (!app_name_tok.is_empty()
+                && app_name_tok.len() >= 4
+                && ua_base == app_name_tok)
+            || (app_core_tok.len() >= 5
+                && !ua_base.is_empty()
+                && (ua_base == app_core_tok
+                    || (ua_base.len() >= 5
+                        && (ua_base.contains(&app_core_tok) || app_core_tok.contains(&ua_base)))));
+
+        if matched {
+            best_ts = Some(match best_ts {
+                Some(prev) => prev.max(ts_ms),
+                None => ts_ms,
+            });
+        }
+    }
+
+    best_ts
 }
 
 /// Exact parity with `shared/appHelpers.ts::matchAppToUsage`.
@@ -685,19 +862,16 @@ pub fn match_app_to_usage<'a>(
     }
 
     let app_name_tok = normalize_usage_token(&app.name);
+    let app_core_tok = normalize_core_app_token(&app.name);
     let app_launch_norm = normalize_win_path_lower(&app.launch_target);
-    let app_base_tok = normalize_usage_token(extract_path_basename(&app.launch_target));
-    let app_install_norm = app
-        .install_location
+    let app_icon_norm = app
+        .icon_path
         .as_deref()
         .map(normalize_win_path_lower)
         .unwrap_or_default();
-    let app_install_clean = app_install_norm.trim_end_matches('\\');
-    let app_install_prefix = if is_specific_install_dir(app_install_clean) {
-        format!("{app_install_clean}\\")
-    } else {
-        String::new()
-    };
+    let app_base_tok = normalize_usage_token(extract_path_basename(&app_launch_norm));
+    let app_icon_base_tok = normalize_usage_token(extract_path_basename(&app_icon_norm));
+    let install_prefixes = collect_app_install_prefixes(app);
 
     let mut best: Option<&AppUsageSummary> = None;
     let mut best_score = 0u32;
@@ -723,31 +897,61 @@ pub fn match_app_to_usage<'a>(
     for item in usage_items {
         let mut score = 0u32;
         let item_name_tok = normalize_usage_token(&item.display_name);
+        let item_core_tok = normalize_core_app_token(&item.display_name);
+        let item_key_tok = normalize_usage_token(&item.key);
         let item_proc_tok = normalize_usage_token(&item.process_name);
         let item_exe_norm = normalize_win_path_lower(&item.executable_path);
-        let item_exe_base_tok = normalize_usage_token(extract_path_basename(&item.executable_path));
+        let item_exe_base_tok = normalize_usage_token(extract_path_basename(&item_exe_norm));
 
-        if !app_launch_norm.is_empty() && !item_exe_norm.is_empty() && app_launch_norm == item_exe_norm {
+        if (!app_launch_norm.is_empty() && !item_exe_norm.is_empty() && app_launch_norm == item_exe_norm)
+            || (!app_icon_norm.is_empty()
+                && app_icon_norm.ends_with(".exe")
+                && !item_exe_norm.is_empty()
+                && app_icon_norm == item_exe_norm)
+        {
             score = 110;
-        } else if !app_install_prefix.is_empty()
-            && !item_exe_norm.is_empty()
-            && item_exe_norm.starts_with(&app_install_prefix)
+        } else if !item_exe_norm.is_empty()
+            && install_prefixes.iter().any(|p| item_exe_norm.starts_with(p))
         {
             score = 100;
-        } else if app_base_tok.len() >= 3
+        } else if (app_base_tok.len() >= 3
             && ((!item_proc_tok.is_empty() && app_base_tok == item_proc_tok)
-                || (!item_exe_base_tok.is_empty() && app_base_tok == item_exe_base_tok))
+                || (!item_exe_base_tok.is_empty() && app_base_tok == item_exe_base_tok)))
+            || (app_icon_base_tok.len() >= 3
+                && ((!item_proc_tok.is_empty() && app_icon_base_tok == item_proc_tok)
+                    || (!item_exe_base_tok.is_empty() && app_icon_base_tok == item_exe_base_tok)))
         {
-            score = 90;
-        } else if !app_name_tok.is_empty() && !item_name_tok.is_empty() && app_name_tok == item_name_tok {
-            score = 85;
+            score = 92;
+        } else if !app_name_tok.is_empty()
+            && ((!item_name_tok.is_empty() && app_name_tok == item_name_tok)
+                || (!item_key_tok.is_empty() && app_name_tok == item_key_tok))
+        {
+            score = 86;
         } else if app_name_tok.len() >= 3 && !item_proc_tok.is_empty() && app_name_tok == item_proc_tok {
-            score = 80;
+            score = 82;
+        } else if app_core_tok.len() >= 4
+            && ((!item_core_tok.is_empty() && app_core_tok == item_core_tok)
+                || (!item_proc_tok.is_empty() && app_core_tok == item_proc_tok)
+                || (!item_key_tok.is_empty() && app_core_tok == item_key_tok))
+        {
+            score = 78;
+        } else if !item_exe_norm.is_empty()
+            && app_core_tok.len() >= 5
+            && item_exe_norm
+                .split('\\')
+                .any(|seg| normalize_usage_token(seg) == app_core_tok)
+        {
+            score = 74;
         } else if app_name_tok.len() >= 5
             && item_name_tok.len() >= 5
             && (app_name_tok.contains(&item_name_tok) || item_name_tok.contains(&app_name_tok))
         {
             score = 65;
+        } else if app_core_tok.len() >= 5
+            && item_core_tok.len() >= 5
+            && (app_core_tok.contains(&item_core_tok) || item_core_tok.contains(&app_core_tok))
+        {
+            score = 60;
         }
 
         if score > best_score {

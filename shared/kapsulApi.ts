@@ -284,6 +284,10 @@ export interface KapsulApi {
     onWallpaperInfoChanged: (cb: (info: ActiveWallpaperInfo) => void) => () => void;
     openItem: (itemPath: string) => Promise<{ ok: boolean; error?: string }>;
     showItemInFolder: (itemPath: string) => Promise<void>;
+    openCustomize: (groupId: string) => Promise<void>;
+    takePendingCustomize: () => Promise<string | null>;
+    onOpenCustomize: (cb: (groupId: string) => void) => () => void;
+    pickFiles: () => Promise<string[]>;
     syncRegions: (rects: DesktopGroupRect[]) => void;
     setInteractiveMode: (full: boolean) => void;
     setFocusable: (focusable: boolean) => void;

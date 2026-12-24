@@ -19,7 +19,9 @@ use crate::services::folder_watcher::FolderWatcherConfig;
 use crate::services::uptime_service::UptimeConfig;
 use crate::state::AppState;
 use crate::tray::ensure_tray;
-use crate::windows::{create_or_show_main_window, ensure_overlay_window, sync_overlay_visibility};
+use crate::windows::{
+    create_or_show_main_window, ensure_overlay_window, sync_overlay_bounds, sync_overlay_visibility,
+};
 
 fn handle_context_menu_cli_action(app: &AppHandle, state: &AppState, argv: &[String]) -> bool {
     let kind = if argv.iter().any(|a| a == "--new-todo-group") {
@@ -321,6 +323,9 @@ pub fn run(identity: ProcessIdentity) {
             ipc::groups_open_item,
             ipc::groups_show_item_in_folder,
             ipc::groups_sync_regions,
+            ipc::groups_open_customize,
+            ipc::groups_take_pending_customize,
+            ipc::groups_pick_files,
             ipc::groups_set_interactive_mode,
             ipc::groups_set_focusable,
             ipc::groups_send_to_bottom,
@@ -504,6 +509,33 @@ pub fn run(identity: ProcessIdentity) {
                     }
                 }
 
+                // Always listen to WM_DISPLAYCHANGE / WM_DPICHANGED / SPI_SETWORKAREA so
+                // the #overlay window dynamically resizes to any new resolution/DPI/taskbar.
+                {
+                    let h_disp = handle.clone();
+                    let disp_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    if let Ok(mut dl) = state.display_listener.lock() {
+                        *dl = kapsul_win32::power_events::DisplayChangeListener::start(move |_w, _h| {
+                            let next = disp_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+                            let g_ref = Arc::clone(&disp_gen);
+                            let h_inner = h_disp.clone();
+                            tauri::async_runtime::spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                                if g_ref.load(std::sync::atomic::Ordering::Acquire) != next {
+                                    return;
+                                }
+                                if let Some(st) = h_inner.try_state::<AppState>() {
+                                    if st.is_quitting() {
+                                        return;
+                                    }
+                                    sync_overlay_bounds(&h_inner, &st);
+                                    broadcast_groups_changed(&h_inner, &st);
+                                }
+                            });
+                        });
+                    }
+                }
+
                 // Start native wallpaper watcher when Desktop Groups overlay is enabled
                 if data.settings.desktop_groups_enabled {
                     if let Ok(mut ww) = state.wallpaper_watcher.lock() {
@@ -599,6 +631,9 @@ pub fn run(identity: ProcessIdentity) {
                 state.winget.cancel_batch();
                 if let Ok(mut ww) = state.wallpaper_watcher.lock() {
                     ww.stop();
+                }
+                if let Ok(mut dl) = state.display_listener.lock() {
+                    *dl = None;
                 }
                 if let Ok(mut hk) = state.global_hotkey.lock() {
                     *hk = None;

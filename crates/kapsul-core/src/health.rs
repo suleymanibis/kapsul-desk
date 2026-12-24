@@ -1,6 +1,11 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+use std::collections::HashMap;
 
-use crate::apps::{is_system_component_app, match_app_to_usage};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+
+use crate::apps::{
+    is_app_running_in_processes, is_system_component_app, match_app_to_usage,
+    match_app_to_user_assist,
+};
 use crate::types::{
     AppUsageSummary, HighImpactStartupSummary, InstalledApp, JunkCategoryGroup, JunkScanResult,
     PcHealthStatus, PcHealthSummary, StartupAppEntry, StartupImpact, SystemCriticalLevel,
@@ -22,13 +27,30 @@ pub struct PcHealthBuildInput<'a> {
     pub junk_scan: Option<&'a JunkScanResult>,
     pub last_junk_cleaned_at: Option<&'a str>,
     pub now_ms: Option<i64>,
+    pub tracking_since_ms: Option<i64>,
+    pub running_processes: &'a [(String, String)],
+    pub user_assist_last_used: &'a HashMap<String, i64>,
+}
+
+fn parse_install_date_ms(install_date: Option<&str>) -> Option<i64> {
+    let raw = install_date?.trim();
+    if raw.len() < 10 {
+        return None;
+    }
+    let date = NaiveDate::parse_from_str(&raw[..10], "%Y-%m-%d").ok()?;
+    date.and_hms_opt(0, 0, 0).map(|dt| dt.and_utc().timestamp_millis())
 }
 
 /// Computes an instant PC Health Summary without triggering a disk junk scan on startup.
+/// Never falsely flags daily-used, recently installed, or newly-tracked apps as "60+ days unused".
 pub fn build_pc_health_summary(input: PcHealthBuildInput<'_>) -> PcHealthSummary {
     let now_ms = input
         .now_ms
         .unwrap_or_else(|| Utc::now().timestamp_millis());
+    let threshold_ms = UNUSED_DAYS_THRESHOLD * DAY_MS;
+    let has_full_60d_tracking = input
+        .tracking_since_ms
+        .is_some_and(|start_ms| now_ms.saturating_sub(start_ms) >= threshold_ms);
 
     let mut unused_candidates: Vec<UnusedHeavyAppEntry> = Vec::new();
 
@@ -43,19 +65,47 @@ pub fn build_pc_health_summary(input: PcHealthBuildInput<'_>) -> PcHealthSummary
             continue;
         }
 
-        let mut days_since_used: Option<u64> = None;
+        // 1. Currently running apps (either via usage tracker or live process list) are NEVER unused.
+        if is_app_running_in_processes(app, input.running_processes) {
+            continue;
+        }
+
+        // 2. Recently installed apps (< 60 days old) cannot be "60+ days unused".
+        if let Some(installed_ms) = parse_install_date_ms(app.install_date.as_deref()) {
+            if now_ms.saturating_sub(installed_ms) < threshold_ms {
+                continue;
+            }
+        }
+
+        // 3. Gather the most recent observed usage timestamp across Kapsul usage history AND Windows UserAssist.
+        let mut most_recent_ms: Option<i64> = None;
         if let Some(matched) = match_app_to_usage(app, input.usage_items) {
             if matched.is_running_now {
                 continue;
             }
             if let Ok(dt) = DateTime::parse_from_rfc3339(&matched.last_seen_at) {
-                let elapsed_ms = (now_ms - dt.timestamp_millis()).max(0);
-                if elapsed_ms < UNUSED_DAYS_THRESHOLD * DAY_MS {
-                    continue;
-                }
-                days_since_used = Some((elapsed_ms / DAY_MS) as u64);
+                let ts = dt.timestamp_millis();
+                most_recent_ms = Some(most_recent_ms.map_or(ts, |prev| prev.max(ts)));
             }
         }
+        if let Some(ua_ts) = match_app_to_user_assist(app, input.user_assist_last_used) {
+            most_recent_ms = Some(most_recent_ms.map_or(ua_ts, |prev| prev.max(ua_ts)));
+        }
+
+        let days_since_used: Option<u64> = if let Some(last_ms) = most_recent_ms {
+            let elapsed_ms = now_ms.saturating_sub(last_ms);
+            if elapsed_ms < threshold_ms {
+                continue;
+            }
+            Some((elapsed_ms / DAY_MS) as u64)
+        } else {
+            // Without a recorded launch timestamp, ONLY classify as 60+ days unused when
+            // Kapsul itself has continuously tracked usage for at least 60 days.
+            if !has_full_60d_tracking {
+                continue;
+            }
+            None
+        };
 
         unused_candidates.push(UnusedHeavyAppEntry {
             id: app.id.clone(),

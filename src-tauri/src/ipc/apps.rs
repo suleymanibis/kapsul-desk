@@ -20,6 +20,9 @@ use kapsul_win32::startup::{
     add_startup_app_win32, list_startup_apps_win32, remove_startup_app_win32,
     toggle_startup_app_win32,
 };
+use kapsul_win32::usage_monitor::{
+    list_running_process_images, read_windows_user_assist_last_used,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -418,26 +421,30 @@ pub async fn health_get_summary(
     let force_junk = force_junk_scan.unwrap_or(false);
     let user_data = state.storage.load_user_data();
     let usage_snap = state.usage.get_snapshot(UsageRange::All);
+    let tracking_since_ms = state.usage.earliest_tracked_ms();
 
     // Only run junk scan if explicitly requested (startup never runs disk junk scan)
     let ud_clone = user_data.clone();
     let cleaner_arc = std::sync::Arc::clone(&state.cleaner);
     let storage_arc = std::sync::Arc::clone(&state.storage);
-    let (apps_res, startup_apps, junk_scan) = tokio::task::spawn_blocking(move || {
-        let apps = scan_installed_apps_win32(&ud_clone, false);
-        let startups = list_startup_apps_win32();
-        let junk = if force_junk {
-            let host = Win32CleanerHost;
-            let data_dir = storage_arc.data_dir().to_path_buf();
-            let env_paths = build_cleaner_env_paths(&data_dir);
-            Some(cleaner_arc.preview_all(&host, &env_paths, &[], None))
-        } else {
-            cleaner_arc.last_scan_snapshot()
-        };
-        (apps, startups, junk)
-    })
-    .await
-    .map_err(|e| format!("health summary failed: {e}"))?;
+    let (apps_res, startup_apps, junk_scan, running_processes, user_assist_last_used) =
+        tokio::task::spawn_blocking(move || {
+            let apps = scan_installed_apps_win32(&ud_clone, false);
+            let startups = list_startup_apps_win32();
+            let running = list_running_process_images();
+            let user_assist = read_windows_user_assist_last_used();
+            let junk = if force_junk {
+                let host = Win32CleanerHost;
+                let data_dir = storage_arc.data_dir().to_path_buf();
+                let env_paths = build_cleaner_env_paths(&data_dir);
+                Some(cleaner_arc.preview_all(&host, &env_paths, &[], None))
+            } else {
+                cleaner_arc.last_scan_snapshot()
+            };
+            (apps, startups, junk, running, user_assist)
+        })
+        .await
+        .map_err(|e| format!("health summary failed: {e}"))?;
 
     Ok(build_pc_health_summary(PcHealthBuildInput {
         apps: &apps_res.apps,
@@ -446,6 +453,9 @@ pub async fn health_get_summary(
         junk_scan: junk_scan.as_ref(),
         last_junk_cleaned_at: user_data.last_junk_cleaned_at.as_deref(),
         now_ms: None,
+        tracking_since_ms,
+        running_processes: &running_processes,
+        user_assist_last_used: &user_assist_last_used,
     }))
 }
 

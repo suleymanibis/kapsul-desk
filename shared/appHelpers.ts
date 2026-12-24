@@ -13,10 +13,26 @@ function normalizeToken(value: string): string {
     .trim();
 }
 
+function normalizeCoreToken(value: string): string {
+  const cleaned = (value || '')
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'i')
+    .replace(/ı/g, 'i')
+    .toLowerCase()
+    .replace(/\b20[1-3]\d\b/g, ' ')
+    .replace(
+      /\b(desktop|client|launcher|browser|edition|professional|plus|community|enterprise|ultimate|pro|user|setup|update|app|microsoft|adobe|jetbrains|google|mozilla)\b/gi,
+      ' '
+    );
+  return normalizeToken(cleaned);
+}
+
 function normalizeWinPath(rawPath?: string): string {
   if (!rawPath) return '';
   return rawPath
     .trim()
+    .replace(/^"+|"+$/g, '')
+    .replace(/,\s*-?\d+$/, '')
     .replace(/^"+|"+$/g, '')
     .replace(/\//g, '\\')
     .toLowerCase();
@@ -24,9 +40,28 @@ function normalizeWinPath(rawPath?: string): string {
 
 function isSpecificInstallDir(normDir: string): boolean {
   if (!normDir || normDir.length < 6) return false;
-  const segments = normDir.replace(/\\+$/, '').split('\\').filter(Boolean);
+  const clean = normDir.replace(/\\+$/, '');
+  if (
+    clean === 'c:\\windows' ||
+    clean === 'c:\\windows\\system32' ||
+    clean === 'c:\\windows\\syswow64' ||
+    clean === 'c:\\program files' ||
+    clean === 'c:\\program files (x86)' ||
+    clean === 'c:\\programdata'
+  ) {
+    return false;
+  }
+  const segments = clean.split('\\').filter(Boolean);
   // Require drive + parent + app folder (e.g. C:\Program Files\AppName)
   return segments.length >= 3;
+}
+
+function extractParentDirPrefix(normExePath: string): string {
+  if (!normExePath.endsWith('.exe')) return '';
+  const idx = normExePath.lastIndexOf('\\');
+  if (idx <= 0) return '';
+  const parent = normExePath.slice(0, idx).replace(/\\+$/, '');
+  return isSpecificInstallDir(parent) ? `${parent}\\` : '';
 }
 
 function extractPathBasename(rawPath?: string): string {
@@ -258,10 +293,18 @@ export function matchAppToUsage(
   if (usageItems.length === 0) return null;
 
   const appNameTok = normalizeToken(app.name);
+  const appCoreTok = normalizeCoreToken(app.name);
   const appLaunchNorm = normalizeWinPath(app.launchTarget);
-  const appBaseTok = normalizeToken(extractPathBasename(app.launchTarget));
+  const appIconNorm = normalizeWinPath(app.iconPath);
+  const appBaseTok = normalizeToken(extractPathBasename(appLaunchNorm));
+  const appIconBaseTok = normalizeToken(extractPathBasename(appIconNorm));
   const appInstallNorm = normalizeWinPath(app.installLocation).replace(/\\+$/, '');
-  const appInstallPrefix = isSpecificInstallDir(appInstallNorm) ? `${appInstallNorm}\\` : '';
+  const installPrefixes: string[] = [];
+  if (isSpecificInstallDir(appInstallNorm)) installPrefixes.push(`${appInstallNorm}\\`);
+  const launchDir = extractParentDirPrefix(appLaunchNorm);
+  if (launchDir && !installPrefixes.includes(launchDir)) installPrefixes.push(launchDir);
+  const iconDir = extractParentDirPrefix(appIconNorm);
+  if (iconDir && !installPrefixes.includes(iconDir)) installPrefixes.push(iconDir);
 
   let best: AppUsageSummary | null = null;
   let bestScore = 0;
@@ -281,24 +324,51 @@ export function matchAppToUsage(
   for (const item of usageItems) {
     let score = 0;
     const itemNameTok = normalizeToken(item.displayName);
+    const itemCoreTok = normalizeCoreToken(item.displayName);
+    const itemKeyTok = normalizeToken(item.key);
     const itemProcTok = normalizeToken(item.processName);
     const itemExeNorm = normalizeWinPath(item.executablePath);
-    const itemExeBaseTok = normalizeToken(extractPathBasename(item.executablePath));
+    const itemExeBaseTok = normalizeToken(extractPathBasename(itemExeNorm));
 
-    if (appLaunchNorm && itemExeNorm && appLaunchNorm === itemExeNorm) {
+    if (
+      (appLaunchNorm && itemExeNorm && appLaunchNorm === itemExeNorm) ||
+      (appIconNorm && appIconNorm.endsWith('.exe') && itemExeNorm && appIconNorm === itemExeNorm)
+    ) {
       score = 110;
-    } else if (appInstallPrefix && itemExeNorm && itemExeNorm.startsWith(appInstallPrefix)) {
+    } else if (itemExeNorm && installPrefixes.some((p) => itemExeNorm.startsWith(p))) {
       score = 100;
     } else if (
-      appBaseTok &&
-      appBaseTok.length >= 3 &&
-      ((itemProcTok && appBaseTok === itemProcTok) || (itemExeBaseTok && appBaseTok === itemExeBaseTok))
+      (appBaseTok &&
+        appBaseTok.length >= 3 &&
+        ((itemProcTok && appBaseTok === itemProcTok) ||
+          (itemExeBaseTok && appBaseTok === itemExeBaseTok))) ||
+      (appIconBaseTok &&
+        appIconBaseTok.length >= 3 &&
+        ((itemProcTok && appIconBaseTok === itemProcTok) ||
+          (itemExeBaseTok && appIconBaseTok === itemExeBaseTok)))
     ) {
-      score = 90;
-    } else if (appNameTok && itemNameTok && appNameTok === itemNameTok) {
-      score = 85;
+      score = 92;
+    } else if (
+      appNameTok &&
+      ((itemNameTok && appNameTok === itemNameTok) || (itemKeyTok && appNameTok === itemKeyTok))
+    ) {
+      score = 86;
     } else if (appNameTok && appNameTok.length >= 3 && itemProcTok && appNameTok === itemProcTok) {
-      score = 80;
+      score = 82;
+    } else if (
+      appCoreTok &&
+      appCoreTok.length >= 4 &&
+      ((itemCoreTok && appCoreTok === itemCoreTok) ||
+        (itemProcTok && appCoreTok === itemProcTok) ||
+        (itemKeyTok && appCoreTok === itemKeyTok))
+    ) {
+      score = 78;
+    } else if (
+      itemExeNorm &&
+      appCoreTok.length >= 5 &&
+      itemExeNorm.split('\\').some((seg) => normalizeToken(seg) === appCoreTok)
+    ) {
+      score = 74;
     } else if (
       appNameTok &&
       itemNameTok &&
@@ -307,6 +377,14 @@ export function matchAppToUsage(
       (appNameTok.includes(itemNameTok) || itemNameTok.includes(appNameTok))
     ) {
       score = 65;
+    } else if (
+      appCoreTok &&
+      itemCoreTok &&
+      appCoreTok.length >= 5 &&
+      itemCoreTok.length >= 5 &&
+      (appCoreTok.includes(itemCoreTok) || itemCoreTok.includes(appCoreTok))
+    ) {
+      score = 60;
     }
 
     if (score > bestScore) {

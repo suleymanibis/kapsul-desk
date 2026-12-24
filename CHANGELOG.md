@@ -4,6 +4,29 @@ All notable changes to **Kapsül** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-24
+
+First stable Rust + Tauri v2 release (`APPX 2.0.1.0`), consolidating all `v2.0.1-alpha` security/updater/performance hardening plus desktop capsule group stability, usage accuracy, and UX upgrades.
+
+### Added
+- **Desktop Capsule Right-Click → Customize (`Özelleştir`):** Right-clicking any desktop capsule group now shows a **Customize** option (6 languages) that brings Kapsül straight to that group's customization panel (even when waking from silent tray mode).
+- **Desktop Groups Customization UX Refresh:** Reorganized the Desktop → Groups inspector into 3 crisp sub-tabs (**Appearance**, **Layout**, **Items**) with visual preset swatch previews, **Quick Position Snap** (5 screen anchors), **Quick Size** presets (Compact / Standard / Wide), and one-click **Add Items** (native multi-file picker) + **System Icons** actions.
+- **Native Windows Uptime Notifications:** Implemented native Win32 `Shell_NotifyIconW` (`NIF_INFO`) desktop notifications in `crates/kapsul-win32/src/notifications.rs` for scheduled PC uptime reminders and Settings **Test**.
+
+### Changed
+- **Desktop Zones Removed from UI, Tray & Command Palette:** Focused the Desktop workspace on Desktop Capsule Groups and Folder Organizer (`DesktopZonesStudio` removed; existing `state.json` and JSON backup fields remain backward-compatible).
+
+### Fixed
+- **Desktop Overlay `AppHangB1` Deadlock & Crash Fix:** Eliminated the cross-thread AB-BA deadlock in `overlay_bridge.rs` (switched WinEventHook/repin calls to non-blocking `SWP_ASYNCWINDOWPOS` + `ShowWindowAsync`, removed `EVENT_SYSTEM_CAPTURESTART` storm, replaced per-event thread spawning with a single coalescing worker) and removed synchronous Explorer COM `IFolderView2` calls from `groups_update` / `groups_sync_regions`.
+- **Unwanted "Kapsul Desktop Overlay" Window/Layer on Drag:** Cleared the overlay HWND title, enforced `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` across interactive drag transitions, and replaced activating Tauri `win.show()` calls with Win32 `SW_SHOWNOACTIVATE`.
+- **Dynamic Resolution, DPI & Work-Area Tracking:** Added fast zero-COM `get_primary_monitor_work_area()` (`MonitorFromPoint` + `GetMonitorInfoW` + `GetDpiForMonitor`), physical-pixel `resize_to_work_area`, and an always-on `DisplayChangeListener` (`WM_DISPLAYCHANGE`, `WM_DPICHANGED`, `SPI_SETWORKAREA`) synced to `DesktopOverlayApp` so groups can always be dragged across the full screen after resolution or DPI changes.
+- **Drag-and-Drop Mechanics & Visual Placement Preview:** Added exact cursor-midpoint slot calculation (supporting insertion before/after items and end-of-group drops), bright insertion bars + ghost drop-slot cards for internal and external OS drags, and automatic switch to `manual` sort on manual reorder.
+- **Desktop Studio Button Contrast:** Replaced undefined `--bg-root` / `--bg-subtle` CSS tokens with `--accent-ink` / `--bg-inset` across `.desk-preset-chip`, `.desk-seg-group`, `.desk-subtab-bar`, and `.desk-icon-pick-btn` for crisp Dark and Light readability.
+- **60+ Days Unused Apps Accuracy:** Fixed UWP foreground/window tracking (`ApplicationFrameWindow` → child `CoreWindow` PID), enriched `match_app_to_usage` (`iconPath`, install-dir prefixes, edition/year token stripping, expanded friendly process map), integrated read-only Windows `HKCU\...\UserAssist` launch history + live running process checks + `install_date < 60d` guard, and prevented false "60+ days unused" reports before 60 days of tracking history exist.
+- **Alt+Space Legacy System Menu Guard:** Subclassed the frameless main window via Win32 `SetWindowSubclass` (`WM_SYSCOMMAND` / `SC_KEYMENU` on Space) plus renderer `keydown` prevention; fixed default `globalPaletteShortcut` fallback to `false`.
+- **Default Delete Mode (`defaultCleanMode`):** Extended Disk Analyzer to honor `defaultCleanMode` with Recycle Bin / Permanent toggle and confirmation modal (`clean_analyzed_files`), fixed `CleanerView` mode reset, and improved `.segmented button.active` contrast.
+- **Windows Auto-Launch (`launchAtStartup`) & Settings Audit:** Added startup path reconciliation (`reconcile_auto_launch_on_startup_win32`), `--autostart` boot-race retry loops, `watchedDirs` fallback fix, `backup_import` live service sync, and Settings error toast handling.
+
 ## [2.0.1-alpha] - 2026-12-23 (Pre-release)
 
 Comprehensive maintenance, security hardening, updater reliability, UI/DPI polish, and performance pass on the Rust + Tauri v2 codebase ahead of `v2.0.1`.
