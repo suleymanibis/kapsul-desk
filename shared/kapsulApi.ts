@@ -357,7 +357,7 @@ export interface KapsulApi {
       minDuplicateBytes?: number;
       minLargeFileBytes?: number;
     }) => Promise<DiskAnalysisResult>;
-    trashFiles: (paths: string[]) => Promise<DiskCleanResult>;
+    trashFiles: (paths: string[], mode?: 'trash' | 'permanent') => Promise<DiskCleanResult>;
     scanNodeModules: (options: {
       rootPath: string;
       minDays?: number;

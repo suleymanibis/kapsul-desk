@@ -429,6 +429,7 @@ interface SettingsViewProps {
   onInstallUpdate: () => Promise<void>;
   onOpenUpdateModal: () => void;
   onStartTour?: () => void;
+  onToast?: (message: string, isError?: boolean) => void;
 }
 
 export function SettingsView({
@@ -448,6 +449,7 @@ export function SettingsView({
   onInstallUpdate,
   onOpenUpdateModal,
   onStartTour,
+  onToast,
 }: SettingsViewProps) {
   const { lang, t } = useI18n();
   const ui = UI[lang];
@@ -455,6 +457,7 @@ export function SettingsView({
   const [searchQuery, setSearchQuery] = useState('');
   const [autoLaunchStatus, setAutoLaunchStatus] = useState<AutoLaunchStatus | null>(null);
   const [uptimeStatus, setUptimeStatus] = useState<UptimeAlertStatus | null>(null);
+  const [testingUptime, setTestingUptime] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -477,14 +480,19 @@ export function SettingsView({
 
   useEffect(() => {
     let active = true;
-    window.kapsul.settings
-      .getAutoLaunchStatus?.()
-      .then((res) => {
-        if (active) setAutoLaunchStatus(res);
-      })
-      .catch(() => {});
+    const refreshStatus = () => {
+      window.kapsul.settings
+        .getAutoLaunchStatus?.()
+        .then((res) => {
+          if (active) setAutoLaunchStatus(res);
+        })
+        .catch(() => {});
+    };
+    refreshStatus();
+    window.addEventListener('focus', refreshStatus);
     return () => {
       active = false;
+      window.removeEventListener('focus', refreshStatus);
     };
   }, [settings.launchAtStartup]);
 
@@ -523,13 +531,17 @@ export function SettingsView({
   ];
 
   const maxFolders = folderWatchStatus?.maxFolders ?? 2;
-  const watchedDirs =
+  const realWatchedDirs =
     folderWatchStatus?.watchedDirs && folderWatchStatus.watchedDirs.length > 0
       ? folderWatchStatus.watchedDirs
       : settings.autoWatchFolderPaths && settings.autoWatchFolderPaths.length > 0
         ? settings.autoWatchFolderPaths
-        : [folderWatchStatus?.watchedDir || t('quickDownloads')].filter(Boolean);
-  const isAtMaxFolders = watchedDirs.length >= maxFolders;
+        : folderWatchStatus?.watchedDir
+          ? [folderWatchStatus.watchedDir]
+          : [];
+  const watchedDirs =
+    realWatchedDirs.length > 0 ? realWatchedDirs : [t('quickDownloads')];
+  const isAtMaxFolders = realWatchedDirs.length >= maxFolders;
 
   const items: SettingItemDef[] = useMemo(() => {
     const list: SettingItemDef[] = [
@@ -789,18 +801,18 @@ export function SettingsView({
               <div className="settings-sub-row">
                 <div className="settings-chip-list">
                   <span className="nav-badge mono">
-                    {watchedDirs.length}/{maxFolders}
+                    {realWatchedDirs.length}/{maxFolders}
                   </span>
                   {watchedDirs.map((dir) => (
                     <span key={dir} className="settings-path-chip mono" title={dir}>
                       <span className="settings-path-chip-text">{dir}</span>
-                      {watchedDirs.length > 1 && (
+                      {realWatchedDirs.length > 1 && (
                         <button
                           type="button"
                           className="settings-path-chip-remove"
                           title={ui.removeFolder}
                           onClick={() => {
-                            const next = watchedDirs.filter(
+                            const next = realWatchedDirs.filter(
                               (d) => d.toLowerCase() !== dir.toLowerCase()
                             );
                             void onUpdateSettings({ autoWatchFolderPaths: next });
@@ -813,20 +825,25 @@ export function SettingsView({
                   ))}
                 </div>
                 <button
+                  type="button"
                   className="btn btn-sm"
                   disabled={isAtMaxFolders}
                   title={isAtMaxFolders ? ui.maxFoldersAllowed(maxFolders) : undefined}
                   onClick={async () => {
-                    const picked = await window.kapsul.folder.pick();
-                    if (!picked) return;
-                    if (watchedDirs.some((d) => d.toLowerCase() === picked.toLowerCase())) return;
-                    await onUpdateSettings({
-                      autoWatchFolderPaths: [...watchedDirs, picked].slice(0, maxFolders),
-                    });
+                    try {
+                      const picked = await window.kapsul.folder.pick();
+                      if (!picked) return;
+                      if (realWatchedDirs.some((d) => d.toLowerCase() === picked.toLowerCase())) return;
+                      await onUpdateSettings({
+                        autoWatchFolderPaths: [...realWatchedDirs, picked].slice(0, maxFolders),
+                      });
+                    } catch (err) {
+                      onToast?.(err instanceof Error ? err.message : String(err), true);
+                    }
                   }}
                 >
                   <FolderOpen size={13} />
-                  {ui.addFolderCount(watchedDirs.length, maxFolders)}
+                  {ui.addFolderCount(realWatchedDirs.length, maxFolders)}
                 </button>
               </div>
               <div className="settings-sub-row">
@@ -957,18 +974,32 @@ export function SettingsView({
               </div>
               <ToggleSwitch
                 checked={settings.launchAtStartup}
-                onChange={(next) => void onUpdateSettings({ launchAtStartup: next })}
+                onChange={(next) => {
+                  void onUpdateSettings({ launchAtStartup: next }).then(() => {
+                    window.kapsul.settings
+                      .getAutoLaunchStatus?.()
+                      .then(setAutoLaunchStatus)
+                      .catch(() => {});
+                  });
+                }}
                 label={t('toggleStartup')}
               />
             </div>
             {(autoLaunchStatus?.state === 'disabled-by-user' ||
-              autoLaunchStatus?.state === 'disabled-by-policy') && (
+              autoLaunchStatus?.state === 'disabled-by-policy' ||
+              (settings.launchAtStartup &&
+                autoLaunchStatus !== null &&
+                !autoLaunchStatus.enabled &&
+                autoLaunchStatus.mode !== 'dev')) && (
               <div className="settings-warn-banner">
-                <span>{ui.startupBlockedNote}</span>
+                <span>{autoLaunchStatus?.error || ui.startupBlockedNote}</span>
                 <button
+                  type="button"
                   className="btn btn-sm"
                   onClick={() =>
-                    void window.kapsul.system.openExternal('ms-settings:startupapps').catch(() => {})
+                    void window.kapsul.system
+                      .openExternal('ms-settings:startupapps')
+                      .catch((err) => onToast?.(err instanceof Error ? err.message : String(err), true))
                   }
                 >
                   <ExternalLink size={13} />
@@ -1013,7 +1044,25 @@ export function SettingsView({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => void window.kapsul.uptime?.test()}
+                  disabled={testingUptime}
+                  onClick={async () => {
+                    if (testingUptime) return;
+                    setTestingUptime(true);
+                    try {
+                      const payload = await window.kapsul.uptime?.test();
+                      if (payload?.title) {
+                        onToast?.(`${payload.title} — ${payload.body}`);
+                      }
+                      window.kapsul.uptime
+                        ?.status()
+                        .then(setUptimeStatus)
+                        .catch(() => {});
+                    } catch (err) {
+                      onToast?.(err instanceof Error ? err.message : String(err), true);
+                    } finally {
+                      setTestingUptime(false);
+                    }
+                  }}
                 >
                   <BellRing size={12} />
                   {ui.uptimeTest}
@@ -1194,11 +1243,12 @@ export function SettingsView({
                   <>
                     {updateState.installMode === 'store' ? (
                       <button
+                        type="button"
                         className="btn btn-sm btn-primary"
                         onClick={() =>
-                          void window.kapsul.system.openExternal(
-                            'ms-windows-store://pdp/?productid=9NHKP673L85Z'
-                          )
+                          void window.kapsul.system
+                            .openExternal('ms-windows-store://pdp/?productid=9NHKP673L85Z')
+                            .catch((err) => onToast?.(err instanceof Error ? err.message : String(err), true))
                         }
                       >
                         <ExternalLink size={13} />
@@ -1326,8 +1376,13 @@ export function SettingsView({
             </div>
             <div className="settings-row-control">
               <button
+                type="button"
                 className="btn btn-sm"
-                onClick={() => void window.kapsul.settings.openDataDir()}
+                onClick={() =>
+                  void window.kapsul.settings
+                    .openDataDir()
+                    .catch((err) => onToast?.(err instanceof Error ? err.message : String(err), true))
+                }
               >
                 <FolderOpen size={13} />
                 {t('openDataDirBtn')}
@@ -1399,7 +1454,9 @@ export function SettingsView({
     updateState,
     autoLaunchStatus,
     uptimeStatus,
+    testingUptime,
     watchedDirs,
+    realWatchedDirs,
     maxFolders,
     isAtMaxFolders,
     onUpdateSettings,
@@ -1413,6 +1470,7 @@ export function SettingsView({
     onInstallUpdate,
     onOpenUpdateModal,
     onStartTour,
+    onToast,
   ]);
 
   const normalizedQuery = normalizeTurkishSearch(searchQuery.trim());

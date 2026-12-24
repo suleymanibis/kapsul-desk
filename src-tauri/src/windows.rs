@@ -128,6 +128,9 @@ pub fn create_or_show_main_window(app: &AppHandle, open_palette: bool) -> Result
 }
 
 fn attach_main_window_handlers(win: &WebviewWindow) {
+    if let Ok(raw_hwnd) = win.hwnd() {
+        let _ = kapsul_win32::power_events::install_frameless_sysmenu_guard(raw_hwnd.0 as isize);
+    }
     let app_handle = win.app_handle().clone();
     let last_max = std::sync::Mutex::new(win.is_maximized().unwrap_or(false));
 

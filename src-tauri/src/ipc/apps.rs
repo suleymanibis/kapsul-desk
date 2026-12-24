@@ -459,6 +459,9 @@ pub fn uptime_status(state: State<'_, AppState>) -> UptimeAlertStatus {
 }
 
 #[tauri::command]
-pub fn uptime_test(state: State<'_, AppState>) -> UptimeNotificationPayload {
-    state.uptime.trigger_test_notification()
+pub async fn uptime_test(state: State<'_, AppState>) -> Result<UptimeNotificationPayload, String> {
+    let uptime = std::sync::Arc::clone(&state.uptime);
+    tokio::task::spawn_blocking(move || uptime.trigger_test_notification())
+        .await
+        .map_err(|e| format!("uptime test failed: {e}"))
 }

@@ -258,7 +258,7 @@ pub fn settings_update(
     if should_sync_global_hotkey {
         if let Ok(mut hk) = state.global_hotkey.lock() {
             *hk = None;
-            if updated.global_palette_shortcut.unwrap_or(true) {
+            if updated.global_palette_shortcut.unwrap_or(false) {
                 let h_hk = app.clone();
                 *hk = kapsul_win32::power_events::GlobalHotkeyListener::start_alt_space(move || {
                     let _ = crate::windows::create_or_show_main_window(&h_hk, true);
@@ -530,6 +530,30 @@ pub async fn backup_import(
         Arc::clone(&state.storage),
         Arc::clone(&state.desktop_icons),
     );
+    let _ = apply_auto_launch_win32(
+        next_data.settings.launch_at_startup,
+        state.identity.is_store_package,
+    );
+    if let Ok(mut hk) = state.global_hotkey.lock() {
+        *hk = None;
+        if next_data.settings.global_palette_shortcut.unwrap_or(false) {
+            let h_hk = app.clone();
+            *hk = kapsul_win32::power_events::GlobalHotkeyListener::start_alt_space(move || {
+                let _ = crate::windows::create_or_show_main_window(&h_hk, true);
+            });
+        }
+    }
+    if let Ok(mut ww) = state.wallpaper_watcher.lock() {
+        if next_data.settings.desktop_groups_enabled {
+            let h_wp = app.clone();
+            ww.start(move |info| {
+                let _ = h_wp.emit("groups:wallpaper-changed", &info.data_url);
+                let _ = h_wp.emit("groups:wallpaper-info-changed", &info);
+            });
+        } else {
+            ww.stop();
+        }
+    }
     crate::windows::sync_overlay_visibility(&app, &state);
     if !cfg!(debug_assertions) {
         if next_data.settings.desktop_context_menu_enabled {

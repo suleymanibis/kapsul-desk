@@ -59,6 +59,12 @@ describe('Tauri kapsulBridge adapter', () => {
     await api.usage.snapshot('7d', true);
     expect(invoke).toHaveBeenCalledWith('usage_snapshot', { range: '7d', boostActive: true });
 
+    await api.disk.trashFiles(['C:\\Temp\\a.bin'], 'permanent');
+    expect(invoke).toHaveBeenCalledWith('disk_trash_files', {
+      paths: ['C:\\Temp\\a.bin'],
+      mode: 'permanent',
+    });
+
     await api.groups.getState();
     expect(invoke).toHaveBeenCalledWith('groups_get_state', undefined);
 

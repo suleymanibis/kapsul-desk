@@ -257,7 +257,7 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
     },
     disk: {
       analyze: (options) => invoke('disk_analyze', { options }),
-      trashFiles: (paths) => invoke('disk_trash_files', { paths }),
+      trashFiles: (paths, mode) => invoke('disk_trash_files', { paths, mode }),
       scanNodeModules: (options) => invoke('disk_scan_node_modules', { options }),
       cleanNodeModules: (payload) => invoke('disk_clean_node_modules', { payload }),
     },

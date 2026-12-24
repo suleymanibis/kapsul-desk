@@ -1169,3 +1169,41 @@ pub fn apply_auto_launch_win32(enabled: bool, is_store_package: bool) -> AutoLau
         error: None,
     }
 }
+
+/// Ensures Windows startup registration matches `desired_enabled` on app launch (for example after
+/// upgrading from `v1.9.x`, reinstalling into a new folder, or moving a Portable binary), while
+/// strictly respecting Windows Task Manager / Settings `DisabledByUser` and `DisabledByPolicy` states.
+pub fn reconcile_auto_launch_on_startup_win32(
+    desired_enabled: bool,
+    is_store_package: bool,
+) -> AutoLaunchStatus {
+    let current = get_auto_launch_status_win32(is_store_package);
+    if !desired_enabled || !current.supported {
+        return current;
+    }
+    if matches!(
+        current.state,
+        AutoLaunchState::DisabledByUser | AutoLaunchState::DisabledByPolicy
+    ) {
+        return current;
+    }
+
+    if is_store_package {
+        if !current.enabled && current.state == AutoLaunchState::Disabled {
+            return apply_auto_launch_win32(true, true);
+        }
+        return current;
+    }
+
+    let current_exe = resolve_persistent_exec_path();
+    let expected_cmd = format_startup_run_command(&current_exe, &["--autostart"]);
+    let registered_matches = current
+        .registered_command
+        .as_deref()
+        .is_some_and(|cmd| cmd.eq_ignore_ascii_case(&expected_cmd));
+
+    if !current.enabled || !registered_matches {
+        return apply_auto_launch_win32(true, false);
+    }
+    current
+}

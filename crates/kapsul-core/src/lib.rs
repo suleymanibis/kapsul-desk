@@ -87,8 +87,8 @@ pub use diagnostics::{
 };
 pub use disk_analyzer::{
     DiskAnalyzeOptions, StaleNodeModulesOptions, analyze_duplicates_and_large_files,
-    clean_stale_node_modules, compute_full_file_hash, compute_head_tail_hash,
-    scan_stale_node_modules, trash_analyzed_files,
+    clean_analyzed_files, clean_stale_node_modules, compute_full_file_hash,
+    compute_head_tail_hash, scan_stale_node_modules, trash_analyzed_files,
 };
 pub use folder_organizer::{
     MAX_WATCHED_FOLDERS, analyze_folder_stats, build_folder_plan, build_subfolder_auto_group_plan,

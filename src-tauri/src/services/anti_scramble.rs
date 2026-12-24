@@ -114,11 +114,20 @@ impl AntiScrambleService {
             return;
         }
 
-        // Seed expected resolution from active zone profile or current screen
+        // Seed expected resolution from active zone profile or current primary screen
         let data = storage.load_user_data();
+        let mut seeded = false;
         if let Some(ap) = &data.active_zone_profile {
             if let (Some(w), Some(h)) = (ap.screen_width, ap.screen_height) {
                 self.set_expected_resolution(w as i32, h as i32);
+                seeded = true;
+            }
+        }
+        if !seeded {
+            if let Ok(snap) = desktop_icons.read_state() {
+                if snap.screen_width > 0 && snap.screen_height > 0 {
+                    self.set_expected_resolution(snap.screen_width, snap.screen_height);
+                }
             }
         }
 

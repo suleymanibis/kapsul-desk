@@ -1094,6 +1094,20 @@ export function App() {
         showToast(nextUi.desktopGroupsToggled(updated.desktopGroupsEnabled));
       } else if (patch.desktopContextMenuEnabled !== undefined) {
         showToast(nextUi.desktopContextMenuToggled(updated.desktopContextMenuEnabled));
+      } else if (patch.defaultCleanMode !== undefined) {
+        const modeLabel =
+          updated.defaultCleanMode === 'permanent'
+            ? updated.language === 'tr'
+              ? 'Kalıcı Sil'
+              : 'Permanent Delete'
+            : updated.language === 'tr'
+              ? 'Geri Dönüşüm Kutusu'
+              : 'Recycle Bin';
+        showToast(
+          updated.language === 'tr'
+            ? `Varsayılan silme modu: ${modeLabel}`
+            : `Default delete mode: ${modeLabel}`
+        );
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error');
@@ -1553,6 +1567,16 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Handle Alt+Space cleanly inside Kapsul so WebView2/Win32 never opens the legacy system menu
+      // when globalPaletteShortcut is OFF, and still opens the palette in-app when ON.
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'Space' || e.key === ' ')) {
+        e.preventDefault();
+        if (settings.globalPaletteShortcut) {
+          setPaletteEditFrequent(false);
+          setPaletteOpen(true);
+        }
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const activeEl = document.activeElement as HTMLElement | null;
       if (
@@ -1575,7 +1599,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleGlobalRedo, handleGlobalUndo]);
+  }, [handleGlobalRedo, handleGlobalUndo, settings.globalPaletteShortcut]);
 
   const lastPaletteRefreshRef = useRef(0);
 
@@ -1770,6 +1794,7 @@ export function App() {
                 onInstallUpdate={handleInstallUpdate}
                 onOpenUpdateModal={() => setUpdateModalOpen(true)}
                 onStartTour={() => setTourOpen(true)}
+                onToast={handleSimpleToast}
               />
             )}
 

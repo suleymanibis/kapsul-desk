@@ -552,10 +552,8 @@ export function CleanerView({
   const [cleaning, setCleaning] = useState(false);
 
   useEffect(() => {
-    if (!cleaning) {
-      setMode(defaultMode === 'permanent' ? 'permanent' : 'trash');
-    }
-  }, [defaultMode, cleaning]);
+    setMode(defaultMode === 'permanent' ? 'permanent' : 'trash');
+  }, [defaultMode]);
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<JunkCleanProgress | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -570,6 +568,7 @@ export function CleanerView({
   const [diskResult, setDiskResult] = useState<DiskAnalysisResult | null>(null);
   const [selectedDiskFiles, setSelectedDiskFiles] = useState<Set<string>>(new Set());
   const [diskCleaning, setDiskCleaning] = useState(false);
+  const [diskConfirmOpen, setDiskConfirmOpen] = useState(false);
 
   // Stale node_modules Hunter State
   const [nmRootPath, setNmRootPath] = useState<string>('');
@@ -802,14 +801,20 @@ export function CleanerView({
 
   const handleTrashSelectedDiskFiles = async () => {
     if (selectedDiskFiles.size === 0) return;
+    setDiskConfirmOpen(false);
     setDiskCleaning(true);
+    const diskMode: 'trash' | 'permanent' = mode === 'trash' ? 'trash' : 'permanent';
     try {
-      const res = await window.kapsul.disk.trashFiles(Array.from(selectedDiskFiles));
+      const res = await window.kapsul.disk.trashFiles(Array.from(selectedDiskFiles), diskMode);
       onToast(
-        ui.movedToTrashToast(res.cleanedCount, formatBytes(res.freedBytes)),
+        diskMode === 'permanent'
+          ? `${res.cleanedCount} ${ui.deletedWord} (${formatBytes(res.freedBytes)})`
+          : ui.movedToTrashToast(res.cleanedCount, formatBytes(res.freedBytes)),
         res.cleanedCount === 0 && res.failedCount > 0
       );
       await handleAnalyzeDisk();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : ui.cleanupFailed);
     } finally {
       setDiskCleaning(false);
     }
@@ -1120,12 +1125,18 @@ export function CleanerView({
                 {diskLoading ? t('diskScanningBtn') : t('diskScanBtn')}
               </button>
               <button
-                className="btn btn-primary"
+                className={mode !== 'trash' ? 'btn btn-danger' : 'btn btn-primary'}
                 disabled={diskLoading || diskCleaning || selectedDiskFiles.size === 0}
-                onClick={() => void handleTrashSelectedDiskFiles()}
+                onClick={() => {
+                  if (mode !== 'trash') {
+                    setDiskConfirmOpen(true);
+                  } else {
+                    void handleTrashSelectedDiskFiles();
+                  }
+                }}
               >
                 <Trash2 size={14} />
-                <span>{t('diskTrashSelectedBtn')}</span>
+                <span>{mode !== 'trash' ? t('modalPermConfirm') : t('diskTrashSelectedBtn')}</span>
                 {selectedDiskBytes > 0 && (
                   <span className="btn-count">{formatBytes(selectedDiskBytes)}</span>
                 )}
@@ -1575,6 +1586,27 @@ export function CleanerView({
                         {mb} MB
                       </button>
                     ))}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{t('secDefaults')}:</span>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={mode === 'trash' ? 'active' : ''}
+                      disabled={diskCleaning}
+                      onClick={() => setMode('trash')}
+                    >
+                      {t('modeTrashShort')}
+                    </button>
+                    <button
+                      type="button"
+                      className={mode !== 'trash' ? 'active' : ''}
+                      disabled={diskCleaning}
+                      onClick={() => setMode('permanent')}
+                    >
+                      {t('modePermShort')}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -2079,6 +2111,22 @@ export function CleanerView({
         confirmIcon={<Trash2 size={13} />}
         onConfirm={() => void handleClean()}
         onCancel={() => setConfirmOpen(false)}
+      />
+
+      <ConfirmModal
+        open={diskConfirmOpen}
+        title={t('modalPermTitle')}
+        description={ui.confirmCleanDesc(
+          selectedDiskFiles.size.toLocaleString(locale),
+          formatBytes(selectedDiskBytes),
+          'permanent'
+        )}
+        variant="danger"
+        confirmLabel={t('modalPermConfirm')}
+        cancelLabel={t('cancelBtn')}
+        confirmIcon={<Trash2 size={13} />}
+        onConfirm={() => void handleTrashSelectedDiskFiles()}
+        onCancel={() => setDiskConfirmOpen(false)}
       />
 
       <ConfirmModal

@@ -512,3 +512,57 @@ fn start_hotkey_listener_win32(callback: Arc<dyn Fn() + Send + Sync>) -> Option<
     }
     Some(GlobalHotkeyListener { hwnd })
 }
+
+/// Subclasses a frameless top-level window HWND so pressing `Alt+Space` when the global
+/// palette shortcut is disabled does NOT pop up Windows' legacy top-left system menu
+/// (`Önceki Boyut / Simge Durumuna Küçült / Kapat`), while preserving `Alt+F4` and taskbar menus.
+pub fn install_frameless_sysmenu_guard(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::Shell::{
+            DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_NCDESTROY, WM_SYSCOMMAND};
+
+        const SUBCLASS_ID: usize = 0x4B50_534D; // "KPSM"
+        const VK_SPACE_LPARAM: isize = 0x20;
+
+        unsafe extern "system" fn sysmenu_guard_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            uid_subclass: usize,
+            _dw_ref_data: usize,
+        ) -> LRESULT {
+            if msg == WM_SYSCOMMAND
+                && (wparam.0 & 0xFFF0) == (SC_KEYMENU as usize)
+                && lparam.0 == VK_SPACE_LPARAM
+            {
+                return LRESULT(0);
+            }
+            if msg == WM_NCDESTROY {
+                let _ = unsafe { RemoveWindowSubclass(hwnd, Some(sysmenu_guard_proc), uid_subclass) };
+            }
+            unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+        }
+
+        unsafe {
+            SetWindowSubclass(
+                HWND(hwnd as *mut std::ffi::c_void),
+                Some(sysmenu_guard_proc),
+                SUBCLASS_ID,
+                0,
+            )
+            .as_bool()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}

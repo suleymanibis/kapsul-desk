@@ -3,8 +3,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use kapsul_core::{
-    CompiledWhitelist, StorageManager, create_subfolder, extract_command_arguments,
-    is_protected_path, matches_whitelist, redact_sensitive_text,
+    CompiledWhitelist, StorageManager, clean_analyzed_files, create_subfolder,
+    extract_command_arguments, is_protected_path, matches_whitelist, redact_sensitive_text,
 };
 use tempfile::tempdir;
 
@@ -89,4 +89,46 @@ fn compiled_whitelist_and_protected_subfolder_guardrails() {
     }
     assert_eq!(protected_count, 2_000);
     assert!(start.elapsed().as_secs() < 2);
+}
+
+#[test]
+fn clean_analyzed_files_honors_trash_and_permanent_modes_safely() {
+    let dir = tempdir().unwrap();
+    let trash_target = dir.path().join("dup-a.tmp");
+    let perm_target = dir.path().join("dup-b.tmp");
+    fs::write(&trash_target, b"hello-trash").unwrap();
+    fs::write(&perm_target, b"hello-permanent").unwrap();
+
+    // Trash mode invokes trash_fn rather than directly unlinking
+    let mut trashed = Vec::new();
+    let res_trash = clean_analyzed_files(
+        &[trash_target.to_string_lossy().into_owned()],
+        false,
+        |p| {
+            trashed.push(p.to_string());
+            Ok(())
+        },
+    );
+    assert_eq!(res_trash.cleaned_count, 1);
+    assert_eq!(res_trash.failed_count, 0);
+    assert_eq!(trashed.len(), 1);
+    assert!(trash_target.exists());
+
+    // Permanent mode removes directly and never calls trash_fn
+    let mut trash_called = false;
+    let res_perm = clean_analyzed_files(
+        &[
+            perm_target.to_string_lossy().into_owned(),
+            r"C:\Windows\System32\cmd.exe".to_string(),
+        ],
+        true,
+        |_| {
+            trash_called = true;
+            Ok(())
+        },
+    );
+    assert!(!trash_called);
+    assert_eq!(res_perm.cleaned_count, 1);
+    assert_eq!(res_perm.failed_count, 1);
+    assert!(!perm_target.exists());
 }

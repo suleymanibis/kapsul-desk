@@ -106,10 +106,10 @@ fn build_tray_menu(app: &AppHandle, lang: AppLanguage) -> tauri::Result<Menu<tau
     Ok(menu)
 }
 
-pub fn ensure_tray(app: &AppHandle) {
+pub fn ensure_tray(app: &AppHandle) -> bool {
     if app.tray_by_id(TRAY_ID).is_some() {
         refresh_tray_menu(app);
-        return;
+        return true;
     }
 
     let lang = app
@@ -118,7 +118,7 @@ pub fn ensure_tray(app: &AppHandle) {
         .unwrap_or(AppLanguage::En);
 
     let Ok(menu) = build_tray_menu(app, lang) else {
-        return;
+        return false;
     };
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
@@ -172,7 +172,7 @@ pub fn ensure_tray(app: &AppHandle) {
         builder = builder.icon(icon.clone());
     }
 
-    let _ = builder.build(app);
+    builder.build(app).is_ok()
 }
 
 pub fn refresh_tray_menu(app: &AppHandle) {

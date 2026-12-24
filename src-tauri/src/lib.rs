@@ -367,8 +367,22 @@ pub fn run(identity: ProcessIdentity) {
             }
 
             let keep_tray = state.should_keep_tray();
-            if keep_tray {
-                ensure_tray(&handle);
+            if keep_tray && !ensure_tray(&handle) {
+                // During Windows login (--autostart), Explorer's taskbar/tray may not be ready yet.
+                // Retry cleanly in the background until Shell_TrayWnd accepts our icon.
+                let h_tray = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    for _ in 0..15 {
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                        let still_wants_tray = h_tray
+                            .try_state::<AppState>()
+                            .map(|s| !s.is_quitting() && s.should_keep_tray())
+                            .unwrap_or(false);
+                        if !still_wants_tray || ensure_tray(&h_tray) {
+                            break;
+                        }
+                    }
+                });
             }
 
             ipc::seed_history_undo_stack(&state);
@@ -423,6 +437,18 @@ pub fn run(identity: ProcessIdentity) {
                 });
 
                 let data = state.storage.load_user_data();
+
+                // Reconcile Windows startup registration on boot/launch so upgrading or moving
+                // the executable never leaves `launchAtStartup: true` pointing at a stale/missing path.
+                if data.settings.launch_at_startup {
+                    let is_store = state.identity.is_store_package;
+                    std::thread::spawn(move || {
+                        let _ = kapsul_win32::startup::reconcile_auto_launch_on_startup_win32(
+                            true, is_store,
+                        );
+                    });
+                }
+
                 state.usage.start();
                 state.uptime.configure(UptimeConfig {
                     enabled: data.settings.uptime_alerts_enabled,
@@ -466,8 +492,8 @@ pub fn run(identity: ProcessIdentity) {
                     );
                 }
 
-                // Register system-wide Alt+Space Command Palette hotkey when enabled
-                if data.settings.global_palette_shortcut.unwrap_or(true) {
+                // Register system-wide Alt+Space Command Palette hotkey ONLY when explicitly enabled
+                if data.settings.global_palette_shortcut.unwrap_or(false) {
                     if let Ok(mut hk) = state.global_hotkey.lock() {
                         let h_hk = handle.clone();
                         *hk = kapsul_win32::power_events::GlobalHotkeyListener::start_alt_space(
@@ -488,6 +514,31 @@ pub fn run(identity: ProcessIdentity) {
                         });
                     }
                     sync_overlay_visibility(&handle, &state);
+                    // On Windows boot (--autostart), Explorer desktop / Progman may not be ready at t=0.
+                    if is_autostart
+                        && !data.desktop_groups.is_empty()
+                        && handle.get_webview_window(crate::windows::OVERLAY_WINDOW_LABEL).is_none()
+                    {
+                        let h_ov = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            for _ in 0..12 {
+                                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                                let Some(st) = h_ov.try_state::<AppState>() else {
+                                    break;
+                                };
+                                if st.is_quitting() {
+                                    break;
+                                }
+                                sync_overlay_visibility(&h_ov, &st);
+                                if h_ov
+                                    .get_webview_window(crate::windows::OVERLAY_WINDOW_LABEL)
+                                    .is_some()
+                                {
+                                    break;
+                                }
+                            }
+                        });
+                    }
                 }
 
                 // Startup update check runs ONLY if user explicitly opted in (`autoCheckUpdates: true`)

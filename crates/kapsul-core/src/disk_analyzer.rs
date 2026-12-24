@@ -413,8 +413,13 @@ pub fn analyze_duplicates_and_large_files(options: &DiskAnalyzeOptions) -> DiskA
     }
 }
 
-/// Safely moves selected duplicate / large files to Recycle Bin via caller-provided trash function.
-pub fn trash_analyzed_files<F>(paths: &[String], mut trash_fn: F) -> DiskCleanResult
+/// Safely removes selected duplicate / large files via Recycle Bin or permanent deletion
+/// while enforcing protected-path and symlink/junction guardrails.
+pub fn clean_analyzed_files<F>(
+    paths: &[String],
+    permanent: bool,
+    mut trash_fn: F,
+) -> DiskCleanResult
 where
     F: FnMut(&str) -> Result<(), String>,
 {
@@ -435,19 +440,30 @@ where
             continue;
         }
         match fs::symlink_metadata(pb) {
-            Ok(meta) => match trash_fn(trimmed) {
-                Ok(()) => {
-                    cleaned_count += 1;
-                    freed_bytes = freed_bytes.saturating_add(meta.len());
+            Ok(meta) => {
+                let op_result = if permanent {
+                    if meta.is_dir() {
+                        fs::remove_dir(pb).map_err(|e| e.to_string())
+                    } else {
+                        fs::remove_file(pb).map_err(|e| e.to_string())
+                    }
+                } else {
+                    trash_fn(trimmed)
+                };
+                match op_result {
+                    Ok(()) => {
+                        cleaned_count += 1;
+                        freed_bytes = freed_bytes.saturating_add(meta.len());
+                    }
+                    Err(msg) => {
+                        failed_count += 1;
+                        errors.push(MovePathError {
+                            path: trimmed.to_string(),
+                            message: msg,
+                        });
+                    }
                 }
-                Err(msg) => {
-                    failed_count += 1;
-                    errors.push(MovePathError {
-                        path: trimmed.to_string(),
-                        message: msg,
-                    });
-                }
-            },
+            }
             Err(err) => {
                 failed_count += 1;
                 errors.push(MovePathError {
@@ -464,6 +480,14 @@ where
         freed_bytes,
         errors,
     }
+}
+
+/// Safely moves selected duplicate / large files to Recycle Bin via caller-provided trash function.
+pub fn trash_analyzed_files<F>(paths: &[String], trash_fn: F) -> DiskCleanResult
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
+    clean_analyzed_files(paths, false, trash_fn)
 }
 
 fn measure_dir_size_recursive(dir_path: &Path) -> (u64, usize) {

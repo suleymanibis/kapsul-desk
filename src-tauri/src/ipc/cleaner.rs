@@ -5,7 +5,7 @@ use kapsul_core::{
     CleanerEnvPaths, CleanerExecutionOptions, DiskAnalysisResult, DiskAnalyzeOptions,
     DiskCleanResult, JunkCategoryId, JunkCleanMode, JunkCleanResult, JunkScanResult,
     StaleNodeModulesOptions, StaleNodeModulesScanResult, analyze_duplicates_and_large_files,
-    clean_stale_node_modules, scan_stale_node_modules, trash_analyzed_files,
+    clean_analyzed_files, clean_stale_node_modules, scan_stale_node_modules,
 };
 use kapsul_win32::file_ops::{Win32CleanerHost, trash_single_path_win32};
 use kapsul_win32::paths::get_known_windows_paths;
@@ -159,10 +159,18 @@ pub async fn disk_analyze(options: DiskAnalyzePayload) -> Result<DiskAnalysisRes
 }
 
 #[tauri::command]
-pub async fn disk_trash_files(paths: Vec<String>) -> Result<DiskCleanResult, String> {
-    tokio::task::spawn_blocking(move || trash_analyzed_files(&paths, trash_single_path_win32))
-        .await
-        .map_err(|e| format!("disk trash failed: {e}"))
+pub async fn disk_trash_files(
+    paths: Vec<String>,
+    mode: Option<String>,
+) -> Result<DiskCleanResult, String> {
+    let permanent = mode
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("permanent"));
+    tokio::task::spawn_blocking(move || {
+        clean_analyzed_files(&paths, permanent, trash_single_path_win32)
+    })
+    .await
+    .map_err(|e| format!("disk clean failed: {e}"))
 }
 
 #[derive(Debug, Deserialize)]

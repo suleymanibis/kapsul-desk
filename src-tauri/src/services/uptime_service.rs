@@ -210,6 +210,12 @@ impl UptimeService {
             timestamp: now_iso(),
         };
 
+        // Send a native Windows 10/11 desktop notification (works even in background tray mode).
+        let _ = kapsul_win32::notifications::show_windows_notification_win32(
+            &payload.title,
+            &payload.body,
+        );
+
         if let Ok(guard) = self.app_handle.lock() {
             if let Some(ref app) = *guard {
                 let _ = app.emit("uptime:notify", &payload);

@@ -4,6 +4,7 @@ pub mod context_menu;
 pub mod desktop_icons;
 pub mod file_ops;
 pub mod icon_extractor;
+pub mod notifications;
 pub mod overlay_bridge;
 pub mod paths;
 pub mod power_events;
