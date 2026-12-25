@@ -11,10 +11,10 @@ use kapsul_core::{
     RecycleBinInfo, StaleNodeModulesOptions, WinregKeyInfo, analyze_duplicates_and_large_files,
     build_cleaner_definitions, clean_stale_node_modules, discover_action_commands,
     execute_ini_prune, execute_json_prune, execute_shred_file, execute_sqlite_vacuum,
-    execute_truncate_file, inspect_sqlite_free_space, is_protected_path,
-    is_protected_registry_path, is_safe_regex_pattern, is_safe_steam_redist_path,
-    load_custom_cleaner_rules, matches_whitelist, prune_ini_content, scan_stale_node_modules,
-    trash_analyzed_files,
+    execute_truncate_file, inspect_sqlite_free_space, is_allowed_windows_walk_root,
+    is_protected_path, is_protected_registry_path, is_safe_regex_pattern,
+    is_safe_steam_redist_path, load_custom_cleaner_rules, matches_whitelist, prune_ini_content,
+    scan_stale_node_modules, trash_analyzed_files,
 };
 use regex::Regex;
 use rusqlite::Connection;
@@ -939,5 +939,50 @@ fn cleaner_never_follows_ntfs_junction_into_outside_directory() {
         );
         assert_eq!(res.failed_files, 0);
         let _ = fs::remove_dir(&junction_path);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn allowed_windows_walk_root_traverses_windows_temp_children_without_emitting_root() {
+    assert!(is_protected_path("C:\\Windows\\Temp"));
+    assert!(is_allowed_windows_walk_root("C:\\Windows\\Temp"));
+    assert!(is_allowed_windows_walk_root("C:\\Windows\\Logs\\CBS"));
+    assert!(is_allowed_windows_walk_root("C:\\Windows\\Logs\\DISM"));
+    assert!(!is_allowed_windows_walk_root("C:\\"));
+    assert!(!is_allowed_windows_walk_root("C:\\Windows"));
+    assert!(!is_allowed_windows_walk_root("C:\\Windows\\System32"));
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        assert!(!is_allowed_windows_walk_root(&home));
+    }
+
+    // Read-only dry-run discovery on C:\Windows\Temp (NEVER mutates disk!)
+    let win_temp = PathBuf::from("C:\\Windows\\Temp");
+    if win_temp.is_dir() {
+        let host = MockCleanerHost::default();
+        for mode in [CleanerSearchMode::WalkAll, CleanerSearchMode::WalkTop] {
+            let (cmds, _) = discover_action_commands(
+                JunkCategoryId::WindowsTemp,
+                &CleanerActionSpec {
+                    search: mode,
+                    command: JunkActionCommandKind::Delete,
+                    paths: vec!["C:\\Windows\\Temp".into()],
+                    max_depth: Some(4),
+                    ..Default::default()
+                },
+                &host,
+            );
+            for cmd in &cmds {
+                assert!(
+                    !cmd.path.eq_ignore_ascii_case("C:\\Windows\\Temp"),
+                    "Windows Temp root directory itself must NEVER be emitted (mode={mode:?})"
+                );
+                assert!(
+                    !is_protected_path(&cmd.path),
+                    "every emitted child under Windows Temp must be non-protected: {}",
+                    cmd.path
+                );
+            }
+        }
     }
 }

@@ -103,10 +103,10 @@ pub use move_executor::{
     safe_move_with_ops, undo_history_transaction, undo_history_transaction_with_ops,
 };
 pub use safety::{
-    CompiledWhitelist, is_metadata_symlink_or_reparse_point, is_protected_path,
-    is_protected_registry_path, is_reserved_windows_name, is_safe_regex_pattern,
-    is_safe_steam_redist_path, is_symlink_or_reparse_point, matches_whitelist,
-    normalize_for_protection_check,
+    CompiledWhitelist, is_allowed_windows_walk_root, is_metadata_symlink_or_reparse_point,
+    is_protected_path, is_protected_registry_path, is_reserved_windows_name,
+    is_safe_regex_pattern, is_safe_steam_redist_path, is_symlink_or_reparse_point,
+    matches_whitelist, normalize_for_protection_check,
 };
 pub use storage::{
     SaveGroupProfileInput, SaveZoneProfileInput, StorageError, StorageManager, now_iso,

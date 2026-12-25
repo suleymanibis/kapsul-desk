@@ -15,8 +15,8 @@ use crate::cleaner::types::{
     CleanerActionSpec, CleanerCommandItem, CleanerHost, CleanerSearchMode,
 };
 use crate::safety::{
-    is_metadata_symlink_or_reparse_point, is_protected_path, is_protected_registry_path,
-    is_safe_steam_redist_path, is_symlink_or_reparse_point,
+    is_allowed_windows_walk_root, is_metadata_symlink_or_reparse_point, is_protected_path,
+    is_protected_registry_path, is_safe_steam_redist_path, is_symlink_or_reparse_point,
 };
 use crate::types::{JunkActionCommandKind, JunkCategoryId};
 
@@ -1221,6 +1221,7 @@ pub fn discover_action_commands(
     let path_is_blocked = |p: &str| {
         is_protected_path(p) && !(spec.allow_safe_steam_redist && is_safe_steam_redist_path(p))
     };
+    let can_traverse_root = |p: &str| !path_is_blocked(p) || is_allowed_windows_walk_root(p);
 
     match spec.search {
         CleanerSearchMode::File => {
@@ -1245,7 +1246,7 @@ pub fn discover_action_commands(
                 None => None,
             };
             for root in &spec.paths {
-                if path_is_blocked(root) {
+                if !can_traverse_root(root) {
                     continue;
                 }
                 let root_path = Path::new(root);
@@ -1269,7 +1270,8 @@ pub fn discover_action_commands(
                 };
                 for entry in entries.flatten() {
                     let full = entry.path();
-                    if is_symlink_or_reparse_point(&full) {
+                    let full_str = full.to_string_lossy().into_owned();
+                    if path_is_blocked(&full_str) || is_symlink_or_reparse_point(&full) {
                         continue;
                     }
                     let Ok(ft) = entry.file_type() else {
@@ -1463,7 +1465,7 @@ pub fn discover_action_commands(
             }
 
             for root in &spec.paths {
-                if path_is_blocked(root) {
+                if !can_traverse_root(root) {
                     continue;
                 }
                 let root_path = Path::new(root);
@@ -1488,7 +1490,7 @@ pub fn discover_action_commands(
                     &mut commands,
                     &mut access_denied,
                 );
-                if spec.search == CleanerSearchMode::WalkTop {
+                if spec.search == CleanerSearchMode::WalkTop && !path_is_blocked(root) {
                     let name = root_path
                         .file_name()
                         .and_then(|n| n.to_str())

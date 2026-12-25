@@ -107,6 +107,7 @@ struct ProtectedPathsCache {
     home_dir: String,
     users_dir: String,
     win_roots: Vec<String>,
+    allowed_win_roots: Vec<String>,
     allowed_win_prefixes: Vec<String>,
     protected_prefixes: Vec<String>,
 }
@@ -125,9 +126,11 @@ fn protected_paths_cache() -> &'static ProtectedPathsCache {
             vec![sys_root.clone(), "c:\\windows".to_string()]
         };
 
+        let mut allowed_win_roots = Vec::with_capacity(win_roots.len() * ALLOWED_WINDOWS_SUBDIRS.len());
         let mut allowed_win_prefixes = Vec::with_capacity(win_roots.len() * ALLOWED_WINDOWS_SUBDIRS.len());
         for wr in &win_roots {
             for sub in ALLOWED_WINDOWS_SUBDIRS {
+                allowed_win_roots.push(format!("{wr}\\{sub}"));
                 allowed_win_prefixes.push(format!("{wr}\\{sub}\\"));
             }
         }
@@ -153,6 +156,7 @@ fn protected_paths_cache() -> &'static ProtectedPathsCache {
             home_dir,
             users_dir,
             win_roots,
+            allowed_win_roots,
             allowed_win_prefixes,
             protected_prefixes,
         }
@@ -209,6 +213,30 @@ pub fn is_protected_path(target_path: &str) -> bool {
         .protected_prefixes
         .iter()
         .any(|prefix| is_under_root(&normalized, prefix))
+}
+
+/// Returns `true` ONLY for exact matches of safe Windows cleanup root directories
+/// (`{SystemRoot}\Temp`, `Logs\CBS`, `Logs\DISM`, `SoftwareDistribution\Download`, `Minidump`,
+/// `Prefetch`) so scanners may traverse INSIDE them while `is_protected_path` continues to
+/// forbid deleting or mutating those root directories themselves.
+pub fn is_allowed_windows_walk_root(target_path: &str) -> bool {
+    let trimmed = target_path.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed.starts_with("\\\\?\\")
+        || trimmed.starts_with("\\\\.\\")
+    {
+        return false;
+    }
+    let normalized = normalize_for_protection_check(trimmed);
+    if normalized.is_empty() {
+        return false;
+    }
+    let cache = protected_paths_cache();
+    cache
+        .allowed_win_roots
+        .iter()
+        .any(|root| root == &normalized)
 }
 
 /// Returns `true` if already-fetched `fs::Metadata` represents a symlink or Windows reparse point.
@@ -554,6 +582,19 @@ mod tests {
         assert!(is_protected_path("C:\\Windows\\System32\\..\\win.ini"));
         assert!(is_protected_path("C:\\Program Files\\SomeApp\\app.exe"));
         assert!(is_protected_path("D:\\Repo\\.git\\config"));
+
+        // Exact allowed Windows walk roots: protected from deletion, allowed for traversal
+        assert!(is_protected_path("C:\\Windows\\Temp"));
+        assert!(is_allowed_windows_walk_root("C:\\Windows\\Temp"));
+        assert!(is_allowed_windows_walk_root("C:\\Windows\\Logs\\CBS"));
+        assert!(is_allowed_windows_walk_root("C:\\Windows\\Logs\\DISM"));
+        assert!(!is_allowed_windows_walk_root("C:\\"));
+        assert!(!is_allowed_windows_walk_root("C:\\Windows"));
+        assert!(!is_allowed_windows_walk_root("C:\\Windows\\System32"));
+        assert!(!is_allowed_windows_walk_root(&home));
+        assert!(!is_allowed_windows_walk_root(&users_root));
+        assert!(!is_allowed_windows_walk_root("\\\\?\\C:\\Windows\\Temp"));
+        assert!(!is_allowed_windows_walk_root("C:\\Windows\\Temp\\child.tmp"));
     }
 
     #[test]
