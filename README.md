@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1/Kapsul-Setup-2.0.1.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1/Kapsul-2.0.1-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.2/Kapsul-Setup-2.0.2.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.2/Kapsul-2.0.2-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -56,7 +56,7 @@ No analytics, crash reports, advertising IDs, or personal telemetry. Core featur
 
 ## Development Transparency & Safety
 
-Open-source project built with AI assistance; critical destructive modules (Cleaner, Folder Organizer, Subfolder Manager, Move Executor, Vault Undo/Redo) are native Rust (`crates/kapsul-core`, `crates/kapsul-win32`), manually reviewed, and verified on `windows-latest` CI (**80 passing tests**: 71 Rust + 9 Vitest).
+Open-source project built with AI assistance; critical destructive modules (Cleaner, Folder Organizer, Subfolder Manager, Move Executor, Vault Undo/Redo) are native Rust (`crates/kapsul-core`, `crates/kapsul-win32`), manually reviewed, and verified on `windows-latest` CI (**90 passing tests**: 81 Rust + 9 Vitest).
 
 - **Path & Reparse Guards:** Blocks `\\?\`/`\\.\` prefixes, trailing dots/spaces, system roots, `.git`, symlinks, and NTFS junctions.
 - **ReDoS & Registry Safety:** Linear-time Rust `regex` engine, prototype-pollution filtering, and default-deny HKCU MRU allowlist.
@@ -64,14 +64,14 @@ Open-source project built with AI assistance; critical destructive modules (Clea
 
 ---
 
-## Performance & Footprint (`v2.0.1`, Windows x64)
+## Performance & Footprint (`v2.0.2`, Windows x64)
 
 | Metric | Measured Value | Notes |
 | :--- | :--- | :--- |
-| **Portable `.exe`** | **9.59 MB** (`10,055,680` B) | Single native binary (`lto="thin"`, `opt-level="s"`, `strip=true`, WebView2 Evergreen Bootstrapper). |
-| **Store `.appx`** | **4.18 MB** (`4,386,251` B) | Unsigned `MakeAppx.exe` package (`2.0.1.0`). |
+| **Portable `.exe`** | **9.61 MB** (`10,081,792` B) | Single native binary (`lto="thin"`, `opt-level="s"`, `strip=true`, WebView2 Evergreen Bootstrapper). |
+| **Store `.appx`** | **4.19 MB** (`4,396,201` B) | Unsigned `MakeAppx.exe` package (`2.0.2.0`). |
 | **Tray Idle (`--autostart`)** | **3.52 MB private RAM** (`15.55 MB` WS) | `v2.0.1-alpha` benchmark; zero WebView2 on autostart, `Condvar` watchers, 30 s hidden-window reclaim. |
-| **Frontend Bundles** | **107.74 kB** main (`32.87 kB` gzip) · **101.97 kB** `#overlay` (`30.83 kB` gzip) | `v2.0.1-alpha` build; lazy-loaded tabs/modals and decoupled overlay entry. |
+| **Frontend Bundles** | **109.15 kB** main (`33.45 kB` gzip) · **81.76 kB** `#overlay` (`24.21 kB` gzip) | `v2.0.2` build; lazy-loaded tabs/modals and decoupled overlay entry. |
 | **Startup Smoke / Spike** | **33 ms** smoke · **668 ms** `--spike` | `v2.0.1-alpha` release benchmark (`KAPSUL_SMOKE_TEST=1`, Win32 overlay + DPI check). |
 
 ---
@@ -138,14 +138,14 @@ Screenshots adapt to your GitHub theme (Dark/Light). Toggle the preview under ea
 
 ---
 
-## Download (`v2.0.1`)
+## Download (`v2.0.2`)
 
 | Option | Link |
 | :--- | :--- |
 | **Microsoft Store** | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) (`winget install 9NHKP673L85Z`) |
-| **Windows Installer** | [Kapsul-Setup-2.0.1.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1/Kapsul-Setup-2.0.1.exe) |
-| **Portable** | [Kapsul-2.0.1-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1/Kapsul-2.0.1-Portable.exe) |
-| **Checksums** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.1/SHA256SUMS.txt) |
+| **Windows Installer** | [Kapsul-Setup-2.0.2.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.2/Kapsul-Setup-2.0.2.exe) |
+| **Portable** | [Kapsul-2.0.2-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.2/Kapsul-2.0.2-Portable.exe) |
+| **Checksums** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.0.2/SHA256SUMS.txt) |
 
 ---
 
@@ -169,7 +169,7 @@ npm start
 | `npm test` | Vitest tests (`9`) |
 | `npm run build` | Production frontend bundle (`dist/`) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Rust lint (0 warnings) |
-| `cargo test --workspace` | Rust tests (`71`) |
+| `cargo test --workspace` | Rust tests (`81`) |
 | `npm run dist:release` | Portable `.exe`, NSIS Setup (if `cargo-tauri` installed), Store `.appx`, `SHA256SUMS.txt` |
 | `npm run dist:msix` | Unsigned Store `.appx` via `MakeAppx.exe` |
 

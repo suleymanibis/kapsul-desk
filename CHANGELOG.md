@@ -2,6 +2,16 @@
 
 All notable changes to **Kapsül** are documented here. Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-25
+
+Patch release (`APPX 2.0.2.0`) fixing overlay frame chrome during desktop drags and hardening Windows temp folder cleanup reliability.
+
+### Fixed
+- **Overlay Drag Frame & DWM Chrome:** Stripped `tao` caption/border/thick-frame/sysmenu window styles in favor of strict `WS_POPUP`, added `install_overlay_chrome_guard` (`WM_NCCALCSIZE`, `WM_NCPAINT`, `WM_NCACTIVATE`, `WM_STYLECHANGING`), and suppressed DWM non-client rendering/borders/transitions so dragging desktop group items never flashes an unwanted title bar or window frame.
+- **`%TEMP%` & `C:\Windows\Temp` Cleanup Thoroughness:** Removed the 24-hour age cutoff for `UserTemp` and `WindowsTemp`, raised recursive traversal depth to 32, added safe read-only attribute clearing (restored if a file is locked), bottom-up empty subdirectory pruning, Win32 8.3 short-path expansion (`resolve_long_path_win32`), extended-length path handling, and resilient Recycle Bin batch fallback (`trash_items_resilient`) so one locked sibling no longer aborts an entire batch.
+- **Safe Windows Temp & Log Root Traversal:** Added `is_allowed_windows_walk_root` so the cleaner can traverse inside `C:\Windows\Temp`, `Logs\CBS`, `Logs\DISM`, `SoftwareDistribution\Download`, `Minidump`, and `Prefetch` while `is_protected_path` continues to forbid deleting or mutating those root directories themselves.
+- **Cleaner Descriptions (6 Languages):** Updated `user-temp` and `windows-temp` category descriptions across `en`, `tr`, `de`, `es`, `fr`, and `pt` to accurately reflect immediate cleanup behavior.
+
 ## [2.0.1] - 2026-12-24
 
 First stable Rust + Tauri v2 release (`APPX 2.0.1.0`), consolidating all `v2.0.1-alpha` hardening plus desktop overlay stability, usage accuracy, and group UX upgrades.

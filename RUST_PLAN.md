@@ -1,12 +1,12 @@
 # RUST_PLAN.md — Kapsül Rust Geçiş Özeti (Tamamlandı)
 
-> **Durum:** **Tamamlandı (`v2.0.1` kararlı sürüm yayında).** Faz 0–8 geçişi `feat/rust-migration` dalında tamamlanıp `main` dalına birleştirildi; Electron tamamen kaldırıldı.  
+> **Durum:** **Tamamlandı (`v2.0.2` kararlı sürüm yayında).** Faz 0–8 geçişi `feat/rust-migration` dalında tamamlanıp `main` dalına birleştirildi; Electron tamamen kaldırıldı.  
 > **Yedek:** Eski Electron geçmişi (22 tag ve Store varlıkları dahil) `suleymanibis/kapsul-desk-backup` özel reposunda korunur.
 
 ## Neden Tauri v2 + Native Rust?
 - **UI %100 korundu:** 27 React 19 bileşeni, monokrom Dark/Light tema ve 6 dil (`en`, `tr`, `de`, `es`, `fr`, `pt`) sıfır görsel yeniden yazımla taşındı.
 - **Sıfır dış süreç:** Eski Electron/Node servisleri, PowerShell 5.1, `reg.exe`, `tasklist` ve runtime C# DLL yardımcıları (`kapsul-fg-v1.dll`, `DesktopWindowBridge`) tamamen saf Rust (`windows` crate) ile değiştirildi.
-- **Kaynak kazancı:** Portable `.exe` ~110 MB → **9.59 MB** (`v2.0.1`), Store `.appx` → **4.18 MB**, `--autostart` boşta RAM **3.52 MB** özel bellek (`v2.0.1-alpha` ölçümü).
+- **Kaynak kazancı:** Portable `.exe` ~110 MB → **9.61 MB** (`v2.0.2`), Store `.appx` → **4.19 MB**, `--autostart` boşta RAM **3.52 MB** özel bellek (`v2.0.1-alpha` ölçümü).
 - **WebView2 modu:** Evergreen Bootstrapper (`downloadBootstrapper`).
 
 ## Korunan Sözleşmeler
@@ -34,7 +34,7 @@
 - **Faz 7 (Doğrulama & Benchmark — `v2.0.0-alpha`):** `clippy -D warnings` 0 uyarı, 64 Rust testi, 0 PowerShell/`reg.exe`/`tasklist`/C# DLL, Portable `9.42 MB`, APPX `4.10 MB`.
 - **Faz 8 (Electron Temizliği & Cutover):** `electron/`, `tsconfig.electron.json`, `Kapsul-Baslat.bat`, Electron bağımlılıkları silindi; CI/Release/Store workflow'ları ve tüm belgeler Rust/Tauri v2'ye geçirildi (`v2.0.1` ile kararlı yayına alındı).
 
-## `v2.0.1` Son Doğrulama Rakamları
-- **Testler:** **80/80** (`71` Rust: 58 `kapsul-core` + 12 `kapsul-win32` + 1 `kapsul-desk`; `9` Vitest).
-- **Paketler:** `Kapsul-2.0.1-Portable.exe` **9.59 MB** · `Kapsul-2.0.1-Store.appx` **4.18 MB** (`2.0.1.0`).
-- **Sürüm sonrası öne çıkanlar:** `overlay_bridge` `AppHangB1` deadlock/DPI/DnD düzeltmeleri, `UserAssist` + UWP `CoreWindow` 60+ gün doğruluğu, Win32 `Shell_NotifyIconW` uptime bildirimleri, Bölgeler (Zones) arayüzden kaldırılması ve 3 alt sekmeli Grup UX yenilemesi.
+## `v2.0.2` Son Doğrulama Rakamları
+- **Testler:** **90/90** (`81` Rust: 63 `kapsul-core` + 17 `kapsul-win32` + 1 `kapsul-desk`; `9` Vitest).
+- **Paketler:** `Kapsul-2.0.2-Portable.exe` **9.61 MB** · `Kapsul-2.0.2-Store.appx` **4.19 MB** (`2.0.2.0`).
+- **Sürüm sonrası öne çıkanlar:** `overlay_bridge` `WS_POPUP` + `install_overlay_chrome_guard` + DWM çerçeve bastırma, `%TEMP%`/`C:\Windows\Temp` 24 saat eşiksiz derin/salt-okunur temizlik + boş alt klasör kaldırma + `trash_items_resilient` + `resolve_long_path_win32`, `is_allowed_windows_walk_root` (`Windows\Temp`, `Logs\CBS`/`DISM`) ve 6 dilli temizleyici açıklamaları.
