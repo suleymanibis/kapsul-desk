@@ -1,7 +1,7 @@
 # GEMINI.md — Kapsül (`kapsul-desk`) Proje Kuralları
 
 ## Proje Özeti & Yığın
-- **Uygulama:** Kapsül (`kapsul-desk`, `v2.0.2`) — Windows 10/11 açık kaynak (MIT) masaüstü düzenleyici, uygulama/başlangıç yöneticisi ve disk temizleyici.
+- **Uygulama:** Kapsül (`kapsul-desk`, `v2.1.0`) — Windows 10/11 açık kaynak (MIT) masaüstü düzenleyici, uygulama/başlangıç yöneticisi ve disk temizleyici.
 - **Yığın:** Rust + Tauri v2 (WebView2 Evergreen Bootstrapper, `windows` Win32/COM/WinRT), React 19, TypeScript 5, Vite 6, Vitest 5, `lucide-react`.
 - **İletişim:** Strict CSP + minimal Tauri v2 capability ACL (`src-tauri/capabilities/`), tek köprü `window.kapsul` (`src/bridge/kapsulBridge.ts` + `shared/kapsulApi.ts`, 25 ad alanı / 139 komut).
 - **Tasarım:** Sıkı monokrom — Dark `#070708` / `#FFFFFF`, Light karşılığı; neon parıltı yok, rubber-band scroll yok.
@@ -14,8 +14,9 @@
 - `shared/` — Ortak TS tipleri ve yardımcılar (9 dosya).
 - `src/` — React UI (27 bileşen, `bridge/`, `i18n/`, `styles/index.css`, `utils/format.ts`).
 - `build/` — İkonlar (`icon.ico`, `icon.png`, `cover.png`), `installer.nsh`, Store `appx/`.
-- `scripts/` — `build-release.ps1`, `build-msix.ps1`, `store-publish.mjs`.
-- `tests/` — Vitest (`core.test.ts`, `bridge.test.ts`: 9 test) + Rust workspace testleri (81 test).
+- `docs/` — `OVERLAY_TEST_MATRIX.md` (Win10/Win11 çoklu monitör, DPI, DWM, Explorer restart, RDP doğrulama matrisi).
+- `scripts/` — `build-release.ps1`, `build-msix.ps1`, `sign-release.mjs` (Ed25519), `store-publish.mjs`.
+- `tests/` — Vitest (`core.test.ts`, `bridge.test.ts`: 9 test) + Rust workspace testleri (99 test; toplam 108).
 - `.ai/` — `GEMINI.md`, `STATE.md`, `skills/`.
 
 ## Çalışma Kuralları

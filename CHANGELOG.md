@@ -2,6 +2,27 @@
 
 All notable changes to **Kapsül** are documented here. Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-25
+
+Security hardening, Junk Cleaner UX/safety upgrades, Ed25519 signed releases, and documentation accuracy release (`APPX 2.1.0.0`).
+
+> **Upgrading from `v1.9.18` (Electron)?** Desktop Zones were removed from the UI, tray, Command Palette, and tour in `v2.0.1` to streamline desktop management around Capsule Groups. Existing `state.json` files, backups, and `scrypt` vault passwords remain fully backward-compatible.
+
+### Security
+- **Ed25519 Signed Releases (`SHA256SUMS.txt.sig`):** Added mandatory fail-closed Ed25519 (`verify_strict`, RFC 8032) verification in `kapsul-core::updater` and `src-tauri/src/services/updater.rs` against the embedded release public key (`f378e98d7e508c70a7184c470ff4e27c27eef8ed85acd0c39a41295e87798f86`). The updater refuses unsigned or tampered `SHA256SUMS.txt` manifests before trusting any binary hash. CI now signs every release via zero-dep `scripts/sign-release.mjs` and publishes `SHA256SUMS.txt.sig`.
+- **8.3 Short-Path Guard:** Closed Windows 8.3 short-path bypasses (e.g. `C:\PROGRA~1\...`) in `kapsul-core::safety` via native `GetLongPathNameW` FFI with ancestor-prefix expansion for nonexistent descendants and a zero-syscall fast path when no `~` segment is present.
+- **Narrowed Windows Walk Allowlist:** Restricted `ALLOWED_WINDOWS_SUBDIRS` strictly to `Temp`, `Logs\CBS`, and `Logs\DISM` (removing the unused `SoftwareDistribution\Download`, `Minidump`, and `Prefetch` allowlist entries).
+
+### Added
+- **1-Hour Default Temp Safety Buffer & Opt-In Recent Temp Toggle:** Restored a 1-hour (`min_age_ms`) safety buffer by default for `UserTemp` and `WindowsTemp` to avoid touching active installer/application temp files, paired with an opt-in **Include recent temp files (< 1 hour)** toggle (default OFF) in Cleaner (`JunkScanOptions.includeRecentTemp`) for aggressive cleanup on demand.
+- **Recycle Bin Inline Notice for Temp Categories:** Added a monochrome inline notice in Cleaner when `Recycle Bin` mode is selected alongside User/Windows Temp items, offering a one-click switch to Permanent Delete (still guarded by the confirmation modal) to avoid needlessly inflating the Recycle Bin.
+- **Expanded Rust Security & Regression Test Suite:** Added `proptest` fuzzing for path guards, registry allowlists, and adversarial custom JSON rules (`security_proptest.rs`), partial-apply/undo rollback & `v1.9.18` Electron `scrypt` vault compatibility fixtures (`move_rollback_and_vault.rs`), real NTFS junction & locked/read-only temp cleaner tests (`phase3_cleaner_disk.rs`), and Ed25519 Node→Rust signing E2E tests (`phase6_updater.rs`).
+- **Desktop Overlay Test Matrix:** Added [docs/OVERLAY_TEST_MATRIX.md](docs/OVERLAY_TEST_MATRIX.md) covering Multi-Monitor/Mixed DPI, Win10 vs Win11 DWM, `explorer.exe` restart, `Win+D`/Aero Peek, Virtual Desktops, RDP/Lock/Sleep, and interactive drag/input verification.
+
+### Changed
+- **6-Language Cleaner Sync:** Updated `user-temp`, `windows-temp`, `windows-logs`, recent-temp opt-in, and Recycle Bin notice strings across all 6 languages (`en`, `tr`, `de`, `es`, `fr`, `pt`).
+- **Honest RAM & Screenshot Docs:** Updated `README.md` with full measured RAM footprints across all 4 states (including `msedgewebview2.exe` subprocesses), WebView2 Evergreen Bootstrapper network disclosure, and `v1.9.18` screenshot capture notes.
+
 ## [2.0.2] - 2026-12-25
 
 Patch release (`APPX 2.0.2.0`) fixing overlay frame chrome during desktop drags and hardening Windows temp folder cleanup reliability.
@@ -9,7 +30,7 @@ Patch release (`APPX 2.0.2.0`) fixing overlay frame chrome during desktop drags 
 ### Fixed
 - **Overlay Drag Frame & DWM Chrome:** Stripped `tao` caption/border/thick-frame/sysmenu window styles in favor of strict `WS_POPUP`, added `install_overlay_chrome_guard` (`WM_NCCALCSIZE`, `WM_NCPAINT`, `WM_NCACTIVATE`, `WM_STYLECHANGING`), and suppressed DWM non-client rendering/borders/transitions so dragging desktop group items never flashes an unwanted title bar or window frame.
 - **`%TEMP%` & `C:\Windows\Temp` Cleanup Thoroughness:** Removed the 24-hour age cutoff for `UserTemp` and `WindowsTemp`, raised recursive traversal depth to 32, added safe read-only attribute clearing (restored if a file is locked), bottom-up empty subdirectory pruning, Win32 8.3 short-path expansion (`resolve_long_path_win32`), extended-length path handling, and resilient Recycle Bin batch fallback (`trash_items_resilient`) so one locked sibling no longer aborts an entire batch.
-- **Safe Windows Temp & Log Root Traversal:** Added `is_allowed_windows_walk_root` so the cleaner can traverse inside `C:\Windows\Temp`, `Logs\CBS`, `Logs\DISM`, `SoftwareDistribution\Download`, `Minidump`, and `Prefetch` while `is_protected_path` continues to forbid deleting or mutating those root directories themselves.
+- **Safe Windows Temp & Log Root Traversal:** Added `is_allowed_windows_walk_root` so the cleaner can traverse inside `C:\Windows\Temp`, `Logs\CBS`, and `Logs\DISM` while `is_protected_path` continues to forbid deleting or mutating those root directories themselves. *(Note: `SoftwareDistribution\Download`, `Minidump`, and `Prefetch` were included only as allowlist entries—never built-in cleaner rules—and were removed from the allowlist in `2.1.0`.)*
 - **Cleaner Descriptions (6 Languages):** Updated `user-temp` and `windows-temp` category descriptions across `en`, `tr`, `de`, `es`, `fr`, and `pt` to accurately reflect immediate cleanup behavior.
 
 ## [2.0.1] - 2026-12-24
@@ -51,7 +72,7 @@ Full migration from Electron to native **Rust + Tauri v2** (Phases 0–8):
 - Removed `electron/`, `electron-builder`, and Node-side services while keeping `state.json`, `scrypt` hashes, and all 25 `window.kapsul` namespaces compatible.
 - Cut portable binary size to ~9.5 MB and Store `.appx` to ~4.1 MB.
 
-## [1.9.18] - 2026-12-22
+## [1.9.18] - 2026-12-19
 
 Final Electron-generation stable release:
 - Added 6-language pickers (English default) to NSIS and first-run setup wizards.

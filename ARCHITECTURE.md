@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Kapsül Mimari Haritası
 
-## Klasör Yapısı (`v2.0.2`)
+## Klasör Yapısı (`v2.1.0`)
 ```text
 kapsul-desk/
 ├─ Cargo.toml              # Rust workspace kökü (thin-LTO, opt-level="s", strip)
@@ -11,7 +11,8 @@ kapsul-desk/
 ├─ shared/                 # Ortak TS tipleri ve yardımcılar (9 dosya)
 ├─ src/                    # React 19 UI (27 bileşen, bridge/, i18n/, styles/, utils/)
 ├─ build/                  # icon.ico, icon.png, cover.png, installer.nsh, appx/
-├─ scripts/                # build-release.ps1, build-msix.ps1, store-publish.mjs
+├─ docs/                   # OVERLAY_TEST_MATRIX.md
+├─ scripts/                # build-release.ps1, build-msix.ps1, sign-release.mjs, store-publish.mjs
 ├─ tests/                  # Vitest (core.test.ts, bridge.test.ts — 9 test)
 └─ .ai/                    # GEMINI.md, STATE.md, skills/
 ```
@@ -19,10 +20,10 @@ kapsul-desk/
 ## Katman Özeti
 - **`crates/kapsul-core/src/`:**
   - Çekirdek: `types.rs` (`shared/types.ts` 1:1 `camelCase`), `storage.rs` (önbellekli atomik `state.json` + `.corrupt.<ts>` yedekleme), `crypto.rs` (Node `scrypt` uyumlu), `backup.rs`, `diagnostics.rs` (PII-free), `undo_redo.rs` (global `Ctrl+Z`/`Ctrl+Y`).
-  - Güvenlik ve dosya: `safety.rs` (`OnceLock` korumalı yol, `is_allowed_windows_walk_root` ile `Windows\Temp`/`Logs\CBS`/`Logs\DISM` güvenli iç tarama, reparse/symlink, lineer `regex`, HKCU MRU allowlist), `categories.rs`, `move_executor.rs` (2 aşamalı undo/redo, `EXDEV`/`ENOSPC`/kilit kurtarma), `folder_organizer.rs` (5 mod, korumalı alt klasör, maks 2 gözcü).
-  - Temizlik ve disk: `cleaner/{mod,types,actions,definitions,worker}.rs` (14 kategori, 7 komut, `trash_items_resilient` kilitli kardeş dayanıklı geri dönüşüm, derin/salt-okunur `%TEMP%` + boş alt klasör temizliği, `rusqlite` `VACUUM`, Shred, özel `cleaners/*.json`), `disk_analyzer.rs` (Rayon 3 aşamalı SHA-256, `clean_analyzed_files`, eski `node_modules`).
+  - Güvenlik ve dosya: `safety.rs` (`OnceLock` korumalı yol, `GetLongPathNameW` + üst dizin genişletmeli 8.3 kısa yol koruması, yalnızca `Windows\Temp`/`Logs\CBS`/`Logs\DISM` ile sınırlı `is_allowed_windows_walk_root`, reparse/symlink, lineer `regex`, özel JSON kural anahtar temizliği, HKCU MRU allowlist), `categories.rs`, `move_executor.rs` (2 aşamalı undo/redo, `EXDEV`/`ENOSPC`/kilit kurtarma), `folder_organizer.rs` (5 mod, korumalı alt klasör, maks 2 gözcü).
+  - Temizlik ve disk: `cleaner/{mod,types,actions,definitions,worker}.rs` (14 kategori, 7 komut, `UserTemp`/`WindowsTemp` için varsayılan 1 saat tampon + opt-in `includeRecentTemp`, `trash_items_resilient` kilitli kardeş dayanıklı geri dönüşüm, derin/salt-okunur `%TEMP%` + boş alt klasör temizliği, `rusqlite` `VACUUM`, Shred, özel `cleaners/*.json`), `disk_analyzer.rs` (Rayon 3 aşamalı SHA-256, `clean_analyzed_files`, eski `node_modules`).
   - Uygulama ve sistem: `apps.rs` (`UserAssist`/çalışan süreç/`iconPath` eşleştirme), `leftover_scanner.rs`, `winget.rs`, `health.rs` (60+ gün yanlış pozitif korumalı), `usage.rs`, `uptime.rs`.
-  - Masaüstü ve güncelleme: `group_layout.rs`, `groups.rs` (`desktop-vault/`, 5 dosya / 1 todo / 1 weather), `updater.rs` (SemVer kanal ayrımı, 4 parçalı APPX, PE + `SHA256SUMS.txt`, Store 10.2.5).
+  - Masaüstü ve güncelleme: `group_layout.rs`, `groups.rs` (`desktop-vault/`, 5 dosya / 1 todo / 1 weather), `updater.rs` (SemVer kanal ayrımı, 4 parçalı APPX, fail-closed Ed25519 `SHA256SUMS.txt.sig` doğrulaması + PE + `SHA256SUMS.txt`, Store 10.2.5).
 - **`crates/kapsul-win32/src/`:**
   - Overlay ve masaüstü: `overlay_bridge.rs` (`WS_POPUP`, `install_overlay_chrome_guard`, DWM kenarlık/geçiş bastırma, `SWP_ASYNCWINDOWPOS`/`ShowWindowAsync`, zero-COM work-area, coalescing repin worker), `desktop_icons.rs` (STA COM `IFolderView2`, 5 sn timeout), `wallpaper.rs`, `system_icons.rs`, `context_menu.rs`.
   - Uygulama ve kullanım: `app_scanner.rs`, `icon_extractor.rs` (Fast PNG, 600 LRU), `app_uninstaller.rs`, `startup.rs` (traversal korumalı + `reconcile_auto_launch_on_startup_win32`), `window_activator.rs`, `usage_monitor.rs` (UWP `CoreWindow` PID, `UserAssist`, PDH GPU), `power_events.rs` (`WM_POWERBROADCAST`, `WTS`, `WM_DISPLAYCHANGE`/`WM_DPICHANGED`/`SPI_SETWORKAREA`, `GlobalHotkeyListener` `Alt+Space`, `install_frameless_sysmenu_guard`).
@@ -30,7 +31,7 @@ kapsul-desk/
 - **`src-tauri/src/`:** `main.rs`, `lib.rs`, `state.rs` (`ActiveJobGuard`), `tray.rs` (6 dilli tepsi), `windows.rs` (30 sn idle WebView2 yok etme, `--autostart`, `--spike`, `--apply-portable-update`), `ipc/{apps,cleaner,desktop,folder,updater}.rs`, `services/{anti_scramble,desktop_watcher,folder_watcher,updater,uptime_service,usage_service,weather,winget}.rs`.
 - **`shared/`:** `types.ts`, `kapsulApi.ts`, `categories.ts`, `groupAppearance.ts`, `groupLayoutEngine.ts`, `groupTemplates.ts`, `zonePatterns.ts`, `appHelpers.ts`, `wingetMatch.ts`.
 - **`src/`:** `App.tsx` (lazy-loaded sekmeler/modallar), `bridge/kapsulBridge.ts` (`window.kapsul`, 25 ad alanı + `tauri://drag-drop`), 27 bileşen (`src/components/`), `i18n/` (`en`, `tr`, `de`, `es`, `fr`, `pt`), `styles/index.css`, `utils/format.ts`.
-- **Testler:** `90` test (`81` Rust: 63 `kapsul-core` + 17 `kapsul-win32` + 1 `kapsul-desk`; `9` Vitest: 7 `core.test.ts` + 2 `bridge.test.ts`).
+- **Testler:** `108` test (`99` Rust: 80 `kapsul-core` [incl. `proptest` fuzzing, rollback, `v1.9.18` scrypt vault, Ed25519 E2E] + 17 `kapsul-win32` + 2 `kapsul-desk`; `9` Vitest: 7 `core.test.ts` + 2 `bridge.test.ts`).
 
 ## Veri Modeli (`%APPDATA%\kapsul-desk\kapsul-state\state.json`)
 - `settings: AppSettings` — dil (varsayılan `en`), tema (`dark|light|system`), izleyiciler, anti-scramble, grup ve uptime ayarları, `autoCheckUpdates` (varsayılan `false`), `updateCheckPrompted`, `onboardingCompleted`.
@@ -46,7 +47,7 @@ kapsul-desk/
 - **Ayarlar, Yedek & Güncelleyici:** `palette` (2), `settings` (6), `folderwatch` (1), `backup` (`exportJson`, `importJson`), `updater` (6 + `updater:state`).
 
 ## Dış HTTP Uç Noktaları (İsteğe Bağlı, Telemetri Yok)
-- **GitHub Releases (varsayılan kapalı):** `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ onaylı indirme ve `SHA256SUMS.txt`).
+- **GitHub Releases (varsayılan kapalı):** `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ onaylı indirme, `SHA256SUMS.txt` ve Ed25519 `SHA256SUMS.txt.sig`).
 - **Store DisplayCatalog (yalnızca Store sürümü, Policy 10.2.5):** `displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...`.
 - **Hava Durumu (yalnızca widget ekliyse, manuel şehir varsayılan):** `geocoding-api.open-meteo.com`, `api.open-meteo.com`; `ipwho.is` / `get.geojs.io` yalnızca `autoLocationConsent: true` iken.
 - **WinGet CLI (yalnızca kullanıcı tıklayınca):** yerel `winget.exe` kaynakları.

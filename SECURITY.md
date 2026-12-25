@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `2.0.x` (Rust / Tauri v2, latest stable) | Yes |
-| `< 2.0.0` (legacy Electron) | No — please upgrade to `2.0.x` |
+| `2.1.x` (Rust / Tauri v2, latest stable) | Yes |
+| `< 2.1.0` | No — please upgrade to `2.1.x` |
 
 ## Reporting a Vulnerability
 
@@ -29,18 +29,30 @@ Include affected version, install type (Store, NSIS, or Portable), reproduction 
 
 ## Verifying Release Binaries
 
-Every GitHub Release includes `SHA256SUMS.txt` covering Setup, Portable `.exe`, and Store `.appx`:
+Every GitHub Release includes `SHA256SUMS.txt` (covering Setup, Portable `.exe`, and Store `.appx`) and an Ed25519 detached signature `SHA256SUMS.txt.sig` verified fail-closed by the built-in updater against the embedded public key:
 
-```powershell
-Get-FileHash .\Kapsul-2.0.1-Portable.exe -Algorithm SHA256
+```text
+Ed25519 Public Key (32-byte hex):
+f378e98d7e508c70a7184c470ff4e27c27eef8ed85acd0c39a41295e87798f86
 ```
 
-Compare against `SHA256SUMS.txt` on the matching [GitHub Release](https://github.com/suleymanibis/kapsul-desk/releases).
+1. Verify the file's SHA-256 hash against `SHA256SUMS.txt` on the matching [GitHub Release](https://github.com/suleymanibis/kapsul-desk/releases):
+
+```powershell
+Get-FileHash .\Kapsul-2.1.0-Portable.exe -Algorithm SHA256
+```
+
+2. Verify `SHA256SUMS.txt.sig` (base64 Ed25519 signature over raw `SHA256SUMS.txt` bytes) with Node.js 22+:
+
+```powershell
+node -e "const fs=require('fs'),c=require('crypto');const spki=Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from('f378e98d7e508c70a7184c470ff4e27c27eef8ed85acd0c39a41295e87798f86','hex')]);const pub=c.createPublicKey({key:spki,format:'der',type:'spki'});const ok=c.verify(null,fs.readFileSync('SHA256SUMS.txt'),pub,Buffer.from(fs.readFileSync('SHA256SUMS.txt.sig','utf8').trim(),'base64'));console.log('Ed25519 valid:',ok);process.exit(ok?0:1)"
+```
 
 ## Security Design Summary
 
 - **Native Rust + Tauri v2 Isolation:** Strict CSP (`script-src 'self'; object-src 'none'`), minimal capability ACL (`src-tauri/capabilities/`), single typed `window.kapsul` bridge, catalog-verified uninstalls, allowlisted external URLs, and zero runtime `powershell.exe`, `reg.exe`, `tasklist`, or dynamic C#.
-- **Destructive Guardrails:** Recycle Bin default; explicit confirmation for Permanent Delete and Secure Shred. Blocks `\\?\`/`\\.\` prefixes, system roots, `.git`, symlinks, and NTFS junctions across all file-mutation modules.
-- **ReDoS & Registry Safety:** Linear-time Rust `regex` engine and default-deny HKCU MRU allowlist (`is_protected_registry_path`).
+- **Signed Release Updates:** Built-in updater requires both `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` over hop-by-hop trusted HTTPS hosts and enforces strict RFC 8032 Ed25519 verification over raw `SHA256SUMS.txt` bytes before parsing or trusting any SHA-256 hash.
+- **Destructive Guardrails & 8.3 Short-Path Guard:** Recycle Bin default; 1-hour default safety buffer on temp directories (opt-in recent-file toggle); explicit confirmation for Permanent Delete and Secure Shred. Blocks `\\?\`/`\\.\` prefixes, 8.3 short-path aliases (`GetLongPathNameW` + ancestor expansion), system roots, `.git`, symlinks, and NTFS junctions across all file-mutation modules. Windows subdirectory traversal is strictly allowlisted to `Temp`, `Logs\CBS`, and `Logs\DISM` only.
+- **ReDoS, Rule Sanitization & Registry Safety:** Linear-time Rust `regex` engine, custom JSON cleaner rule key sanitization, and default-deny HKCU MRU allowlist (`is_protected_registry_path`).
 - **Database & SSD Notices:** `SQLite VACUUM` (`rusqlite`) lives under **Advanced** and defaults off. Secure Shred cannot guarantee physical erasure on SSD/NVMe due to TRIM/wear-leveling; this is disclosed in the UI.
 - **Zero Telemetry:** No accounts, analytics, or crash telemetry. Optional endpoints: [README.md](README.md#network--privacy).
