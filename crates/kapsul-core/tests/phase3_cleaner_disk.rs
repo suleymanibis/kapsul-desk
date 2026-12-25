@@ -3,18 +3,20 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 use kapsul_core::{
     CleanerActionSpec, CleanerEnvPaths, CleanerExecutionOptions, CleanerHost,
     CleanerRuleDefinition, CleanerSearchMode, CleanerWorker, DiskAnalyzeOptions,
     JunkActionCommandKind, JunkCategoryGroup, JunkCategoryId, JunkCleanMode, JunkRisk,
-    RecycleBinInfo, StaleNodeModulesOptions, WinregKeyInfo, analyze_duplicates_and_large_files,
-    build_cleaner_definitions, clean_stale_node_modules, discover_action_commands,
+    JunkScanOptions, ONE_HOUR_MS, RecycleBinInfo, StaleNodeModulesOptions, WinregKeyInfo,
+    analyze_duplicates_and_large_files, build_cleaner_definitions,
+    build_cleaner_definitions_with_options, clean_stale_node_modules, discover_action_commands,
     execute_ini_prune, execute_json_prune, execute_shred_file, execute_sqlite_vacuum,
     execute_truncate_file, inspect_sqlite_free_space, is_allowed_windows_walk_root,
     is_protected_path, is_protected_registry_path, is_safe_regex_pattern,
-    is_safe_steam_redist_path, load_custom_cleaner_rules, matches_whitelist, prune_ini_content,
-    scan_stale_node_modules, trash_analyzed_files,
+    is_safe_steam_redist_path, is_symlink_or_reparse_point, load_custom_cleaner_rules,
+    matches_whitelist, prune_ini_content, scan_stale_node_modules, trash_analyzed_files,
 };
 use regex::Regex;
 use rusqlite::Connection;
@@ -722,8 +724,16 @@ fn user_temp_cleans_recent_deep_readonly_logs_extra_dirs_and_locked_siblings_in_
     let host = AbortingBatchHost::default();
     let worker = CleanerWorker::new();
 
-    // Use real production definitions (not a mock rule!)
-    let scan = worker.preview_all(&host, &env, &[], None);
+    // Use real production definitions with opt-in aggressive recent temp mode
+    let scan = worker.preview_all_with_options(
+        &host,
+        &env,
+        &JunkScanOptions {
+            whitelist_patterns: Vec::new(),
+            include_recent_temp: true,
+        },
+        None,
+    );
     let user_temp_cat = scan
         .categories
         .iter()
@@ -917,7 +927,15 @@ fn cleaner_never_follows_ntfs_junction_into_outside_directory() {
         let mut env = mock_env_paths(tmp.path());
         env.user_temp = temp_root.clone();
 
-        let _ = worker.preview_all(&host, &env, &[], None);
+        let _ = worker.preview_all_with_options(
+            &host,
+            &env,
+            &JunkScanOptions {
+                whitelist_patterns: Vec::new(),
+                include_recent_temp: true,
+            },
+            None,
+        );
         let res = worker
             .execute_selection(
                 &host,
@@ -983,6 +1001,388 @@ fn allowed_windows_walk_root_traverses_windows_temp_children_without_emitting_ro
                     cmd.path
                 );
             }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn set_dir_modified_time(dir: &std::path::Path, time: SystemTime) {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+    let handle = fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .expect("open directory handle with FILE_WRITE_ATTRIBUTES");
+    handle.set_modified(time).expect("set directory mtime");
+}
+
+#[test]
+fn user_temp_and_windows_temp_default_1h_age_buffer_and_aggressive_opt_in() {
+    let tmp = TempDir::new().unwrap();
+    let env = mock_env_paths(tmp.path());
+    fs::create_dir_all(&env.user_temp).unwrap();
+
+    // 1. Verify JunkScanOptions serde contract matches frontend `{ includeRecentTemp?, whitelistPatterns? }`
+    let default_opts: JunkScanOptions = serde_json::from_str("{}").unwrap();
+    assert!(!default_opts.include_recent_temp);
+    assert!(default_opts.whitelist_patterns.is_empty());
+
+    let aggr_opts: JunkScanOptions =
+        serde_json::from_str(r#"{"includeRecentTemp":true,"whitelistPatterns":["*.keep"]}"#)
+            .unwrap();
+    assert!(aggr_opts.include_recent_temp);
+    assert_eq!(aggr_opts.whitelist_patterns, vec!["*.keep".to_string()]);
+
+    // 2. Verify definitions default to Some(ONE_HOUR_MS) and switch to None when include_recent_temp=true
+    let (default_defs, _) = build_cleaner_definitions(&env);
+    for cat in [JunkCategoryId::UserTemp, JunkCategoryId::WindowsTemp] {
+        let def = default_defs.iter().find(|d| d.id == cat).unwrap();
+        assert_eq!(def.actions[0].min_age_ms, Some(ONE_HOUR_MS));
+    }
+    let (aggr_defs, _) = build_cleaner_definitions_with_options(&env, true);
+    for cat in [JunkCategoryId::UserTemp, JunkCategoryId::WindowsTemp] {
+        let def = aggr_defs.iter().find(|d| d.id == cat).unwrap();
+        assert_eq!(def.actions[0].min_age_ms, None);
+    }
+
+    // 3. Create fresh (<1h) and old (>2h) files & empty subdirs inside user_temp
+    let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+
+    let fresh_file = env.user_temp.join("fresh_installer.tmp");
+    fs::write(&fresh_file, vec![0x11u8; 2048]).unwrap();
+
+    let old_file = env.user_temp.join("old_cache.tmp");
+    {
+        let mut f = File::create(&old_file).unwrap();
+        f.write_all(&vec![0x22u8; 4096]).unwrap();
+        f.set_modified(two_hours_ago).unwrap();
+    }
+
+    let fresh_empty_dir = env.user_temp.join("fresh_empty_dir");
+    fs::create_dir_all(&fresh_empty_dir).unwrap();
+
+    let fresh_parent_only_fresh = env.user_temp.join("fresh_parent_only_fresh");
+    fs::create_dir_all(&fresh_parent_only_fresh).unwrap();
+    let nested_fresh = fresh_parent_only_fresh.join("active.tmp");
+    fs::write(&nested_fresh, vec![0x33u8; 512]).unwrap();
+
+    let parent_with_old = env.user_temp.join("parent_with_old_child");
+    fs::create_dir_all(&parent_with_old).unwrap();
+    let nested_old = parent_with_old.join("stale.tmp");
+    {
+        let mut f = File::create(&nested_old).unwrap();
+        f.write_all(&vec![0x44u8; 1024]).unwrap();
+        f.set_modified(two_hours_ago).unwrap();
+    }
+
+    #[cfg(windows)]
+    let old_empty_dir = {
+        let d = env.user_temp.join("old_empty_dir");
+        fs::create_dir_all(&d).unwrap();
+        set_dir_modified_time(&d, two_hours_ago);
+        d
+    };
+
+    let host = MockCleanerHost::default();
+    let worker = CleanerWorker::new();
+
+    // Default scan (include_recent_temp: false): ONLY >1h files & eligible dirs included
+    let default_scan = worker.preview_all(&host, &env, &[], None);
+    let user_temp_default = default_scan
+        .categories
+        .iter()
+        .find(|c| c.id == JunkCategoryId::UserTemp)
+        .unwrap();
+    assert_eq!(
+        user_temp_default.total_size_bytes,
+        4096 + 1024,
+        "default scan must skip fresh (<1h) temp files and include >1h temp files"
+    );
+    assert!(
+        !user_temp_default
+            .all_paths
+            .iter()
+            .any(|p| p.contains("fresh_empty_dir") || p.contains("fresh_parent_only_fresh")),
+        "fresh empty subdirs and dirs containing only fresh files must NOT be emitted in default mode"
+    );
+
+    let default_clean = worker
+        .execute_selection(
+            &host,
+            CleanerExecutionOptions {
+                category_ids: vec![JunkCategoryId::UserTemp],
+                mode: JunkCleanMode::Permanent,
+                excluded_paths: Vec::new(),
+                whitelist_patterns: Vec::new(),
+                defer_locked_to_reboot: false,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(default_clean.failed_files, 0);
+    assert_eq!(default_clean.freed_bytes, 4096 + 1024);
+    assert!(!old_file.exists());
+    assert!(!nested_old.exists());
+    assert!(!parent_with_old.exists(), "parent emptied by old child should be pruned");
+    #[cfg(windows)]
+    assert!(!old_empty_dir.exists(), "old (>1h) empty subdir should be pruned by default");
+    // Fresh files and fresh empty dirs MUST still exist!
+    assert!(fresh_file.exists());
+    assert!(fresh_empty_dir.exists());
+    assert!(nested_fresh.exists());
+
+    // Opt-in aggressive scan (include_recent_temp: true): fresh files and fresh empty dirs ARE cleaned
+    let aggr_scan = worker.preview_all_with_options(
+        &host,
+        &env,
+        &JunkScanOptions {
+            whitelist_patterns: Vec::new(),
+            include_recent_temp: true,
+        },
+        None,
+    );
+    let user_temp_aggr = aggr_scan
+        .categories
+        .iter()
+        .find(|c| c.id == JunkCategoryId::UserTemp)
+        .unwrap();
+    assert_eq!(user_temp_aggr.total_size_bytes, 2048 + 512);
+
+    let aggr_clean = worker
+        .execute_selection(
+            &host,
+            CleanerExecutionOptions {
+                category_ids: vec![JunkCategoryId::UserTemp],
+                mode: JunkCleanMode::Permanent,
+                excluded_paths: Vec::new(),
+                whitelist_patterns: Vec::new(),
+                defer_locked_to_reboot: false,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(aggr_clean.failed_files, 0);
+    assert_eq!(aggr_clean.freed_bytes, 2048 + 512);
+    assert!(!fresh_file.exists());
+    assert!(!fresh_empty_dir.exists());
+    assert!(!fresh_parent_only_fresh.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_readonly_file_restores_readonly_attribute_in_trash_permanent_shred_and_truncate() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let sandbox = tmp.path().join("locked_ro_sandbox");
+    fs::create_dir_all(&sandbox).unwrap();
+
+    let locked_ro = sandbox.join("locked_readonly.tmp");
+    fs::write(&locked_ro, vec![0x5Au8; 4096]).unwrap();
+
+    // Mark FILE_ATTRIBUTE_READONLY first, then hold a genuine exclusive Windows lock (share_mode=0)
+    let mut perms = fs::metadata(&locked_ro).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&locked_ro, perms).unwrap();
+    assert!(fs::metadata(&locked_ro).unwrap().permissions().readonly());
+
+    let _exclusive_lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked_ro)
+        .expect("open exclusive read handle on readonly file");
+
+    let host = AbortingBatchHost::default();
+    let worker = CleanerWorker::new();
+    let env = mock_env_paths(tmp.path());
+
+    for mode in [
+        JunkCleanMode::Trash,
+        JunkCleanMode::Permanent,
+        JunkCleanMode::Shred,
+    ] {
+        let def = CleanerRuleDefinition {
+            id: JunkCategoryId::UserTemp,
+            group: JunkCategoryGroup::Standard,
+            title: format!("Locked RO {mode:?}"),
+            description: "Locked RO test".into(),
+            risk: JunkRisk::Safe,
+            default_selected: true,
+            running_processes: Vec::new(),
+            actions: vec![CleanerActionSpec {
+                search: CleanerSearchMode::WalkFiles,
+                command: JunkActionCommandKind::Delete,
+                paths: vec![sandbox.to_string_lossy().into_owned()],
+                ..Default::default()
+            }],
+            custom_rule_source: None,
+        };
+
+        let scan = worker.preview_all(&host, &env, &[], Some(vec![def]));
+        assert_eq!(scan.total_files, 1);
+
+        let res = worker
+            .execute_selection(
+                &host,
+                CleanerExecutionOptions {
+                    category_ids: vec![JunkCategoryId::UserTemp],
+                    mode,
+                    excluded_paths: Vec::new(),
+                    whitelist_patterns: Vec::new(),
+                    defer_locked_to_reboot: false,
+                },
+                None,
+            )
+            .unwrap();
+
+        assert_eq!(res.cleaned_files, 0, "locked file must not be cleaned in {mode:?}");
+        assert_eq!(res.failed_files, 1, "locked file must report failure in {mode:?}");
+        assert!(locked_ro.exists(), "locked file must remain on disk in {mode:?}");
+        assert!(
+            fs::metadata(&locked_ro).unwrap().permissions().readonly(),
+            "FILE_ATTRIBUTE_READONLY MUST be restored after failed {mode:?} attempt"
+        );
+    }
+
+    // Truncate on locked readonly file must also restore FILE_ATTRIBUTE_READONLY
+    let trunc = execute_truncate_file(&locked_ro);
+    assert!(!trunc.ok);
+    assert!(
+        fs::metadata(&locked_ro).unwrap().permissions().readonly(),
+        "FILE_ATTRIBUTE_READONLY MUST be restored after failed truncate"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn ntfs_junction_to_system32_inside_temp_is_never_followed_with_zero_errors() {
+    let tmp = TempDir::new().unwrap();
+    let temp_root = tmp.path().join("fake_temp_root");
+    fs::create_dir_all(&temp_root).unwrap();
+
+    let safe_file = temp_root.join("disposable.tmp");
+    fs::write(&safe_file, b"safe to remove").unwrap();
+
+    let junction_path = temp_root.join("sys32_junction");
+    let status = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &junction_path.to_string_lossy(),
+            "C:\\Windows\\System32",
+        ])
+        .status()
+        .expect("invoke cmd mklink /J");
+    assert!(
+        status.success(),
+        "mklink /J to C:\\Windows\\System32 must succeed without admin rights"
+    );
+    assert!(
+        is_symlink_or_reparse_point(&junction_path),
+        "junction must be detected as reparse point"
+    );
+
+    let host = MockCleanerHost::default();
+    let worker = CleanerWorker::new();
+    let mut env = mock_env_paths(tmp.path());
+    env.user_temp = temp_root.clone();
+
+    let scan = worker.preview_all_with_options(
+        &host,
+        &env,
+        &JunkScanOptions {
+            whitelist_patterns: Vec::new(),
+            include_recent_temp: true,
+        },
+        None,
+    );
+    let user_temp = scan
+        .categories
+        .iter()
+        .find(|c| c.id == JunkCategoryId::UserTemp)
+        .unwrap();
+    assert_eq!(user_temp.file_count, 1);
+    assert!(
+        !user_temp.all_paths.iter().any(|p| {
+            let low = p.to_ascii_lowercase();
+            low.contains("\\sys32_junction") || low.contains("system32")
+        }),
+        "junction to System32 must never be traversed or emitted"
+    );
+
+    let res = worker
+        .execute_selection(
+            &host,
+            CleanerExecutionOptions {
+                category_ids: vec![JunkCategoryId::UserTemp],
+                mode: JunkCleanMode::Permanent,
+                excluded_paths: Vec::new(),
+                whitelist_patterns: Vec::new(),
+                defer_locked_to_reboot: false,
+            },
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(res.cleaned_files, 1);
+    assert_eq!(res.failed_files, 0);
+    assert!(res.errors.is_empty());
+    assert!(!safe_file.exists());
+    assert!(std::path::Path::new("C:\\Windows\\System32\\cmd.exe").exists());
+
+    // Clean up only the junction reparse point (fs::remove_dir never deletes junction target)
+    let _ = fs::remove_dir(&junction_path);
+}
+
+#[test]
+fn narrowed_windows_subdirs_and_8dot3_short_paths_blocked_in_discovery_and_executors() {
+    let host = MockCleanerHost::default();
+    let blocked_targets = [
+        "C:\\Windows\\SoftwareDistribution\\Download",
+        "C:\\Windows\\Minidump",
+        "C:\\Windows\\Prefetch",
+        #[cfg(windows)]
+        "C:\\PROGRA~1",
+        #[cfg(windows)]
+        "C:\\PROGRA~1\\NonExistentApp",
+    ];
+
+    for root in blocked_targets {
+        assert!(is_protected_path(root), "must be protected: {root}");
+        assert!(
+            !is_allowed_windows_walk_root(root),
+            "must NOT be an allowed walk root: {root}"
+        );
+        let (cmds, _) = discover_action_commands(
+            JunkCategoryId::WindowsTemp,
+            &CleanerActionSpec {
+                search: CleanerSearchMode::WalkAll,
+                command: JunkActionCommandKind::Delete,
+                paths: vec![root.into()],
+                max_depth: Some(4),
+                ..Default::default()
+            },
+            &host,
+        );
+        assert!(
+            cmds.is_empty(),
+            "discover_action_commands must emit 0 items for blocked root: {root}"
+        );
+    }
+
+    #[cfg(windows)]
+    {
+        for short_file in [
+            "C:\\PROGRA~1\\SomeApp\\app.exe",
+            "C:\\PROGRA~1\\NonExistent\\foo.tmp",
+            "C:\\PROGRA~2\\foo.dll",
+        ] {
+            assert!(is_protected_path(short_file));
+            assert!(!execute_shred_file(std::path::Path::new(short_file)).ok);
+            assert!(!execute_truncate_file(std::path::Path::new(short_file)).ok);
         }
     }
 }

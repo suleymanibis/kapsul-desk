@@ -13,10 +13,10 @@ use crate::cleaner::actions::{
     is_dir_empty_safe, is_symlink_or_reparse_ext, path_exists_no_follow, remove_empty_dir_safe,
     remove_file_safe, restore_readonly_safe,
 };
-use crate::cleaner::definitions::build_cleaner_definitions;
+use crate::cleaner::definitions::build_cleaner_definitions_with_options;
 use crate::cleaner::types::{
     CleanerCategoryPreview, CleanerCommandItem, CleanerEnvPaths, CleanerExecutionOptions,
-    CleanerHost, CleanerRuleDefinition,
+    CleanerHost, CleanerRuleDefinition, JunkScanOptions,
 };
 use crate::safety::{
     CompiledWhitelist, is_metadata_symlink_or_reparse_point, is_protected_path,
@@ -406,7 +406,8 @@ impl CleanerWorker {
         self.last_scan.lock().ok().and_then(|g| g.clone())
     }
 
-    /// Preview (Dry-Run) Phase: discovers all commands across all 14 declarative categories.
+    /// Preview (Dry-Run) Phase: discovers all commands across all 14 declarative categories
+    /// using safe defaults (`include_recent_temp: false`, 1-hour temp age buffer).
     pub fn preview_all(
         &self,
         host: &dyn CleanerHost,
@@ -414,16 +415,33 @@ impl CleanerWorker {
         whitelist_patterns: &[String],
         definitions_override: Option<Vec<CleanerRuleDefinition>>,
     ) -> JunkScanResult {
+        let options = JunkScanOptions {
+            whitelist_patterns: whitelist_patterns.to_vec(),
+            include_recent_temp: false,
+        };
+        self.preview_all_with_options(host, env_paths, &options, definitions_override)
+    }
+
+    /// Preview (Dry-Run) Phase with explicit `JunkScanOptions` (supports opt-in `include_recent_temp`).
+    pub fn preview_all_with_options(
+        &self,
+        host: &dyn CleanerHost,
+        env_paths: &CleanerEnvPaths,
+        options: &JunkScanOptions,
+        definitions_override: Option<Vec<CleanerRuleDefinition>>,
+    ) -> JunkScanResult {
         let started = Instant::now();
         let (definitions, custom_rules_loaded) = match definitions_override {
             Some(defs) => (defs, 0usize),
-            None => build_cleaner_definitions(env_paths),
+            None => build_cleaner_definitions_with_options(env_paths, options.include_recent_temp),
         };
         let running_procs = host.detect_running_processes();
 
         let previews: Vec<CleanerCategoryPreview> = definitions
             .into_par_iter()
-            .map(|def| preview_single_cleaner(def, &running_procs, whitelist_patterns, host))
+            .map(|def| {
+                preview_single_cleaner(def, &running_procs, &options.whitelist_patterns, host)
+            })
             .collect();
 
         let categories: Vec<JunkCategoryScan> = previews.iter().map(build_category_scan).collect();

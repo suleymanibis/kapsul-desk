@@ -20,5 +20,6 @@ thiserror.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+proptest = "1"
 tempfile.workspace = true
 tokio.workspace = true

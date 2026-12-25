@@ -10,10 +10,13 @@ pub use actions::{
     glob_to_regex, inspect_ini_prune, inspect_json_prune, inspect_sqlite_free_space,
     prune_ini_content,
 };
-pub use definitions::{build_cleaner_definitions, load_custom_cleaner_rules};
+pub use definitions::{
+    ONE_HOUR_MS, build_cleaner_definitions, build_cleaner_definitions_with_options,
+    load_custom_cleaner_rules,
+};
 pub use types::{
     CleanerActionSpec, CleanerCategoryPreview, CleanerCommandItem, CleanerEnvPaths,
     CleanerExecutionOptions, CleanerHost, CleanerRuleDefinition, CleanerSearchMode,
-    RecycleBinInfo, RecycleBinSample, RunningProcessSpec, WinregKeyInfo,
+    JunkScanOptions, RecycleBinInfo, RecycleBinSample, RunningProcessSpec, WinregKeyInfo,
 };
 pub use worker::{CLEANER_ENGINE_VERSION, CleanerWorker};

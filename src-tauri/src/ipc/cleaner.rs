@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use kapsul_core::{
     CleanerEnvPaths, CleanerExecutionOptions, DiskAnalysisResult, DiskAnalyzeOptions,
-    DiskCleanResult, JunkCategoryId, JunkCleanMode, JunkCleanResult, JunkScanResult,
-    StaleNodeModulesOptions, StaleNodeModulesScanResult, analyze_duplicates_and_large_files,
-    clean_analyzed_files, clean_stale_node_modules, scan_stale_node_modules,
+    DiskCleanResult, JunkCategoryId, JunkCleanMode, JunkCleanResult, JunkScanOptions,
+    JunkScanResult, StaleNodeModulesOptions, StaleNodeModulesScanResult,
+    analyze_duplicates_and_large_files, clean_analyzed_files, clean_stale_node_modules,
+    scan_stale_node_modules,
 };
 use kapsul_win32::file_ops::{
     Win32CleanerHost, resolve_long_path_win32, trash_single_path_win32,
@@ -71,13 +72,6 @@ pub fn build_cleaner_env_paths(data_dir: &std::path::Path) -> CleanerEnvPaths {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct JunkScanOptions {
-    #[serde(default)]
-    pub whitelist_patterns: Vec<String>,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JunkCleanPayload {
@@ -98,11 +92,11 @@ pub async fn junk_scan(
 ) -> Result<JunkScanResult, String> {
     let cleaner = Arc::clone(&state.cleaner);
     let env_paths = build_cleaner_env_paths(state.storage.data_dir());
-    let whitelist = options.map(|o| o.whitelist_patterns).unwrap_or_default();
+    let scan_options = options.unwrap_or_default();
 
     tokio::task::spawn_blocking(move || {
         let host = Win32CleanerHost;
-        cleaner.preview_all(&host, &env_paths, &whitelist, None)
+        cleaner.preview_all_with_options(&host, &env_paths, &scan_options, None)
     })
     .await
     .map_err(|e| format!("junk scan task failed: {e}"))

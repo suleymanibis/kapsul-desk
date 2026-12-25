@@ -12,7 +12,8 @@ use crate::cleaner::types::{
 use crate::safety::{is_protected_path, is_safe_regex_pattern, normalize_for_protection_check};
 use crate::types::{JunkActionCommandKind, JunkCategoryGroup, JunkCategoryId, JunkRisk};
 
-const ONE_DAY_MS: u64 = 24 * 60 * 60 * 1000;
+pub const ONE_HOUR_MS: u64 = 60 * 60 * 1000;
+const ONE_DAY_MS: u64 = 24 * ONE_HOUR_MS;
 const SEVEN_DAYS_MS: u64 = 7 * ONE_DAY_MS;
 const THIRTY_DAYS_MS: u64 = 30 * ONE_DAY_MS;
 
@@ -488,10 +489,27 @@ fn proc_spec(exe: &str, display_name: &str) -> RunningProcessSpec {
     }
 }
 
-/// Builds the full 14-category declarative cleaner registry + user JSON rules.
+/// Builds the full 14-category declarative cleaner registry + user JSON rules
+/// using safe defaults (1-hour age buffer for `UserTemp` and `WindowsTemp`).
 pub fn build_cleaner_definitions(
     env: &CleanerEnvPaths,
 ) -> (Vec<CleanerRuleDefinition>, usize) {
+    build_cleaner_definitions_with_options(env, false)
+}
+
+/// Builds the full 14-category declarative cleaner registry + user JSON rules.
+/// When `include_recent_temp` is `false` (default), `UserTemp` and `WindowsTemp`
+/// apply a 1-hour (`ONE_HOUR_MS`) age buffer to avoid colliding with active installers;
+/// when `true` (opt-in aggressive mode), `min_age_ms` is `None`.
+pub fn build_cleaner_definitions_with_options(
+    env: &CleanerEnvPaths,
+    include_recent_temp: bool,
+) -> (Vec<CleanerRuleDefinition>, usize) {
+    let temp_min_age_ms = if include_recent_temp {
+        None
+    } else {
+        Some(ONE_HOUR_MS)
+    };
     let chromium_profiles = discover_chromium_profiles(&env.local_app_data);
     let (ff_cache_profiles, ff_roaming_profiles) =
         discover_firefox_profiles(&env.local_app_data, &env.app_data);
@@ -742,7 +760,7 @@ pub fn build_cleaner_definitions(
             id: JunkCategoryId::UserTemp,
             group: JunkCategoryGroup::Standard,
             title: "Kullanıcı Geçici Dosyaları (%TEMP%)".into(),
-            description: "Geçici uygulama dosyaları ve boşaltılan alt klasörler. Aktif kullanımdaki kilitli dosyalar güvenle atlanır.".into(),
+            description: "1 saatten eski geçici uygulama dosyaları ve boşaltılan alt klasörler (isteğe bağlı son 1 saat modu). Aktif kullanımdaki kilitli dosyalar güvenle atlanır.".into(),
             risk: JunkRisk::Safe,
             default_selected: true,
             running_processes: Vec::new(),
@@ -750,7 +768,7 @@ pub fn build_cleaner_definitions(
                 search: CleanerSearchMode::WalkAll,
                 command: JunkActionCommandKind::Delete,
                 paths: collect_user_temp_paths(env),
-                min_age_ms: None,
+                min_age_ms: temp_min_age_ms,
                 max_depth: Some(32),
                 ..Default::default()
             }],
@@ -795,7 +813,7 @@ pub fn build_cleaner_definitions(
             id: JunkCategoryId::WindowsTemp,
             group: JunkCategoryGroup::Standard,
             title: "Windows Sistem Temp".into(),
-            description: "C:\\Windows\\Temp klasöründeki geçici sistem dosyaları. Aktif kullanımdaki dosyalar atlanır.".into(),
+            description: "C:\\Windows\\Temp klasöründeki 1 saatten eski geçici sistem dosyaları (isteğe bağlı son 1 saat modu). Aktif kullanımdaki dosyalar atlanır.".into(),
             risk: JunkRisk::Safe,
             default_selected: true,
             running_processes: Vec::new(),
@@ -803,7 +821,7 @@ pub fn build_cleaner_definitions(
                 search: CleanerSearchMode::WalkAll,
                 command: JunkActionCommandKind::Delete,
                 paths: vec![pstr(env.win_root.join("Temp"))],
-                min_age_ms: None,
+                min_age_ms: temp_min_age_ms,
                 max_depth: Some(32),
                 ..Default::default()
             }],

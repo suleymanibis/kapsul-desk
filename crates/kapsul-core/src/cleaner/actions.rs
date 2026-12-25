@@ -1378,7 +1378,7 @@ pub fn discover_action_commands(
                 emit_file_with_meta: EmitFileFn<'_>,
                 commands: &mut Vec<CleanerCommandItem>,
                 access_denied: &mut bool,
-            ) {
+            ) -> bool {
                 let fs_dir = extended_fs_path(dir);
                 let entries = match fs::read_dir(&fs_dir) {
                     Ok(rd) => rd,
@@ -1386,10 +1386,12 @@ pub fn discover_action_commands(
                         if err.kind() == std::io::ErrorKind::PermissionDenied {
                             *access_denied = true;
                         }
-                        return;
+                        return true;
                     }
                 };
+                let mut had_any_entries = false;
                 for entry in entries.flatten() {
+                    had_any_entries = true;
                     let name_os = entry.file_name();
                     // Reconstruct clean non-`\\?\` path from `dir` so UI/whitelist paths stay canonical.
                     let full = dir.join(&name_os);
@@ -1407,7 +1409,7 @@ pub fn discover_action_commands(
                     let name = name_os.to_string_lossy().into_owned();
                     if meta.is_dir() {
                         let before_len = commands.len();
-                        if depth < max_depth {
+                        let child_had_entries = if depth < max_depth {
                             walk_dir(
                                 &full,
                                 depth + 1,
@@ -1421,17 +1423,23 @@ pub fn discover_action_commands(
                                 emit_file_with_meta,
                                 commands,
                                 access_denied,
-                            );
-                        }
+                            )
+                        } else {
+                            !is_dir_empty_safe(&full)
+                        };
                         if include_dirs {
                             let emitted_children = commands.len() > before_len;
+                            let can_become_empty = emitted_children || !child_had_entries;
                             let age_ok = if min_age_ms == 0 || emitted_children {
                                 true
                             } else {
                                 let mtime_ms = meta.modified().map(system_time_to_ms).unwrap_or(now);
                                 now.saturating_sub(mtime_ms) >= min_age_ms
                             };
-                            if age_ok && passes_regex_filters(&name, &full_str, spec) {
+                            if can_become_empty
+                                && age_ok
+                                && passes_regex_filters(&name, &full_str, spec)
+                            {
                                 commands.push(CleanerCommandItem {
                                     id: make_command_id(category_id, spec.command, &full_str),
                                     category_id,
@@ -1462,6 +1470,7 @@ pub fn discover_action_commands(
                         emit_file_with_meta(&full, &name, &meta, commands);
                     }
                 }
+                had_any_entries
             }
 
             for root in &spec.paths {
@@ -1476,7 +1485,7 @@ pub fn discover_action_commands(
                 if is_metadata_symlink_or_reparse_point(&meta) || !meta.is_dir() {
                     continue;
                 }
-                walk_dir(
+                let _ = walk_dir(
                     root_path,
                     0,
                     max_depth,

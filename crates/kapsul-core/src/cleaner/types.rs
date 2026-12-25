@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 
 use crate::types::{
     JunkActionCommandKind, JunkCategoryGroup, JunkCategoryId, JunkCleanMode, JunkFileEntry,
@@ -116,6 +117,15 @@ pub struct CleanerCategoryPreview {
     pub running_apps: Vec<String>,
     pub breakdown: Vec<JunkSubBreakdown>,
     pub engine_commands: Vec<JunkActionCommandKind>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JunkScanOptions {
+    #[serde(default)]
+    pub whitelist_patterns: Vec<String>,
+    #[serde(default)]
+    pub include_recent_temp: bool,
 }
 
 #[derive(Debug, Clone)]

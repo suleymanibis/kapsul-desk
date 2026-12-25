@@ -12,10 +12,111 @@ const ALLOWED_WINDOWS_SUBDIRS: &[&str] = &[
     "temp",
     "logs\\cbs",
     "logs\\dism",
-    "softwaredistribution\\download",
-    "minidump",
-    "prefetch",
 ];
+
+/// Calls Win32 `GetLongPathNameW` on a single path without following symlinks or junctions.
+#[cfg(windows)]
+fn get_long_path_name_win32(path: &str) -> Option<String> {
+    use std::borrow::Cow;
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLongPathNameW(
+            short_path: *const u16,
+            long_path: *mut u16,
+            buffer_len: u32,
+        ) -> u32;
+    }
+
+    let query: Cow<'_, str> = if path.len() >= 248
+        && !path.starts_with("\\\\?\\")
+        && !path.starts_with("\\\\.\\")
+    {
+        let bytes = path.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            Cow::Owned(format!("\\\\?\\{path}"))
+        } else {
+            Cow::Borrowed(path)
+        }
+    } else {
+        Cow::Borrowed(path)
+    };
+
+    let wide: Vec<u16> = OsStr::new(query.as_ref())
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let needed = unsafe { GetLongPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetLongPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+    if written == 0 || (written as usize) >= buf.len() {
+        return None;
+    }
+    buf.truncate(written as usize);
+    let expanded = OsString::from_wide(&buf).to_string_lossy().into_owned();
+    let stripped = expanded
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(&expanded)
+        .to_string();
+    Some(stripped)
+}
+
+/// Expands Windows 8.3 short path segments (e.g. `C:\PROGRA~1\NonExistent\foo.tmp` ->
+/// `C:\Program Files\NonExistent\foo.tmp`) via Win32 `GetLongPathNameW` without following
+/// symlinks or NTFS junctions.
+///
+/// When the full target does not exist yet on disk, walks up ancestors to the longest
+/// existing prefix, expands that prefix, and re-appends the remaining tail segments.
+#[cfg(windows)]
+fn expand_windows_short_path_best_effort(normalized_path: &str) -> Option<String> {
+    if !normalized_path.contains('~') {
+        return None;
+    }
+    let bytes = normalized_path.as_bytes();
+    // Only expand local drive paths (`X:\...`) so bogus UNC strings never block on SMB timeouts.
+    if !(bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'\\')
+    {
+        return None;
+    }
+
+    if let Some(full) = get_long_path_name_win32(normalized_path) {
+        return Some(full);
+    }
+
+    let mut prefix = normalized_path;
+    let mut tail: Vec<&str> = Vec::new();
+    while let Some(idx) = prefix.rfind('\\') {
+        if idx <= 2 {
+            break;
+        }
+        tail.push(&prefix[idx + 1..]);
+        prefix = &prefix[..idx];
+        if !prefix.contains('~') {
+            break;
+        }
+        if let Some(expanded_prefix) = get_long_path_name_win32(prefix) {
+            let mut out = expanded_prefix.trim_end_matches('\\').to_string();
+            for seg in tail.into_iter().rev() {
+                out.push('\\');
+                out.push_str(seg);
+            }
+            return Some(out);
+        }
+    }
+    None
+}
 
 fn user_home_dir_normalized() -> String {
     std::env::var("USERPROFILE")
@@ -115,9 +216,33 @@ struct ProtectedPathsCache {
 fn protected_paths_cache() -> &'static ProtectedPathsCache {
     static CACHE: OnceLock<ProtectedPathsCache> = OnceLock::new();
     CACHE.get_or_init(|| {
-        let sys_root = system_root_normalized();
+        let raw_sys_root = system_root_normalized();
+        let sys_root = {
+            #[cfg(windows)]
+            {
+                expand_windows_short_path_best_effort(&raw_sys_root)
+                    .map(|p| normalize_for_protection_check(&p))
+                    .unwrap_or(raw_sys_root)
+            }
+            #[cfg(not(windows))]
+            {
+                raw_sys_root
+            }
+        };
         let sys_drive = system_drive_normalized();
-        let home_dir = user_home_dir_normalized();
+        let raw_home_dir = user_home_dir_normalized();
+        let home_dir = {
+            #[cfg(windows)]
+            {
+                expand_windows_short_path_best_effort(&raw_home_dir)
+                    .map(|p| normalize_for_protection_check(&p))
+                    .unwrap_or(raw_home_dir)
+            }
+            #[cfg(not(windows))]
+            {
+                raw_home_dir
+            }
+        };
         let users_dir = parent_windows_dir(&home_dir);
 
         let win_roots = if sys_root == "c:\\windows" {
@@ -173,12 +298,7 @@ fn is_under_root(normalized: &str, root: &str) -> bool {
             && normalized.as_bytes()[root.len()] == b'\\')
 }
 
-/// Returns `true` when `target_path` must NEVER be mutated, deleted, or moved by Kapsul.
-pub fn is_protected_path(target_path: &str) -> bool {
-    if target_path.trim().is_empty() || target_path.contains('\0') {
-        return true;
-    }
-    let normalized = normalize_for_protection_check(target_path);
+fn is_protected_path_normalized(normalized: &str) -> bool {
     if normalized.is_empty() {
         return true;
     }
@@ -197,7 +317,7 @@ pub fn is_protected_path(target_path: &str) -> bool {
 
     // Default-deny everything under SystemRoot / C:\Windows except strictly inside safe temp/log subdirs.
     for win_root in &cache.win_roots {
-        if is_under_root(&normalized, win_root) {
+        if is_under_root(normalized, win_root) {
             return !cache
                 .allowed_win_prefixes
                 .iter()
@@ -212,13 +332,35 @@ pub fn is_protected_path(target_path: &str) -> bool {
     cache
         .protected_prefixes
         .iter()
-        .any(|prefix| is_under_root(&normalized, prefix))
+        .any(|prefix| is_under_root(normalized, prefix))
+}
+
+/// Returns `true` when `target_path` must NEVER be mutated, deleted, or moved by Kapsul.
+pub fn is_protected_path(target_path: &str) -> bool {
+    if target_path.trim().is_empty() || target_path.contains('\0') {
+        return true;
+    }
+    let normalized = normalize_for_protection_check(target_path);
+    if is_protected_path_normalized(&normalized) {
+        return true;
+    }
+
+    #[cfg(windows)]
+    if normalized.contains('~') {
+        if let Some(expanded) = expand_windows_short_path_best_effort(&normalized) {
+            let expanded_norm = normalize_for_protection_check(&expanded);
+            if is_protected_path_normalized(&expanded_norm) {
+                return true;
+            }
+        }
+    }
+
+    false
 }
 
 /// Returns `true` ONLY for exact matches of safe Windows cleanup root directories
-/// (`{SystemRoot}\Temp`, `Logs\CBS`, `Logs\DISM`, `SoftwareDistribution\Download`, `Minidump`,
-/// `Prefetch`) so scanners may traverse INSIDE them while `is_protected_path` continues to
-/// forbid deleting or mutating those root directories themselves.
+/// (`{SystemRoot}\Temp`, `Logs\CBS`, `Logs\DISM`) so scanners may traverse INSIDE them
+/// while `is_protected_path` continues to forbid deleting or mutating those root directories themselves.
 pub fn is_allowed_windows_walk_root(target_path: &str) -> bool {
     let trimmed = target_path.trim();
     if trimmed.is_empty()
@@ -233,10 +375,24 @@ pub fn is_allowed_windows_walk_root(target_path: &str) -> bool {
         return false;
     }
     let cache = protected_paths_cache();
-    cache
+    let raw_allowed = cache
         .allowed_win_roots
         .iter()
-        .any(|root| root == &normalized)
+        .any(|root| root == &normalized);
+
+    #[cfg(windows)]
+    if normalized.contains('~') {
+        let Some(expanded) = expand_windows_short_path_best_effort(&normalized) else {
+            return false;
+        };
+        let expanded_norm = normalize_for_protection_check(&expanded);
+        return cache
+            .allowed_win_roots
+            .iter()
+            .any(|root| root == &expanded_norm);
+    }
+
+    raw_allowed
 }
 
 /// Returns `true` if already-fetched `fs::Metadata` represents a symlink or Windows reparse point.
@@ -595,6 +751,116 @@ mod tests {
         assert!(!is_allowed_windows_walk_root(&users_root));
         assert!(!is_allowed_windows_walk_root("\\\\?\\C:\\Windows\\Temp"));
         assert!(!is_allowed_windows_walk_root("C:\\Windows\\Temp\\child.tmp"));
+
+        // Narrowed ALLOWED_WINDOWS_SUBDIRS: unused Windows subdirs MUST now be blocked
+        for removed in [
+            "C:\\Windows\\SoftwareDistribution\\Download",
+            "C:\\Windows\\SoftwareDistribution\\Download\\wu_pkg.cab",
+            "C:\\Windows\\Minidump",
+            "C:\\Windows\\Minidump\\010126-12345-01.dmp",
+            "C:\\Windows\\Prefetch",
+            "C:\\Windows\\Prefetch\\CMD.EXE-1234ABCD.pf",
+        ] {
+            assert!(
+                is_protected_path(removed),
+                "narrowed Windows path must be protected: {removed}"
+            );
+            assert!(
+                !is_allowed_windows_walk_root(removed),
+                "narrowed Windows path must not be an allowed walk root: {removed}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn blocks_windows_8dot3_short_paths_including_nonexistent_children() {
+        use std::ffi::{OsStr, OsString};
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetShortPathNameW(
+                long_path: *const u16,
+                short_path: *mut u16,
+                buffer_len: u32,
+            ) -> u32;
+        }
+
+        fn get_short_path(path: &str) -> Option<String> {
+            let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+            let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+            if needed == 0 {
+                return None;
+            }
+            let mut buf = vec![0u16; needed as usize];
+            let written =
+                unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+            if written == 0 || (written as usize) >= buf.len() {
+                return None;
+            }
+            buf.truncate(written as usize);
+            Some(OsString::from_wide(&buf).to_string_lossy().into_owned())
+        }
+
+        // Known standard Windows 8.3 short paths (existing and nonexistent descendants)
+        assert!(is_protected_path("C:\\PROGRA~1"));
+        assert!(is_protected_path("C:\\PROGRA~1\\SomeApp\\app.exe"));
+        assert!(is_protected_path("C:\\PROGRA~1\\NonExistent\\foo.tmp"));
+        assert!(is_protected_path("\\\\?\\C:\\PROGRA~1\\NonExistent\\foo.tmp"));
+        assert!(is_protected_path("C:\\PROGRA~1. \\NonExistent\\foo.tmp"));
+        if Path::new("C:\\Program Files (x86)").is_dir() {
+            assert!(is_protected_path("C:\\PROGRA~2"));
+            assert!(is_protected_path("C:\\PROGRA~2\\foo.dll"));
+            assert!(is_protected_path("C:\\PROGRA~2\\NonExistent\\bar.dll"));
+        }
+        assert!(!is_allowed_windows_walk_root("C:\\PROGRA~1\\Temp"));
+        assert!(!is_allowed_windows_walk_root(
+            "C:\\Windows\\SOFTWA~1\\Download"
+        ));
+
+        // Dynamic short-path resolution via GetShortPathNameW for real system directories
+        for target in ["C:\\Program Files", "C:\\Program Files (x86)"] {
+            if Path::new(target).is_dir() {
+                if let Some(short) = get_short_path(target) {
+                    assert!(
+                        is_protected_path(&short),
+                        "dynamic short path for {target} ({short}) must be protected"
+                    );
+                    let child = format!("{short}\\NonExistentApp\\sub\\payload.tmp");
+                    assert!(
+                        is_protected_path(&child),
+                        "nonexistent child under short path {child} must be protected"
+                    );
+                }
+            }
+        }
+
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            if let Some(short_home) = get_short_path(&home) {
+                assert!(
+                    is_protected_path(&short_home),
+                    "USERPROFILE short path ({short_home}) must be protected"
+                );
+            }
+        }
+
+        // Dynamic .git short path if volume creates 8.3 names in temp
+        if let Ok(tmp) = tempfile::tempdir() {
+            let git_dir = tmp.path().join(".git");
+            if fs::create_dir(&git_dir).is_ok() {
+                if let Some(short_git) = get_short_path(&git_dir.to_string_lossy()) {
+                    assert!(
+                        is_protected_path(&short_git),
+                        "short path for .git ({short_git}) must be protected"
+                    );
+                    assert!(is_protected_path(&format!("{short_git}\\config")));
+                }
+            }
+        }
+
+        // Normal temp filename containing '~' must NOT be falsely blocked
+        assert!(!is_protected_path("C:\\Windows\\Temp\\~WRL0001.tmp"));
     }
 
     #[test]

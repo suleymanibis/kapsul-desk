@@ -71,11 +71,12 @@ pub use cleaner::{
     ActionExecOutcome, CLEANER_ENGINE_VERSION, CleanerActionSpec, CleanerCategoryPreview,
     CleanerCommandItem, CleanerEnvPaths, CleanerExecutionOptions, CleanerHost,
     CleanerRuleDefinition, CleanerSearchMode, CleanerWorker, IniPruneContent, IniPruneInspect,
-    JsonPruneInspect, MIN_VACUUM_RECLAIM_BYTES, RecycleBinInfo, RecycleBinSample,
-    RunningProcessSpec, SqliteFreeSpaceInfo, WinregKeyInfo, build_cleaner_definitions,
-    discover_action_commands, execute_ini_prune, execute_json_prune, execute_shred_file,
-    execute_sqlite_vacuum, execute_truncate_file, glob_to_regex, inspect_ini_prune,
-    inspect_json_prune, inspect_sqlite_free_space, load_custom_cleaner_rules, prune_ini_content,
+    JsonPruneInspect, JunkScanOptions, MIN_VACUUM_RECLAIM_BYTES, ONE_HOUR_MS, RecycleBinInfo,
+    RecycleBinSample, RunningProcessSpec, SqliteFreeSpaceInfo, WinregKeyInfo,
+    build_cleaner_definitions, build_cleaner_definitions_with_options, discover_action_commands,
+    execute_ini_prune, execute_json_prune, execute_shred_file, execute_sqlite_vacuum,
+    execute_truncate_file, glob_to_regex, inspect_ini_prune, inspect_json_prune,
+    inspect_sqlite_free_space, load_custom_cleaner_rules, prune_ini_content,
 };
 pub use crypto::{
     CryptoError, PasswordHashPair, RECOVERY_ALPHABET, generate_recovery_key, hash_group_password,
