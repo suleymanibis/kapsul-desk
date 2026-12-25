@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
+use kapsul_core::updater::{MAX_SIGNATURE_BYTES, verify_release_checksums_signature};
 use kapsul_core::{
     AppSettingsPatch, DOWNLOAD_STALL_TIMEOUT_SECS, GitHubReleaseAsset, LATEST_RELEASE_API,
     MAX_CHECKSUM_BYTES, MAX_UPDATE_DOWNLOAD_BYTES, MICROSOFT_STORE_CATALOG_API,
@@ -42,6 +43,7 @@ struct UpdaterInner {
     app_handle: Option<AppHandle>,
     in_flight_check: bool,
     last_checksum_url: Option<String>,
+    last_signature_url: Option<String>,
 }
 
 pub struct AppUpdaterService {
@@ -124,6 +126,7 @@ impl AppUpdaterService {
                 app_handle: None,
                 in_flight_check: false,
                 last_checksum_url: None,
+                last_signature_url: None,
             }),
         }
     }
@@ -369,13 +372,68 @@ impl AppUpdaterService {
         let is_newer = cmp == Ordering::Greater;
         let assets = payload.assets.unwrap_or_default();
         let checksum_asset_url = find_checksum_asset_url(&assets);
+        let signature_asset_url = find_signature_asset_url(&assets);
         if let Ok(mut g) = self.inner.lock() {
             g.last_checksum_url = checksum_asset_url.clone();
+            g.last_signature_url = signature_asset_url.clone();
         }
         let chosen = select_release_asset(&assets, install_mode).cloned();
         let expected_sha = if is_newer {
-            if let (Some(ref asset), Some(ref sum_url)) = (&chosen, &checksum_asset_url) {
-                self.fetch_sha256_from_url(sum_url, &asset.name).await
+            if let Some(ref asset) = chosen {
+                match (&checksum_asset_url, &signature_asset_url) {
+                    (Some(sum_url), Some(sig_url)) => {
+                        match self
+                            .fetch_verified_sha256(sum_url, sig_url, &asset.name)
+                            .await
+                        {
+                            Ok(sha) => Some(sha),
+                            Err(ChecksumFetchError::VerificationFailed(msg)) => {
+                                if silent {
+                                    return self.emit_update(|s| {
+                                        s.status = if prev_status == UpdateStatus::Checking {
+                                            UpdateStatus::Idle
+                                        } else {
+                                            prev_status
+                                        };
+                                        s.error_message = None;
+                                    });
+                                }
+                                return self.emit_update(|s| {
+                                    s.status = UpdateStatus::Error;
+                                    s.release = None;
+                                    s.downloaded_path = None;
+                                    s.verified_sha256 = Some(false);
+                                    s.error_message = Some(msg);
+                                    s.last_checked_at = Some(checked_at);
+                                });
+                            }
+                            Err(ChecksumFetchError::Transient(_)) => None,
+                        }
+                    }
+                    _ => {
+                        if silent {
+                            return self.emit_update(|s| {
+                                s.status = if prev_status == UpdateStatus::Checking {
+                                    UpdateStatus::Idle
+                                } else {
+                                    prev_status
+                                };
+                                s.error_message = None;
+                            });
+                        }
+                        return self.emit_update(|s| {
+                            s.status = UpdateStatus::Error;
+                            s.release = None;
+                            s.downloaded_path = None;
+                            s.verified_sha256 = Some(false);
+                            s.error_message = Some(
+                                "Release is missing required SHA256SUMS.txt or SHA256SUMS.txt.sig signature asset."
+                                    .into(),
+                            );
+                            s.last_checked_at = Some(checked_at);
+                        });
+                    }
+                }
             } else {
                 None
             }
@@ -430,44 +488,42 @@ impl AppUpdaterService {
             });
         }
 
-        // Reuse cached verified binary if already present (only when checksum is verified if advertised)
-        let checksum_missing_but_advertised =
-            checksum_asset_url.is_some() && release_info.expected_sha256.is_none();
-        if !checksum_missing_but_advertised {
-            if let Some(ref asset_name) = release_info.asset_name {
-                let cached = update_cache_dir().join(sanitize_asset_filename(asset_name));
-                let cached_clone = cached.clone();
-                let exp_size = (release_info.asset_size > 0).then_some(release_info.asset_size);
-                let exp_sha = release_info.expected_sha256.clone();
-                let ver = tokio::task::spawn_blocking(move || {
-                    verify_windows_executable(
-                        &cached_clone,
-                        exp_size,
-                        MIN_REAL_EXE_BYTES,
-                        exp_sha.as_deref(),
-                    )
-                })
-                .await
-                .unwrap_or(kapsul_core::ExeVerificationResult {
-                    ok: false,
-                    reason: None,
-                    sha256_verified: false,
+        // Reuse cached verified binary ONLY when we have an Ed25519-verified SHA-256 hash.
+        if let (Some(ref asset_name), Some(ref verified_sha)) =
+            (&release_info.asset_name, &release_info.expected_sha256)
+        {
+            let cached = update_cache_dir().join(sanitize_asset_filename(asset_name));
+            let cached_clone = cached.clone();
+            let exp_size = (release_info.asset_size > 0).then_some(release_info.asset_size);
+            let exp_sha = verified_sha.clone();
+            let ver = tokio::task::spawn_blocking(move || {
+                verify_windows_executable(
+                    &cached_clone,
+                    exp_size,
+                    MIN_REAL_EXE_BYTES,
+                    Some(exp_sha.as_str()),
+                )
+            })
+            .await
+            .unwrap_or(kapsul_core::ExeVerificationResult {
+                ok: false,
+                reason: None,
+                sha256_verified: false,
+            });
+            if ver.ok && ver.sha256_verified {
+                let sz = release_info.asset_size;
+                return self.emit_update(|s| {
+                    s.status = UpdateStatus::Downloaded;
+                    s.release = Some(release_info);
+                    s.downloaded_path = Some(cached.to_string_lossy().into_owned());
+                    s.verified_sha256 = Some(true);
+                    s.percent = 100.0;
+                    s.downloaded_bytes = sz;
+                    s.total_bytes = sz;
+                    s.bytes_per_sec = 0;
+                    s.last_checked_at = Some(checked_at);
+                    s.error_message = None;
                 });
-                if ver.ok {
-                    let sz = release_info.asset_size;
-                    return self.emit_update(|s| {
-                        s.status = UpdateStatus::Downloaded;
-                        s.release = Some(release_info);
-                        s.downloaded_path = Some(cached.to_string_lossy().into_owned());
-                        s.verified_sha256 = Some(ver.sha256_verified);
-                        s.percent = 100.0;
-                        s.downloaded_bytes = sz;
-                        s.total_bytes = sz;
-                        s.bytes_per_sec = 0;
-                        s.last_checked_at = Some(checked_at);
-                        s.error_message = None;
-                    });
-                }
             }
         }
 
@@ -490,7 +546,7 @@ impl AppUpdaterService {
         // Atomically guard & transition to Downloading inside a single lock acquisition to prevent
         // concurrent double-click download races corrupting `.part` or clobbering `cancel_token`.
         let token = CancellationToken::new();
-        let (mut release, current_ver, checksum_url, app_handle) = {
+        let (mut release, current_ver, checksum_url, signature_url, app_handle) = {
             let Ok(mut g) = self.inner.lock() else {
                 return self.get_state();
             };
@@ -546,6 +602,7 @@ impl AppUpdaterService {
                 release,
                 g.state.current_version.clone(),
                 g.last_checksum_url.clone(),
+                g.last_signature_url.clone(),
                 g.app_handle.clone(),
             )
         };
@@ -557,17 +614,36 @@ impl AppUpdaterService {
         let download_url = release.download_url.clone().unwrap_or_default();
         let asset_name = release.asset_name.clone().unwrap_or_default();
 
-        // Fail closed when SHA256SUMS.txt was advertised: retry fetch if missing during check.
+        // Strict fail-closed integrity gate: NEVER download an executable without first
+        // verifying the Ed25519 signature over SHA256SUMS.txt and resolving the asset's hash.
         if release.expected_sha256.is_none() {
-            if let Some(ref sum_url) = checksum_url {
-                if let Some(sha) = self.fetch_sha256_from_url(sum_url, &asset_name).await {
-                    release.expected_sha256 = Some(sha.clone());
-                    if let Ok(mut g) = self.inner.lock() {
-                        if let Some(ref mut rel) = g.state.release {
-                            rel.expected_sha256 = Some(sha);
+            match (&checksum_url, &signature_url) {
+                (Some(sum_url), Some(sig_url)) => {
+                    match self
+                        .fetch_verified_sha256(sum_url, sig_url, &asset_name)
+                        .await
+                    {
+                        Ok(sha) => {
+                            release.expected_sha256 = Some(sha.clone());
+                            if let Ok(mut g) = self.inner.lock() {
+                                if let Some(ref mut rel) = g.state.release {
+                                    rel.expected_sha256 = Some(sha);
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            if let Ok(mut g) = self.inner.lock() {
+                                g.cancel_token = None;
+                            }
+                            return self.emit_update(|s| {
+                                s.status = UpdateStatus::Error;
+                                s.bytes_per_sec = 0;
+                                s.error_message = Some(err.into_message());
+                            });
                         }
                     }
-                } else {
+                }
+                _ => {
                     if let Ok(mut g) = self.inner.lock() {
                         g.cancel_token = None;
                     }
@@ -575,7 +651,7 @@ impl AppUpdaterService {
                         s.status = UpdateStatus::Error;
                         s.bytes_per_sec = 0;
                         s.error_message = Some(
-                            "Could not fetch SHA256SUMS.txt to verify update integrity. Please retry."
+                            "Release is missing required SHA256SUMS.txt or SHA256SUMS.txt.sig signature asset."
                                 .into(),
                         );
                     });
@@ -615,14 +691,14 @@ impl AppUpdaterService {
             reason: None,
             sha256_verified: false,
         });
-        if existing.ok {
+        if existing.ok && existing.sha256_verified {
             if let Ok(mut g) = self.inner.lock() {
                 g.cancel_token = None;
             }
             return self.emit_update(|s| {
                 s.status = UpdateStatus::Downloaded;
                 s.downloaded_path = Some(final_path.to_string_lossy().into_owned());
-                s.verified_sha256 = Some(existing.sha256_verified);
+                s.verified_sha256 = Some(true);
                 s.percent = 100.0;
                 s.downloaded_bytes = release.asset_size;
                 s.total_bytes = release.asset_size;
@@ -719,15 +795,22 @@ impl AppUpdaterService {
             return Err("Update path outside cache directory.".into());
         }
 
+        let expected_sha = release
+            .as_ref()
+            .and_then(|r| r.expected_sha256.as_deref())
+            .ok_or_else(|| {
+                "Refused to install update without a verified signed SHA-256 checksum.".to_string()
+            })?;
+
         let ver = verify_windows_executable(
             &file_path,
             release
                 .as_ref()
                 .and_then(|r| (r.asset_size > 0).then_some(r.asset_size)),
             MIN_REAL_EXE_BYTES,
-            release.as_ref().and_then(|r| r.expected_sha256.as_deref()),
+            Some(expected_sha),
         );
-        if !ver.ok {
+        if !ver.ok || !ver.sha256_verified {
             let reason = ver
                 .reason
                 .unwrap_or_else(|| "Update binary verification failed.".into());
@@ -831,32 +914,104 @@ impl AppUpdaterService {
         Ok(Some(payload))
     }
 
-    async fn fetch_sha256_from_url(&self, sum_url: &str, target_name: &str) -> Option<String> {
-        if !is_trusted_download_url(sum_url) {
-            return None;
+    async fn fetch_verified_sha256(
+        &self,
+        sum_url: &str,
+        sig_url: &str,
+        target_name: &str,
+    ) -> Result<String, ChecksumFetchError> {
+        if !is_trusted_download_url(sum_url) || !is_trusted_download_url(sig_url) {
+            return Err(ChecksumFetchError::VerificationFailed(
+                "Refused untrusted SHA256SUMS.txt or signature URL.".into(),
+            ));
         }
-        let resp = self
-            .client
-            .get(sum_url)
-            .header("Accept", "text/plain")
-            .timeout(Duration::from_secs(10))
-            .send()
-            .await
-            .ok()?;
-        if !resp.status().is_success() || !is_trusted_download_url(resp.url().as_str()) {
-            return None;
+
+        let sum_bytes = self
+            .fetch_trusted_bytes(sum_url, MAX_CHECKSUM_BYTES, "SHA256SUMS.txt")
+            .await?;
+        if sum_bytes.is_empty() {
+            return Err(ChecksumFetchError::VerificationFailed(
+                "Downloaded SHA256SUMS.txt is empty.".into(),
+            ));
         }
-        let text = resp.text().await.ok()?;
-        if text.len() > MAX_CHECKSUM_BYTES {
-            return None;
-        }
-        let map = parse_sha256_sums(&text);
+
+        let sig_bytes = self
+            .fetch_trusted_bytes(sig_url, MAX_SIGNATURE_BYTES, "SHA256SUMS.txt.sig")
+            .await?;
+        let sig_text = std::str::from_utf8(&sig_bytes).map_err(|_| {
+            ChecksumFetchError::VerificationFailed(
+                "SHA256SUMS.txt.sig is not valid UTF-8.".into(),
+            )
+        })?;
+
+        // STRICT FAIL-CLOSED: verify the Ed25519 signature over the exact raw bytes of
+        // SHA256SUMS.txt BEFORE parsing or trusting any SHA-256 hash.
+        verify_release_checksums_signature(&sum_bytes, sig_text)
+            .map_err(ChecksumFetchError::VerificationFailed)?;
+
+        let sum_text = std::str::from_utf8(&sum_bytes).map_err(|_| {
+            ChecksumFetchError::VerificationFailed("SHA256SUMS.txt is not valid UTF-8.".into())
+        })?;
+        let map = parse_sha256_sums(sum_text);
         let base = Path::new(target_name)
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or(target_name)
             .to_ascii_lowercase();
-        map.get(&base).cloned()
+        map.get(&base).cloned().ok_or_else(|| {
+            ChecksumFetchError::VerificationFailed(format!(
+                "Signed SHA256SUMS.txt does not contain a checksum entry for '{base}'."
+            ))
+        })
+    }
+
+    async fn fetch_trusted_bytes(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        label: &str,
+    ) -> Result<Vec<u8>, ChecksumFetchError> {
+        let resp = self
+            .client
+            .get(url)
+            .header("Accept", "application/octet-stream, text/plain")
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| ChecksumFetchError::Transient(format!("Failed to fetch {label}: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Err(ChecksumFetchError::Transient(format!(
+                "Failed to fetch {label} (HTTP {}).",
+                resp.status().as_u16()
+            )));
+        }
+        if !is_trusted_download_url(resp.url().as_str()) {
+            return Err(ChecksumFetchError::VerificationFailed(format!(
+                "{label} redirected to an untrusted host."
+            )));
+        }
+        if let Some(cl) = resp.content_length() {
+            if cl > max_bytes as u64 {
+                return Err(ChecksumFetchError::VerificationFailed(format!(
+                    "{label} exceeded maximum allowed size."
+                )));
+            }
+        }
+        let mut out = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| {
+                ChecksumFetchError::Transient(format!("Failed reading {label}: {e}"))
+            })?;
+            if out.len().saturating_add(bytes.len()) > max_bytes {
+                return Err(ChecksumFetchError::VerificationFailed(format!(
+                    "{label} exceeded maximum allowed size."
+                )));
+            }
+            out.extend_from_slice(&bytes);
+        }
+        Ok(out)
     }
 
     async fn stream_with_resume(
@@ -867,6 +1022,13 @@ impl AppUpdaterService {
         release: &UpdateReleaseInfo,
         token: &CancellationToken,
     ) -> Result<(u64, u64, bool), DownloadAbortKind> {
+        if release.expected_sha256.is_none() {
+            return Err(DownloadAbortKind::Failed {
+                message: "Refused to download update without a verified signed SHA-256 checksum."
+                    .into(),
+                preserve_part: false,
+            });
+        }
         let retry_delays = [1500u64, 3000, 5000];
         let max_attempts = retry_delays.len() + 1;
         let mut last_emit = Instant::now() - Duration::from_secs(1);
@@ -1092,7 +1254,7 @@ impl AppUpdaterService {
                 message: format!("Verification task failed: {e}"),
                 preserve_part: false,
             })?;
-            if !ver.ok {
+            if !ver.ok || !ver.sha256_verified {
                 remove_file_with_retry(part_path);
                 last_err = ver
                     .reason
@@ -1150,11 +1312,44 @@ fn find_checksum_asset_url(assets: &[GitHubReleaseAsset]) -> Option<String> {
         .iter()
         .find(|a| {
             let lower = a.name.to_ascii_lowercase();
-            (lower == "sha256sums" || lower == "sha256sums.txt")
+            lower == "sha256sums.txt"
                 && is_trusted_download_url(&a.browser_download_url)
                 && (a.size == 0 || (a.size as usize) <= MAX_CHECKSUM_BYTES)
         })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                let lower = a.name.to_ascii_lowercase();
+                lower == "sha256sums"
+                    && is_trusted_download_url(&a.browser_download_url)
+                    && (a.size == 0 || (a.size as usize) <= MAX_CHECKSUM_BYTES)
+            })
+        })
         .map(|a| a.browser_download_url.clone())
+}
+
+fn find_signature_asset_url(assets: &[GitHubReleaseAsset]) -> Option<String> {
+    assets
+        .iter()
+        .find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower == "sha256sums.txt.sig"
+                && is_trusted_download_url(&a.browser_download_url)
+                && (a.size == 0 || (a.size as usize) <= MAX_SIGNATURE_BYTES)
+        })
+        .map(|a| a.browser_download_url.clone())
+}
+
+enum ChecksumFetchError {
+    Transient(String),
+    VerificationFailed(String),
+}
+
+impl ChecksumFetchError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Transient(m) | Self::VerificationFailed(m) => m,
+        }
+    }
 }
 
 fn remove_file_with_retry(path: &Path) {
@@ -1175,4 +1370,62 @@ enum DownloadAbortKind {
 
 pub fn update_cache_dir() -> PathBuf {
     std::env::temp_dir().join("kapsul-updates")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checksum_and_signature_asset_selection_enforces_trust_and_bounds() {
+        let valid_sum = GitHubReleaseAsset {
+            name: "SHA256SUMS.txt".into(),
+            browser_download_url:
+                "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/SHA256SUMS.txt"
+                    .into(),
+            size: 256,
+            content_type: Some("text/plain".into()),
+        };
+        let valid_sig = GitHubReleaseAsset {
+            name: "SHA256SUMS.txt.sig".into(),
+            browser_download_url:
+                "https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/SHA256SUMS.txt.sig"
+                    .into(),
+            size: 89,
+            content_type: Some("text/plain".into()),
+        };
+        let assets = vec![valid_sum.clone(), valid_sig.clone()];
+        assert_eq!(
+            find_checksum_asset_url(&assets).as_deref(),
+            Some(valid_sum.browser_download_url.as_str())
+        );
+        assert_eq!(
+            find_signature_asset_url(&assets).as_deref(),
+            Some(valid_sig.browser_download_url.as_str())
+        );
+
+        // Reject untrusted hosts, plain HTTP, or oversized signature files
+        let bad_sig_host = GitHubReleaseAsset {
+            name: "SHA256SUMS.txt.sig".into(),
+            browser_download_url: "https://evil.example.com/SHA256SUMS.txt.sig".into(),
+            size: 89,
+            content_type: None,
+        };
+        let bad_sig_http = GitHubReleaseAsset {
+            name: "SHA256SUMS.txt.sig".into(),
+            browser_download_url: "http://github.com/suleymanibis/kapsul-desk/SHA256SUMS.txt.sig"
+                .into(),
+            size: 89,
+            content_type: None,
+        };
+        let oversized_sig = GitHubReleaseAsset {
+            name: "SHA256SUMS.txt.sig".into(),
+            browser_download_url: valid_sig.browser_download_url.clone(),
+            size: (MAX_SIGNATURE_BYTES + 1) as u64,
+            content_type: None,
+        };
+        assert!(find_signature_asset_url(&[bad_sig_host]).is_none());
+        assert!(find_signature_asset_url(&[bad_sig_http]).is_none());
+        assert!(find_signature_asset_url(&[oversized_sig]).is_none());
+    }
 }

@@ -1,6 +1,14 @@
 use std::cmp::Ordering;
 use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
 
+use base64::Engine as _;
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
+use kapsul_core::updater::{
+    MAX_SIGNATURE_BYTES, RELEASE_SIGNING_PUBLIC_KEY, RELEASE_SIGNING_PUBLIC_KEY_HEX,
+    verify_checksums_signature, verify_release_checksums_signature,
+};
 use kapsul_core::{
     GitHubReleaseAsset, MICROSOFT_STORE_PFN_PREFIX, UpdateInstallMode, cleanup_update_cache,
     compare_semver, compute_appx_four_part_version, compute_file_sha256, is_prerelease_version,
@@ -229,4 +237,128 @@ fn sha256sums_parser_exe_verifier_and_cache_cleanup() {
     assert!(!old_exe.exists());
     assert!(good_exe.exists());
     assert!(newer_exe.exists());
+}
+
+#[test]
+fn ed25519_checksums_signature_verification_and_tamper_rejection() {
+    // Embedded public key constant matches its hex representation and is a valid Ed25519 point.
+    let decoded_pub = hex::decode(RELEASE_SIGNING_PUBLIC_KEY_HEX).expect("valid hex public key");
+    assert_eq!(decoded_pub.as_slice(), &RELEASE_SIGNING_PUBLIC_KEY);
+    VerifyingKey::from_bytes(&RELEASE_SIGNING_PUBLIC_KEY)
+        .expect("embedded release public key must be valid Ed25519 point");
+
+    // Deterministic test keypair
+    let signing_key = SigningKey::from_bytes(&[0x42u8; 32]);
+    let verifying_key = signing_key.verifying_key();
+    let pub_bytes = verifying_key.to_bytes();
+
+    let payload = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  Kapsul-2.1.0-Portable.exe\r\n\
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Kapsul-Setup-2.1.0.exe\r\n";
+
+    let sig = signing_key.sign(payload);
+    let sig_bytes = sig.to_bytes();
+    let sig_b64 = format!("  {}\r\n", base64::engine::general_purpose::STANDARD.encode(sig_bytes));
+    let sig_hex = format!("{}\n", hex::encode(sig_bytes));
+
+    // Valid base64 and 128-char hex signatures both pass
+    assert!(verify_checksums_signature(payload, &sig_b64, &pub_bytes).is_ok());
+    assert!(verify_checksums_signature(payload, &sig_hex, &pub_bytes).is_ok());
+
+    // 1-bit tampered SHA256SUMS.txt MUST fail
+    let mut tampered_payload = payload.to_vec();
+    tampered_payload[0] ^= 0x01;
+    assert!(verify_checksums_signature(&tampered_payload, &sig_b64, &pub_bytes).is_err());
+
+    // 1-bit tampered signature MUST fail
+    let mut tampered_sig = sig_bytes;
+    tampered_sig[63] ^= 0x01;
+    let tampered_sig_b64 = base64::engine::general_purpose::STANDARD.encode(tampered_sig);
+    assert!(verify_checksums_signature(payload, &tampered_sig_b64, &pub_bytes).is_err());
+
+    // Wrong public key MUST fail (including against embedded release key)
+    let other_key = SigningKey::from_bytes(&[0x99u8; 32]).verifying_key().to_bytes();
+    assert!(verify_checksums_signature(payload, &sig_b64, &other_key).is_err());
+    assert!(verify_release_checksums_signature(payload, &sig_b64).is_err());
+
+    // Missing, empty, malformed, truncated, or oversized signatures MUST fail
+    assert!(verify_checksums_signature(payload, "", &pub_bytes).is_err());
+    assert!(verify_checksums_signature(payload, "   \r\n\t  ", &pub_bytes).is_err());
+    assert!(verify_checksums_signature(payload, "not-valid-base64!!!", &pub_bytes).is_err());
+    let short_b64 = base64::engine::general_purpose::STANDARD.encode(&sig_bytes[..32]);
+    assert!(verify_checksums_signature(payload, &short_b64, &pub_bytes).is_err());
+    let oversized = "A".repeat(MAX_SIGNATURE_BYTES + 1);
+    assert!(verify_checksums_signature(payload, &oversized, &pub_bytes).is_err());
+}
+
+#[test]
+fn sign_release_script_end_to_end_matches_rust_verifier() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let script_path = manifest_dir
+        .join("..")
+        .join("..")
+        .join("scripts")
+        .join("sign-release.mjs");
+    assert!(
+        script_path.is_file(),
+        "sign-release.mjs not found at {}",
+        script_path.display()
+    );
+
+    let dir = tempdir().unwrap();
+    let sums_path = dir.path().join("SHA256SUMS.txt");
+    let sig_path = dir.path().join("SHA256SUMS.txt.sig");
+    let sample_sums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  Kapsul-2.1.0-Portable.exe\r\n\
+fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  Kapsul-Setup-2.1.0.exe\r\n";
+    fs::write(&sums_path, sample_sums.as_bytes()).unwrap();
+
+    // Generate an ephemeral Ed25519 keypair in Node, invoke sign-release.mjs via base64 PEM env,
+    // and return ONLY the public key hex (private key never leaves the child process).
+    let helper = r#"
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const [scriptPath, sumsPath, sigPath] = process.argv.slice(1);
+const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+const pubHex = publicKey.export({ type: 'spki', format: 'der' }).subarray(12).toString('hex');
+const env = { ...process.env, KAPSUL_RELEASE_SIGNING_KEY: Buffer.from(pem, 'utf8').toString('base64') };
+const res = spawnSync(process.execPath, [scriptPath, '--input', sumsPath, '--output', sigPath, '--public-key-hex', pubHex], {
+  env,
+  encoding: 'utf8',
+});
+if (res.status !== 0) {
+  console.error(res.stderr || res.stdout);
+  process.exit(res.status || 1);
+}
+process.stdout.write(pubHex);
+"#;
+
+    let output = Command::new("node")
+        .arg("-e")
+        .arg(helper)
+        .arg(&script_path)
+        .arg(&sums_path)
+        .arg(&sig_path)
+        .output()
+        .expect("node must be available to run sign-release.mjs E2E test");
+    assert!(
+        output.status.success(),
+        "sign-release.mjs E2E failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let pub_hex = String::from_utf8(output.stdout).unwrap();
+    let pub_vec = hex::decode(pub_hex.trim()).expect("valid ephemeral public key hex");
+    let pub_key: [u8; 32] = pub_vec.try_into().expect("32-byte public key");
+
+    let raw_sums = fs::read(&sums_path).unwrap();
+    let sig_text = fs::read_to_string(&sig_path).unwrap();
+
+    // Rust verifier accepts the exact signature produced by scripts/sign-release.mjs
+    verify_checksums_signature(&raw_sums, &sig_text, &pub_key)
+        .expect("Rust verifier must accept Node sign-release.mjs signature");
+
+    // 1-bit tamper on disk fails verification
+    let mut tampered = raw_sums.clone();
+    tampered[5] ^= 0x01;
+    assert!(verify_checksums_signature(&tampered, &sig_text, &pub_key).is_err());
 }

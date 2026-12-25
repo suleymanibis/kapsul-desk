@@ -6,6 +6,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
+use base64::Engine as _;
+use ed25519_dalek::{Signature, VerifyingKey};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,8 +31,18 @@ pub const MICROSOFT_STORE_WEB_URL: &str = "https://apps.microsoft.com/detail/9NH
 pub const MICROSOFT_STORE_CATALOG_API: &str = "https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z&market=US&languages=en-US&MS-CV=DGU1mcuYo0WMMp+F.1";
 pub const DOWNLOAD_STALL_TIMEOUT_SECS: u64 = 60;
 pub const MAX_CHECKSUM_BYTES: usize = 64 * 1024;
+pub const MAX_SIGNATURE_BYTES: usize = 1024;
 pub const MIN_REAL_EXE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Embedded 32-byte Ed25519 release signing public key used to verify `SHA256SUMS.txt.sig`
+/// over the exact raw bytes of `SHA256SUMS.txt` before trusting any release SHA-256 hash.
+pub const RELEASE_SIGNING_PUBLIC_KEY_HEX: &str =
+    "f378e98d7e508c70a7184c470ff4e27c27eef8ed85acd0c39a41295e87798f86";
+pub const RELEASE_SIGNING_PUBLIC_KEY: [u8; 32] = [
+    0xf3, 0x78, 0xe9, 0x8d, 0x7e, 0x50, 0x8c, 0x70, 0xa7, 0x18, 0x4c, 0x47, 0x0f, 0xf4, 0xe2, 0x7c,
+    0x27, 0xee, 0xf8, 0xed, 0x85, 0xac, 0xd0, 0xc3, 0x9a, 0x41, 0x29, 0x5e, 0x87, 0x79, 0x8f, 0x86,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSemver {
@@ -265,6 +277,54 @@ pub fn parse_store_catalog_version(
         }
     }
     best
+}
+
+pub fn parse_ed25519_signature(signature_text: &str) -> Result<[u8; 64], String> {
+    if signature_text.len() > MAX_SIGNATURE_BYTES {
+        return Err("Release signature exceeds maximum allowed size.".into());
+    }
+    let trimmed = signature_text.trim();
+    if trimmed.is_empty() {
+        return Err("Release signature is empty.".into());
+    }
+    let raw = if trimmed.len() == 128 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        hex::decode(trimmed).map_err(|_| "Malformed hex-encoded Ed25519 signature.".to_string())?
+    } else {
+        base64::engine::general_purpose::STANDARD
+            .decode(trimmed)
+            .map_err(|_| "Malformed base64-encoded Ed25519 signature.".to_string())?
+    };
+    raw.try_into().map_err(|v: Vec<u8>| {
+        format!(
+            "Invalid Ed25519 signature length (expected 64 bytes, got {}).",
+            v.len()
+        )
+    })
+}
+
+/// Verifies an Ed25519 detached signature over the exact raw bytes of `SHA256SUMS.txt`
+/// using RFC 8032 strict verification (rejecting malleable or small-order signatures).
+/// Accepts standard base64 or 128-char hex encoding (trimmed).
+pub fn verify_checksums_signature(
+    checksums_bytes: &[u8],
+    signature_text: &str,
+    public_key: &[u8; 32],
+) -> Result<(), String> {
+    let sig_bytes = parse_ed25519_signature(signature_text)?;
+    let verifying_key = VerifyingKey::from_bytes(public_key)
+        .map_err(|_| "Invalid Ed25519 release public key.".to_string())?;
+    let signature = Signature::from_bytes(&sig_bytes);
+    verifying_key
+        .verify_strict(checksums_bytes, &signature)
+        .map_err(|_| "Ed25519 signature verification failed for SHA256SUMS.txt.".to_string())
+}
+
+/// Verifies `SHA256SUMS.txt` raw bytes against Kapsül's embedded `RELEASE_SIGNING_PUBLIC_KEY`.
+pub fn verify_release_checksums_signature(
+    checksums_bytes: &[u8],
+    signature_text: &str,
+) -> Result<(), String> {
+    verify_checksums_signature(checksums_bytes, signature_text, &RELEASE_SIGNING_PUBLIC_KEY)
 }
 
 pub fn parse_sha256_sums(content: &str) -> HashMap<String, String> {
