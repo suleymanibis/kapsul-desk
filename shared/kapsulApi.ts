@@ -45,6 +45,7 @@ import type {
   JunkCleanMode,
   JunkCleanProgress,
   JunkCleanResult,
+  JunkScanOptions,
   JunkScanResult,
   LeftoverCleanResult,
   LeftoverScanResult,
@@ -344,7 +345,7 @@ export interface KapsulApi {
     onStatusChanged: (cb: (status: UndoRedoStatus) => void) => () => void;
   };
   junk: {
-    scan: (options?: { whitelistPatterns?: string[] }) => Promise<JunkScanResult>;
+    scan: (options?: JunkScanOptions) => Promise<JunkScanResult>;
     cancel: () => Promise<{ ok: boolean }>;
     clean: (payload: {
       categoryIds: JunkCategoryId[];

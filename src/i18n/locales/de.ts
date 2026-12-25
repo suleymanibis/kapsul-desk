@@ -154,7 +154,7 @@ export const DE_LOCALE: LocaleBundle = {
     'user-temp': {
       title: 'Temporäre Benutzerdateien',
       description:
-        'Temporäre App-Dateien und geleerte Unterordner. Apps erstellen sie bei Bedarf neu; aktive, gesperrte Dateien werden übersprungen.',
+        'Bereinigt standardmäßig temporäre App-Dateien, die älter als 1 Stunde sind (optionaler Modus für aktuelle Dateien verfügbar), entfernt geleerte Unterordner und überspringt gesperrte aktive Dateien sicher.',
       badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
@@ -175,7 +175,7 @@ export const DE_LOCALE: LocaleBundle = {
     'windows-temp': {
       title: 'Temporäre Windows-Dateien',
       description:
-        'Temporäre Systemdateien in Windows Temp. Gesperrte, aktive Dateien werden übersprungen.',
+        'Bereinigt in Windows Temp standardmäßig temporäre Systemdateien, die älter als 1 Stunde sind (optionaler Modus für aktuelle Dateien verfügbar), entfernt geleerte Unterordner und überspringt gesperrte aktive Dateien sicher.',
       badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
@@ -231,7 +231,7 @@ export const DE_LOCALE: LocaleBundle = {
     'windows-logs': {
       title: 'System- & App-Protokolle',
       description:
-        'Alte .log-Dateien werden sicher geleert (Truncate) oder entfernt, ohne aktive Prozesse zu stören.',
+        'Entfernt VS-Code-Protokolle (> 7 Tage) und leert (nullt/truncate) Windows-CBS/DISM-Diagnoseprotokolle (> 7 Tage), wodurch der Diagnoseprotokollverlauf gelöscht wird, ohne aktive Prozesse zu stören.',
       badge: 'Protokolldateien',
       badgeTone: 'neutral',
     },

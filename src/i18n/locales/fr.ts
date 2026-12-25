@@ -154,7 +154,7 @@ export const FR_LOCALE: LocaleBundle = {
     'user-temp': {
       title: 'Fichiers temporaires utilisateur',
       description:
-        'Fichiers temporaires d\'applications et sous-dossiers vidés. Recréés au besoin ; les fichiers actifs verrouillés sont ignorés.',
+        'Nettoie par défaut les fichiers temporaires d\'applications de plus d\'une heure (mode optionnel pour fichiers récents disponible), supprime les sous-dossiers vidés et ignore en toute sécurité les fichiers actifs verrouillés.',
       badge: 'Régénérable',
       badgeTone: 'info',
     },
@@ -175,7 +175,7 @@ export const FR_LOCALE: LocaleBundle = {
     'windows-temp': {
       title: 'Fichiers temporaires Windows',
       description:
-        'Fichiers système temporaires dans Windows Temp. Les fichiers verrouillés en cours d\'utilisation sont ignorés.',
+        'Nettoie par défaut les fichiers système temporaires de plus d\'une heure dans Windows Temp (mode optionnel pour fichiers récents disponible), supprime les sous-dossiers vidés et ignore en toute sécurité les fichiers actifs verrouillés.',
       badge: 'Régénérable',
       badgeTone: 'info',
     },
@@ -231,7 +231,7 @@ export const FR_LOCALE: LocaleBundle = {
     'windows-logs': {
       title: 'Journaux système et apps',
       description:
-        'Anciens fichiers .log tronqués ou nettoyés en toute sécurité sans perturber les services actifs.',
+        'Supprime les journaux VS Code (> 7 jours) et tronque (remet à zéro) les journaux de diagnostic Windows CBS/DISM (> 7 jours), effaçant l’historique de diagnostic sans perturber les services actifs.',
       badge: 'Journaux',
       badgeTone: 'neutral',
     },

@@ -148,7 +148,8 @@ export const ES_LOCALE: LocaleBundle = {
   junkCategories: {
     'user-temp': {
       title: 'Archivos temporales de usuario',
-      description: 'Archivos temporales de aplicaciones y subcarpetas vacías. Se regeneran si hace falta; los archivos activos en uso se omiten.',
+      description:
+        'Limpia por defecto archivos temporales de aplicaciones con más de 1 hora (modo opcional para archivos recientes disponible), elimina subcarpetas vacías y omite de forma segura los archivos activos bloqueados.',
       badge: 'Se puede regenerar',
       badgeTone: 'info',
     },
@@ -166,7 +167,8 @@ export const ES_LOCALE: LocaleBundle = {
     },
     'windows-temp': {
       title: 'Archivos temporales de Windows',
-      description: 'Archivos temporales del sistema en Windows Temp. Los archivos bloqueados en uso se omiten.',
+      description:
+        'Limpia por defecto archivos temporales del sistema en Windows Temp con más de 1 hora (modo opcional para archivos recientes disponible), elimina subcarpetas vacías y omite de forma segura los archivos activos bloqueados.',
       badge: 'Se puede regenerar',
       badgeTone: 'info',
     },
@@ -214,7 +216,8 @@ export const ES_LOCALE: LocaleBundle = {
     },
     'windows-logs': {
       title: 'Registros del sistema y apps',
-      description: 'Archivos .log antiguos truncados o eliminados de forma segura sin afectar procesos activos.',
+      description:
+        'Elimina registros de VS Code (> 7 días) y trunca (pone a cero) los registros de diagnóstico de Windows CBS/DISM (> 7 días), borrando el historial de diagnóstico sin afectar procesos activos.',
       badge: 'Registros',
       badgeTone: 'neutral',
     },

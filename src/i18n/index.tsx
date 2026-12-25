@@ -315,7 +315,7 @@ export const JUNK_CATEGORY_I18N: Record<
   tr: {
     'user-temp': {
       title: 'Kullanıcı Geçici Dosyaları',
-      description: 'Geçici uygulama dosyaları ve boşaltılan alt klasörler. Gerekirse uygulamalar bunları yeniden oluşturur; aktif kullanımdaki dosyalar atlanır.',
+      description: 'Varsayılan olarak 1 saatten eski geçici uygulama dosyalarını temizler (isteğe bağlı son dosya modu mevcuttur), boşalan alt klasörleri kaldırır ve kullanımdaki kilitli dosyaları güvenle atlar.',
       badge: 'Yeniden oluşturulabilir',
       badgeTone: 'info',
     },
@@ -333,7 +333,7 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'windows-logs': {
       title: 'Sistem ve Uygulama Günlükleri',
-      description: 'Eski .log dosyaları sıfırlanır (truncate) veya temizlenir; çalışan servislerin dosya tanıtıcıları bozulmaz.',
+      description: '7 günden eski VS Code günlüklerini temizler ve Windows CBS/DISM tanılama günlüklerini (> 7 gün) sıfırlar (truncate — tanılama günlük geçmişi temizlenir, çalışan servis tanıtıcıları bozulmaz).',
       badge: 'Günlük dosyaları',
       badgeTone: 'neutral',
     },
@@ -357,7 +357,7 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'windows-temp': {
       title: 'Windows Geçici Dosyaları',
-      description: 'Windows Temp içindeki geçici sistem dosyaları. Aktif kullanımdaki kilitli dosyalar atlanır.',
+      description: 'Windows Temp içinde varsayılan olarak 1 saatten eski geçici sistem dosyalarını temizler (isteğe bağlı son dosya modu mevcuttur), boşalan alt klasörleri kaldırır ve kullanımdaki kilitli dosyaları güvenle atlar.',
       badge: 'Yeniden oluşturulabilir',
       badgeTone: 'info',
     },
@@ -401,7 +401,7 @@ export const JUNK_CATEGORY_I18N: Record<
   en: {
     'user-temp': {
       title: 'User Temporary Files',
-      description: 'Temporary app files and emptied subfolders. Apps regenerate them if needed; locked active files are skipped.',
+      description: 'Cleans temporary app files older than 1 hour by default (optional recent-file mode available), prunes emptied subfolders, and safely skips locked active files.',
       badge: 'Can be regenerated',
       badgeTone: 'info',
     },
@@ -419,7 +419,7 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'windows-logs': {
       title: 'System & App Log Files',
-      description: 'Old .log files are safely truncated or removed without breaking active log handles.',
+      description: 'Removes VS Code logs (> 7 days) and truncates (zeroes) Windows CBS/DISM diagnostic logs (> 7 days), clearing diagnostic log history without breaking active service handles.',
       badge: 'Log files',
       badgeTone: 'neutral',
     },
@@ -443,7 +443,7 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'windows-temp': {
       title: 'Windows Temporary Files',
-      description: 'Temporary system files in Windows Temp. Locked files in use are safely skipped.',
+      description: 'Cleans temporary system files older than 1 hour in Windows Temp by default (optional recent-file mode available), prunes emptied subfolders, and safely skips locked active files.',
       badge: 'Can be regenerated',
       badgeTone: 'info',
     },

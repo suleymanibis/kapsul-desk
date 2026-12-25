@@ -269,6 +269,11 @@ export interface JunkCategoryScan {
   engineCommands?: JunkActionCommandKind[];
 }
 
+export interface JunkScanOptions {
+  whitelistPatterns?: string[];
+  includeRecentTemp?: boolean;
+}
+
 export interface JunkScanResult {
   categories: JunkCategoryScan[];
   totalReclaimableBytes: number;

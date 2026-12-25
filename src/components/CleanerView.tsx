@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Gamepad2,
   HardDrive,
+  Info,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
@@ -33,7 +34,12 @@ import { formatBytes } from '../utils/format';
 import { ConfirmModal } from './ConfirmModal';
 
 interface CleanerUI {
+  scanFailed: string;
   cleanupFailed: string;
+  includeRecentTempLabel: string;
+  includeRecentTempHint: string;
+  tempTrashNotice: string;
+  switchToPermanentBtn: string;
   selectFolderToast: string;
   diskAnalysisFailed: string;
   movedToTrashToast: (count: number, size: string) => string;
@@ -81,7 +87,14 @@ interface CleanerUI {
 
 const UI: Record<AppLanguage, CleanerUI> = {
   tr: {
+    scanFailed: 'Temizlik taraması başarısız.',
     cleanupFailed: 'Temizlik sırasında hata oluştu.',
+    includeRecentTempLabel: 'Son 1 saatteki geçici dosyaları da dahil et (< 1 saat)',
+    includeRecentTempHint:
+      'Aktif kurulumlar veya güncellemeler son 1 saatte oluşturulan geçici dosyaları kullanıyor olabilir.',
+    tempTrashNotice:
+      'Geçici dosyaları Geri Dönüşüm Kutusuna taşımak, yalnızca Geri Dönüşüm Kutusu boşaltıldığında disk alanı açar.',
+    switchToPermanentBtn: 'Kalıcı Sil Moduna Geç',
     selectFolderToast: 'Taramak için en az bir klasör seç.',
     diskAnalysisFailed: 'Disk analizi başarısız.',
     movedToTrashToast: (count, size) =>
@@ -149,7 +162,14 @@ const UI: Record<AppLanguage, CleanerUI> = {
     ),
   },
   en: {
+    scanFailed: 'Junk scan failed.',
     cleanupFailed: 'Cleanup failed.',
+    includeRecentTempLabel: 'Include recent temp files (< 1 hour)',
+    includeRecentTempHint:
+      'Active installers or updates may rely on very recent temporary files.',
+    tempTrashNotice:
+      'Moving temporary files to the Recycle Bin only frees disk space once the Recycle Bin is emptied.',
+    switchToPermanentBtn: 'Switch to Permanent Delete',
     selectFolderToast: 'Select at least one folder to scan.',
     diskAnalysisFailed: 'Disk analysis failed.',
     movedToTrashToast: (count, size) => `Moved ${count} file(s) (${size}) to Recycle Bin.`,
@@ -215,7 +235,14 @@ const UI: Record<AppLanguage, CleanerUI> = {
     ),
   },
   de: {
+    scanFailed: 'Bereinigungsscan fehlgeschlagen.',
     cleanupFailed: 'Bereinigung fehlgeschlagen.',
+    includeRecentTempLabel: 'Aktuelle temporäre Dateien einbeziehen (< 1 Stunde)',
+    includeRecentTempHint:
+      'Aktive Installationsprogramme oder Updates nutzen möglicherweise sehr neue temporäre Dateien.',
+    tempTrashNotice:
+      'Das Verschieben temporärer Dateien in den Papierkorb gibt erst Speicherplatz frei, wenn der Papierkorb geleert wird.',
+    switchToPermanentBtn: 'Zu Dauerhaft löschen wechseln',
     selectFolderToast: 'Wählen Sie mindestens einen Ordner zum Scannen aus.',
     diskAnalysisFailed: 'Festplattenanalyse fehlgeschlagen.',
     movedToTrashToast: (count, size) =>
@@ -284,7 +311,14 @@ const UI: Record<AppLanguage, CleanerUI> = {
     ),
   },
   es: {
+    scanFailed: 'Error en el análisis de limpieza.',
     cleanupFailed: 'Error durante la limpieza.',
+    includeRecentTempLabel: 'Incluir archivos temporales recientes (< 1 hora)',
+    includeRecentTempHint:
+      'Los instaladores o actualizaciones activos pueden depender de archivos temporales creados recientemente.',
+    tempTrashNotice:
+      'Mover archivos temporales a la Papelera de reciclaje solo libera espacio en disco cuando se vacía la Papelera.',
+    switchToPermanentBtn: 'Cambiar a Eliminación permanente',
     selectFolderToast: 'Selecciona al menos una carpeta para escanear.',
     diskAnalysisFailed: 'Error en el análisis de disco.',
     movedToTrashToast: (count, size) =>
@@ -357,7 +391,14 @@ const UI: Record<AppLanguage, CleanerUI> = {
     ),
   },
   fr: {
+    scanFailed: 'Échec de l’analyse de nettoyage.',
     cleanupFailed: 'Échec du nettoyage.',
+    includeRecentTempLabel: 'Inclure les fichiers temporaires récents (< 1 heure)',
+    includeRecentTempHint:
+      'Les programmes d’installation ou mises à jour actifs peuvent utiliser des fichiers temporaires très récents.',
+    tempTrashNotice:
+      'Déplacer les fichiers temporaires vers la Corbeille ne libère l’espace disque qu’une fois la Corbeille vidée.',
+    switchToPermanentBtn: 'Passer à Suppression définitive',
     selectFolderToast: 'Sélectionnez au moins un dossier à analyser.',
     diskAnalysisFailed: 'Échec de l’analyse du disque.',
     movedToTrashToast: (count, size) =>
@@ -427,7 +468,14 @@ const UI: Record<AppLanguage, CleanerUI> = {
     ),
   },
   pt: {
+    scanFailed: 'Falha na verificação de limpeza.',
     cleanupFailed: 'Falha durante a limpeza.',
+    includeRecentTempLabel: 'Incluir arquivos temporários recentes (< 1 hora)',
+    includeRecentTempHint:
+      'Instaladores ou atualizações em andamento podem depender de arquivos temporários muito recentes.',
+    tempTrashNotice:
+      'Mover arquivos temporários para a Lixeira só libera espaço em disco depois que a Lixeira for esvaziada.',
+    switchToPermanentBtn: 'Mudar para Exclusão permanente',
     selectFolderToast: 'Selecione pelo menos uma pasta para analisar.',
     diskAnalysisFailed: 'Falha na análise de disco.',
     movedToTrashToast: (count, size) =>
@@ -543,6 +591,10 @@ export function CleanerView({
   const catText = JUNK_CATEGORY_I18N[lang];
 
   const [activeSubTab, setActiveSubTab] = useState<CleanerTab>('system');
+  const [includeRecentTemp, setIncludeRecentTemp] = useState(false);
+  const [localScanResult, setLocalScanResult] = useState<JunkScanResult | null>(null);
+  const [localScanning, setLocalScanning] = useState(false);
+  const scanReqIdRef = useRef(0);
   const [selectedIds, setSelectedIds] = useState<Set<JunkCategoryId>>(new Set());
   const [excludedPaths, setExcludedPaths] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<JunkCategoryId>>(new Set());
@@ -551,9 +603,46 @@ export function CleanerView({
   const [mode, setMode] = useState<JunkCleanMode>(defaultMode === 'permanent' ? 'permanent' : 'trash');
   const [cleaning, setCleaning] = useState(false);
 
+  const activeScanResult = localScanResult ?? scanResult;
+  const isScanning = loading || localScanning;
+
+  useEffect(() => {
+    setLocalScanResult(null);
+  }, [scanResult]);
+
   useEffect(() => {
     setMode(defaultMode === 'permanent' ? 'permanent' : 'trash');
   }, [defaultMode]);
+
+  const runScanWithOptions = async (recentTemp: boolean) => {
+    const reqId = ++scanReqIdRef.current;
+    setLocalScanning(true);
+    try {
+      const res = await window.kapsul.junk.scan({ includeRecentTemp: recentTemp });
+      if (reqId !== scanReqIdRef.current) return;
+      setLocalScanResult(res);
+    } catch (err) {
+      if (reqId !== scanReqIdRef.current) return;
+      onError(err instanceof Error ? err.message : ui.scanFailed);
+    } finally {
+      if (reqId === scanReqIdRef.current) {
+        setLocalScanning(false);
+      }
+    }
+  };
+
+  const handleToggleIncludeRecentTemp = (checked: boolean) => {
+    setIncludeRecentTemp(checked);
+    void runScanWithOptions(checked);
+  };
+
+  const handleRescan = async () => {
+    if (includeRecentTemp) {
+      await runScanWithOptions(true);
+    } else {
+      await onScan();
+    }
+  };
   const [cancelling, setCancelling] = useState(false);
   const [progress, setProgress] = useState<JunkCleanProgress | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -593,16 +682,16 @@ export function CleanerView({
   }, []);
 
   useEffect(() => {
-    if (!scanResult) return;
+    if (!activeScanResult) return;
     const defaults = new Set<JunkCategoryId>();
-    for (const c of scanResult.categories) {
+    for (const c of activeScanResult.categories) {
       if (c.defaultSelected && c.fileCount > 0) {
         defaults.add(c.id);
       }
     }
     setSelectedIds(defaults);
     setExcludedPaths(new Set());
-  }, [scanResult]);
+  }, [activeScanResult]);
 
   const toggleSelect = (cat: JunkScanResult['categories'][number]) => {
     const next = new Set(selectedIds);
@@ -657,7 +746,7 @@ export function CleanerView({
     setExpandedIds(next);
   };
 
-  const categories = scanResult?.categories ?? [];
+  const categories = activeScanResult?.categories ?? [];
   const standardCategories = useMemo(
     () => categories.filter((c) => !c.group || c.group === 'standard'),
     [categories]
@@ -715,6 +804,12 @@ export function CleanerView({
   const standardTotalBytes = standardCategories.reduce((s, c) => s + c.totalSizeBytes, 0);
   const standardTotalFiles = standardCategories.reduce((s, c) => s + c.fileCount, 0);
   const specialistTotalBytes = specialistCategories.reduce((sum, c) => sum + c.totalSizeBytes, 0);
+  const hasSelectedTempBytes = standardCategories.some(
+    (c) =>
+      (c.id === 'user-temp' || c.id === 'windows-temp') &&
+      selectedIds.has(c.id) &&
+      categoryEffectiveStats(c).selectedBytes > 0
+  );
 
   const handleClean = async () => {
     const targetIds = activeSelectedCategories.map((c) => c.id);
@@ -743,7 +838,7 @@ export function CleanerView({
       setLastResult(res);
       setShowResultBanner(true);
       onCleaned(res);
-      await onScan();
+      await handleRescan();
     } catch (err) {
       onError(err instanceof Error ? err.message : ui.cleanupFailed);
     } finally {
@@ -1090,13 +1185,13 @@ export function CleanerView({
         <div className="page-actions">
           {activeSubTab !== 'disk' ? (
             <>
-              <button className="btn" onClick={onScan} disabled={loading || cleaning}>
-                <RefreshCw size={14} className={loading ? 'spin' : ''} />
-                {loading ? t('scanning') : t('rescan')}
+              <button className="btn" onClick={() => void handleRescan()} disabled={isScanning || cleaning}>
+                <RefreshCw size={14} className={isScanning ? 'spin' : ''} />
+                {isScanning ? t('scanning') : t('rescan')}
               </button>
               <button
                 className={mode !== 'trash' ? 'btn btn-danger' : 'btn btn-primary'}
-                disabled={cleaning || loading || selectedFileCount === 0}
+                disabled={cleaning || isScanning || selectedFileCount === 0}
                 onClick={() => setConfirmOpen(true)}
               >
                 <Trash2 size={14} />
@@ -1154,7 +1249,7 @@ export function CleanerView({
         >
           <Sparkles size={15} />
           <span>{t('cleanerTabSystem')}</span>
-          {scanResult && (
+          {activeScanResult && (
             <span className="nav-badge">{formatBytes(standardTotalBytes)}</span>
           )}
         </button>
@@ -1333,7 +1428,7 @@ export function CleanerView({
             <div className="cleaner-summary-cell">
               <span className="cleaner-summary-label">{ui.foundAndSelected}</span>
               <div className="cleaner-summary-main">
-                {scanResult ? (
+                {activeScanResult ? (
                   <>
                     <strong className="mono">{formatBytes(standardTotalBytes)}</strong>{' '}
                     <span>{ui.foundWord}</span>
@@ -1413,6 +1508,41 @@ export function CleanerView({
             </div>
           </div>
 
+          <div className={`cleaner-temp-optin ${includeRecentTemp ? 'active' : ''}`}>
+            <label
+              className="cleaner-temp-optin-label"
+              title={ui.includeRecentTempHint}
+            >
+              <input
+                type="checkbox"
+                checked={includeRecentTemp}
+                disabled={isScanning || cleaning}
+                onChange={(e) => handleToggleIncludeRecentTemp(e.target.checked)}
+              />
+              <div>
+                <div className="cleaner-temp-optin-title">{ui.includeRecentTempLabel}</div>
+                <div className="cleaner-temp-optin-hint">{ui.includeRecentTempHint}</div>
+              </div>
+            </label>
+          </div>
+
+          {mode === 'trash' && hasSelectedTempBytes && (
+            <div className="cleaner-inline-notice" role="note">
+              <div className="cleaner-inline-notice-body">
+                <Info size={15} style={{ flexShrink: 0, marginTop: 1, color: 'var(--ink-primary)' }} />
+                <span>{ui.tempTrashNotice}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={cleaning}
+                onClick={() => setMode('permanent')}
+              >
+                {ui.switchToPermanentBtn}
+              </button>
+            </div>
+          )}
+
           {mode === 'shred' && (
             <div
               style={{
@@ -1434,15 +1564,15 @@ export function CleanerView({
             </div>
           )}
 
-          {!scanResult && !loading ? (
+          {!activeScanResult && !isScanning ? (
             <div className="empty-state">
               <Sparkles size={28} color="var(--accent-primary)" />
               <div style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{t('cleanerReadyTitle')}</div>
-              <button className="btn btn-primary" onClick={onScan}>
+              <button className="btn btn-primary" onClick={() => void handleRescan()}>
                 {t('startScanBtn')}
               </button>
             </div>
-          ) : loading && !scanResult ? (
+          ) : isScanning && !activeScanResult ? (
             <div className="empty-state">
               <RefreshCw size={24} className="spin" />
               <div>{t('cleanerScanningMsg')}</div>

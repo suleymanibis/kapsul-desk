@@ -254,7 +254,7 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
       onStatusChanged: (cb) => listenTauriEvent(tauri, 'actions:status-changed', cb),
     },
     junk: {
-      scan: (options) => invoke('junk_scan', { options }),
+      scan: (options) => invoke('junk_scan', { options: options ?? null }),
       cancel: () => invoke('junk_cancel'),
       clean: (payload) => invoke('junk_clean', { payload }),
       onProgress: (cb) => listenTauriEvent(tauri, 'junk:progress', cb),
