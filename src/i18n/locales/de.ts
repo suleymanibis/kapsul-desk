@@ -154,7 +154,7 @@ export const DE_LOCALE: LocaleBundle = {
     'user-temp': {
       title: 'Temporäre Benutzerdateien',
       description:
-        'Temporäre App-Dateien älter als 24 Stunden. Apps erstellen sie bei Bedarf neu; aktive Dateien werden übersprungen.',
+        'Temporäre App-Dateien und geleerte Unterordner. Apps erstellen sie bei Bedarf neu; aktive, gesperrte Dateien werden übersprungen.',
       badge: 'Neu erstellbar',
       badgeTone: 'info',
     },
@@ -175,7 +175,7 @@ export const DE_LOCALE: LocaleBundle = {
     'windows-temp': {
       title: 'Temporäre Windows-Dateien',
       description:
-        'Temporäre Systemdateien älter als 24 Stunden in Windows Temp. Gesperrte Dateien werden übersprungen.',
+        'Temporäre Systemdateien in Windows Temp. Gesperrte, aktive Dateien werden übersprungen.',
       badge: 'Neu erstellbar',
       badgeTone: 'info',
     },

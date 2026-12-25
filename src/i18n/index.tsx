@@ -315,7 +315,7 @@ export const JUNK_CATEGORY_I18N: Record<
   tr: {
     'user-temp': {
       title: 'Kullanıcı Geçici Dosyaları',
-      description: '24 saatten eski geçici uygulama dosyaları. Gerekirse uygulamalar bunları yeniden oluşturur.',
+      description: 'Geçici uygulama dosyaları ve boşaltılan alt klasörler. Gerekirse uygulamalar bunları yeniden oluşturur; aktif kullanımdaki dosyalar atlanır.',
       badge: 'Yeniden oluşturulabilir',
       badgeTone: 'info',
     },
@@ -357,7 +357,7 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'windows-temp': {
       title: 'Windows Geçici Dosyaları',
-      description: 'Windows Temp içindeki 24 saatten eski geçici dosyalar. Kullanımdaki dosyalar atlanır.',
+      description: 'Windows Temp içindeki geçici sistem dosyaları. Aktif kullanımdaki kilitli dosyalar atlanır.',
       badge: 'Yeniden oluşturulabilir',
       badgeTone: 'info',
     },
@@ -401,7 +401,7 @@ export const JUNK_CATEGORY_I18N: Record<
   en: {
     'user-temp': {
       title: 'User Temporary Files',
-      description: 'Temporary app files older than 24 hours. Apps regenerate them if needed; active files are skipped.',
+      description: 'Temporary app files and emptied subfolders. Apps regenerate them if needed; locked active files are skipped.',
       badge: 'Can be regenerated',
       badgeTone: 'info',
     },
@@ -443,7 +443,7 @@ export const JUNK_CATEGORY_I18N: Record<
     },
     'windows-temp': {
       title: 'Windows Temporary Files',
-      description: 'Temporary system files older than 24 hours in Windows Temp. Locked files are skipped.',
+      description: 'Temporary system files in Windows Temp. Locked files in use are safely skipped.',
       badge: 'Can be regenerated',
       badgeTone: 'info',
     },

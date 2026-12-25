@@ -151,7 +151,7 @@ export const PT_LOCALE: LocaleBundle = {
   junkCategories: {
     'user-temp': {
       title: 'Arquivos temporários do usuário',
-      description: 'Arquivos temporários de aplicativos com mais de 24 horas. Os aplicativos os recriam se necessário; arquivos em uso são ignorados.',
+      description: 'Arquivos temporários de aplicativos e subpastas esvaziadas. Os aplicativos os recriam se necessário; arquivos ativos em uso são ignorados.',
       badge: 'Pode ser recriado',
       badgeTone: 'info',
     },
@@ -169,7 +169,7 @@ export const PT_LOCALE: LocaleBundle = {
     },
     'windows-temp': {
       title: 'Arquivos temporários do Windows',
-      description: 'Arquivos temporários do sistema com mais de 24 horas no Windows Temp. Arquivos em uso são ignorados.',
+      description: 'Arquivos temporários do sistema no Windows Temp. Arquivos bloqueados em uso são ignorados.',
       badge: 'Pode ser recriado',
       badgeTone: 'info',
     },

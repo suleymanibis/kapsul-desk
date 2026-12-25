@@ -154,7 +154,7 @@ export const FR_LOCALE: LocaleBundle = {
     'user-temp': {
       title: 'Fichiers temporaires utilisateur',
       description:
-        'Fichiers temporaires d\'applications vieux de plus de 24 h. Recréés au besoin ; les fichiers en cours d\'utilisation sont ignorés.',
+        'Fichiers temporaires d\'applications et sous-dossiers vidés. Recréés au besoin ; les fichiers actifs verrouillés sont ignorés.',
       badge: 'Régénérable',
       badgeTone: 'info',
     },
@@ -175,7 +175,7 @@ export const FR_LOCALE: LocaleBundle = {
     'windows-temp': {
       title: 'Fichiers temporaires Windows',
       description:
-        'Fichiers système temporaires de plus de 24 h dans Windows Temp. Les fichiers verrouillés sont ignorés.',
+        'Fichiers système temporaires dans Windows Temp. Les fichiers verrouillés en cours d\'utilisation sont ignorés.',
       badge: 'Régénérable',
       badgeTone: 'info',
     },
