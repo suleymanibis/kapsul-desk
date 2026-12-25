@@ -1,11 +1,144 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use kapsul_core::cleaner::{CleanerHost, RecycleBinInfo, RecycleBinSample, WinregKeyInfo};
-use kapsul_core::safety::is_protected_path;
+use kapsul_core::safety::{is_metadata_symlink_or_reparse_point, is_protected_path};
 
 use crate::process_list::detect_running_processes_win32;
 use crate::registry_cleaner::{delete_winreg_win32, inspect_winreg_key_win32};
+
+/// Expands Windows 8.3 short paths (e.g. `C:\Users\WINDOW~1\AppData\Local\Temp`) into their
+/// real long path (`C:\Users\Windows10Pro\AppData\Local\Temp`) WITHOUT following symlinks or
+/// NTFS junctions. Falls back to the original path if the path does not exist or API fails.
+#[cfg(windows)]
+pub fn resolve_long_path_win32(path: &Path) -> PathBuf {
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    use windows::Win32::Storage::FileSystem::GetLongPathNameW;
+    use windows::core::PCWSTR;
+
+    let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+    let needed = unsafe { GetLongPathNameW(PCWSTR(wide.as_ptr()), None) };
+    if needed == 0 {
+        return path.to_path_buf();
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetLongPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) };
+    if written == 0 || (written as usize) >= buf.len() {
+        return path.to_path_buf();
+    }
+    buf.truncate(written as usize);
+    PathBuf::from(OsString::from_wide(&buf))
+}
+
+#[cfg(not(windows))]
+pub fn resolve_long_path_win32(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+#[cfg(windows)]
+fn to_extended_path_for_meta(normalized_win: &str) -> PathBuf {
+    if normalized_win.len() >= 248
+        && !normalized_win.starts_with("\\\\?\\")
+        && !normalized_win.starts_with("\\\\.\\")
+    {
+        if let Some(unc_tail) = normalized_win.strip_prefix("\\\\") {
+            return PathBuf::from(format!("\\\\?\\UNC\\{unc_tail}"));
+        }
+        return PathBuf::from(format!("\\\\?\\{normalized_win}"));
+    }
+    PathBuf::from(normalized_win)
+}
+
+#[cfg(windows)]
+fn short_path_for_shell_op(normalized_win: &str) -> Option<String> {
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows::core::PCWSTR;
+
+    let ext = to_extended_path_for_meta(normalized_win);
+    let wide: Vec<u16> = OsStr::new(&ext).encode_wide().chain(Some(0)).collect();
+    let needed = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), None) };
+    if needed == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) };
+    if written == 0 || (written as usize) >= buf.len() {
+        return None;
+    }
+    buf.truncate(written as usize);
+    let raw = OsString::from_wide(&buf).to_string_lossy().into_owned();
+    let stripped = if let Some(unc) = raw.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{unc}")
+    } else if let Some(plain) = raw.strip_prefix("\\\\?\\") {
+        plain.to_string()
+    } else {
+        raw
+    };
+    if stripped.len() < 260 {
+        Some(stripped)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn prepare_path_for_shell_op(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || is_protected_path(trimmed) {
+        return None;
+    }
+    let mut normalized = trimmed.replace('/', "\\");
+    let lower = normalized.to_ascii_lowercase();
+    if lower.starts_with("\\\\?\\unc\\") {
+        normalized = format!("\\\\{}", &normalized[8..]);
+    } else if normalized.starts_with("\\\\?\\") {
+        normalized = normalized[4..].to_string();
+    }
+    let meta_path = to_extended_path_for_meta(&normalized);
+    let meta = fs::symlink_metadata(&meta_path).ok()?;
+    if is_metadata_symlink_or_reparse_point(&meta) {
+        return None;
+    }
+    if normalized.len() >= 248 {
+        if let Some(short) = short_path_for_shell_op(&normalized) {
+            return Some(short);
+        }
+    }
+    Some(normalized)
+}
+
+#[cfg(windows)]
+struct StaComGuard(bool);
+
+#[cfg(windows)]
+impl StaComGuard {
+    fn acquire() -> Self {
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+        };
+        let hr = unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+        };
+        // Only uninitialize when CoInitializeEx succeeded (S_OK or S_FALSE), never on RPC_E_CHANGED_MODE.
+        Self(hr.is_ok())
+    }
+}
+
+#[cfg(windows)]
+impl Drop for StaComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            use windows::Win32::System::Com::CoUninitialize;
+            unsafe { CoUninitialize() };
+        }
+    }
+}
 
 /// Fast batched native Win32 Recycle Bin mover via `SHFileOperationW` (`FO_DELETE | FOF_ALLOWUNDO`).
 /// Zero PowerShell, zero runtime C# DLL.
@@ -24,14 +157,10 @@ pub fn trash_paths_batch_win32(paths: &[String]) -> bool {
     let mut existing_count = 0usize;
 
     for raw in paths {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || is_protected_path(trimmed) {
+        let Some(shell_path) = prepare_path_for_shell_op(raw) else {
             continue;
-        }
-        if !Path::new(trimmed).exists() {
-            continue;
-        }
-        double_null.extend(OsStr::new(trimmed).encode_wide());
+        };
+        double_null.extend(OsStr::new(&shell_path).encode_wide());
         double_null.push(0);
         existing_count += 1;
     }
@@ -40,6 +169,8 @@ pub fn trash_paths_batch_win32(paths: &[String]) -> bool {
         return true;
     }
     double_null.push(0);
+
+    let _com = StaComGuard::acquire();
 
     let mut op = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
@@ -58,15 +189,53 @@ pub fn trash_paths_batch_win32(_paths: &[String]) -> bool {
 }
 
 /// Moves a single path to the Windows Recycle Bin via `SHFileOperationW`.
+/// Safely skips protected paths and symlinks/reparse points. If a verified non-symlink
+/// target fails because `FILE_ATTRIBUTE_READONLY` is set, clears readonly and retries once
+/// (restoring readonly if deletion still fails, e.g. file is locked by another process).
+#[allow(clippy::permissions_set_readonly_false)]
 pub fn trash_single_path_win32(path: &str) -> Result<(), String> {
     if is_protected_path(path) {
         return Err("Protected path blocked.".into());
     }
-    if trash_paths_batch_win32(&[path.to_string()]) && !Path::new(path).exists() {
-        Ok(())
-    } else {
-        Err(format!("Failed to move path to Recycle Bin: {path}"))
+    #[cfg(windows)]
+    let check_path = to_extended_path_for_meta(&path.trim().replace('/', "\\"));
+    #[cfg(not(windows))]
+    let check_path = PathBuf::from(path);
+
+    let meta = match fs::symlink_metadata(&check_path) {
+        Ok(m) => m,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(format!("Failed to inspect path before trash: {err}")),
+    };
+    if is_metadata_symlink_or_reparse_point(&meta) {
+        return Err("Symbolic links and reparse points are skipped for safety.".into());
     }
+
+    if trash_paths_batch_win32(&[path.to_string()]) && fs::symlink_metadata(&check_path).is_err() {
+        return Ok(());
+    }
+
+    if meta.permissions().readonly() {
+        let mut perms = meta.permissions();
+        perms.set_readonly(false);
+        if fs::set_permissions(&check_path, perms).is_ok() {
+            if trash_paths_batch_win32(&[path.to_string()])
+                && fs::symlink_metadata(&check_path).is_err()
+            {
+                return Ok(());
+            }
+            // Restore readonly if still present (e.g. locked by another process)
+            if let Ok(still_meta) = fs::symlink_metadata(&check_path) {
+                if !is_metadata_symlink_or_reparse_point(&still_meta) {
+                    let mut restore = still_meta.permissions();
+                    restore.set_readonly(true);
+                    let _ = fs::set_permissions(&check_path, restore);
+                }
+            }
+        }
+    }
+
+    Err(format!("Failed to move path to Recycle Bin: {path}"))
 }
 
 /// Schedules locked files for deletion on next Windows reboot via native `MoveFileExW(MOVEFILE_DELAY_UNTIL_REBOOT)`.

@@ -8,8 +8,10 @@ use std::time::Instant;
 use rayon::prelude::*;
 
 use crate::cleaner::actions::{
-    discover_action_commands, execute_ini_prune, execute_json_prune, execute_shred_file,
-    execute_sqlite_vacuum, execute_truncate_file,
+    clear_readonly_if_needed, discover_action_commands, execute_ini_prune, execute_json_prune,
+    execute_shred_file, execute_sqlite_vacuum, execute_truncate_file, extended_fs_path,
+    is_dir_empty_safe, is_symlink_or_reparse_ext, path_exists_no_follow, remove_empty_dir_safe,
+    remove_file_safe, restore_readonly_safe,
 };
 use crate::cleaner::definitions::build_cleaner_definitions;
 use crate::cleaner::types::{
@@ -17,8 +19,8 @@ use crate::cleaner::types::{
     CleanerHost, CleanerRuleDefinition,
 };
 use crate::safety::{
-    CompiledWhitelist, is_protected_path, is_protected_registry_path, is_safe_steam_redist_path,
-    is_symlink_or_reparse_point, normalize_for_protection_check,
+    CompiledWhitelist, is_metadata_symlink_or_reparse_point, is_protected_path,
+    is_protected_registry_path, is_safe_steam_redist_path, normalize_for_protection_check,
 };
 use crate::storage::now_iso;
 use crate::types::{
@@ -217,6 +219,158 @@ fn norm_exclusion_key(p: &str, is_winreg: bool) -> String {
     }
 }
 
+fn path_depth(p: &str) -> usize {
+    p.bytes().filter(|&b| b == b'\\' || b == b'/').count()
+}
+
+struct TrashBatchCounters<'a> {
+    cleaned_files: &'a mut usize,
+    skipped_files: &'a mut usize,
+    failed_files: &'a mut usize,
+    processed_files: &'a mut usize,
+    freed_bytes: &'a mut u64,
+    completed_ids: &'a mut HashSet<String>,
+    locked_for_reboot: &'a mut Vec<String>,
+    errors: &'a mut Vec<MovePathError>,
+    defer_locked_to_reboot: bool,
+    cancel_requested: &'a AtomicBool,
+}
+
+impl TrashBatchCounters<'_> {
+    fn push_error(&mut self, target_path: &str, message: String) {
+        if self.errors.len() < 30 {
+            self.errors.push(MovePathError {
+                path: target_path.to_string(),
+                message,
+            });
+        }
+    }
+}
+
+/// Resiliently moves a slice of mutually-independent items (either all files, or all empty
+/// directories at the same depth) to the Recycle Bin. When `trash_paths_batch` aborts because
+/// of a locked item, already-removed items are credited immediately and the remaining items
+/// are recursively bisected so locked siblings are isolated in O(k log N) calls instead of
+/// aborting the whole batch or degrading to O(N) single-item shell calls.
+fn trash_items_resilient(
+    host: &dyn CleanerHost,
+    items: &[&CleanerCommandItem],
+    ctx: &mut TrashBatchCounters<'_>,
+) {
+    if items.is_empty() || ctx.cancel_requested.load(Ordering::SeqCst) {
+        return;
+    }
+
+    if items.len() == 1 {
+        let item = items[0];
+        let p = Path::new(&item.path);
+        if is_symlink_or_reparse_ext(p) {
+            *ctx.skipped_files += 1;
+            *ctx.processed_files += 1;
+            return;
+        }
+        if !path_exists_no_follow(p) {
+            *ctx.skipped_files += 1;
+            *ctx.processed_files += 1;
+            return;
+        }
+        if item.is_directory && !is_dir_empty_safe(p) {
+            *ctx.skipped_files += 1;
+            *ctx.processed_files += 1;
+            return;
+        }
+
+        let first_err = match host.trash_single_path(&item.path) {
+            Ok(()) if !path_exists_no_follow(p) => {
+                *ctx.cleaned_files += 1;
+                *ctx.freed_bytes = ctx.freed_bytes.saturating_add(item.size_bytes);
+                ctx.completed_ids.insert(item.id.clone());
+                *ctx.processed_files += 1;
+                return;
+            }
+            Ok(()) => "Dosya kullanımda veya kilitli.".to_string(),
+            Err(err) => err,
+        };
+
+        if !path_exists_no_follow(p) {
+            *ctx.skipped_files += 1;
+            *ctx.processed_files += 1;
+            return;
+        }
+
+        if clear_readonly_if_needed(p) {
+            if host.trash_single_path(&item.path).is_ok() && !path_exists_no_follow(p) {
+                *ctx.cleaned_files += 1;
+                *ctx.freed_bytes = ctx.freed_bytes.saturating_add(item.size_bytes);
+                ctx.completed_ids.insert(item.id.clone());
+                *ctx.processed_files += 1;
+                return;
+            }
+            restore_readonly_safe(p);
+        }
+
+        *ctx.failed_files += 1;
+        if ctx.defer_locked_to_reboot && !item.is_directory {
+            ctx.locked_for_reboot.push(item.path.clone());
+        }
+        ctx.push_error(&item.path, first_err);
+        *ctx.processed_files += 1;
+        return;
+    }
+
+    let batch_paths: Vec<String> = items.iter().map(|c| c.path.clone()).collect();
+    if host.trash_paths_batch(&batch_paths) {
+        let mut leftovers: Vec<&CleanerCommandItem> = Vec::new();
+        for &item in items {
+            let p = Path::new(&item.path);
+            if path_exists_no_follow(p) {
+                leftovers.push(item);
+            } else {
+                *ctx.cleaned_files += 1;
+                *ctx.freed_bytes = ctx.freed_bytes.saturating_add(item.size_bytes);
+                ctx.completed_ids.insert(item.id.clone());
+                *ctx.processed_files += 1;
+            }
+        }
+        // Retry any items still on disk individually (e.g. readonly or skipped by host batch).
+        for item in leftovers {
+            if ctx.cancel_requested.load(Ordering::SeqCst) {
+                break;
+            }
+            trash_items_resilient(host, &[item], ctx);
+        }
+        return;
+    }
+
+    // Batch returned false: credit any items already moved before the abort, bisect the rest.
+    let mut still_present: Vec<&CleanerCommandItem> = Vec::new();
+    for &item in items {
+        let p = Path::new(&item.path);
+        if path_exists_no_follow(p) {
+            still_present.push(item);
+        } else {
+            *ctx.cleaned_files += 1;
+            *ctx.freed_bytes = ctx.freed_bytes.saturating_add(item.size_bytes);
+            ctx.completed_ids.insert(item.id.clone());
+            *ctx.processed_files += 1;
+        }
+    }
+
+    if still_present.is_empty() || ctx.cancel_requested.load(Ordering::SeqCst) {
+        return;
+    }
+    if still_present.len() == 1 {
+        trash_items_resilient(host, &still_present, ctx);
+        return;
+    }
+
+    let mid = still_present.len() / 2;
+    trash_items_resilient(host, &still_present[..mid], ctx);
+    if !ctx.cancel_requested.load(Ordering::SeqCst) {
+        trash_items_resilient(host, &still_present[mid..], ctx);
+    }
+}
+
 pub struct CleanerWorker {
     last_preview: Mutex<HashMap<JunkCategoryId, CleanerCategoryPreview>>,
     last_scan: Mutex<Option<JunkScanResult>>,
@@ -373,14 +527,16 @@ impl CleanerWorker {
         let mut errors: Vec<MovePathError> = Vec::new();
         let mut last_emit = Instant::now() - std::time::Duration::from_secs(1);
 
-        let mut push_error = |target_path: &str, message: String| {
-            if errors.len() < 30 {
-                errors.push(MovePathError {
-                    path: target_path.to_string(),
-                    message,
-                });
-            }
-        };
+        macro_rules! push_error {
+            ($target_path:expr, $message:expr $(,)?) => {
+                if errors.len() < 30 {
+                    errors.push(MovePathError {
+                        path: ($target_path).to_string(),
+                        message: $message,
+                    });
+                }
+            };
+        }
 
         macro_rules! emit_prog {
             ($cat_id:expr, $cmd:expr, $cur:expr, $force:expr) => {
@@ -442,7 +598,7 @@ impl CleanerWorker {
                         }
                         Err(err) => {
                             failed_files += preview.file_count;
-                            push_error("Recycle Bin", err);
+                            push_error!("Recycle Bin", err);
                         }
                     }
                     processed_files += preview.file_count;
@@ -475,7 +631,7 @@ impl CleanerWorker {
                     if is_protected_registry_path(target_reg) {
                         skipped_files += 1;
                         processed_files += 1;
-                        push_error(&cmd.path, "Korumalı kayıt defteri yolu atlandı.".into());
+                        push_error!(&cmd.path, "Korumalı kayıt defteri yolu atlandı.".into());
                         continue;
                     }
                     specialized_cmds.push(cmd.clone());
@@ -493,7 +649,7 @@ impl CleanerWorker {
                 if is_protected_path(&cmd.path) && !allowed_redist {
                     skipped_files += 1;
                     processed_files += 1;
-                    push_error(&cmd.path, "Korumalı sistem yolu atlandı.".into());
+                    push_error!(&cmd.path, "Korumalı sistem yolu atlandı.".into());
                     continue;
                 }
 
@@ -525,7 +681,7 @@ impl CleanerWorker {
                             skipped_files += 1;
                         } else {
                             failed_files += 1;
-                            push_error(
+                            push_error!(
                                 &cmd.path,
                                 res.error.unwrap_or_else(|| "SQLite VACUUM failed".into()),
                             );
@@ -542,7 +698,7 @@ impl CleanerWorker {
                             skipped_files += 1;
                         } else {
                             failed_files += 1;
-                            push_error(
+                            push_error!(
                                 &cmd.path,
                                 res.error.unwrap_or_else(|| "Truncate failed".into()),
                             );
@@ -558,7 +714,7 @@ impl CleanerWorker {
                                 completed_ids.insert(cmd.id.clone());
                             } else {
                                 failed_files += 1;
-                                push_error(
+                                push_error!(
                                     &cmd.path,
                                     res.error.unwrap_or_else(|| "JSON prune failed".into()),
                                 );
@@ -579,7 +735,7 @@ impl CleanerWorker {
                                 completed_ids.insert(cmd.id.clone());
                             } else {
                                 failed_files += 1;
-                                push_error(
+                                push_error!(
                                     &cmd.path,
                                     res.error.unwrap_or_else(|| "INI prune failed".into()),
                                 );
@@ -597,7 +753,7 @@ impl CleanerWorker {
                             }
                             Err(err) => {
                                 failed_files += 1;
-                                push_error(&cmd.path, err);
+                                push_error!(&cmd.path, err);
                             }
                         }
                     }
@@ -608,11 +764,15 @@ impl CleanerWorker {
                 emit_prog!(cat_id, cmd.command, &cmd.name, false);
             }
 
-            // B) File/Directory Delete Commands
+            // B) File/Directory Delete Commands (2-Phase: files first, then empty dirs deepest-first)
             if !safe_delete_cmds.is_empty() && !self.cancel_requested.load(Ordering::SeqCst) {
+                let (mut dir_cmds, file_cmds): (Vec<CleanerCommandItem>, Vec<CleanerCommandItem>) =
+                    safe_delete_cmds.into_iter().partition(|c| c.is_directory);
+                dir_cmds.sort_by_key(|c| std::cmp::Reverse((path_depth(&c.path), c.path.len())));
+
                 match opts.mode {
                     JunkCleanMode::Shred => {
-                        for chunk in safe_delete_cmds.chunks(16) {
+                        for chunk in file_cmds.chunks(16) {
                             if self.cancel_requested.load(Ordering::SeqCst) {
                                 break;
                             }
@@ -630,10 +790,10 @@ impl CleanerWorker {
                                     skipped_files += 1;
                                 } else {
                                     failed_files += 1;
-                                    if opts.defer_locked_to_reboot && !item.is_directory {
+                                    if opts.defer_locked_to_reboot {
                                         locked_for_reboot.push(item.path.clone());
                                     }
-                                    push_error(
+                                    push_error!(
                                         &item.path,
                                         res.error.unwrap_or_else(|| "Shred failed".into()),
                                     );
@@ -644,12 +804,56 @@ impl CleanerWorker {
                                 emit_prog!(cat_id, JunkActionCommandKind::Delete, &last.name, false);
                             }
                         }
-                        if let Some(last) = safe_delete_cmds.last() {
+
+                        // Phase 2: remove now-empty subdirectories sequentially, deepest-first
+                        for item in &dir_cmds {
+                            if self.cancel_requested.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let p = Path::new(&item.path);
+                            let fs_p = extended_fs_path(p);
+                            let Ok(meta) = fs::symlink_metadata(&fs_p) else {
+                                skipped_files += 1;
+                                processed_files += 1;
+                                continue;
+                            };
+                            if is_metadata_symlink_or_reparse_point(&meta)
+                                || !meta.is_dir()
+                                || !is_dir_empty_safe(p)
+                            {
+                                skipped_files += 1;
+                                processed_files += 1;
+                                continue;
+                            }
+                            match remove_empty_dir_safe(p) {
+                                Ok(()) => {
+                                    cleaned_files += 1;
+                                    completed_ids.insert(item.id.clone());
+                                }
+                                Err(err)
+                                    if matches!(
+                                        err.kind(),
+                                        std::io::ErrorKind::NotFound
+                                            | std::io::ErrorKind::DirectoryNotEmpty
+                                    ) =>
+                                {
+                                    skipped_files += 1;
+                                }
+                                Err(err) => {
+                                    failed_files += 1;
+                                    push_error!(&item.path, err.to_string());
+                                }
+                            }
+                            processed_files += 1;
+                            emit_prog!(cat_id, JunkActionCommandKind::Delete, &item.name, false);
+                        }
+
+                        if let Some(last) = dir_cmds.last().or_else(|| file_cmds.last()) {
                             emit_prog!(cat_id, JunkActionCommandKind::Delete, &last.name, true);
                         }
                     }
                     JunkCleanMode::Permanent => {
-                        for chunk in safe_delete_cmds.chunks(64) {
+                        for chunk in file_cmds.chunks(64) {
                             if self.cancel_requested.load(Ordering::SeqCst) {
                                 break;
                             }
@@ -658,15 +862,10 @@ impl CleanerWorker {
                                     .par_iter()
                                     .map(|item| {
                                         let p = Path::new(&item.path);
-                                        if is_symlink_or_reparse_point(p) {
+                                        if is_symlink_or_reparse_ext(p) {
                                             return (item, Ok(None));
                                         }
-                                        let res = if item.is_directory {
-                                            fs::remove_dir(p)
-                                        } else {
-                                            fs::remove_file(p)
-                                        };
-                                        match res {
+                                        match remove_file_safe(p) {
                                             Ok(()) => (item, Ok(Some(item.size_bytes))),
                                             Err(err)
                                                 if err.kind() == std::io::ErrorKind::NotFound =>
@@ -689,10 +888,10 @@ impl CleanerWorker {
                                     }
                                     Err(err) => {
                                         failed_files += 1;
-                                        if opts.defer_locked_to_reboot && !item.is_directory {
+                                        if opts.defer_locked_to_reboot {
                                             locked_for_reboot.push(item.path.clone());
                                         }
-                                        push_error(&item.path, err);
+                                        push_error!(&item.path, err);
                                     }
                                 }
                                 processed_files += 1;
@@ -701,38 +900,74 @@ impl CleanerWorker {
                                 emit_prog!(cat_id, JunkActionCommandKind::Delete, &last.name, false);
                             }
                         }
-                        if let Some(last) = safe_delete_cmds.last() {
+
+                        // Phase 2: remove now-empty subdirectories sequentially, deepest-first
+                        for item in &dir_cmds {
+                            if self.cancel_requested.load(Ordering::SeqCst) {
+                                break;
+                            }
+                            let p = Path::new(&item.path);
+                            let fs_p = extended_fs_path(p);
+                            let Ok(meta) = fs::symlink_metadata(&fs_p) else {
+                                skipped_files += 1;
+                                processed_files += 1;
+                                continue;
+                            };
+                            if is_metadata_symlink_or_reparse_point(&meta)
+                                || !meta.is_dir()
+                                || !is_dir_empty_safe(p)
+                            {
+                                skipped_files += 1;
+                                processed_files += 1;
+                                continue;
+                            }
+                            match remove_empty_dir_safe(p) {
+                                Ok(()) => {
+                                    cleaned_files += 1;
+                                    completed_ids.insert(item.id.clone());
+                                }
+                                Err(err)
+                                    if matches!(
+                                        err.kind(),
+                                        std::io::ErrorKind::NotFound
+                                            | std::io::ErrorKind::DirectoryNotEmpty
+                                    ) =>
+                                {
+                                    skipped_files += 1;
+                                }
+                                Err(err) => {
+                                    failed_files += 1;
+                                    push_error!(&item.path, err.to_string());
+                                }
+                            }
+                            processed_files += 1;
+                            emit_prog!(cat_id, JunkActionCommandKind::Delete, &item.name, false);
+                        }
+
+                        if let Some(last) = dir_cmds.last().or_else(|| file_cmds.last()) {
                             emit_prog!(cat_id, JunkActionCommandKind::Delete, &last.name, true);
                         }
                     }
                     JunkCleanMode::Trash => {
                         const BATCH_SIZE: usize = 200;
-                        for raw_chunk in safe_delete_cmds.chunks(BATCH_SIZE) {
+                        // Phase 1: move files to Recycle Bin in resilient batches
+                        for raw_chunk in file_cmds.chunks(BATCH_SIZE) {
                             if self.cancel_requested.load(Ordering::SeqCst) {
                                 break;
                             }
                             let mut chunk: Vec<&CleanerCommandItem> = Vec::new();
                             for item in raw_chunk {
                                 let p = Path::new(&item.path);
-                                if is_symlink_or_reparse_point(p) {
-                                    skipped_files += 1;
-                                    processed_files += 1;
-                                    continue;
-                                }
-                                let Ok(meta) = fs::symlink_metadata(p) else {
+                                let fs_p = extended_fs_path(p);
+                                let Ok(meta) = fs::symlink_metadata(&fs_p) else {
                                     skipped_files += 1;
                                     processed_files += 1;
                                     continue;
                                 };
-                                if item.is_directory {
-                                    let is_empty = fs::read_dir(p)
-                                        .map(|mut rd| rd.next().is_none())
-                                        .unwrap_or(false);
-                                    if !meta.is_dir() || !is_empty {
-                                        skipped_files += 1;
-                                        processed_files += 1;
-                                        continue;
-                                    }
+                                if is_metadata_symlink_or_reparse_point(&meta) || !meta.is_file() {
+                                    skipped_files += 1;
+                                    processed_files += 1;
+                                    continue;
                                 }
                                 chunk.push(item);
                             }
@@ -741,64 +976,97 @@ impl CleanerWorker {
                             }
                             emit_prog!(cat_id, JunkActionCommandKind::Delete, &chunk[0].name, true);
 
-                            let batch_paths: Vec<String> =
-                                chunk.iter().map(|c| c.path.clone()).collect();
-                            let batch_ok = host.trash_paths_batch(&batch_paths);
-                            if batch_ok {
-                                for item in &chunk {
-                                    if Path::new(&item.path).exists() {
-                                        failed_files += 1;
-                                        if opts.defer_locked_to_reboot && !item.is_directory {
-                                            locked_for_reboot.push(item.path.clone());
-                                        }
-                                        push_error(
-                                            &item.path,
-                                            "Dosya kullanımda veya kilitli.".into(),
-                                        );
-                                    } else {
-                                        cleaned_files += 1;
-                                        freed_bytes = freed_bytes.saturating_add(item.size_bytes);
-                                        completed_ids.insert(item.id.clone());
-                                    }
-                                    processed_files += 1;
+                            let mut ctx = TrashBatchCounters {
+                                cleaned_files: &mut cleaned_files,
+                                skipped_files: &mut skipped_files,
+                                failed_files: &mut failed_files,
+                                processed_files: &mut processed_files,
+                                freed_bytes: &mut freed_bytes,
+                                completed_ids: &mut completed_ids,
+                                locked_for_reboot: &mut locked_for_reboot,
+                                errors: &mut errors,
+                                defer_locked_to_reboot: opts.defer_locked_to_reboot,
+                                cancel_requested: &self.cancel_requested,
+                            };
+                            trash_items_resilient(host, &chunk, &mut ctx);
+
+                            if let Some(last) = chunk.last() {
+                                emit_prog!(cat_id, JunkActionCommandKind::Delete, &last.name, true);
+                            }
+                        }
+
+                        // Phase 2: move now-empty subdirectories to Recycle Bin, grouped by
+                        // depth descending so every depth level is mutually disjoint and child
+                        // dirs are always removed before their parents are checked for emptiness.
+                        let mut depth_start = 0usize;
+                        while depth_start < dir_cmds.len()
+                            && !self.cancel_requested.load(Ordering::SeqCst)
+                        {
+                            let level_depth = path_depth(&dir_cmds[depth_start].path);
+                            let mut depth_end = depth_start + 1;
+                            while depth_end < dir_cmds.len()
+                                && path_depth(&dir_cmds[depth_end].path) == level_depth
+                            {
+                                depth_end += 1;
+                            }
+                            let level_slice = &dir_cmds[depth_start..depth_end];
+                            depth_start = depth_end;
+
+                            for raw_chunk in level_slice.chunks(BATCH_SIZE) {
+                                if self.cancel_requested.load(Ordering::SeqCst) {
+                                    break;
                                 }
-                            } else {
-                                for item in &chunk {
-                                    if self.cancel_requested.load(Ordering::SeqCst) {
-                                        break;
+                                let mut chunk: Vec<&CleanerCommandItem> = Vec::new();
+                                for item in raw_chunk {
+                                    let p = Path::new(&item.path);
+                                    let fs_p = extended_fs_path(p);
+                                    let Ok(meta) = fs::symlink_metadata(&fs_p) else {
+                                        skipped_files += 1;
+                                        processed_files += 1;
+                                        continue;
+                                    };
+                                    if is_metadata_symlink_or_reparse_point(&meta)
+                                        || !meta.is_dir()
+                                        || !is_dir_empty_safe(p)
+                                    {
+                                        skipped_files += 1;
+                                        processed_files += 1;
+                                        continue;
                                     }
-                                    match host.trash_single_path(&item.path) {
-                                        Ok(()) => {
-                                            cleaned_files += 1;
-                                            freed_bytes =
-                                                freed_bytes.saturating_add(item.size_bytes);
-                                            completed_ids.insert(item.id.clone());
-                                        }
-                                        Err(err) => {
-                                            if !Path::new(&item.path).exists() {
-                                                skipped_files += 1;
-                                            } else {
-                                                failed_files += 1;
-                                                if opts.defer_locked_to_reboot
-                                                    && !item.is_directory
-                                                {
-                                                    locked_for_reboot.push(item.path.clone());
-                                                }
-                                                push_error(&item.path, err);
-                                            }
-                                        }
-                                    }
-                                    processed_files += 1;
+                                    chunk.push(item);
+                                }
+                                if chunk.is_empty() {
+                                    continue;
+                                }
+                                emit_prog!(
+                                    cat_id,
+                                    JunkActionCommandKind::Delete,
+                                    &chunk[0].name,
+                                    false
+                                );
+
+                                let mut ctx = TrashBatchCounters {
+                                    cleaned_files: &mut cleaned_files,
+                                    skipped_files: &mut skipped_files,
+                                    failed_files: &mut failed_files,
+                                    processed_files: &mut processed_files,
+                                    freed_bytes: &mut freed_bytes,
+                                    completed_ids: &mut completed_ids,
+                                    locked_for_reboot: &mut locked_for_reboot,
+                                    errors: &mut errors,
+                                    defer_locked_to_reboot: opts.defer_locked_to_reboot,
+                                    cancel_requested: &self.cancel_requested,
+                                };
+                                trash_items_resilient(host, &chunk, &mut ctx);
+
+                                if let Some(last) = chunk.last() {
                                     emit_prog!(
                                         cat_id,
                                         JunkActionCommandKind::Delete,
-                                        &item.name,
-                                        false
+                                        &last.name,
+                                        true
                                     );
                                 }
-                            }
-                            if let Some(last) = chunk.last() {
-                                emit_prog!(cat_id, JunkActionCommandKind::Delete, &last.name, true);
                             }
                         }
                     }

@@ -9,7 +9,7 @@ use crate::cleaner::types::{
     CleanerActionSpec, CleanerEnvPaths, CleanerRuleDefinition, CleanerSearchMode,
     RunningProcessSpec,
 };
-use crate::safety::{is_protected_path, is_safe_regex_pattern};
+use crate::safety::{is_protected_path, is_safe_regex_pattern, normalize_for_protection_check};
 use crate::types::{JunkActionCommandKind, JunkCategoryGroup, JunkCategoryId, JunkRisk};
 
 const ONE_DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -424,8 +424,8 @@ pub fn load_custom_cleaner_rules(
                 .get("maxDepth")
                 .and_then(Value::as_f64)
                 .filter(|v| v.is_finite())
-                .map(|d| (d.floor() as i64).clamp(1, 6) as usize)
-                .or(Some(3));
+                .map(|d| (d.floor() as i64).clamp(1, 32) as usize)
+                .or(Some(8));
 
             let spec = CleanerActionSpec {
                 search,
@@ -457,6 +457,28 @@ pub fn load_custom_cleaner_rules(
 
 fn pstr(p: PathBuf) -> String {
     p.to_string_lossy().into_owned()
+}
+
+fn collect_user_temp_paths(env: &CleanerEnvPaths) -> Vec<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+
+    let candidates = std::iter::once(env.user_temp.clone())
+        .chain(env.extra_user_temp_dirs.iter().cloned())
+        .chain(std::iter::once(env.local_app_data.join("Temp")));
+
+    for dir in candidates {
+        let raw = pstr(dir);
+        if raw.trim().is_empty() || is_protected_path(&raw) {
+            continue;
+        }
+        let key = normalize_for_protection_check(&raw);
+        if !key.is_empty() && seen.insert(key) {
+            out.push(raw);
+        }
+    }
+
+    out
 }
 
 fn proc_spec(exe: &str, display_name: &str) -> RunningProcessSpec {
@@ -502,7 +524,7 @@ pub fn build_cleaner_definitions(
             search: CleanerSearchMode::WalkFiles,
             command: JunkActionCommandKind::Delete,
             paths,
-            max_depth: Some(3),
+            max_depth: Some(16),
             label: Some(label),
             ..Default::default()
         })
@@ -563,7 +585,7 @@ pub fn build_cleaner_definitions(
                 pstr(env.app_data.join("discord").join("Code Cache")),
                 pstr(env.app_data.join("discord").join("GPUCache")),
             ],
-            max_depth: Some(3),
+            max_depth: Some(16),
             ..Default::default()
         },
         CleanerActionSpec {
@@ -575,7 +597,7 @@ pub fn build_cleaner_definitions(
                 pstr(env.local_app_data.join("Spotify").join("Storage")),
                 pstr(env.local_app_data.join("Spotify").join("Browser").join("Cache")),
             ],
-            max_depth: Some(3),
+            max_depth: Some(16),
             ..Default::default()
         },
         CleanerActionSpec {
@@ -588,7 +610,7 @@ pub fn build_cleaner_definitions(
                 pstr(env.app_data.join("Code").join("Code Cache")),
                 pstr(env.app_data.join("Code").join("GPUCache")),
             ],
-            max_depth: Some(3),
+            max_depth: Some(16),
             ..Default::default()
         },
         CleanerActionSpec {
@@ -600,7 +622,7 @@ pub fn build_cleaner_definitions(
                 pstr(env.app_data.join("Slack").join("Code Cache")),
                 pstr(env.app_data.join("Slack").join("GPUCache")),
             ],
-            max_depth: Some(3),
+            max_depth: Some(16),
             ..Default::default()
         },
         CleanerActionSpec {
@@ -612,7 +634,7 @@ pub fn build_cleaner_definitions(
                 pstr(env.app_data.join("Microsoft").join("Teams").join("Code Cache")),
                 pstr(env.app_data.join("Microsoft").join("Teams").join("GPUCache")),
             ],
-            max_depth: Some(3),
+            max_depth: Some(16),
             ..Default::default()
         },
     ];
@@ -625,23 +647,13 @@ pub fn build_cleaner_definitions(
     // 4) Windows & App Log Actions
     let windows_log_actions = vec![
         CleanerActionSpec {
-            label: Some("Temp Logs".into()),
-            search: CleanerSearchMode::WalkFiles,
-            command: JunkActionCommandKind::Truncate,
-            paths: vec![pstr(env.user_temp.clone())],
-            regex: Some(log_rx.clone()),
-            min_age_ms: Some(ONE_DAY_MS),
-            max_depth: Some(2),
-            ..Default::default()
-        },
-        CleanerActionSpec {
             label: Some("VS Code Logs".into()),
             search: CleanerSearchMode::WalkFiles,
             command: JunkActionCommandKind::Delete,
             paths: vec![pstr(env.app_data.join("Code").join("logs"))],
             regex: Some(log_rx.clone()),
             min_age_ms: Some(SEVEN_DAYS_MS),
-            max_depth: Some(3),
+            max_depth: Some(8),
             ..Default::default()
         },
         CleanerActionSpec {
@@ -652,7 +664,7 @@ pub fn build_cleaner_definitions(
                 pstr(env.win_root.join("Logs").join("CBS")),
                 pstr(env.win_root.join("Logs").join("DISM")),
             ],
-            regex: Some(log_rx.clone()),
+            regex: Some(log_rx),
             min_age_ms: Some(SEVEN_DAYS_MS),
             max_depth: Some(1),
             ..Default::default()
@@ -730,17 +742,16 @@ pub fn build_cleaner_definitions(
             id: JunkCategoryId::UserTemp,
             group: JunkCategoryGroup::Standard,
             title: "Kullanıcı Geçici Dosyaları (%TEMP%)".into(),
-            description: "24 saatten eski geçici uygulama dosyaları. Aktif çalışan dosyalar atlanır.".into(),
+            description: "Geçici uygulama dosyaları ve boşaltılan alt klasörler. Aktif kullanımdaki kilitli dosyalar güvenle atlanır.".into(),
             risk: JunkRisk::Safe,
             default_selected: true,
             running_processes: Vec::new(),
             actions: vec![CleanerActionSpec {
-                search: CleanerSearchMode::WalkFiles,
+                search: CleanerSearchMode::WalkAll,
                 command: JunkActionCommandKind::Delete,
-                paths: vec![pstr(env.user_temp.clone())],
-                nregex: Some(log_rx),
-                min_age_ms: Some(ONE_DAY_MS),
-                max_depth: Some(4),
+                paths: collect_user_temp_paths(env),
+                min_age_ms: None,
+                max_depth: Some(32),
                 ..Default::default()
             }],
             custom_rule_source: None,
@@ -784,16 +795,16 @@ pub fn build_cleaner_definitions(
             id: JunkCategoryId::WindowsTemp,
             group: JunkCategoryGroup::Standard,
             title: "Windows Sistem Temp".into(),
-            description: "C:\\Windows\\Temp klasöründeki 24 saatten eski geçici sistem dosyaları.".into(),
+            description: "C:\\Windows\\Temp klasöründeki geçici sistem dosyaları. Aktif kullanımdaki dosyalar atlanır.".into(),
             risk: JunkRisk::Safe,
             default_selected: true,
             running_processes: Vec::new(),
             actions: vec![CleanerActionSpec {
-                search: CleanerSearchMode::WalkFiles,
+                search: CleanerSearchMode::WalkAll,
                 command: JunkActionCommandKind::Delete,
                 paths: vec![pstr(env.win_root.join("Temp"))],
-                min_age_ms: Some(ONE_DAY_MS),
-                max_depth: Some(3),
+                min_age_ms: None,
+                max_depth: Some(32),
                 ..Default::default()
             }],
             custom_rule_source: None,
@@ -823,7 +834,7 @@ pub fn build_cleaner_definitions(
                     search: CleanerSearchMode::WalkFiles,
                     command: JunkActionCommandKind::Delete,
                     paths: vec![pstr(crash_dumps_dir), pstr(wer_queue), pstr(wer_archive)],
-                    max_depth: Some(2),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -832,7 +843,7 @@ pub fn build_cleaner_definitions(
                     command: JunkActionCommandKind::Delete,
                     paths: vec![pstr(d3d_cache)],
                     min_age_ms: Some(ONE_DAY_MS),
-                    max_depth: Some(2),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
             ],
@@ -951,7 +962,7 @@ pub fn build_cleaner_definitions(
                         pstr(env.local_app_data.join("npm-cache")),
                         pstr(env.app_data.join("npm-cache")),
                     ],
-                    max_depth: Some(5),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -962,7 +973,7 @@ pub fn build_cleaner_definitions(
                         pstr(env.local_app_data.join("pnpm").join("store")),
                         pstr(env.local_app_data.join("pnpm-store")),
                     ],
-                    max_depth: Some(5),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -970,7 +981,7 @@ pub fn build_cleaner_definitions(
                     search: CleanerSearchMode::WalkFiles,
                     command: JunkActionCommandKind::Delete,
                     paths: vec![pstr(env.local_app_data.join("Yarn").join("Cache"))],
-                    max_depth: Some(4),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -978,7 +989,7 @@ pub fn build_cleaner_definitions(
                     search: CleanerSearchMode::WalkFiles,
                     command: JunkActionCommandKind::Delete,
                     paths: vec![pstr(env.local_app_data.join("pip").join("Cache"))],
-                    max_depth: Some(5),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -989,7 +1000,7 @@ pub fn build_cleaner_definitions(
                         pstr(env.home.join(".nuget").join("packages")),
                         pstr(env.local_app_data.join("NuGet").join("v3-cache")),
                     ],
-                    max_depth: Some(5),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -997,7 +1008,7 @@ pub fn build_cleaner_definitions(
                     search: CleanerSearchMode::WalkFiles,
                     command: JunkActionCommandKind::Delete,
                     paths: vec![pstr(env.home.join(".gradle").join("caches"))],
-                    max_depth: Some(5),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -1008,7 +1019,7 @@ pub fn build_cleaner_definitions(
                         pstr(env.home.join(".cargo").join("registry").join("cache")),
                         pstr(env.home.join(".cargo").join("registry").join("src")),
                     ],
-                    max_depth: Some(4),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -1016,7 +1027,7 @@ pub fn build_cleaner_definitions(
                     search: CleanerSearchMode::WalkFiles,
                     command: JunkActionCommandKind::Delete,
                     paths: vec![pstr(env.local_app_data.join("go-build"))],
-                    max_depth: Some(4),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
             ],
@@ -1049,7 +1060,7 @@ pub fn build_cleaner_definitions(
                         ),
                         pstr(env.local_app_data.join("NVIDIA Corporation").join("NV_Cache")),
                     ],
-                    max_depth: Some(3),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -1061,7 +1072,7 @@ pub fn build_cleaner_definitions(
                         pstr(env.local_app_data.join("AMD").join("GLCache")),
                         pstr(env.local_app_data.join("AMD").join("VkCache")),
                     ],
-                    max_depth: Some(3),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
                 CleanerActionSpec {
@@ -1069,7 +1080,7 @@ pub fn build_cleaner_definitions(
                     search: CleanerSearchMode::WalkFiles,
                     command: JunkActionCommandKind::Delete,
                     paths: steam_redist_dirs,
-                    max_depth: Some(5),
+                    max_depth: Some(16),
                     allow_safe_steam_redist: true,
                     ..Default::default()
                 },
@@ -1092,7 +1103,7 @@ pub fn build_cleaner_definitions(
                         ),
                         pstr(env.local_app_data.join("Steam").join("htmlcache").join("Cache")),
                     ],
-                    max_depth: Some(3),
+                    max_depth: Some(16),
                     ..Default::default()
                 },
             ],

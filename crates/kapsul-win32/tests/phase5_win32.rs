@@ -1,4 +1,5 @@
 use kapsul_core::{WallpaperObjectFit, ZoneWallpaperTheme};
+use kapsul_win32::file_ops::{resolve_long_path_win32, trash_single_path_win32};
 use kapsul_win32::wallpaper::{
     ZoneWallpaperRectSpec, decode_transcoded_image_cache_bytes, make_solid_color_svg_data_url,
     map_wallpaper_style_to_object_fit, parse_windows_rgb_to_hex, render_zone_wallpaper_png,
@@ -70,4 +71,55 @@ fn pure_rust_zone_wallpaper_renderer_outputs_valid_png() {
     let bytes = std::fs::read(&out_path).unwrap();
     assert!(bytes.len() > 200);
     assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+}
+
+#[test]
+fn resolve_long_path_and_trash_safety_guards() {
+    let dir = tempdir().unwrap();
+    let long_sub = dir.path().join("LongFolderNameWithSpaces 2026");
+    std::fs::create_dir_all(&long_sub).unwrap();
+    let resolved = resolve_long_path_win32(&long_sub);
+    assert!(resolved.is_dir());
+    assert!(
+        resolved
+            .to_string_lossy()
+            .ends_with("LongFolderNameWithSpaces 2026")
+    );
+
+    // If TEMP contains an 8.3 short component (~), resolve_long_path_win32 should expand it cleanly
+    if let Some(raw_temp) = std::env::var_os("TEMP") {
+        let p = std::path::PathBuf::from(raw_temp);
+        let expanded = resolve_long_path_win32(&p);
+        assert!(expanded.is_dir());
+        assert!(!expanded.to_string_lossy().contains('~'));
+    }
+
+    // Protected paths MUST always be rejected by trash_single_path_win32
+    assert!(trash_single_path_win32("C:\\Windows\\win.ini").is_err());
+    assert!(trash_single_path_win32("\\\\?\\C:\\Windows\\System32\\cmd.exe").is_err());
+
+    // Symlink / NTFS junction MUST be rejected without deleting its target
+    #[cfg(windows)]
+    {
+        let target_dir = dir.path().join("junction_target");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let target_file = target_dir.join("keep.txt");
+        std::fs::write(&target_file, b"keep").unwrap();
+
+        let junction = dir.path().join("test_junction");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &junction.to_string_lossy(),
+                &target_dir.to_string_lossy(),
+            ])
+            .status();
+        if status.map(|s| s.success()).unwrap_or(false) {
+            assert!(trash_single_path_win32(&junction.to_string_lossy()).is_err());
+            assert!(target_file.exists());
+            let _ = std::fs::remove_dir(&junction);
+        }
+    }
 }

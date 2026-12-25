@@ -1,6 +1,7 @@
+use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -21,6 +22,144 @@ use crate::types::{JunkActionCommandKind, JunkCategoryId};
 
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 pub const MIN_VACUUM_RECLAIM_BYTES: u64 = 4096;
+
+/// Returns a `\\?\` extended-length path on Windows when `path` is close to or exceeds `MAX_PATH`,
+/// allowing `fs::read_dir`, `fs::symlink_metadata`, and removal APIs to operate on deep trees
+/// even when `LongPathsEnabled` is disabled. Callers MUST still validate `is_protected_path` first.
+pub(crate) fn extended_fs_path(path: &Path) -> Cow<'_, Path> {
+    #[cfg(windows)]
+    {
+        let raw = path.to_string_lossy();
+        if raw.len() >= 248 && !raw.starts_with("\\\\?\\") && !raw.starts_with("\\\\.\\") {
+            let normalized = raw.replace('/', "\\");
+            if let Some(unc_tail) = normalized.strip_prefix("\\\\") {
+                return Cow::Owned(PathBuf::from(format!("\\\\?\\UNC\\{unc_tail}")));
+            }
+            let bytes = normalized.as_bytes();
+            if bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && bytes[2] == b'\\'
+            {
+                return Cow::Owned(PathBuf::from(format!("\\\\?\\{normalized}")));
+            }
+        }
+    }
+    Cow::Borrowed(path)
+}
+
+pub(crate) fn path_exists_no_follow(path: &Path) -> bool {
+    let fs_path = extended_fs_path(path);
+    fs::symlink_metadata(&fs_path).is_ok()
+}
+
+pub(crate) fn is_symlink_or_reparse_ext(path: &Path) -> bool {
+    let fs_path = extended_fs_path(path);
+    let Ok(meta) = fs::symlink_metadata(&fs_path) else {
+        return false;
+    };
+    is_metadata_symlink_or_reparse_point(&meta)
+}
+
+pub(crate) fn is_dir_empty_safe(path: &Path) -> bool {
+    let fs_path = extended_fs_path(path);
+    fs::read_dir(&fs_path)
+        .map(|mut rd| rd.next().is_none())
+        .unwrap_or(false)
+}
+
+/// Clears `FILE_ATTRIBUTE_READONLY` on a verified non-symlink path if it is currently readonly.
+/// Returns `true` if the attribute was cleared (so caller can restore it if a subsequent op fails).
+#[allow(clippy::permissions_set_readonly_false)]
+pub(crate) fn clear_readonly_if_needed(path: &Path) -> bool {
+    let fs_path = extended_fs_path(path);
+    let Ok(meta) = fs::symlink_metadata(&fs_path) else {
+        return false;
+    };
+    if is_metadata_symlink_or_reparse_point(&meta) {
+        return false;
+    }
+    let mut perms = meta.permissions();
+    if !perms.readonly() {
+        return false;
+    }
+    // On Windows this clears FILE_ATTRIBUTE_READONLY without widening Unix permissions.
+    perms.set_readonly(false);
+    fs::set_permissions(&fs_path, perms).is_ok()
+}
+
+pub(crate) fn restore_readonly_safe(path: &Path) {
+    let fs_path = extended_fs_path(path);
+    let Ok(meta) = fs::symlink_metadata(&fs_path) else {
+        return;
+    };
+    if is_metadata_symlink_or_reparse_point(&meta) {
+        return;
+    }
+    let mut perms = meta.permissions();
+    perms.set_readonly(true);
+    let _ = fs::set_permissions(&fs_path, perms);
+}
+
+/// Removes a regular file safely (no symlinks/reparse points), clearing `FILE_ATTRIBUTE_READONLY`
+/// on `PermissionDenied` and retrying once (restoring readonly if deletion still fails, e.g. locked).
+pub(crate) fn remove_file_safe(path: &Path) -> std::io::Result<()> {
+    let fs_path = extended_fs_path(path);
+    let meta = fs::symlink_metadata(&fs_path)?;
+    if is_metadata_symlink_or_reparse_point(&meta) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Symbolic links and reparse points are skipped for safety.",
+        ));
+    }
+    match fs::remove_file(&fs_path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            if clear_readonly_if_needed(path) {
+                match fs::remove_file(&fs_path) {
+                    Ok(()) => Ok(()),
+                    Err(retry_err) => {
+                        restore_readonly_safe(path);
+                        Err(retry_err)
+                    }
+                }
+            } else {
+                Err(err)
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Removes an empty directory safely (no symlinks/reparse points), clearing `FILE_ATTRIBUTE_READONLY`
+/// on `PermissionDenied` and retrying once (restoring readonly if removal still fails).
+pub(crate) fn remove_empty_dir_safe(path: &Path) -> std::io::Result<()> {
+    let fs_path = extended_fs_path(path);
+    let meta = fs::symlink_metadata(&fs_path)?;
+    if is_metadata_symlink_or_reparse_point(&meta) || !meta.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Non-directory or reparse point skipped for safety.",
+        ));
+    }
+    match fs::remove_dir(&fs_path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            if clear_readonly_if_needed(path) {
+                match fs::remove_dir(&fs_path) {
+                    Ok(()) => Ok(()),
+                    Err(retry_err) => {
+                        restore_readonly_safe(path);
+                        Err(retry_err)
+                    }
+                }
+            } else {
+                Err(err)
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SqliteFreeSpaceInfo {
@@ -635,14 +774,8 @@ pub fn execute_truncate_file(file_path: &Path) -> ActionExecOutcome {
             ..Default::default()
         };
     }
-    if is_symlink_or_reparse_point(file_path) {
-        return ActionExecOutcome {
-            ok: false,
-            skipped: true,
-            ..Default::default()
-        };
-    }
-    let meta = match fs::symlink_metadata(file_path) {
+    let fs_path = extended_fs_path(file_path);
+    let meta = match fs::symlink_metadata(&fs_path) {
         Ok(m) => m,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return ActionExecOutcome {
@@ -659,7 +792,7 @@ pub fn execute_truncate_file(file_path: &Path) -> ActionExecOutcome {
             };
         }
     };
-    if !meta.is_file() {
+    if is_metadata_symlink_or_reparse_point(&meta) || !meta.is_file() {
         return ActionExecOutcome {
             ok: false,
             skipped: true,
@@ -675,29 +808,40 @@ pub fn execute_truncate_file(file_path: &Path) -> ActionExecOutcome {
         };
     }
 
-    match OpenOptions::new().read(true).write(true).open(file_path) {
+    let cleared_ro = clear_readonly_if_needed(file_path);
+    match OpenOptions::new().read(true).write(true).open(&fs_path) {
         Ok(file) => match file.set_len(0) {
             Ok(()) => ActionExecOutcome {
                 ok: true,
                 freed_bytes: prev_size,
                 ..Default::default()
             },
-            Err(err) => ActionExecOutcome {
-                ok: false,
-                error: Some(err.to_string()),
-                ..Default::default()
-            },
+            Err(err) => {
+                if cleared_ro {
+                    restore_readonly_safe(file_path);
+                }
+                ActionExecOutcome {
+                    ok: false,
+                    error: Some(err.to_string()),
+                    ..Default::default()
+                }
+            }
         },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => ActionExecOutcome {
             ok: false,
             skipped: true,
             ..Default::default()
         },
-        Err(err) => ActionExecOutcome {
-            ok: false,
-            error: Some(err.to_string()),
-            ..Default::default()
-        },
+        Err(err) => {
+            if cleared_ro {
+                restore_readonly_safe(file_path);
+            }
+            ActionExecOutcome {
+                ok: false,
+                error: Some(err.to_string()),
+                ..Default::default()
+            }
+        }
     }
 }
 
@@ -716,14 +860,8 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
             ..Default::default()
         };
     }
-    if is_symlink_or_reparse_point(file_path) {
-        return ActionExecOutcome {
-            ok: false,
-            skipped: true,
-            ..Default::default()
-        };
-    }
-    let meta = match fs::symlink_metadata(file_path) {
+    let fs_path = extended_fs_path(file_path);
+    let meta = match fs::symlink_metadata(&fs_path) {
         Ok(m) => m,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return ActionExecOutcome {
@@ -740,8 +878,15 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
             };
         }
     };
+    if is_metadata_symlink_or_reparse_point(&meta) {
+        return ActionExecOutcome {
+            ok: false,
+            skipped: true,
+            ..Default::default()
+        };
+    }
     if meta.is_dir() {
-        return match fs::remove_dir(file_path) {
+        return match remove_empty_dir_safe(file_path) {
             Ok(()) => ActionExecOutcome {
                 ok: true,
                 freed_bytes: 0,
@@ -756,8 +901,9 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
     }
 
     let total_size = meta.len();
+    let cleared_ro = clear_readonly_if_needed(file_path);
     if total_size > 0 {
-        let mut file = match OpenOptions::new().read(true).write(true).open(file_path) {
+        let mut file = match OpenOptions::new().read(true).write(true).open(&fs_path) {
             Ok(f) => f,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return ActionExecOutcome {
@@ -767,6 +913,9 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
                 };
             }
             Err(err) => {
+                if cleared_ro {
+                    restore_readonly_safe(file_path);
+                }
                 return ActionExecOutcome {
                     ok: false,
                     error: Some(err.to_string()),
@@ -822,15 +971,15 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
     }
 
     // Rename obfuscation before unlink
-    let unlink_target = if let Some(parent) = file_path.parent() {
+    let unlink_target = if let Some(parent) = fs_path.parent() {
         let obfuscated = parent.join(format!(".kshred-{}.tmp", random_hex(8)));
-        if fs::rename(file_path, &obfuscated).is_ok() {
+        if fs::rename(&fs_path, &obfuscated).is_ok() {
             obfuscated
         } else {
-            file_path.to_path_buf()
+            fs_path.into_owned()
         }
     } else {
-        file_path.to_path_buf()
+        fs_path.into_owned()
     };
 
     match fs::remove_file(&unlink_target) {
@@ -844,15 +993,18 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
             skipped: true,
             ..Default::default()
         },
-        Err(err) => ActionExecOutcome {
-            ok: false,
-            error: Some(err.to_string()),
-            ..Default::default()
-        },
+        Err(err) => {
+            if cleared_ro {
+                restore_readonly_safe(file_path);
+            }
+            ActionExecOutcome {
+                ok: false,
+                error: Some(err.to_string()),
+                ..Default::default()
+            }
+        }
     }
 }
-
-use std::path::PathBuf;
 
 /// Evaluates a single declarative `CleanerActionSpec` in Preview (Dry-Run) mode.
 /// Never mutates disk or registry.
@@ -911,43 +1063,142 @@ pub fn discover_action_commands(
         return (commands, access_denied);
     }
 
-    let emit_file = |full_path: &Path, name: &str, out: &mut Vec<CleanerCommandItem>| {
-        let full_str = full_path.to_string_lossy().into_owned();
-        if !passes_regex_filters(name, &full_str, spec) {
-            return;
-        }
-        let Ok(meta) = fs::symlink_metadata(full_path) else {
-            return;
-        };
-        if is_metadata_symlink_or_reparse_point(&meta) {
-            return;
-        }
+    let emit_file_with_meta =
+        |full_path: &Path, name: &str, meta: &fs::Metadata, out: &mut Vec<CleanerCommandItem>| {
+            let full_str = full_path.to_string_lossy().into_owned();
+            if !passes_regex_filters(name, &full_str, spec) {
+                return;
+            }
+            if is_metadata_symlink_or_reparse_point(meta) {
+                return;
+            }
 
-        match spec.command {
-            JunkActionCommandKind::SqliteVacuum => {
-                let sq = inspect_sqlite_free_space(full_path);
-                if sq.is_valid_sqlite && sq.reclaimable_bytes >= MIN_VACUUM_RECLAIM_BYTES {
+            match spec.command {
+                JunkActionCommandKind::SqliteVacuum => {
+                    let sq = inspect_sqlite_free_space(full_path);
+                    if sq.is_valid_sqlite && sq.reclaimable_bytes >= MIN_VACUUM_RECLAIM_BYTES {
+                        let modified_at = meta
+                            .modified()
+                            .ok()
+                            .map(system_time_to_iso)
+                            .unwrap_or_default();
+                        out.push(CleanerCommandItem {
+                            id: make_command_id(category_id, spec.command, &full_str),
+                            category_id,
+                            command: JunkActionCommandKind::SqliteVacuum,
+                            path: full_str,
+                            name: name.to_string(),
+                            size_bytes: sq.reclaimable_bytes,
+                            modified_at,
+                            is_directory: false,
+                            label: spec.label.clone(),
+                            detail: Some(format!(
+                                "{} free pages ({} KB/page)",
+                                sq.freelist_pages,
+                                (sq.page_size + 512) / 1024
+                            )),
+                            allow_safe_steam_redist: false,
+                            json_keys: None,
+                            ini_section: None,
+                            ini_key: None,
+                            reg_path: None,
+                            reg_value_name: None,
+                            reg_value_count: None,
+                        });
+                    }
+                }
+                JunkActionCommandKind::JsonPrune => {
+                    if let Some(ref keys) = spec.json_keys {
+                        if !keys.is_empty() {
+                            let jp = inspect_json_prune(full_path, keys);
+                            if jp.has_matches {
+                                out.push(CleanerCommandItem {
+                                    id: make_command_id(category_id, spec.command, &full_str),
+                                    category_id,
+                                    command: JunkActionCommandKind::JsonPrune,
+                                    path: full_str,
+                                    name: name.to_string(),
+                                    size_bytes: jp.estimated_freed_bytes,
+                                    modified_at: jp.modified_at,
+                                    is_directory: false,
+                                    label: spec.label.clone(),
+                                    detail: Some(format!(
+                                        "Prune {} JSON key(s)",
+                                        jp.matched_keys.len()
+                                    )),
+                                    allow_safe_steam_redist: false,
+                                    json_keys: Some(keys.clone()),
+                                    ini_section: None,
+                                    ini_key: None,
+                                    reg_path: None,
+                                    reg_value_name: None,
+                                    reg_value_count: None,
+                                });
+                            }
+                        }
+                    }
+                }
+                JunkActionCommandKind::IniPrune => {
+                    if let Some(ref section) = spec.ini_section {
+                        let ip = inspect_ini_prune(full_path, section, spec.ini_key.as_deref());
+                        if ip.has_matches {
+                            let detail = match &spec.ini_key {
+                                Some(k) => format!("INI [{section}] {k}"),
+                                None => format!("INI [{section}]"),
+                            };
+                            out.push(CleanerCommandItem {
+                                id: make_command_id(category_id, spec.command, &full_str),
+                                category_id,
+                                command: JunkActionCommandKind::IniPrune,
+                                path: full_str,
+                                name: name.to_string(),
+                                size_bytes: ip.estimated_freed_bytes,
+                                modified_at: ip.modified_at,
+                                is_directory: false,
+                                label: spec.label.clone(),
+                                detail: Some(detail),
+                                allow_safe_steam_redist: false,
+                                json_keys: None,
+                                ini_section: Some(section.clone()),
+                                ini_key: spec.ini_key.clone(),
+                                reg_path: None,
+                                reg_value_name: None,
+                                reg_value_count: None,
+                            });
+                        }
+                    }
+                }
+                _ => {
+                    if !meta.is_file() {
+                        return;
+                    }
+                    let mtime_ms = meta.modified().map(system_time_to_ms).unwrap_or(now);
+                    if min_age_ms > 0 && now.saturating_sub(mtime_ms) < min_age_ms {
+                        return;
+                    }
+                    if spec.command == JunkActionCommandKind::Truncate && meta.len() == 0 {
+                        return;
+                    }
                     let modified_at = meta
                         .modified()
-                        .ok()
                         .map(system_time_to_iso)
                         .unwrap_or_default();
                     out.push(CleanerCommandItem {
                         id: make_command_id(category_id, spec.command, &full_str),
                         category_id,
-                        command: JunkActionCommandKind::SqliteVacuum,
+                        command: spec.command,
                         path: full_str,
                         name: name.to_string(),
-                        size_bytes: sq.reclaimable_bytes,
+                        size_bytes: meta.len(),
                         modified_at,
                         is_directory: false,
                         label: spec.label.clone(),
-                        detail: Some(format!(
-                            "{} free pages ({} KB/page)",
-                            sq.freelist_pages,
-                            (sq.page_size + 512) / 1024
-                        )),
-                        allow_safe_steam_redist: false,
+                        detail: if spec.command == JunkActionCommandKind::Truncate {
+                            Some("Truncate to 0 B".into())
+                        } else {
+                            None
+                        },
+                        allow_safe_steam_redist: spec.allow_safe_steam_redist,
                         json_keys: None,
                         ini_section: None,
                         ini_key: None,
@@ -957,104 +1208,14 @@ pub fn discover_action_commands(
                     });
                 }
             }
-            JunkActionCommandKind::JsonPrune => {
-                if let Some(ref keys) = spec.json_keys {
-                    if !keys.is_empty() {
-                        let jp = inspect_json_prune(full_path, keys);
-                        if jp.has_matches {
-                            out.push(CleanerCommandItem {
-                                id: make_command_id(category_id, spec.command, &full_str),
-                                category_id,
-                                command: JunkActionCommandKind::JsonPrune,
-                                path: full_str,
-                                name: name.to_string(),
-                                size_bytes: jp.estimated_freed_bytes,
-                                modified_at: jp.modified_at,
-                                is_directory: false,
-                                label: spec.label.clone(),
-                                detail: Some(format!("Prune {} JSON key(s)", jp.matched_keys.len())),
-                                allow_safe_steam_redist: false,
-                                json_keys: Some(keys.clone()),
-                                ini_section: None,
-                                ini_key: None,
-                                reg_path: None,
-                                reg_value_name: None,
-                                reg_value_count: None,
-                            });
-                        }
-                    }
-                }
-            }
-            JunkActionCommandKind::IniPrune => {
-                if let Some(ref section) = spec.ini_section {
-                    let ip = inspect_ini_prune(full_path, section, spec.ini_key.as_deref());
-                    if ip.has_matches {
-                        let detail = match &spec.ini_key {
-                            Some(k) => format!("INI [{section}] {k}"),
-                            None => format!("INI [{section}]"),
-                        };
-                        out.push(CleanerCommandItem {
-                            id: make_command_id(category_id, spec.command, &full_str),
-                            category_id,
-                            command: JunkActionCommandKind::IniPrune,
-                            path: full_str,
-                            name: name.to_string(),
-                            size_bytes: ip.estimated_freed_bytes,
-                            modified_at: ip.modified_at,
-                            is_directory: false,
-                            label: spec.label.clone(),
-                            detail: Some(detail),
-                            allow_safe_steam_redist: false,
-                            json_keys: None,
-                            ini_section: Some(section.clone()),
-                            ini_key: spec.ini_key.clone(),
-                            reg_path: None,
-                            reg_value_name: None,
-                            reg_value_count: None,
-                        });
-                    }
-                }
-            }
-            _ => {
-                if !meta.is_file() {
-                    return;
-                }
-                let mtime_ms = meta.modified().map(system_time_to_ms).unwrap_or(now);
-                if min_age_ms > 0 && now.saturating_sub(mtime_ms) < min_age_ms {
-                    return;
-                }
-                if spec.command == JunkActionCommandKind::Truncate && meta.len() == 0 {
-                    return;
-                }
-                let modified_at = meta
-                    .modified()
-                    .map(system_time_to_iso)
-                    .unwrap_or_default();
-                out.push(CleanerCommandItem {
-                    id: make_command_id(category_id, spec.command, &full_str),
-                    category_id,
-                    command: spec.command,
-                    path: full_str,
-                    name: name.to_string(),
-                    size_bytes: meta.len(),
-                    modified_at,
-                    is_directory: false,
-                    label: spec.label.clone(),
-                    detail: if spec.command == JunkActionCommandKind::Truncate {
-                        Some("Truncate to 0 B".into())
-                    } else {
-                        None
-                    },
-                    allow_safe_steam_redist: spec.allow_safe_steam_redist,
-                    json_keys: None,
-                    ini_section: None,
-                    ini_key: None,
-                    reg_path: None,
-                    reg_value_name: None,
-                    reg_value_count: None,
-                });
-            }
-        }
+        };
+
+    let emit_file = |full_path: &Path, name: &str, out: &mut Vec<CleanerCommandItem>| {
+        let fs_path = extended_fs_path(full_path);
+        let Ok(meta) = fs::symlink_metadata(&fs_path) else {
+            return;
+        };
+        emit_file_with_meta(full_path, name, &meta, out);
     };
 
     let path_is_blocked = |p: &str| {
@@ -1194,9 +1355,12 @@ pub fn discover_action_commands(
             }
         }
         CleanerSearchMode::WalkFiles | CleanerSearchMode::WalkAll | CleanerSearchMode::WalkTop => {
-            let max_depth = spec.max_depth.unwrap_or(4);
+            let max_depth = spec.max_depth.unwrap_or(16);
             let include_dirs =
                 matches!(spec.search, CleanerSearchMode::WalkAll | CleanerSearchMode::WalkTop);
+
+            type EmitFileFn<'a> =
+                &'a dyn Fn(&Path, &str, &fs::Metadata, &mut Vec<CleanerCommandItem>);
 
             #[allow(clippy::too_many_arguments)]
             fn walk_dir(
@@ -1204,13 +1368,17 @@ pub fn discover_action_commands(
                 depth: usize,
                 max_depth: usize,
                 include_dirs: bool,
+                now: u64,
+                min_age_ms: u64,
                 category_id: JunkCategoryId,
                 spec: &CleanerActionSpec,
-                emit_file: &dyn Fn(&Path, &str, &mut Vec<CleanerCommandItem>),
+                path_is_blocked: &dyn Fn(&str) -> bool,
+                emit_file_with_meta: EmitFileFn<'_>,
                 commands: &mut Vec<CleanerCommandItem>,
                 access_denied: &mut bool,
             ) {
-                let entries = match fs::read_dir(dir) {
+                let fs_dir = extended_fs_path(dir);
+                let entries = match fs::read_dir(&fs_dir) {
                     Ok(rd) => rd,
                     Err(err) => {
                         if err.kind() == std::io::ErrorKind::PermissionDenied {
@@ -1220,31 +1388,48 @@ pub fn discover_action_commands(
                     }
                 };
                 for entry in entries.flatten() {
-                    let full = entry.path();
-                    if is_symlink_or_reparse_point(&full) {
-                        continue;
-                    }
-                    let Ok(meta) = fs::symlink_metadata(&full) else {
+                    let name_os = entry.file_name();
+                    // Reconstruct clean non-`\\?\` path from `dir` so UI/whitelist paths stay canonical.
+                    let full = dir.join(&name_os);
+                    let fs_full = extended_fs_path(&full);
+                    let Ok(meta) = fs::symlink_metadata(&fs_full) else {
                         continue;
                     };
-                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if is_metadata_symlink_or_reparse_point(&meta) {
+                        continue;
+                    }
+                    let full_str = full.to_string_lossy().into_owned();
+                    if path_is_blocked(&full_str) {
+                        continue;
+                    }
+                    let name = name_os.to_string_lossy().into_owned();
                     if meta.is_dir() {
+                        let before_len = commands.len();
                         if depth < max_depth {
                             walk_dir(
                                 &full,
                                 depth + 1,
                                 max_depth,
                                 include_dirs,
+                                now,
+                                min_age_ms,
                                 category_id,
                                 spec,
-                                emit_file,
+                                path_is_blocked,
+                                emit_file_with_meta,
                                 commands,
                                 access_denied,
                             );
                         }
                         if include_dirs {
-                            let full_str = full.to_string_lossy().into_owned();
-                            if passes_regex_filters(&name, &full_str, spec) {
+                            let emitted_children = commands.len() > before_len;
+                            let age_ok = if min_age_ms == 0 || emitted_children {
+                                true
+                            } else {
+                                let mtime_ms = meta.modified().map(system_time_to_ms).unwrap_or(now);
+                                now.saturating_sub(mtime_ms) >= min_age_ms
+                            };
+                            if age_ok && passes_regex_filters(&name, &full_str, spec) {
                                 commands.push(CleanerCommandItem {
                                     id: make_command_id(category_id, spec.command, &full_str),
                                     category_id,
@@ -1272,7 +1457,7 @@ pub fn discover_action_commands(
                         continue;
                     }
                     if meta.is_file() {
-                        emit_file(&full, &name, commands);
+                        emit_file_with_meta(&full, &name, &meta, commands);
                     }
                 }
             }
@@ -1282,13 +1467,11 @@ pub fn discover_action_commands(
                     continue;
                 }
                 let root_path = Path::new(root);
-                if is_symlink_or_reparse_point(root_path) {
-                    continue;
-                }
-                let Ok(meta) = fs::symlink_metadata(root_path) else {
+                let fs_root = extended_fs_path(root_path);
+                let Ok(meta) = fs::symlink_metadata(&fs_root) else {
                     continue;
                 };
-                if !meta.is_dir() {
+                if is_metadata_symlink_or_reparse_point(&meta) || !meta.is_dir() {
                     continue;
                 }
                 walk_dir(
@@ -1296,9 +1479,12 @@ pub fn discover_action_commands(
                     0,
                     max_depth,
                     include_dirs,
+                    now,
+                    min_age_ms,
                     category_id,
                     spec,
-                    &emit_file,
+                    &path_is_blocked,
+                    &emit_file_with_meta,
                     &mut commands,
                     &mut access_denied,
                 );

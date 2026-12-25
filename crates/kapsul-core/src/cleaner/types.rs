@@ -155,6 +155,7 @@ pub struct CleanerEnvPaths {
     pub local_low: PathBuf,
     pub app_data: PathBuf,
     pub user_temp: PathBuf,
+    pub extra_user_temp_dirs: Vec<PathBuf>,
     pub win_root: PathBuf,
     pub downloads: PathBuf,
     pub desktop: PathBuf,

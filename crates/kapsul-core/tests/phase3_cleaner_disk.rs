@@ -104,6 +104,7 @@ fn mock_env_paths(root: &std::path::Path) -> CleanerEnvPaths {
         local_low: root.join("locallow"),
         app_data: root.join("roaming"),
         user_temp: root.join("temp"),
+        extra_user_temp_dirs: Vec::new(),
         win_root: PathBuf::from("C:\\Windows"),
         downloads: root.join("downloads"),
         desktop: root.join("desktop"),
@@ -398,16 +399,57 @@ fn handles_very_long_paths_without_crashing() {
     let (cmds, _) = discover_action_commands(
         JunkCategoryId::UserTemp,
         &CleanerActionSpec {
-            search: CleanerSearchMode::WalkFiles,
+            search: CleanerSearchMode::WalkAll,
             command: JunkActionCommandKind::Delete,
             paths: vec![base.to_string_lossy().into_owned()],
-            max_depth: Some(6),
+            max_depth: Some(12),
             ..Default::default()
         },
         &host,
     );
     assert!(cmds.iter().any(|c| c.name == "normal-sibling.tmp"));
-    let _ = fs::remove_dir_all(&ext_deep);
+    assert!(
+        cmds.iter().any(|c| c.name == "deep.tmp"),
+        "deep >260 char file should be discovered cleanly"
+    );
+
+    let worker = CleanerWorker::new();
+    let env = mock_env_paths(tmp.path());
+    let def = CleanerRuleDefinition {
+        id: JunkCategoryId::UserTemp,
+        group: JunkCategoryGroup::Standard,
+        title: "Long Path Test".into(),
+        description: "Long Path Test".into(),
+        risk: JunkRisk::Safe,
+        default_selected: true,
+        running_processes: Vec::new(),
+        actions: vec![CleanerActionSpec {
+            search: CleanerSearchMode::WalkAll,
+            command: JunkActionCommandKind::Delete,
+            paths: vec![base.to_string_lossy().into_owned()],
+            max_depth: Some(12),
+            ..Default::default()
+        }],
+        custom_rule_source: None,
+    };
+    let _ = worker.preview_all(&host, &env, &[], Some(vec![def]));
+    let res = worker
+        .execute_selection(
+            &host,
+            CleanerExecutionOptions {
+                category_ids: vec![JunkCategoryId::UserTemp],
+                mode: JunkCleanMode::Permanent,
+                excluded_paths: Vec::new(),
+                whitelist_patterns: Vec::new(),
+                defer_locked_to_reboot: false,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(res.failed_files, 0);
+    assert!(!sibling.exists());
+    assert!(!ext_deep.join("deep.tmp").exists());
+    assert!(!ext_deep.exists());
 }
 
 #[test]
@@ -512,4 +554,390 @@ fn fuzz_malformed_regex_and_globs_stay_fast() {
     assert!(start.elapsed().as_millis() < 200);
     assert!(is_protected_path("C:\\Windows\\win.ini"));
     assert!(!is_protected_path("C:\\Windows\\Temp\\cache.tmp"));
+}
+
+/// Simulates real Windows `SHFileOperationW` semantics: processes a batch sequentially and
+/// ABORTS immediately on the first locked/readonly/failing path, returning `false`.
+struct AbortingBatchHost {
+    batch_calls: std::sync::atomic::AtomicUsize,
+    single_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for AbortingBatchHost {
+    fn default() -> Self {
+        Self {
+            batch_calls: std::sync::atomic::AtomicUsize::new(0),
+            single_calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl CleanerHost for AbortingBatchHost {
+    fn detect_running_processes(&self) -> HashSet<String> {
+        HashSet::new()
+    }
+
+    fn scan_recycle_bin(&self) -> RecycleBinInfo {
+        RecycleBinInfo::default()
+    }
+
+    fn empty_recycle_bin(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn trash_paths_batch(&self, paths: &[String]) -> bool {
+        self.batch_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        for p in paths {
+            let path = std::path::Path::new(p);
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                continue;
+            };
+            let res = if meta.is_dir() {
+                fs::remove_dir(path)
+            } else {
+                fs::remove_file(path)
+            };
+            if res.is_err() {
+                // Mirror SHFileOperationW aborting the rest of the batch on first failure
+                return false;
+            }
+        }
+        true
+    }
+
+    fn trash_single_path(&self, path: &str) -> Result<(), String> {
+        self.single_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let p = std::path::Path::new(path);
+        let Ok(meta) = fs::symlink_metadata(p) else {
+            return Ok(());
+        };
+        let res = if meta.is_dir() {
+            fs::remove_dir(p)
+        } else {
+            fs::remove_file(p)
+        };
+        res.map_err(|e| e.to_string())
+    }
+
+    fn schedule_delete_on_reboot(&self, _paths: &[String]) -> usize {
+        0
+    }
+
+    fn inspect_winreg_key(&self, _reg_path: &str, _value_name: Option<&str>) -> WinregKeyInfo {
+        WinregKeyInfo::default()
+    }
+
+    fn delete_winreg(&self, _reg_path: &str, _value_name: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn user_temp_cleans_recent_deep_readonly_logs_extra_dirs_and_locked_siblings_in_trash_mode() {
+    let tmp = TempDir::new().unwrap();
+    let mut env = mock_env_paths(tmp.path());
+    let alt_temp = tmp.path().join("alt_tmp");
+    env.extra_user_temp_dirs = vec![alt_temp.clone()];
+    fs::create_dir_all(&env.user_temp).unwrap();
+    fs::create_dir_all(&alt_temp).unwrap();
+
+    // 1. Recent (0s old) deeply nested installer tree (depth 12, like VS Setup Service)
+    let mut deep_dir = env.user_temp.join("cvixvdf5.0r4");
+    for seg in [
+        "resources",
+        "app",
+        "ServiceHub",
+        "Services",
+        "Setup",
+        "VsixInstaller",
+        "runtimes",
+        "win-arm64",
+        "native",
+        "level10",
+        "level11",
+    ] {
+        deep_dir = deep_dir.join(seg);
+    }
+    fs::create_dir_all(&deep_dir).unwrap();
+    let deep_file = deep_dir.join("msalruntime_arm64.dll");
+    fs::write(&deep_file, vec![0x11u8; 4096]).unwrap();
+
+    // 2. Temp .log file (previously excluded from UserTemp & only truncated by WindowsLogs)
+    let temp_log = env.user_temp.join("dd_BackgroundDownload.log");
+    fs::write(&temp_log, vec![0x22u8; 2048]).unwrap();
+
+    // 3. Readonly file inside a nested temp subdir
+    let ro_dir = env.user_temp.join("readonly_pack");
+    fs::create_dir_all(&ro_dir).unwrap();
+    let ro_file = ro_dir.join("package.vsix");
+    fs::write(&ro_file, vec![0x33u8; 1024]).unwrap();
+    let mut ro_perms = fs::metadata(&ro_file).unwrap().permissions();
+    ro_perms.set_readonly(true);
+    fs::set_permissions(&ro_file, ro_perms).unwrap();
+
+    // 4. Nested directory with BOTH unlocked siblings AND one locked sibling file + unlocked sub-branch
+    let mixed_dir = env.user_temp.join("mixed_installer");
+    let unlocked_branch = mixed_dir.join("unlocked_sub");
+    let locked_branch = mixed_dir.join("locked_sub");
+    fs::create_dir_all(&unlocked_branch).unwrap();
+    fs::create_dir_all(&locked_branch).unwrap();
+    let unlocked_sibling = locked_branch.join("big_unlocked.tmp");
+    let unlocked_branch_file = unlocked_branch.join("clean_me.tmp");
+    let locked_sibling = locked_branch.join("active.lock");
+    fs::write(&unlocked_sibling, vec![0x44u8; 8192]).unwrap();
+    fs::write(&unlocked_branch_file, vec![0x55u8; 3072]).unwrap();
+    fs::write(&locked_sibling, vec![0x66u8; 512]).unwrap();
+
+    // 5. High file count across >2 batches (450 files) to verify bisection on aborting batches
+    let bulk_dir = env.user_temp.join("bulk_cache");
+    fs::create_dir_all(&bulk_dir).unwrap();
+    for i in 0..450 {
+        fs::write(bulk_dir.join(format!("item_{i:04}.tmp")), b"0123456789").unwrap();
+    }
+
+    // 6. Extra temp root (simulating %TMP% != %TEMP%)
+    let alt_file = alt_temp.join("from_tmp_env.tmp");
+    fs::write(&alt_file, vec![0x77u8; 1536]).unwrap();
+
+    // 7. Protected .git directory inside %TEMP% MUST be preserved
+    let git_dir = env.user_temp.join("cloned_repo").join(".git");
+    fs::create_dir_all(&git_dir).unwrap();
+    let git_config = git_dir.join("config");
+    fs::write(&git_config, "[core]\n").unwrap();
+
+    // Hold genuine Windows exclusive lock on locked_sibling
+    #[cfg(windows)]
+    let _lock_guard = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&locked_sibling)
+            .unwrap()
+    };
+
+    let host = AbortingBatchHost::default();
+    let worker = CleanerWorker::new();
+
+    // Use real production definitions (not a mock rule!)
+    let scan = worker.preview_all(&host, &env, &[], None);
+    let user_temp_cat = scan
+        .categories
+        .iter()
+        .find(|c| c.id == JunkCategoryId::UserTemp)
+        .unwrap();
+
+    let expected_unlocked_bytes: u64 = 4096 + 2048 + 1024 + 8192 + 3072 + (450 * 10) + 1536;
+    assert_eq!(
+        user_temp_cat.total_size_bytes,
+        expected_unlocked_bytes + 512,
+        "preview must discover all recent, deep, log, readonly, bulk, and alt-temp files (excluding .git)"
+    );
+
+    let res = worker
+        .execute_selection(
+            &host,
+            CleanerExecutionOptions {
+                category_ids: vec![JunkCategoryId::UserTemp],
+                mode: JunkCleanMode::Trash,
+                excluded_paths: Vec::new(),
+                whitelist_patterns: Vec::new(),
+                defer_locked_to_reboot: false,
+            },
+            None,
+        )
+        .unwrap();
+
+    // All unlocked files and emptied directories must be gone!
+    assert!(!deep_file.exists());
+    assert!(!env.user_temp.join("cvixvdf5.0r4").exists());
+    assert!(!temp_log.exists());
+    assert!(!ro_file.exists());
+    assert!(!ro_dir.exists());
+    assert!(!unlocked_sibling.exists());
+    assert!(!unlocked_branch_file.exists());
+    assert!(!unlocked_branch.exists());
+    assert!(!bulk_dir.exists());
+    assert!(!alt_file.exists());
+
+    // Protected .git must remain untouched
+    assert!(git_config.exists());
+
+    #[cfg(windows)]
+    {
+        // Locked sibling & its non-empty parent dirs remain; unlocked siblings & freed_bytes accurate
+        assert!(locked_sibling.exists());
+        assert!(locked_branch.exists());
+        assert!(mixed_dir.exists());
+        assert_eq!(res.freed_bytes, expected_unlocked_bytes);
+        assert_eq!(res.failed_files, 1);
+        // Bisection must keep single-item fallback calls tiny (far below 450)
+        assert!(
+            host.single_calls.load(std::sync::atomic::Ordering::SeqCst) < 25,
+            "bisection should isolate locked/readonly items without O(N) single-item calls"
+        );
+    }
+}
+
+#[test]
+fn permanent_and_shred_modes_clear_readonly_and_remove_nested_empty_dirs_cleanly() {
+    let tmp = TempDir::new().unwrap();
+    let host = MockCleanerHost::default();
+    let worker = CleanerWorker::new();
+    let env = mock_env_paths(tmp.path());
+
+    for mode in [JunkCleanMode::Permanent, JunkCleanMode::Shred] {
+        let root = tmp.path().join(format!("mode_{mode:?}"));
+        let nested = root.join("a").join("b").join("c");
+        let locked_dir = root.join("keep_parent").join("locked_child");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(&locked_dir).unwrap();
+
+        let ro_file = nested.join("readonly.bin");
+        fs::write(&ro_file, vec![0xAAu8; 4096]).unwrap();
+        let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&ro_file, perms).unwrap();
+
+        let unlocked_sib = locked_dir.join("unlocked.bin");
+        let locked_sib = locked_dir.join("locked.bin");
+        fs::write(&unlocked_sib, vec![0xBBu8; 2048]).unwrap();
+        fs::write(&locked_sib, vec![0xCCu8; 1024]).unwrap();
+
+        #[cfg(windows)]
+        let _lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(&locked_sib)
+                .unwrap()
+        };
+
+        let def = CleanerRuleDefinition {
+            id: JunkCategoryId::UserTemp,
+            group: JunkCategoryGroup::Standard,
+            title: "Readonly & Nested Test".into(),
+            description: "Readonly & Nested Test".into(),
+            risk: JunkRisk::Safe,
+            default_selected: true,
+            running_processes: Vec::new(),
+            actions: vec![CleanerActionSpec {
+                search: CleanerSearchMode::WalkAll,
+                command: JunkActionCommandKind::Delete,
+                paths: vec![root.to_string_lossy().into_owned()],
+                max_depth: Some(16),
+                ..Default::default()
+            }],
+            custom_rule_source: None,
+        };
+
+        let _ = worker.preview_all(&host, &env, &[], Some(vec![def]));
+        let res = worker
+            .execute_selection(
+                &host,
+                CleanerExecutionOptions {
+                    category_ids: vec![JunkCategoryId::UserTemp],
+                    mode,
+                    excluded_paths: Vec::new(),
+                    whitelist_patterns: Vec::new(),
+                    defer_locked_to_reboot: false,
+                },
+                None,
+            )
+            .unwrap();
+
+        assert!(!ro_file.exists());
+        assert!(!root.join("a").exists(), "emptied nested dirs should be removed bottom-up");
+        assert!(!unlocked_sib.exists());
+        #[cfg(windows)]
+        {
+            assert!(locked_sib.exists());
+            assert_eq!(res.freed_bytes, 4096 + 2048);
+            assert_eq!(res.failed_files, 1);
+        }
+    }
+}
+
+#[test]
+fn min_age_filter_still_protects_recent_files_when_configured() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("aged");
+    fs::create_dir_all(&dir).unwrap();
+    let fresh = dir.join("fresh.exe");
+    fs::write(&fresh, b"fresh-installer").unwrap();
+
+    let host = MockCleanerHost::default();
+    let (cmds, _) = discover_action_commands(
+        JunkCategoryId::OldInstallers,
+        &CleanerActionSpec {
+            search: CleanerSearchMode::WalkAll,
+            command: JunkActionCommandKind::Delete,
+            paths: vec![dir.to_string_lossy().into_owned()],
+            min_age_ms: Some(24 * 60 * 60 * 1000),
+            max_depth: Some(4),
+            ..Default::default()
+        },
+        &host,
+    );
+    assert!(cmds.is_empty(), "fresh file must be excluded when min_age_ms is set");
+}
+
+#[cfg(windows)]
+#[test]
+fn cleaner_never_follows_ntfs_junction_into_outside_directory() {
+    let tmp = TempDir::new().unwrap();
+    let temp_root = tmp.path().join("fake_temp");
+    let outside_dir = tmp.path().join("outside_secret");
+    fs::create_dir_all(&temp_root).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+
+    let outside_file = outside_dir.join("precious.txt");
+    fs::write(&outside_file, b"DO NOT DELETE").unwrap();
+    let normal_file = temp_root.join("normal.tmp");
+    fs::write(&normal_file, b"delete me").unwrap();
+
+    let junction_path = temp_root.join("linked_dir");
+    let status = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &junction_path.to_string_lossy(),
+            &outside_dir.to_string_lossy(),
+        ])
+        .status();
+    if status.map(|s| s.success()).unwrap_or(false) {
+        let host = MockCleanerHost::default();
+        let worker = CleanerWorker::new();
+        let mut env = mock_env_paths(tmp.path());
+        env.user_temp = temp_root.clone();
+
+        let _ = worker.preview_all(&host, &env, &[], None);
+        let res = worker
+            .execute_selection(
+                &host,
+                CleanerExecutionOptions {
+                    category_ids: vec![JunkCategoryId::UserTemp],
+                    mode: JunkCleanMode::Permanent,
+                    excluded_paths: Vec::new(),
+                    whitelist_patterns: Vec::new(),
+                    defer_locked_to_reboot: false,
+                },
+                None,
+            )
+            .unwrap();
+
+        assert!(!normal_file.exists());
+        assert!(
+            outside_file.exists(),
+            "junction target file outside %TEMP% MUST NEVER be deleted"
+        );
+        assert_eq!(res.failed_files, 0);
+        let _ = fs::remove_dir(&junction_path);
+    }
 }

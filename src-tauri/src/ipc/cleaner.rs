@@ -7,7 +7,9 @@ use kapsul_core::{
     StaleNodeModulesOptions, StaleNodeModulesScanResult, analyze_duplicates_and_large_files,
     clean_analyzed_files, clean_stale_node_modules, scan_stale_node_modules,
 };
-use kapsul_win32::file_ops::{Win32CleanerHost, trash_single_path_win32};
+use kapsul_win32::file_ops::{
+    Win32CleanerHost, resolve_long_path_win32, trash_single_path_win32,
+};
 use kapsul_win32::paths::get_known_windows_paths;
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, State};
@@ -27,9 +29,21 @@ pub fn build_cleaner_env_paths(data_dir: &std::path::Path) -> CleanerEnvPaths {
     let app_data = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("AppData").join("Roaming"));
-    let user_temp = std::env::var_os("TEMP")
+    let user_temp_raw = std::env::var_os("TEMP")
         .map(PathBuf::from)
         .unwrap_or_else(|| local_app_data.join("Temp"));
+    let user_temp = resolve_long_path_win32(&user_temp_raw);
+    let mut extra_user_temp_dirs = Vec::new();
+    if let Some(tmp_raw) = std::env::var_os("TMP").map(PathBuf::from) {
+        let tmp_resolved = resolve_long_path_win32(&tmp_raw);
+        if tmp_resolved.is_dir() {
+            extra_user_temp_dirs.push(tmp_resolved);
+        }
+    }
+    let local_temp = resolve_long_path_win32(&local_app_data.join("Temp"));
+    if local_temp.is_dir() {
+        extra_user_temp_dirs.push(local_temp);
+    }
     let win_root = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
@@ -47,6 +61,7 @@ pub fn build_cleaner_env_paths(data_dir: &std::path::Path) -> CleanerEnvPaths {
         local_low,
         app_data,
         user_temp,
+        extra_user_temp_dirs,
         win_root,
         downloads: PathBuf::from(known.downloads),
         desktop: PathBuf::from(known.desktop),
