@@ -1,6 +1,6 @@
 # Privacy Policy — Kapsül
 
-**Last Updated:** December 19, 2026  
+**Last Updated:** December 25, 2026  
 **Developer:** Süleyman İbiş  
 **Website:** https://suleymanibis.dev/apps/kapsul  
 **Source Code:** https://github.com/suleymanibis/kapsul-desk  
@@ -11,54 +11,50 @@
 ## English
 
 ### 1. Summary
-**Kapsül** is a free, open-source (MIT) Windows 10/11 desktop utility designed **local-first with zero telemetry**. **Kapsül does not collect, sell, rent, transmit, or share any personal data, usage analytics, crash reports, advertising identifiers, or files.** No user account or login is required.
+**Kapsül** is a free, open-source (MIT) Windows 10/11 utility built **local-first with zero telemetry**. It does **not** collect, sell, rent, transmit, or share personal data, usage analytics, crash reports, advertising IDs, or files. No account or login is required.
 
 ### 2. Local Data Processing
-All core features of Kapsül run locally on your Windows device. To provide its functionality, Kapsül reads local system information solely on your machine:
-- **Installed Apps & Uninstaller:** Reads Windows Registry (`Uninstall` keys), Start Menu shortcuts, Microsoft Store (UWP) package listings, and Steam/Epic/Riot local manifests to display your installed programs and launch their native uninstallers.
-- **Desktop & Folder Organizer:** Reads files, folders, desktop icon positions (via Windows `IFolderView2` COM API), and your current wallpaper to organize items or align desktop zones with 1-click Undo/Restore backups.
-- **Cleaner & Disk Analyzer:** Scans temporary folders (`%TEMP%`, `C:\Windows\Temp`), browser and desktop app disk caches (never cookies, saved passwords, or sessions), Recycle Bin, thumbnail cache, crash dumps, stale installers, empty folders, and optional Advanced SQLite `VACUUM` targets (off by default), and only acts on items you explicitly confirm.
-- **Startup Applications Manager:** Reads and updates Windows startup entries (`Run`, `StartupApproved`, and Startup folders) when you toggle or add entries.
-- **App Usage & Resource Monitor:** Samples active foreground window duration, RAM, CPU %, WDDM GPU %, and local app install directory sizes to display statistics directly to you.
-- **Diagnostics Export (Opt-In, Local File):** **About → Export Diagnostics** saves a local JSON file containing app/runtime versions, OS build, monitor DPI metadata, and anonymous counts (no usernames, personal file paths, password hashes, or app lists) for optional manual attachment to bug reports. Nothing is uploaded automatically.
+All core features run locally in native Rust / Win32 on your Windows device:
+- **Installed Apps & Uninstaller:** Reads Registry `Uninstall` keys, Start Menu shortcuts, Microsoft Store (UWP) packages, and Steam/Epic/Riot manifests to list apps and launch native uninstallers.
+- **Desktop & Folder Organizer:** Reads selected files, folders, desktop icon positions (`IFolderView2` COM), and wallpaper to organize items and capsule groups with Undo/Restore backups.
+- **Cleaner & Disk Analyzer:** Scans temp folders, browser/app disk caches (never cookies, saved passwords, or sessions), Recycle Bin, thumbnails, crash dumps, stale installers, empty folders, and optional Advanced SQLite `VACUUM` targets (off by default). Only modifies items you explicitly confirm.
+- **Startup Manager:** Reads and updates Windows startup entries (`Run`, `StartupApproved`, Startup folders, `StartupTask`) on user action.
+- **Usage, Health & Uptime:** Samples foreground window duration (including UWP `CoreWindow` PID), RAM/CPU/GPU, install directory sizes, and read-only `HKCU\...\UserAssist` launch history solely on your device to calculate usage stats and 60+ day unused accuracy. Native uptime notifications run locally via Win32 `Shell_NotifyIconW`.
+- **Diagnostics Export (Local, Opt-In):** **About → Export Diagnostics** saves a local JSON file (versions, OS build, monitor DPI, anonymous counts — no usernames, personal paths, password hashes, or app lists). Nothing is uploaded automatically.
 
-### 3. Local Storage & Data Deletion
-Preferences, category overrides, undo history, desktop zone snapshots, and usage statistics are stored locally on your device in `%APPDATA%\kapsul-desk\kapsul-state` (`state.json`, `usage-stats.json`, and generated zone wallpapers). You can view, reset, or permanently delete this folder at any time from **Settings → Open Settings & Backup Folder** or by uninstalling Kapsül.
+### 3. Local Storage & Deletion
+Settings, undo history, legacy zone snapshots, and usage statistics live locally in `%APPDATA%\kapsul-desk\kapsul-state` (`state.json`, `usage-stats.json`, generated assets). Reset or delete this folder anytime via **Settings → Open Settings & Backup Folder** or by uninstalling Kapsül.
 
 ### 4. Optional Network Access
-Only three optional features perform outbound network requests:
-- **Update Checks (Opt-In on First Run):** Startup update checks are **off by default** until you explicitly opt in during the first-run setup wizard or in **Settings → Updates**. When enabled (or checked manually), Kapsül performs read-only HTTPS GET requests to GitHub Releases API (`https://api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`, plus release binary & `SHA256SUMS.txt` on user-confirmed download) and, in Microsoft Store builds only, Microsoft Store DisplayCatalog API (`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...`). Microsoft Store builds are strictly notify-only (never download or self-install outside Microsoft Store, per Store Policy 10.2.5). No personal data, hardware ID, or telemetry payload is sent.
-- **Weather Widget (Opt-In, Manual City Default):** Only active if you explicitly add the Weather desktop widget. Defaults to **manual city selection** (`https://geocoding-api.open-meteo.com/v1/search` and `https://api.open-meteo.com/v1/forecast`), which never sends your IP to geolocation services. Automatic IP geolocation (`https://ipwho.is/`, fallback `https://get.geojs.io/v1/ip/geo.json`) is **off by default** and requires your explicit consent inside the widget settings.
-- **WinGet Package Updates (Manual Only):** When you click **Check Updates** or **Upgrade** in the Apps tab, Kapsül invokes your local Windows `winget.exe` CLI, which contacts Microsoft's configured WinGet package sources. Never runs automatically.
-- External links (such as GitHub or `suleymanibis.dev`) only open in your default browser when you explicitly click them.
+Only three optional features make outbound requests:
+- **Update Checks (Opt-In, Default Off):** Enabled only if chosen during first-run setup, in **Settings → Updates**, or checked manually. Performs read-only HTTPS GET requests to `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ confirmed installer and `SHA256SUMS.txt` download). Store builds query only `displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...` and are strictly notify-only per Microsoft Store Policy 10.2.5. No personal or device ID is sent.
+- **Weather Widget (Opt-In, Manual City Default):** Active only if you add the Weather widget. Uses `geocoding-api.open-meteo.com` and `api.open-meteo.com`. Automatic IP geolocation (`ipwho.is`, fallback `get.geojs.io/v1/ip/geo.json`) is **off by default** and requires explicit consent in widget settings.
+- **WinGet Updates (Manual Only):** Runs local `winget.exe` against Microsoft's configured WinGet sources only when you click **Check Updates** or **Upgrade**.
+- External links open in your default browser only when clicked.
 
-### 5. Children's Privacy
-Kapsül does not knowingly collect personal information from anyone, including children under 13 (or the applicable age in your jurisdiction).
+### 5. Children's Privacy & Policy Updates
+Kapsül does not knowingly collect personal data from anyone, including children under 13. Updates to this policy are published in this file with a new revision date.
 
-### 6. Changes to This Policy
-Updates to this Privacy Policy will be published in this file with an updated revision date.
-
-### 7. Contact
-For privacy questions or support, contact **Süleyman İbiş** at **suleymanibis1091@gmail.com** or open an issue at https://github.com/suleymanibis/kapsul-desk/issues.
+### 6. Contact
+Questions or support: **suleymanibis1091@gmail.com** or https://github.com/suleymanibis/kapsul-desk/issues.
 
 ---
 
 ## Türkçe
 
 ### 1. Özet
-**Kapsül**, ücretsiz ve açık kaynaklı (MIT) bir Windows 10/11 masaüstü aracıdır ve **yerel öncelikli, sıfır telemetri** ilkesiyle çalışır. **Kapsül hiçbir kişisel veriyi, kullanım analitiğini, çökme raporunu, reklam kimliğini veya dosyalarınızı toplamaz, satmaz, paylaşmaz ve cihaz dışına göndermez.** Hesap veya giriş gerektirmez.
+**Kapsül**, ücretsiz ve açık kaynaklı (MIT) bir Windows 10/11 aracıdır; **yerel öncelikli ve sıfır telemetri** ilkesiyle çalışır. Hiçbir kişisel veriyi, kullanım analitiğini, çökme raporunu, reklam kimliğini veya dosyayı toplamaz, satmaz, paylaşmaz ve cihaz dışına göndermez. Hesap gerektirmez.
 
 ### 2. Yerel Veri İşleme
-Kapsül'ün tüm çekirdek özellikleri bilgisayarınızda yerel olarak çalışır. Yüklü uygulamalar, başlangıç girdileri, masaüstü ikon koordinatları, seçtiğiniz klasörler, gereksiz dosya/önbellek taraması (çerez, oturum ve parolalara dokunulmaz), varsayılan kapalı Gelişmiş SQLite `VACUUM` işlemi ve uygulama kullanım/RAM/CPU/GPU ölçümleri yalnızca kendi cihazınızda işlenir. **Hakkında → Teşhis Bilgilerini Dışa Aktar** düğmesi kullanıcı adı, kişisel dosya yolu veya parola özeti içermeyen yerel bir JSON raporu kaydeder; otomatik gönderim yapmaz.
+Tüm çekirdek özellikler cihazınızda yerel Rust / Win32 ile çalışır: yüklü uygulamalar, başlangıç girdileri, masaüstü ikon koordinatları (`IFolderView2`), seçili klasörler, gereksiz dosya/önbellek taraması (çerez, oturum ve parolalara dokunulmaz), varsayılan kapalı Gelişmiş SQLite `VACUUM`, kullanım/RAM/CPU/GPU ölçümleri, salt okunur `UserAssist` geçmişi (60+ gün doğruluğu için) ve yerel Win32 çalışma süresi bildirimleri yalnızca bilgisayarınızda işlenir. **Hakkında → Teşhis Bilgilerini Dışa Aktar** kullanıcı adı, kişisel yol, parola özeti veya uygulama listesi içermeyen yerel JSON raporu kaydeder; otomatik gönderim yapmaz.
 
-### 3. Yerel Depolama ve Veri Silme
-Ayarlar, geri alma (Undo) geçmişi, masaüstü bölge yedekleri ve kullanım istatistikleri yalnızca cihazınızda `%APPDATA%\kapsul-desk\kapsul-state` klasöründe saklanır. Bu verileri **Ayarlar** ekranından sıfırlayabilir veya klasörü doğrudan silebilirsiniz.
+### 3. Yerel Depolama ve Silme
+Ayarlar, geri alma geçmişi, eski bölge yedekleri ve kullanım istatistikleri `%APPDATA%\kapsul-desk\kapsul-state` klasöründe saklanır. **Ayarlar** ekranından sıfırlayabilir, klasörü silebilir veya uygulamayı kaldırabilirsiniz.
 
 ### 4. İsteğe Bağlı Ağ Erişimi
-Yalnızca üç isteğe bağlı özellik ağ erişimi kullanır:
-- **Güncelleme Kontrolü (İlk Çalıştırmada Tercihe Bağlı):** Başlangıçta güncelleme kontrolü **varsayılan olarak kapalıdır**; ilk kurulum sihirbazında veya **Ayarlar → Güncellemeler** bölümünde açıkça etkinleştirirseniz çalışır. Etkinleştirildiğinde (veya manuel kontrol edildiğinde) herkese açık GitHub Releases API'sine (`api.github.com/repos/suleymanibis/kapsul-desk/releases/latest`, kullanıcı onaylı indirmede kurulum paketi ve `SHA256SUMS.txt`) ve yalnızca Microsoft Store sürümlerinde Microsoft Store DisplayCatalog API'sine (`displaycatalog.mp.microsoft.com`) salt okunur HTTPS isteği gönderir. Store sürümü yalnızca bildirim gösterir, Store dışından asla indirmez/kurmaz (Store Politikası 10.2.5). Kişisel veri veya telemetri iletmez.
-- **Hava Durumu Widget'ı (İsteğe Bağlı, Manuel Şehir Varsayılan):** Yalnızca Hava Durumu widget'ı eklendiyse çalışır ve **varsayılan olarak manuel şehir seçimi** kullanır (`geocoding-api.open-meteo.com` ve `api.open-meteo.com`; IP konum servislerine istek göndermez). IP ile otomatik konum (`ipwho.is`, yedek `get.geojs.io`) varsayılan olarak kapalıdır ve yalnızca widget ayarlarında açık onay verdiğinizde etkinleşir.
-- **WinGet Uygulama Güncellemeleri (Manuel):** Yalnızca Uygulamalar sekmesinde **Güncellemeleri Denetle / Güncelle** butonuna tıkladığınızda sisteminizdeki `winget.exe` aracını çalıştırır; arka planda otomatik çalışmaz.
+- **Güncelleme Kontrolü (Varsayılan Kapalı):** Yalnızca ilk kurulumda, **Ayarlar → Güncellemeler** altında etkinleştirirseniz veya manuel kontrol ederseniz çalışır. `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (onaylı indirmede paket + `SHA256SUMS.txt`) ve yalnızca Store sürümlerinde `displaycatalog.mp.microsoft.com` uç noktalarına salt okunur HTTPS isteği atar. Store sürümü yalnızca bildirim gösterir, dışarıdan indirmez/kurmaz (Store Politikası 10.2.5).
+- **Hava Durumu Widget'ı (Manuel Şehir Varsayılan):** Yalnızca widget eklendiyse çalışır (`geocoding-api.open-meteo.com`, `api.open-meteo.com`). IP ile otomatik konum (`ipwho.is`, yedek `get.geojs.io`) varsayılan kapalıdır ve açık onay ister.
+- **WinGet Güncellemeleri (Manuel):** Yalnızca Uygulamalar sekmesinde **Güncellemeleri Denetle / Güncelle** tıklanınca yerel `winget.exe` çalıştırılır.
 
 ### 5. İletişim
-Gizlilik soruları veya destek için: **suleymanibis1091@gmail.com** · https://suleymanibis.dev/apps/kapsul · https://github.com/suleymanibis/kapsul-desk/issues
+**suleymanibis1091@gmail.com** · https://suleymanibis.dev/apps/kapsul · https://github.com/suleymanibis/kapsul-desk/issues
