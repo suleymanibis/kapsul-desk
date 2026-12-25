@@ -183,6 +183,9 @@ pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize,
 
     // Empty title prevents Windows DWM / Snap Assist / Alt-Tab helpers from ever surfacing a
     // "Kapsul Desktop Overlay" label during drag or focus transitions.
+    // Disable minimizable/maximizable/focused up front so tao creates fewer chrome bits;
+    // keep `closable` at its default (true) to avoid tao's deferred `set_closable` apply_diff
+    // calling `ShowWindow(SW_HIDE)` on the hidden window asynchronously.
     let win = WebviewWindowBuilder::new(
         app,
         OVERLAY_WINDOW_LABEL,
@@ -196,11 +199,22 @@ pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize,
     .shadow(false)
     .skip_taskbar(true)
     .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .focused(false)
     .visible(false)
     .build()
     .map_err(|e| format!("failed to build overlay window: {e}"))?;
 
     let hwnd = win.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    // Install the chromeless Win32 subclass guard on the window's owning UI thread so tao
+    // or Windows can never re-apply WS_CAPTION / WS_EX_WINDOWEDGE or paint NC borders when
+    // SetWindowRgn is cleared during interactive drag/resize.
+    if !kapsul_win32::overlay_bridge::install_overlay_chrome_guard(hwnd) {
+        let _ = app.run_on_main_thread(move || {
+            let _ = kapsul_win32::overlay_bridge::install_overlay_chrome_guard(hwnd);
+        });
+    }
     let mut bridge = state
         .overlay
         .lock()

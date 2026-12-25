@@ -5,8 +5,13 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kapsul_core::{DesktopGroupRect, PhysicalRegionRect, scale_group_rects_to_physical};
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CLOAKED, DWMWA_COLOR_NONE,
+    DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmGetWindowAttribute,
+    DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW,
     GetWindowRgnBox, HRGN, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, RGN_OR,
@@ -17,19 +22,75 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::HiDpi::{
     GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
     EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_SWITCHEND, EnumWindows, FindWindowExW, FindWindowW,
-    GW_HWNDPREV, GWL_EXSTYLE, GWL_HWNDPARENT, GetClassNameW, GetMessageW, GetSystemMetrics,
-    GetWindow, GetWindowLongPtrW, GetWindowRect, HWND_BOTTOM, HWND_TOP, IsIconic, IsWindow,
-    IsWindowVisible, MSG, PostThreadMessageW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNOACTIVATE,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-    WM_QUIT, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GW_HWNDPREV, GWL_EXSTYLE, GWL_HWNDPARENT, GWL_STYLE, GetClassNameW, GetMessageW,
+    GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    HWND_BOTTOM, HWND_TOP, IsIconic, IsWindow, IsWindowVisible, MSG, PostThreadMessageW,
+    SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SM_CXSCREEN, SM_CYSCREEN,
+    STYLESTRUCT, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindowAsync, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCPAINT, WM_QUIT, WM_STYLECHANGING, WM_SYSCOMMAND, WS_BORDER, WS_CAPTION,
+    WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE,
+    WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::Win32Error;
+
+/// Standard window style bits that cause Windows / DWM / `DefWindowProcW` to paint an
+/// Aero Basic or Windows 11 caption bar and frame border once `SetWindowRgn` is cleared
+/// during interactive capsule drag/resize. `tao` adds `WS_CAPTION | WS_SYSMENU` even on
+/// `decorations(false)` windows, so the overlay bridge must strip them explicitly.
+pub const OVERLAY_STRIPPED_STYLE_BITS: u32 = WS_CAPTION.0
+    | WS_THICKFRAME.0
+    | WS_BORDER.0
+    | WS_DLGFRAME.0
+    | WS_SYSMENU.0
+    | WS_MINIMIZEBOX.0
+    | WS_MAXIMIZEBOX.0;
+
+/// Extended window style bits representing visible 3D/DWM frame edges.
+pub const OVERLAY_STRIPPED_CHROME_EX_STYLE_BITS: u32 = WS_EX_WINDOWEDGE.0
+    | WS_EX_CLIENTEDGE.0
+    | WS_EX_DLGMODALFRAME.0
+    | WS_EX_STATICEDGE.0;
+
+/// All extended window style bits stripped from the fullscreen desktop overlay.
+pub const OVERLAY_STRIPPED_EX_STYLE_BITS: u32 =
+    WS_EX_APPWINDOW.0 | WS_EX_TOPMOST.0 | OVERLAY_STRIPPED_CHROME_EX_STYLE_BITS;
+
+/// Computes the sanitized `GWL_STYLE` for the transparent fullscreen overlay:
+/// strips every caption/border/frame/sysmenu bit and enforces `WS_POPUP`, while preserving
+/// visibility and clipping flags (`WS_VISIBLE`, `WS_CLIPSIBLINGS`, `WS_CLIPCHILDREN`).
+pub const fn sanitize_overlay_style(current_style: u32) -> u32 {
+    (current_style & !OVERLAY_STRIPPED_STYLE_BITS) | WS_POPUP.0
+}
+
+/// Computes the sanitized `GWL_EXSTYLE` for the desktop overlay: enforces `WS_EX_TOOLWINDOW`,
+/// toggles `WS_EX_NOACTIVATE` according to `no_activate`, strips taskbar/topmost/edge bits,
+/// and preserves non-chrome flags such as `WS_EX_ACCEPTFILES`.
+pub const fn sanitize_overlay_ex_style(current_ex_style: u32, no_activate: bool) -> u32 {
+    let mut next = (current_ex_style & !OVERLAY_STRIPPED_EX_STYLE_BITS) | WS_EX_TOOLWINDOW.0;
+    if no_activate {
+        next |= WS_EX_NOACTIVATE.0;
+    } else {
+        next &= !WS_EX_NOACTIVATE.0;
+    }
+    next
+}
+
+/// Returns `true` if `style` or `ex_style` still contains any non-client caption/border
+/// chrome flags or lacks `WS_POPUP`.
+pub const fn overlay_has_frame_chrome(style: u32, ex_style: u32) -> bool {
+    (style & OVERLAY_STRIPPED_STYLE_BITS) != 0
+        || (ex_style & OVERLAY_STRIPPED_CHROME_EX_STYLE_BITS) != 0
+        || (style & WS_POPUP.0) == 0
+}
 
 /// Fast, zero-COM primary monitor physical work area and effective DPI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +176,8 @@ pub struct OverlayWindowDiagnostics {
     pub is_tool_window: bool,
     pub is_topmost: bool,
     pub is_no_activate: bool,
+    pub is_popup: bool,
+    pub has_frame_chrome: bool,
     pub region_box: Option<(i32, i32, i32, i32)>,
 }
 
@@ -123,6 +186,7 @@ struct BridgeState {
     desktop_host_hwnd: AtomicIsize,
     repin_gen: AtomicUsize,
     is_interactive: AtomicBool,
+    no_activate_desired: AtomicBool,
     repin_tx: Mutex<Option<mpsc::Sender<(usize, u64)>>>,
 }
 
@@ -133,6 +197,7 @@ impl BridgeState {
             desktop_host_hwnd: AtomicIsize::new(0),
             repin_gen: AtomicUsize::new(0),
             is_interactive: AtomicBool::new(false),
+            no_activate_desired: AtomicBool::new(true),
             repin_tx: Mutex::new(None),
         }
     }
@@ -239,7 +304,11 @@ impl OverlayBridge {
             })
             .ok();
 
-        // Apply initial desktop owner, tool-window + no-activate style, and bottom Z-order.
+        // Install the chromeless subclass guard if we are already on the window's owning thread,
+        // strip tao's WS_CAPTION/WS_SYSMENU/WS_EX_WINDOWEDGE frame styles, suppress Windows 11
+        // DWM border/corner/non-client rendering, and pin beneath normal app windows.
+        let _ = install_overlay_chrome_guard(hwnd_raw);
+        suppress_overlay_dwm_chrome(hwnd);
         set_no_activate_style(&state, true);
 
         let thread_id_ref = Arc::clone(&self.pump_thread_id);
@@ -391,6 +460,7 @@ impl OverlayBridge {
         if hwnd.0.is_null() || unsafe { !IsWindow(hwnd).as_bool() } {
             return Err(Win32Error::InvalidWindow);
         }
+        suppress_overlay_dwm_chrome(hwnd);
         set_no_activate_style(state, true);
         unsafe {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
@@ -418,15 +488,18 @@ impl OverlayBridge {
     }
 
     /// Restores full window region during interactive drag/resize operations while
-    /// keeping `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` intact so no OS window chrome appears.
+    /// keeping `WS_POPUP` + `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` and DWM chrome suppression
+    /// intact so no OS titlebar or window border appears around the unclipped work area.
     pub fn set_full_interactive(&self) -> Result<(), Win32Error> {
         let state = self.state.as_ref().ok_or(Win32Error::InvalidWindow)?;
         state.is_interactive.store(true, Ordering::Release);
+        state.no_activate_desired.store(true, Ordering::Release);
         let hwnd = state.target();
         if hwnd.0.is_null() || unsafe { !IsWindow(hwnd).as_bool() } {
             return Err(Win32Error::InvalidWindow);
         }
-        enforce_tool_no_activate_flags(hwnd, true);
+        enforce_overlay_frameless_styles(hwnd, true);
+        suppress_overlay_dwm_chrome(hwnd);
         unsafe {
             let _ = SetWindowRgn(hwnd, HRGN::default(), true);
         }
@@ -471,11 +544,14 @@ impl OverlayBridge {
                 is_tool_window: false,
                 is_topmost: false,
                 is_no_activate: false,
+                is_popup: false,
+                has_frame_chrome: false,
                 region_box: None,
             });
         }
 
         let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
         let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
         let mut rect = RECT::default();
         let rgn_kind = unsafe { GetWindowRgnBox(hwnd, &mut rect) };
@@ -492,6 +568,8 @@ impl OverlayBridge {
             is_tool_window: (ex_style & WS_EX_TOOLWINDOW.0) != 0,
             is_topmost: (ex_style & WS_EX_TOPMOST.0) != 0,
             is_no_activate: (ex_style & WS_EX_NOACTIVATE.0) != 0,
+            is_popup: (style & WS_POPUP.0) != 0,
+            has_frame_chrome: overlay_has_frame_chrome(style, ex_style),
             region_box,
         })
     }
@@ -536,17 +614,178 @@ impl Drop for OverlayBridge {
     }
 }
 
-fn enforce_tool_no_activate_flags(target: HWND, no_activate: bool) {
+const OVERLAY_CHROME_SUBCLASS_ID: usize = 0x4B50_4F56; // "KPOV"
+
+/// Installs a Win32 window subclass on the `#overlay` HWND (must be called on the window's
+/// owning UI thread) that permanently prevents `tao` or Windows from re-adding non-client
+/// frame styles (`WS_CAPTION`, `WS_SYSMENU`, `WS_EX_WINDOWEDGE`, etc.) or painting any
+/// non-client border/caption when `SetWindowRgn` is cleared during drag/resize.
+///
+/// Returns `true` if installed (or already active on the owning thread), `false` if `hwnd_raw`
+/// is invalid or called from a thread that does not own the HWND.
+pub fn install_overlay_chrome_guard(hwnd_raw: isize) -> bool {
+    if hwnd_raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(hwnd_raw as *mut c_void);
     unsafe {
-        let cur = GetWindowLongPtrW(target, GWL_EXSTYLE) as u32;
-        let mut next = (cur | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0 & !WS_EX_TOPMOST.0;
-        if no_activate {
-            next |= WS_EX_NOACTIVATE.0;
-        } else {
-            next &= !WS_EX_NOACTIVATE.0;
+        if !IsWindow(hwnd).as_bool() {
+            return false;
         }
-        if next != cur {
-            let _ = SetWindowLongPtrW(target, GWL_EXSTYLE, next as isize);
+        let owner_tid = GetWindowThreadProcessId(hwnd, None);
+        if owner_tid == 0 || owner_tid != GetCurrentThreadId() {
+            return false;
+        }
+
+        unsafe extern "system" fn overlay_chrome_guard_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+            uid_subclass: usize,
+            _dw_ref_data: usize,
+        ) -> LRESULT {
+            match msg {
+                WM_STYLECHANGING => {
+                    let style_struct = lparam.0 as *mut STYLESTRUCT;
+                    if !style_struct.is_null() {
+                        let which = wparam.0 as i32;
+                        if which == GWL_STYLE.0 {
+                            (*style_struct).styleNew =
+                                sanitize_overlay_style((*style_struct).styleNew);
+                        } else if which == GWL_EXSTYLE.0 {
+                            let no_activate = current_active_bridge()
+                                .filter(|b| b.target() == hwnd)
+                                .is_none_or(|b| b.no_activate_desired.load(Ordering::Acquire));
+                            (*style_struct).styleNew =
+                                sanitize_overlay_ex_style((*style_struct).styleNew, no_activate);
+                        }
+                    }
+                    LRESULT(0)
+                }
+                WM_NCCALCSIZE => LRESULT(0),
+                WM_NCPAINT => LRESULT(0),
+                WM_NCACTIVATE => {
+                    // Forward to tao's WndProc with lParam = -1 so tao updates its internal
+                    // active flag while DefWindowProcW is instructed not to repaint NC chrome.
+                    DefSubclassProc(hwnd, msg, wparam, LPARAM(-1))
+                }
+                WM_SYSCOMMAND => {
+                    let cmd = (wparam.0 & 0xFFF0) as u32;
+                    if matches!(
+                        cmd,
+                        SC_KEYMENU | SC_SIZE | SC_MOVE | SC_MINIMIZE | SC_MAXIMIZE | SC_RESTORE
+                    ) {
+                        return LRESULT(0);
+                    }
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                }
+                WM_NCDESTROY => {
+                    let _ = RemoveWindowSubclass(hwnd, Some(overlay_chrome_guard_proc), uid_subclass);
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                }
+                _ => DefSubclassProc(hwnd, msg, wparam, lparam),
+            }
+        }
+
+        let installed = SetWindowSubclass(
+            hwnd,
+            Some(overlay_chrome_guard_proc),
+            OVERLAY_CHROME_SUBCLASS_ID,
+            0,
+        )
+        .as_bool();
+        if installed {
+            let no_activate = current_active_bridge()
+                .filter(|b| b.target() == hwnd)
+                .is_none_or(|b| b.no_activate_desired.load(Ordering::Acquire));
+            enforce_overlay_frameless_styles(hwnd, no_activate);
+            suppress_overlay_dwm_chrome(hwnd);
+        }
+        installed
+    }
+}
+
+/// Disables Windows 10/11 DWM non-client frame rendering, rounded corners, window border
+/// color, Aero Peek glass wireframe, and show/hide transitions on the overlay HWND.
+/// Does not affect client-area `DwmEnableBlurBehindWindow` / WebView2 alpha composition.
+fn suppress_overlay_dwm_chrome(target: HWND) {
+    unsafe {
+        let nc_policy = DWMNCRP_DISABLED.0;
+        let _ = DwmSetWindowAttribute(
+            target,
+            DWMWA_NCRENDERING_POLICY,
+            &nc_policy as *const i32 as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let force_disabled = BOOL(1);
+        let _ = DwmSetWindowAttribute(
+            target,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &force_disabled as *const BOOL as *const c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        );
+
+        let exclude_peek = BOOL(1);
+        let _ = DwmSetWindowAttribute(
+            target,
+            DWMWA_EXCLUDED_FROM_PEEK,
+            &exclude_peek as *const BOOL as *const c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        );
+
+        // Windows 11+ attributes (safely ignored on Windows 10).
+        let corner_pref = DWMWCP_DONOTROUND.0;
+        let _ = DwmSetWindowAttribute(
+            target,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner_pref as *const i32 as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let border_none = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            target,
+            DWMWA_BORDER_COLOR,
+            &border_none as *const u32 as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+fn enforce_overlay_frameless_styles(target: HWND, no_activate: bool) {
+    unsafe {
+        let cur_style = GetWindowLongPtrW(target, GWL_STYLE) as u32;
+        let next_style = sanitize_overlay_style(cur_style);
+        let mut changed = false;
+        if next_style != cur_style {
+            let _ = SetWindowLongPtrW(target, GWL_STYLE, next_style as isize);
+            changed = true;
+        }
+
+        let cur_ex = GetWindowLongPtrW(target, GWL_EXSTYLE) as u32;
+        let next_ex = sanitize_overlay_ex_style(cur_ex, no_activate);
+        if next_ex != cur_ex {
+            let _ = SetWindowLongPtrW(target, GWL_EXSTYLE, next_ex as isize);
+            changed = true;
+        }
+
+        if changed {
+            let _ = SetWindowPos(
+                target,
+                HWND::default(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_NOZORDER
+                    | SWP_NOACTIVATE
+                    | SWP_FRAMECHANGED
+                    | SWP_ASYNCWINDOWPOS,
+            );
         }
     }
 }
@@ -756,12 +995,15 @@ fn is_normal_visible_app_window(hwnd: HWND, target: HWND, desktop_host: HWND) ->
 }
 
 fn set_no_activate_style(state: &BridgeState, no_activate: bool) {
+    state
+        .no_activate_desired
+        .store(no_activate, Ordering::Release);
     let target = state.target();
     if target.0.is_null() || unsafe { !IsWindow(target).as_bool() } {
         return;
     }
     ensure_desktop_owner(state);
-    enforce_tool_no_activate_flags(target, no_activate);
+    enforce_overlay_frameless_styles(target, no_activate);
     pin_to_bottom(state);
 }
 
@@ -911,5 +1153,211 @@ unsafe extern "system" fn win_event_proc(
             let _ = ShowWindowAsync(target, SW_SHOWNOACTIVATE);
         }
         schedule_delayed_repin(&state, 60);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, RegisterClassW,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        WS_EX_ACCEPTFILES, WS_VISIBLE,
+    };
+
+    #[test]
+    fn sanitize_overlay_style_strips_all_frame_chrome_and_enforces_popup() {
+        let tao_default = WS_CAPTION.0
+            | WS_CLIPSIBLINGS.0
+            | WS_CLIPCHILDREN.0
+            | WS_SYSMENU.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_THICKFRAME.0
+            | WS_VISIBLE.0;
+
+        let sanitized = sanitize_overlay_style(tao_default);
+        assert_ne!(sanitized & WS_POPUP.0, 0);
+        assert_ne!(sanitized & WS_CLIPSIBLINGS.0, 0);
+        assert_ne!(sanitized & WS_CLIPCHILDREN.0, 0);
+        assert_ne!(sanitized & WS_VISIBLE.0, 0);
+        assert_eq!(sanitized & OVERLAY_STRIPPED_STYLE_BITS, 0);
+        assert!(!overlay_has_frame_chrome(sanitized, WS_EX_TOOLWINDOW.0));
+    }
+
+    #[test]
+    fn sanitize_overlay_ex_style_strips_edges_and_preserves_acceptfiles() {
+        let tao_ex = WS_EX_WINDOWEDGE.0
+            | WS_EX_CLIENTEDGE.0
+            | WS_EX_DLGMODALFRAME.0
+            | WS_EX_STATICEDGE.0
+            | WS_EX_APPWINDOW.0
+            | WS_EX_TOPMOST.0
+            | WS_EX_ACCEPTFILES.0;
+
+        let no_act = sanitize_overlay_ex_style(tao_ex, true);
+        assert_ne!(no_act & WS_EX_TOOLWINDOW.0, 0);
+        assert_ne!(no_act & WS_EX_NOACTIVATE.0, 0);
+        assert_ne!(no_act & WS_EX_ACCEPTFILES.0, 0);
+        assert_eq!(no_act & OVERLAY_STRIPPED_EX_STYLE_BITS, 0);
+
+        let focusable = sanitize_overlay_ex_style(no_act, false);
+        assert_ne!(focusable & WS_EX_TOOLWINDOW.0, 0);
+        assert_eq!(focusable & WS_EX_NOACTIVATE.0, 0);
+        assert_ne!(focusable & WS_EX_ACCEPTFILES.0, 0);
+        assert_eq!(focusable & OVERLAY_STRIPPED_EX_STYLE_BITS, 0);
+    }
+
+    #[test]
+    fn overlay_has_frame_chrome_detects_missing_popup_or_stray_chrome() {
+        let clean_style = sanitize_overlay_style(WS_CLIPSIBLINGS.0);
+        let clean_ex = sanitize_overlay_ex_style(WS_EX_ACCEPTFILES.0, true);
+        assert!(!overlay_has_frame_chrome(clean_style, clean_ex));
+
+        assert!(overlay_has_frame_chrome(clean_style & !WS_POPUP.0, clean_ex));
+        assert!(overlay_has_frame_chrome(clean_style | WS_CAPTION.0, clean_ex));
+        assert!(overlay_has_frame_chrome(clean_style | WS_BORDER.0, clean_ex));
+        assert!(overlay_has_frame_chrome(clean_style | WS_SYSMENU.0, clean_ex));
+        assert!(overlay_has_frame_chrome(clean_style, clean_ex | WS_EX_WINDOWEDGE.0));
+        assert!(overlay_has_frame_chrome(clean_style, clean_ex | WS_EX_CLIENTEDGE.0));
+    }
+
+    #[test]
+    fn overlay_bridge_strips_tao_chrome_and_stays_frameless_in_interactive_mode() {
+        unsafe extern "system" fn test_wnd_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        let class_name: Vec<u16> = "KapsulOverlayChromeTestWnd"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let hinstance = unsafe { GetModuleHandleW(PCWSTR::null()) }.unwrap_or_default();
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(test_wnd_proc),
+            hInstance: hinstance.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        unsafe {
+            let _ = RegisterClassW(&wc);
+        }
+
+        // Reproduce tao-0.38's default undecorated window styles verbatim.
+        let tao_style = WINDOW_STYLE(
+            WS_CAPTION.0 | WS_CLIPSIBLINGS.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0,
+        );
+        let tao_ex = WINDOW_EX_STYLE(WS_EX_WINDOWEDGE.0 | WS_EX_ACCEPTFILES.0 | WS_EX_APPWINDOW.0);
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                tao_ex,
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR::null(),
+                tao_style,
+                0,
+                0,
+                800,
+                600,
+                None,
+                None,
+                hinstance,
+                None,
+            )
+        }
+        .expect("create test window");
+
+        let mut bridge = OverlayBridge::new();
+        bridge.attach(hwnd.0 as isize).expect("attach bridge");
+
+        let diag = bridge.diagnostics().expect("diagnostics");
+        assert!(diag.is_valid);
+        assert!(diag.is_popup);
+        assert!(!diag.has_frame_chrome);
+        assert!(diag.is_tool_window);
+        assert!(!diag.is_topmost);
+        assert!(diag.is_no_activate);
+
+        let ex_after_attach = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+        assert_ne!(ex_after_attach & WS_EX_ACCEPTFILES.0, 0);
+
+        // Client area must match full window dimensions (0px non-client frame).
+        let mut win_rect = RECT::default();
+        let mut client_rect = RECT::default();
+        unsafe {
+            GetWindowRect(hwnd, &mut win_rect).expect("GetWindowRect");
+            GetClientRect(hwnd, &mut client_rect).expect("GetClientRect");
+        }
+        assert_eq!(client_rect.right - client_rect.left, win_rect.right - win_rect.left);
+        assert_eq!(client_rect.bottom - client_rect.top, win_rect.bottom - win_rect.top);
+
+        // Simulate tao's deferred WindowState::apply_diff attempting to re-add WS_CAPTION /
+        // WS_EX_WINDOWEDGE / WS_EX_APPWINDOW and drop WS_EX_NOACTIVATE.
+        unsafe {
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, tao_style.0 as isize);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, tao_ex.0 as isize);
+        }
+        let diag_after_tao = bridge.diagnostics().expect("diagnostics after style tamper");
+        assert!(diag_after_tao.is_popup);
+        assert!(!diag_after_tao.has_frame_chrome);
+        assert!(diag_after_tao.is_tool_window);
+        assert!(diag_after_tao.is_no_activate);
+
+        // Apply capsule clipping region, then enter full interactive mode (clears SetWindowRgn
+        // to NULL during drag/resize) and verify zero frame chrome returns.
+        bridge
+            .set_regions(
+                &[DesktopGroupRect {
+                    id: Some("g1".into()),
+                    x: 40.0,
+                    y: 40.0,
+                    width: 240.0,
+                    height: 180.0,
+                    radius: Some(14.0),
+                }],
+                Some(1.0),
+            )
+            .expect("set_regions");
+        assert!(bridge.diagnostics().unwrap().region_box.is_some());
+
+        bridge.set_full_interactive().expect("set_full_interactive");
+        let diag_interactive = bridge.diagnostics().expect("diagnostics interactive");
+        assert_eq!(diag_interactive.region_box, None);
+        assert!(diag_interactive.is_popup);
+        assert!(!diag_interactive.has_frame_chrome);
+        assert!(diag_interactive.is_tool_window);
+        assert!(diag_interactive.is_no_activate);
+
+        unsafe {
+            GetWindowRect(hwnd, &mut win_rect).expect("GetWindowRect interactive");
+            GetClientRect(hwnd, &mut client_rect).expect("GetClientRect interactive");
+        }
+        assert_eq!(client_rect.right - client_rect.left, win_rect.right - win_rect.left);
+        assert_eq!(client_rect.bottom - client_rect.top, win_rect.bottom - win_rect.top);
+
+        // Toggle focusable (e.g. inline rename / password input) without losing chromeless popup.
+        bridge.set_focusable(true).expect("set_focusable(true)");
+        let diag_focusable = bridge.diagnostics().expect("diagnostics focusable");
+        assert!(!diag_focusable.is_no_activate);
+        assert!(diag_focusable.is_popup);
+        assert!(!diag_focusable.has_frame_chrome);
+        assert!(diag_focusable.is_tool_window);
+
+        bridge.set_focusable(false).expect("set_focusable(false)");
+        let diag_restored = bridge.diagnostics().expect("diagnostics restored");
+        assert!(diag_restored.is_no_activate);
+        assert!(diag_restored.is_popup);
+        assert!(!diag_restored.has_frame_chrome);
+
+        bridge.detach();
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 }
