@@ -2,6 +2,15 @@
 
 All notable changes to **Kapsül** are documented here. Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-26
+
+Patch release (`APPX 2.1.1.0`) fixing Desktop-to-group file drag-and-drop and cross-group/in-group item drag-and-drop on Windows WebView2.
+
+### Fixed
+- **Desktop / Explorer → Capsule Group Drag-and-Drop:** Switched `window.kapsul.groups.onNativeFileDrop` in `src/bridge/kapsulBridge.ts` from untargeted `event.listen` (`EventTarget::Any`, which Tauri v2's `emit_to(EventTarget::AnyLabel)` drops silently) to window-targeted `WebviewWindow.onDragDropEvent` (with targeted `tauri://drag-enter|over|drop|leave` fallback). Updated `#overlay` hit-testing to use clamped `displayGroups` in reverse Z-order and cache `enter` paths cleanly.
+- **Cross-Group & Same-Group Item Drag-and-Drop:** Replaced HTML5 `draggable` (`onDragStart`/`onDrop`, which WebView2 disables when Tauri's native OLE `IDropTarget` is active on Windows) with pointer-event item dragging in `DesktopOverlayApp.tsx` (6 px threshold, pointer capture, chromeless `setInteractiveMode(true)` region unclipping across groups and empty desktop space, row/midpoint slot calculation in grid and list views, floating monochrome drag ghost with 6-language desktop-eject badge, `Escape` cancel, and empty source vault cleanup on cross-group vault moves).
+- **Regression Tests:** Added cross-group/same-group `move_item` + desktop `add_items` Rust tests (`phase5_desktop_groups.rs`) and window-targeted `onDragDropEvent` Vitest coverage (`bridge.test.ts`; **110/110** total tests).
+
 ## [2.1.0] - 2026-12-25
 
 Security hardening, Junk Cleaner UX/safety upgrades, Ed25519 signed releases, and documentation accuracy release (`APPX 2.1.0.0`).

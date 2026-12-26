@@ -295,7 +295,12 @@ export interface KapsulApi {
     sendToBottom: () => void;
     getPathForFile: (file: File) => string;
     onNativeFileDrop?: (
-      cb: (ev: { type: 'over' | 'drop' | 'leave'; x: number; y: number; paths: string[] }) => void
+      cb: (ev: {
+        type: 'enter' | 'over' | 'drop' | 'leave';
+        x: number;
+        y: number;
+        paths: string[];
+      }) => void
     ) => () => void;
     onChanged: (cb: (state: DesktopGroupsState) => void) => () => void;
   };

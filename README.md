@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/Kapsul-Setup-2.1.0.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/Kapsul-2.1.0-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-Setup-2.1.1.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-2.1.1-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -57,7 +57,7 @@ No analytics, crash reports, advertising IDs, or personal telemetry. Core featur
 
 ## Development Transparency & Safety
 
-Open-source project built with AI assistance; critical destructive modules (Cleaner, Folder Organizer, Subfolder Manager, Move Executor, Vault Undo/Redo) are native Rust (`crates/kapsul-core`, `crates/kapsul-win32`), manually reviewed, and verified on `windows-latest` CI (**108 passing tests**: 99 Rust + 9 Vitest), including `proptest` security fuzzing, partial-apply/undo rollback suites, real NTFS junction & locked-file tests, and `v1.9.18` Electron `scrypt` vault compatibility fixtures.
+Open-source project built with AI assistance; critical destructive modules (Cleaner, Folder Organizer, Subfolder Manager, Move Executor, Vault Undo/Redo) are native Rust (`crates/kapsul-core`, `crates/kapsul-win32`), manually reviewed, and verified on `windows-latest` CI (**110 passing tests**: 100 Rust + 10 Vitest), including `proptest` security fuzzing, partial-apply/undo rollback suites, real NTFS junction & locked-file tests, and `v1.9.18` Electron `scrypt` vault compatibility fixtures.
 
 - **Signed Updates (`Ed25519`):** Release manifests are signed in CI (`SHA256SUMS.txt.sig`) and verified fail-closed by the built-in updater against the embedded Ed25519 public key before trusting any binary SHA-256 hash.
 - **Path, 8.3 & Reparse Guards:** Blocks `\\?\`/`\\.\` prefixes, 8.3 short-path aliases (`GetLongPathNameW` + ancestor expansion), trailing dots/spaces, system roots, `.git`, symlinks, and NTFS junctions. Windows subdirectory traversal is strictly allowlisted to `Temp`, `Logs\CBS`, and `Logs\DISM` only.
@@ -77,7 +77,7 @@ Measured on Windows 11 Pro Build 26300 x64 across the Rust host and **every** de
 | **Main Window Open (Groups off)** | **120.12 MB** Private WS (`314.14 MB` commit / `447.83 MB` WS) | `7` processes incl. **6** `msedgewebview2.exe` (`91.75 MB` PrivWS); reclaimed 30 s after closing to tray. |
 | **Main Window + Overlay (2 groups)** | **177.86 MB** Private WS (`525.27 MB` commit / `587.23 MB` WS) | `8` processes incl. **7** `msedgewebview2.exe` (`147.80 MB` PrivWS, 2 renderers). |
 | **Release Binaries** | **~3.3 MB** Setup · **~9.6 MB** Portable · **~4.2 MB** Store `.appx` | Exact CI artifact sizes &amp; hashes published in each release's `SHA256SUMS.txt` (`lto="thin"`, `opt-level="s"`, `strip=true`). |
-| **Frontend Bundles** | **109.15 kB** main (`33.46 kB` gzip) · **81.76 kB** `#overlay` (`24.22 kB` gzip) | `v2.1.0` build; lazy-loaded tabs/modals and decoupled overlay entry. |
+| **Frontend Bundles** | **109.15 kB** main (`33.46 kB` gzip) · **84.96 kB** `#overlay` (`25.01 kB` gzip) | `v2.1.1` build; lazy-loaded tabs/modals and decoupled overlay entry. |
 
 ---
 
@@ -144,14 +144,14 @@ Screenshots adapt to your GitHub theme (Dark/Light). Toggle the preview under ea
 
 ---
 
-## Download (`v2.1.0`)
+## Download (`v2.1.1`)
 
 | Option | Link |
 | :--- | :--- |
 | **Microsoft Store** | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) (`winget install 9NHKP673L85Z`) |
-| **Windows Installer** | [Kapsul-Setup-2.1.0.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/Kapsul-Setup-2.1.0.exe) |
-| **Portable** | [Kapsul-2.1.0-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/Kapsul-2.1.0-Portable.exe) |
-| **Checksums &amp; Signature** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/SHA256SUMS.txt) · [SHA256SUMS.txt.sig](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.0/SHA256SUMS.txt.sig) |
+| **Windows Installer** | [Kapsul-Setup-2.1.1.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-Setup-2.1.1.exe) |
+| **Portable** | [Kapsul-2.1.1-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-2.1.1-Portable.exe) |
+| **Checksums &amp; Signature** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/SHA256SUMS.txt) · [SHA256SUMS.txt.sig](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/SHA256SUMS.txt.sig) |
 
 ---
 
@@ -172,10 +172,10 @@ npm start
 | :--- | :--- |
 | `npm run dev:tauri` | Dev mode (Vite + Tauri v2) |
 | `npm run typecheck` | TypeScript check |
-| `npm test` | Vitest tests (`9`) |
+| `npm test` | Vitest tests (`10`) |
 | `npm run build` | Production frontend bundle (`dist/`) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Rust lint (0 warnings) |
-| `cargo test --workspace` | Rust tests (`99`) |
+| `cargo test --workspace` | Rust tests (`100`) |
 | `npm run dist:release` | Portable `.exe`, NSIS Setup (if `cargo-tauri` installed), Store `.appx`, `SHA256SUMS.txt` |
 | `npm run dist:msix` | Unsigned Store `.appx` via `MakeAppx.exe` |
 

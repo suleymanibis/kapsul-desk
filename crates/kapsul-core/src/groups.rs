@@ -1688,6 +1688,7 @@ impl DesktopGroupManager {
                         resolve_non_colliding_path(&dst_vault, file_name, moved_item.is_directory);
                     if move_entry_safely(src_path, &dest).is_ok() {
                         moved_item.current_path = dest.to_string_lossy().into_owned();
+                        let _ = fs::remove_dir(vault_root.join(from_group_id));
                     }
                 }
 

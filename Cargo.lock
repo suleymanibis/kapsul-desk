@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "kapsul-core"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2161,7 +2161,7 @@ dependencies = [
 
 [[package]]
 name = "kapsul-desk"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -2185,7 +2185,7 @@ dependencies = [
 
 [[package]]
 name = "kapsul-win32"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",

@@ -1,12 +1,12 @@
 # RUST_PLAN.md — Kapsül Rust Geçiş Özeti (Tamamlandı)
 
-> **Durum:** **Tamamlandı (`v2.1.0` kararlı sürüm yayında).** Faz 0–8 geçişi `feat/rust-migration` dalında tamamlanıp `main` dalına birleştirildi; Electron tamamen kaldırıldı.  
+> **Durum:** **Tamamlandı (`v2.1.1` kararlı sürüm yayında).** Faz 0–8 geçişi `feat/rust-migration` dalında tamamlanıp `main` dalına birleştirildi; Electron tamamen kaldırıldı.  
 > **Yedek:** Eski Electron geçmişi (22 tag ve Store varlıkları dahil) `suleymanibis/kapsul-desk-backup` özel reposunda korunur.
 
 ## Neden Tauri v2 + Native Rust?
 - **UI %100 korundu:** 27 React 19 bileşeni, monokrom Dark/Light tema ve 6 dil (`en`, `tr`, `de`, `es`, `fr`, `pt`) sıfır görsel yeniden yazımla taşındı.
 - **Sıfır dış süreç:** Eski Electron/Node servisleri, PowerShell 5.1, `reg.exe`, `tasklist` ve runtime C# DLL yardımcıları (`kapsul-fg-v1.dll`, `DesktopWindowBridge`) tamamen saf Rust (`windows` crate) ile değiştirildi.
-- **Kaynak kazancı:** Portable `.exe` ~110 MB → **9.69 MB** (`v2.1.0`), Store `.appx` → **4.24 MB** (`2.1.0.0`), `--autostart` boşta RAM **3.24 MB** PrivWS (`0` WebView2; Overlay aktif **82.35 MB**, Ana Pencere **120.12 MB**, Ana Pencere + Overlay **177.86 MB** PrivWS, tüm `msedgewebview2.exe` alt süreçleri dahil).
+- **Kaynak kazancı:** Portable `.exe` ~110 MB → **9.69 MB** (`v2.1.1`), Store `.appx` → **4.24 MB** (`2.1.1.0`), `--autostart` boşta RAM **3.24 MB** PrivWS (`0` WebView2; Overlay aktif **82.35 MB**, Ana Pencere **120.12 MB**, Ana Pencere + Overlay **177.86 MB** PrivWS, tüm `msedgewebview2.exe` alt süreçleri dahil).
 - **WebView2 modu:** Evergreen Bootstrapper (`downloadBootstrapper`).
 
 ## Korunan Sözleşmeler
@@ -34,7 +34,7 @@
 - **Faz 7 (Doğrulama & Benchmark — `v2.0.0-alpha`):** `clippy -D warnings` 0 uyarı, 64 Rust testi, 0 PowerShell/`reg.exe`/`tasklist`/C# DLL, Portable `9.42 MB`, APPX `4.10 MB`.
 - **Faz 8 (Electron Temizliği & Cutover):** `electron/`, `tsconfig.electron.json`, `Kapsul-Baslat.bat`, Electron bağımlılıkları silindi; CI/Release/Store workflow'ları ve tüm belgeler Rust/Tauri v2'ye geçirildi (`v2.0.1` ile kararlı yayına alındı).
 
-## `v2.1.0` Son Doğrulama Rakamları
-- **Testler:** **108/108** (`99` Rust: 80 `kapsul-core` [incl. `proptest` fuzzing, rollback, `v1.9.18` scrypt vault, Ed25519 E2E] + 17 `kapsul-win32` + 2 `kapsul-desk`; `9` Vitest).
-- **Paketler:** `Kapsul-2.1.0-Portable.exe` **9.69 MB** (`10,163,712` B) · `Kapsul-2.1.0-Store.appx` **4.24 MB** (`4,447,109` B, `2.1.0.0`).
-- **Öne çıkanlar (`v2.1.0`):** Fail-closed Ed25519 imza doğrulaması (`SHA256SUMS.txt.sig` + `scripts/sign-release.mjs` CI imzalama), `GetLongPathNameW` 8.3 kısa yol koruması, yalnızca `Temp`/`Logs\CBS`/`Logs\DISM` ile daraltılmış Windows iç tarama izin listesi, `UserTemp`/`WindowsTemp` için varsayılan 1 saatlik güvenlik tamponu + isteğe bağlı `includeRecentTemp` agresif seçeneği, Temp Geri Dönüşüm Kutusu satır içi uyarısı, 6 dil senkronizasyonu ve `docs/OVERLAY_TEST_MATRIX.md`.
+## `v2.1.1` Son Doğrulama Rakamları
+- **Testler:** **110/110** (`100` Rust: 81 `kapsul-core` [incl. `proptest` fuzzing, rollback, `v1.9.18` scrypt vault, Ed25519 E2E, gruplar arası DnD] + 17 `kapsul-win32` + 2 `kapsul-desk`; `10` Vitest).
+- **Paketler:** `Kapsul-2.1.1-Portable.exe` **9.69 MB** (`10,165,248` B) · `Kapsul-2.1.1-Store.appx` **4.24 MB** (`4,448,346` B, `2.1.1.0`).
+- **Öne çıkanlar (`v2.1.1`):** Masaüstü/Explorer → Kapsül grubu sürükle-bırak onarımı (pencere hedefli Tauri v2 `WebviewWindow.onDragDropEvent` + `tauri://drag-enter|over|drop|leave` + `displayGroups` eşlemesi) ve gruplar arası / grup içi / masaüstüne çıkarma öğe sürükle-bırak geçişi (WebView2 native `IDropTarget` uyumlu Pointer Events + `setInteractiveMode(true)` + kayan hayalet önizleme).

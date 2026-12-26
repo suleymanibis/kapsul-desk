@@ -97,15 +97,84 @@ describe('Tauri kapsulBridge adapter', () => {
     dispose();
     expect(unlisten).toHaveBeenCalledTimes(1);
 
-    // Native Tauri OS drag-drop listener registers all 3 events and cleans up
+    // Native Tauri OS drag-drop fallback registers all 4 drag events and cleans up
     const dropCb = vi.fn();
     const disposeDrop = api.groups.onNativeFileDrop?.(dropCb);
     await Promise.resolve();
+    expect(listen).toHaveBeenCalledWith('tauri://drag-enter', expect.any(Function));
     expect(listen).toHaveBeenCalledWith('tauri://drag-over', expect.any(Function));
     expect(listen).toHaveBeenCalledWith('tauri://drag-drop', expect.any(Function));
     expect(listen).toHaveBeenCalledWith('tauri://drag-leave', expect.any(Function));
     disposeDrop?.();
-    expect(unlisten).toHaveBeenCalledTimes(4);
+    expect(unlisten).toHaveBeenCalledTimes(5);
+  });
+
+  it('uses WebviewWindow.onDragDropEvent for window-targeted Tauri v2 file drops', async () => {
+    const invoke = vi.fn(async () => undefined);
+    const unlistenDrop = vi.fn();
+    let registeredHandler:
+      | ((ev: {
+          event: string;
+          id: number;
+          payload: {
+            type: 'enter' | 'over' | 'drop' | 'leave';
+            paths?: string[];
+            position?: { x: number; y: number };
+          };
+        }) => void)
+      | null = null;
+    const onDragDropEvent = vi.fn(async (handler) => {
+      registeredHandler = handler;
+      return unlistenDrop;
+    });
+
+    const api = createTauriKapsulApi({
+      core: { invoke: invoke as TauriGlobalApi['core']['invoke'] },
+      webviewWindow: {
+        getCurrentWebviewWindow: () => ({
+          label: 'overlay',
+          onDragDropEvent,
+        }),
+      },
+    });
+
+    const received: Array<{ type: string; x: number; y: number; paths: string[] }> = [];
+    const dispose = api.groups.onNativeFileDrop?.((ev) => received.push(ev));
+    await Promise.resolve();
+
+    expect(onDragDropEvent).toHaveBeenCalledTimes(1);
+    expect(registeredHandler).not.toBeNull();
+
+    registeredHandler?.({
+      event: 'tauri://drag-enter',
+      id: 1,
+      payload: { type: 'enter', paths: ['C:\\Users\\u\\Desktop\\app.lnk'], position: { x: 120, y: 80 } },
+    });
+    registeredHandler?.({
+      event: 'tauri://drag-over',
+      id: 2,
+      payload: { type: 'over', position: { x: 130, y: 90 } },
+    });
+    registeredHandler?.({
+      event: 'tauri://drag-drop',
+      id: 3,
+      payload: { type: 'drop', paths: ['C:\\Users\\u\\Desktop\\app.lnk'], position: { x: 130, y: 90 } },
+    });
+    registeredHandler?.({
+      event: 'tauri://drag-leave',
+      id: 4,
+      payload: { type: 'leave' },
+    });
+
+    expect(received).toEqual([
+      { type: 'enter', x: 120, y: 80, paths: ['C:\\Users\\u\\Desktop\\app.lnk'] },
+      { type: 'over', x: 130, y: 90, paths: [] },
+      { type: 'drop', x: 130, y: 90, paths: ['C:\\Users\\u\\Desktop\\app.lnk'] },
+      { type: 'leave', x: 0, y: 0, paths: [] },
+    ]);
+
+    dispose?.();
+    expect(unlistenDrop).toHaveBeenCalledTimes(1);
   });
 
   it('propagates Tauri backend errors directly without swallowing failures', async () => {

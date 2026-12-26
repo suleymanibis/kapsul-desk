@@ -39,7 +39,7 @@ f378e98d7e508c70a7184c470ff4e27c27eef8ed85acd0c39a41295e87798f86
 1. Verify the file's SHA-256 hash against `SHA256SUMS.txt` on the matching [GitHub Release](https://github.com/suleymanibis/kapsul-desk/releases):
 
 ```powershell
-Get-FileHash .\Kapsul-2.1.0-Portable.exe -Algorithm SHA256
+Get-FileHash .\Kapsul-2.1.1-Portable.exe -Algorithm SHA256
 ```
 
 2. Verify `SHA256SUMS.txt.sig` (base64 Ed25519 signature over raw `SHA256SUMS.txt` bytes) with Node.js 22+:

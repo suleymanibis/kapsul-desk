@@ -4251,6 +4251,8 @@ body.kapsul-overlay-mode #root {
   background: transparent;
   color: #f4f4f5;
   cursor: pointer;
+  user-select: none;
+  touch-action: none;
   animation: dgItemPopIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
   transition:
     background 0.12s ease,
@@ -4308,6 +4310,62 @@ body.kapsul-overlay-mode #root {
   opacity: 0 !important;
   transform: scale(0.75) !important;
   pointer-events: none;
+}
+
+.dg-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 6px 10px 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(14, 14, 18, 0.92);
+  color: #f4f4f5;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  user-select: none;
+}
+
+.dg-drag-ghost-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dg-drag-ghost-icon img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.dg-drag-ghost-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.dg-drag-ghost-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #f4f4f5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dg-drag-ghost-badge {
+  font-size: 10px;
+  color: #a1a1aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dg-item-glyph {

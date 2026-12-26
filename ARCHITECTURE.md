@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Kapsül Mimari Haritası
 
-## Klasör Yapısı (`v2.1.0`)
+## Klasör Yapısı (`v2.1.1`)
 ```text
 kapsul-desk/
 ├─ Cargo.toml              # Rust workspace kökü (thin-LTO, opt-level="s", strip)
@@ -13,7 +13,7 @@ kapsul-desk/
 ├─ build/                  # icon.ico, icon.png, cover.png, installer.nsh, appx/
 ├─ docs/                   # OVERLAY_TEST_MATRIX.md
 ├─ scripts/                # build-release.ps1, build-msix.ps1, sign-release.mjs, store-publish.mjs
-├─ tests/                  # Vitest (core.test.ts, bridge.test.ts — 9 test)
+├─ tests/                  # Vitest (core.test.ts, bridge.test.ts — 10 test)
 └─ .ai/                    # GEMINI.md, STATE.md, skills/
 ```
 
@@ -30,8 +30,8 @@ kapsul-desk/
   - Sistem ve dosya: `notifications.rs` (`Shell_NotifyIconW` `NIF_INFO`), `paths.rs`, `shell_links.rs` (COM `IShellLinkW`, AUMID), `store_identity.rs` (MSIX, `ShellExecuteW`), `system_info.rs`, `file_ops.rs` (`resolve_long_path_win32`, `SHFileOperationW`, `MoveFileExW`), `registry_cleaner.rs`, `process_list.rs`.
 - **`src-tauri/src/`:** `main.rs`, `lib.rs`, `state.rs` (`ActiveJobGuard`), `tray.rs` (6 dilli tepsi), `windows.rs` (30 sn idle WebView2 yok etme, `--autostart`, `--spike`, `--apply-portable-update`), `ipc/{apps,cleaner,desktop,folder,updater}.rs`, `services/{anti_scramble,desktop_watcher,folder_watcher,updater,uptime_service,usage_service,weather,winget}.rs`.
 - **`shared/`:** `types.ts`, `kapsulApi.ts`, `categories.ts`, `groupAppearance.ts`, `groupLayoutEngine.ts`, `groupTemplates.ts`, `zonePatterns.ts`, `appHelpers.ts`, `wingetMatch.ts`.
-- **`src/`:** `App.tsx` (lazy-loaded sekmeler/modallar), `bridge/kapsulBridge.ts` (`window.kapsul`, 25 ad alanı + `tauri://drag-drop`), 27 bileşen (`src/components/`), `i18n/` (`en`, `tr`, `de`, `es`, `fr`, `pt`), `styles/index.css`, `utils/format.ts`.
-- **Testler:** `108` test (`99` Rust: 80 `kapsul-core` [incl. `proptest` fuzzing, rollback, `v1.9.18` scrypt vault, Ed25519 E2E] + 17 `kapsul-win32` + 2 `kapsul-desk`; `9` Vitest: 7 `core.test.ts` + 2 `bridge.test.ts`).
+- **`src/`:** `App.tsx` (lazy-loaded sekmeler/modallar), `bridge/kapsulBridge.ts` (`window.kapsul`, 25 ad alanı + pencere hedefli `onDragDropEvent`), 27 bileşen (`src/components/`), `i18n/` (`en`, `tr`, `de`, `es`, `fr`, `pt`), `styles/index.css`, `utils/format.ts`.
+- **Testler:** `110` test (`100` Rust: 81 `kapsul-core` [incl. `proptest` fuzzing, rollback, `v1.9.18` scrypt vault, Ed25519 E2E, gruplar arası DnD] + 17 `kapsul-win32` + 2 `kapsul-desk`; `10` Vitest: 7 `core.test.ts` + 3 `bridge.test.ts`).
 
 ## Veri Modeli (`%APPDATA%\kapsul-desk\kapsul-state\state.json`)
 - `settings: AppSettings` — dil (varsayılan `en`), tema (`dark|light|system`), izleyiciler, anti-scramble, grup ve uptime ayarları, `autoCheckUpdates` (varsayılan `false`), `updateCheckPrompted`, `onboardingCompleted`.

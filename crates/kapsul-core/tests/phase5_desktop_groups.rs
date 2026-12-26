@@ -748,3 +748,125 @@ fn zones_planner_desktop_organizer_and_system_icon_visibility() {
     };
     assert_eq!(patch.appearance.blur_enabled, Some(false));
 }
+
+#[test]
+fn desktop_drop_add_items_and_cross_group_and_same_group_move_item() {
+    let dir = tempdir().unwrap();
+    let desktop_dir = dir.path().join("Desktop");
+    let other_dir = dir.path().join("Documents");
+    fs::create_dir_all(&desktop_dir).unwrap();
+    fs::create_dir_all(&other_dir).unwrap();
+
+    let code_file = desktop_dir.join("main.rs");
+    let tool_file = desktop_dir.join("tool.txt");
+    let ref_file = other_dir.join("spec.pdf");
+    fs::write(&code_file, b"fn main() {}").unwrap();
+    fs::write(&tool_file, b"tool").unwrap();
+    fs::write(&ref_file, b"%PDF").unwrap();
+
+    let storage = Arc::new(StorageManager::new(dir.path().to_path_buf()));
+    let mgr = DesktopGroupManager::new(storage);
+    let wa = default_work_area();
+
+    let g_code = mgr
+        .create_group(
+            CreateDesktopGroupParams {
+                title: Some("Kodlama".into()),
+                ..Default::default()
+            },
+            wa,
+            AppLanguage::Tr,
+        )
+        .unwrap()
+        .group;
+    let g_other = mgr
+        .create_group(
+            CreateDesktopGroupParams {
+                title: Some("Araçlar".into()),
+                ..Default::default()
+            },
+            wa,
+            AppLanguage::Tr,
+        )
+        .unwrap()
+        .group;
+
+    // Collapse target group to verify dropping/moving into it expands it
+    let _ = mgr
+        .update_group(
+            &g_other.id,
+            DesktopGroupUpdatePatch {
+                collapsed: Some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+
+    // 1. Add items from Desktop (vaulted) and Documents (reference) into Kodlama
+    let add_out = mgr
+        .add_items(
+            &g_code.id,
+            &[
+                code_file.to_string_lossy().into_owned(),
+                tool_file.to_string_lossy().into_owned(),
+                ref_file.to_string_lossy().into_owned(),
+            ],
+            &desktop_dir,
+            None,
+            true,
+            true,
+        )
+        .unwrap();
+    assert_eq!(add_out.added_count, 3);
+    assert!(!code_file.exists(), "desktop file vaulted into Kodlama");
+    assert!(ref_file.exists(), "non-desktop file stays as reference");
+
+    let code_item_id = add_out
+        .added_items
+        .iter()
+        .find(|i| i.name == "main.rs")
+        .unwrap()
+        .id
+        .clone();
+    let ref_item_id = add_out
+        .added_items
+        .iter()
+        .find(|i| i.name == "spec.pdf")
+        .unwrap()
+        .id
+        .clone();
+
+    // 2. Move vaulted item from Kodlama -> Araçlar (cross-group drag-and-drop)
+    let after_cross = mgr
+        .move_item(&g_code.id, &g_other.id, &code_item_id, Some(0))
+        .unwrap();
+    let src_after = after_cross.iter().find(|g| g.id == g_code.id).unwrap();
+    let dst_after = after_cross.iter().find(|g| g.id == g_other.id).unwrap();
+    assert_eq!(src_after.items.len(), 2);
+    assert_eq!(dst_after.items.len(), 1);
+    assert!(!dst_after.collapsed, "target group expands on cross-group drop");
+    assert_eq!(dst_after.items[0].id, code_item_id);
+    assert!(
+        dst_after.items[0].current_path.contains(&g_other.id),
+        "vaulted file physically moved to target group's vault folder"
+    );
+    assert!(std::path::Path::new(&dst_after.items[0].current_path).exists());
+
+    // 3. Move reference item from Kodlama -> Araçlar at slot 1
+    let after_ref_cross = mgr
+        .move_item(&g_code.id, &g_other.id, &ref_item_id, Some(1))
+        .unwrap();
+    let dst_after2 = after_ref_cross.iter().find(|g| g.id == g_other.id).unwrap();
+    assert_eq!(dst_after2.items.len(), 2);
+    assert_eq!(dst_after2.items[0].id, code_item_id);
+    assert_eq!(dst_after2.items[1].id, ref_item_id);
+
+    // 4. Same-group reorder inside Araçlar: move spec.pdf (idx 1) to idx 0
+    let after_reorder = mgr
+        .move_item(&g_other.id, &g_other.id, &ref_item_id, Some(0))
+        .unwrap();
+    let dst_reordered = after_reorder.iter().find(|g| g.id == g_other.id).unwrap();
+    assert_eq!(dst_reordered.items[0].id, ref_item_id);
+    assert_eq!(dst_reordered.items[1].id, code_item_id);
+}

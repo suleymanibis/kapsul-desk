@@ -6,6 +6,23 @@ export interface TauriEvent<T> {
   payload: T;
 }
 
+export interface TauriListenOptions {
+  target?: string | { kind: string; label?: string };
+}
+
+export interface TauriDragDropEventPayload {
+  type: 'enter' | 'over' | 'drop' | 'leave';
+  paths?: string[];
+  position?: { x: number; y: number };
+}
+
+export interface TauriWebviewWindowLike {
+  label?: string;
+  onDragDropEvent?: (
+    handler: (event: TauriEvent<TauriDragDropEventPayload>) => void
+  ) => Promise<() => void>;
+}
+
 export interface TauriGlobalApi {
   core: {
     invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -13,21 +30,40 @@ export interface TauriGlobalApi {
   event?: {
     listen: <T = unknown>(
       event: string,
-      handler: (event: TauriEvent<T>) => void
+      handler: (event: TauriEvent<T>) => void,
+      options?: TauriListenOptions
     ) => Promise<() => void>;
+  };
+  webviewWindow?: {
+    getCurrentWebviewWindow?: () => TauriWebviewWindowLike;
   };
 }
 
 declare global {
   interface Window {
     __TAURI__?: TauriGlobalApi;
+    __TAURI_INTERNALS__?: {
+      metadata?: {
+        currentWindow?: { label?: string };
+        currentWebview?: { label?: string };
+      };
+    };
   }
+}
+
+function getCurrentTauriWindowLabel(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (
+    window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label ??
+    window.__TAURI_INTERNALS__?.metadata?.currentWebview?.label
+  );
 }
 
 function listenTauriEvent<T>(
   tauri: TauriGlobalApi,
   eventName: string,
-  cb: (payload: T) => void
+  cb: (payload: T) => void,
+  options?: TauriListenOptions
 ): () => void {
   const listen = tauri.event?.listen;
   if (!listen) {
@@ -35,11 +71,18 @@ function listenTauriEvent<T>(
   }
   let disposed = false;
   let unlistenFn: (() => void) | null = null;
-  void listen<T>(eventName, (ev) => {
-    if (!disposed) {
-      cb(ev.payload);
-    }
-  })
+  const register = options
+    ? listen<T>(eventName, (ev) => {
+        if (!disposed) {
+          cb(ev.payload);
+        }
+      }, options)
+    : listen<T>(eventName, (ev) => {
+        if (!disposed) {
+          cb(ev.payload);
+        }
+      });
+  void register
     .then((unlisten) => {
       if (disposed) {
         unlisten();
@@ -194,27 +237,104 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
         return typeof withPath.path === 'string' ? withPath.path : '';
       },
       onNativeFileDrop: (cb) => {
+        // Primary path: Tauri v2 WebviewWindow.onDragDropEvent automatically subscribes with
+        // `{ target: { kind: 'WebviewWindow', label } }`, which is required because Tauri emits
+        // `tauri://drag-*` via `emit_to(EventTarget::AnyLabel)` (untargeted `EventTarget::Any`
+        // listeners never receive window-targeted drag-drop events).
+        const currentWin = tauri.webviewWindow?.getCurrentWebviewWindow?.();
+        if (currentWin?.onDragDropEvent) {
+          let disposed = false;
+          let unlistenFn: (() => void) | null = null;
+          void currentWin
+            .onDragDropEvent((ev) => {
+              if (disposed) return;
+              const p = ev.payload;
+              if (!p) return;
+              if (p.type === 'leave') {
+                cb({ type: 'leave', x: 0, y: 0, paths: [] });
+                return;
+              }
+              cb({
+                type: p.type,
+                x: p.position?.x ?? 0,
+                y: p.position?.y ?? 0,
+                paths: p.paths ?? [],
+              });
+            })
+            .then((unlisten) => {
+              if (disposed) {
+                unlisten();
+              } else {
+                unlistenFn = unlisten;
+              }
+            })
+            .catch(() => {
+              // Ignore listener registration errors if window is closing
+            });
+
+          return () => {
+            disposed = true;
+            if (unlistenFn) {
+              unlistenFn();
+              unlistenFn = null;
+            }
+          };
+        }
+
         type NativeDragPayload = { paths?: string[]; position?: { x: number; y: number } };
-        const u1 = listenTauriEvent<NativeDragPayload>(tauri, 'tauri://drag-over', (p) => {
-          cb({
-            type: 'over',
-            x: p?.position?.x ?? 0,
-            y: p?.position?.y ?? 0,
-            paths: p?.paths ?? [],
-          });
-        });
-        const u2 = listenTauriEvent<NativeDragPayload>(tauri, 'tauri://drag-drop', (p) => {
-          cb({
-            type: 'drop',
-            x: p?.position?.x ?? 0,
-            y: p?.position?.y ?? 0,
-            paths: p?.paths ?? [],
-          });
-        });
-        const u3 = listenTauriEvent<unknown>(tauri, 'tauri://drag-leave', () => {
-          cb({ type: 'leave', x: 0, y: 0, paths: [] });
-        });
+        const label = getCurrentTauriWindowLabel();
+        const opts: TauriListenOptions | undefined = label
+          ? { target: { kind: 'WebviewWindow', label } }
+          : undefined;
+        const u0 = listenTauriEvent<NativeDragPayload>(
+          tauri,
+          'tauri://drag-enter',
+          (p) => {
+            cb({
+              type: 'enter',
+              x: p?.position?.x ?? 0,
+              y: p?.position?.y ?? 0,
+              paths: p?.paths ?? [],
+            });
+          },
+          opts
+        );
+        const u1 = listenTauriEvent<NativeDragPayload>(
+          tauri,
+          'tauri://drag-over',
+          (p) => {
+            cb({
+              type: 'over',
+              x: p?.position?.x ?? 0,
+              y: p?.position?.y ?? 0,
+              paths: p?.paths ?? [],
+            });
+          },
+          opts
+        );
+        const u2 = listenTauriEvent<NativeDragPayload>(
+          tauri,
+          'tauri://drag-drop',
+          (p) => {
+            cb({
+              type: 'drop',
+              x: p?.position?.x ?? 0,
+              y: p?.position?.y ?? 0,
+              paths: p?.paths ?? [],
+            });
+          },
+          opts
+        );
+        const u3 = listenTauriEvent<unknown>(
+          tauri,
+          'tauri://drag-leave',
+          () => {
+            cb({ type: 'leave', x: 0, y: 0, paths: [] });
+          },
+          opts
+        );
         return () => {
+          u0();
           u1();
           u2();
           u3();

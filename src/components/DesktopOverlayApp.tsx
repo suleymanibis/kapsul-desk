@@ -62,7 +62,7 @@ const HEADER_HEIGHT = 36;
 const MIN_WIDTH = 220;
 const MIN_HEIGHT = 150;
 const COLLAPSE_ANIM_MS = 220;
-const INTERNAL_DRAG_MIME = 'application/x-kapsul-group-item';
+const ITEM_DRAG_THRESHOLD_PX = 6;
 
 const UI: Record<
   AppLanguage,
@@ -111,6 +111,7 @@ const UI: Record<
     dropIntoSlot1: string;
     dropAtSlot: (pos: number) => string;
     dropHereSlot: string;
+    dropToDesktop: string;
     emptyDropHint: string;
     resizeTitle: string;
     ctxCustomize: string;
@@ -186,6 +187,7 @@ const UI: Record<
     dropIntoSlot1: '1. sıraya eklemek için bırak',
     dropAtSlot: (pos) => `${pos}. sıraya yerleştirmek için bırak`,
     dropHereSlot: 'Buraya bırak',
+    dropToDesktop: 'Masaüstüne bırak',
     emptyDropHint: 'Uygulama, dosya veya klasör sürükleyip bırak',
     resizeTitle: 'Boyutlandır',
     ctxCustomize: 'Özelleştir',
@@ -266,6 +268,7 @@ const UI: Record<
     dropIntoSlot1: 'Drop to add into slot #1',
     dropAtSlot: (pos) => `Drop to place in slot #${pos}`,
     dropHereSlot: 'Drop here',
+    dropToDesktop: 'Return to Desktop',
     emptyDropHint: 'Drag apps, files or folders here',
     resizeTitle: 'Resize',
     ctxCustomize: 'Customize',
@@ -346,6 +349,7 @@ const UI: Record<
     dropIntoSlot1: 'Ablegen für Platz #1',
     dropAtSlot: (pos) => `Ablegen für Platz #${pos}`,
     dropHereSlot: 'Hier ablegen',
+    dropToDesktop: 'Auf Desktop ablegen',
     emptyDropHint: 'Apps, Dateien oder Ordner hierher ziehen',
     resizeTitle: 'Größe ändern',
     ctxCustomize: 'Anpassen',
@@ -426,6 +430,7 @@ const UI: Record<
     dropIntoSlot1: 'Suelta para añadir en la posición #1',
     dropAtSlot: (pos) => `Suelta para colocar en la posición #${pos}`,
     dropHereSlot: 'Soltar aquí',
+    dropToDesktop: 'Devolver al escritorio',
     emptyDropHint: 'Arrastra apps, archivos o carpetas aquí',
     resizeTitle: 'Redimensionar',
     ctxCustomize: 'Personalizar',
@@ -506,6 +511,7 @@ const UI: Record<
     dropIntoSlot1: 'Déposer pour ajouter en position #1',
     dropAtSlot: (pos) => `Déposer en position #${pos}`,
     dropHereSlot: 'Déposer ici',
+    dropToDesktop: 'Remettre sur le bureau',
     emptyDropHint: 'Glissez des applications, fichiers ou dossiers ici',
     resizeTitle: 'Redimensionner',
     ctxCustomize: 'Personnaliser',
@@ -586,6 +592,7 @@ const UI: Record<
     dropIntoSlot1: 'Solte para adicionar na posição #1',
     dropAtSlot: (pos) => `Solte para colocar na posição #${pos}`,
     dropHereSlot: 'Soltar aqui',
+    dropToDesktop: 'Devolver à Área de Trabalho',
     emptyDropHint: 'Arraste aplicativos, arquivos ou pastas aqui',
     resizeTitle: 'Redimensionar',
     ctxCustomize: 'Personalizar',
@@ -704,6 +711,19 @@ interface DragInteraction {
   curH: number;
 }
 
+interface ItemDragState {
+  fromGroupId: string;
+  item: DesktopGroupItem;
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+  active: boolean;
+  targetGroupId: string | null;
+  targetGroupTitle: string | null;
+  overAnyGroup: boolean;
+}
+
 interface ItemContextMenuState {
   groupId: string;
   item: DesktopGroupItem;
@@ -759,6 +779,9 @@ export function DesktopOverlayApp() {
   const [wallpaperInfo, setWallpaperInfo] = useState<ActiveWallpaperInfo | null>(null);
   const [dropHighlightGroupId, setDropHighlightGroupId] = useState<string | null>(null);
   const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
+  const [itemDrag, setItemDrag] = useState<ItemDragState | null>(null);
+  const itemDragRef = useRef<ItemDragState | null>(null);
+  itemDragRef.current = itemDrag;
   const [dropSlot, setDropSlot] = useState<{ groupId: string; index: number; isExternal?: boolean } | null>(null);
   const [closingGroupIds, setClosingGroupIds] = useState<Set<string>>(new Set());
   const [removingItemIds, setRemovingItemIds] = useState<Set<string>>(new Set());
@@ -766,8 +789,9 @@ export function DesktopOverlayApp() {
   const [groupMenu, setGroupMenu] = useState<GroupContextMenuState | null>(null);
   const [workAreaHint, setWorkAreaHint] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
 
-  const internalDropHandledRef = useRef(false);
-  const dragCancelledByKeyRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
+  const dragCaptureRef = useRef<{ el: HTMLElement; pointerId: number } | null>(null);
+  const nativeDragPathsRef = useRef<string[]>([]);
   const colorCommitTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -804,51 +828,50 @@ export function DesktopOverlayApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Track Escape key during internal item drag so pressing Escape never ejects item to Desktop
-  useEffect(() => {
-    if (!draggingItemId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        dragCancelledByKeyRef.current = true;
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draggingItemId]);
-
   // Track previous rects so Win32 SetWindowRgn never clips roll-up or elastic reflow mid-animation
   const prevRectsRef = useRef<Map<string, DesktopGroupRect>>(new Map());
   const regionDelayTimerRef = useRef<number | null>(null);
-  const groupsLatestRef = useRef<DesktopGroupWindow[]>([]);
-  groupsLatestRef.current = groups;
+  const displayGroupsRef = useRef<DesktopGroupWindow[]>([]);
 
-  // Native Tauri v2 OS drag-and-drop bridge for adding Windows Explorer files/folders into Desktop Groups
+  // Native Tauri v2 OS drag-and-drop bridge for adding Windows Explorer / Desktop files into Desktop Groups
   useEffect(() => {
     const sub = window.kapsul?.groups?.onNativeFileDrop;
     if (!sub) return;
     return sub((ev) => {
       if (ev.type === 'leave') {
+        nativeDragPathsRef.current = [];
         setDropHighlightGroupId(null);
         setDropSlot(null);
         return;
       }
+      if (ev.type === 'enter' && ev.paths.length > 0) {
+        nativeDragPathsRef.current = ev.paths;
+      }
       const dpr = window.devicePixelRatio || 1;
       const dipX = ev.x / dpr;
       const dipY = ev.y / dpr;
-      const hit = groupsLatestRef.current.find((g) => {
-        if (g.kind === 'todo' || g.kind === 'weather' || g.isPasswordLocked) return false;
+      const rendered = displayGroupsRef.current;
+      let hit: DesktopGroupWindow | undefined;
+      for (let i = rendered.length - 1; i >= 0; i--) {
+        const g = rendered[i];
+        if (g.kind === 'todo' || g.kind === 'weather' || g.isPasswordLocked) continue;
         const effH = g.collapsed ? HEADER_HEIGHT : g.height;
-        return dipX >= g.x && dipX <= g.x + g.width && dipY >= g.y && dipY <= g.y + effH;
-      });
-      if (ev.type === 'over') {
+        if (dipX >= g.x && dipX <= g.x + g.width && dipY >= g.y && dipY <= g.y + effH) {
+          hit = g;
+          break;
+        }
+      }
+      if (ev.type === 'enter' || ev.type === 'over') {
         setDropHighlightGroupId(hit?.id ?? null);
         setDropSlot(hit ? { groupId: hit.id, index: 0, isExternal: true } : null);
         return;
       }
+      const droppedPaths = ev.paths.length > 0 ? ev.paths : nativeDragPathsRef.current;
+      nativeDragPathsRef.current = [];
       setDropHighlightGroupId(null);
       setDropSlot(null);
-      if (hit && ev.paths.length > 0) {
-        void window.kapsul.groups.addItems(hit.id, ev.paths).catch(() => {});
+      if (hit && droppedPaths.length > 0) {
+        void window.kapsul.groups.addItems(hit.id, droppedPaths).catch(() => {});
       }
     });
   }, []);
@@ -1038,9 +1061,13 @@ export function DesktopOverlayApp() {
     });
   }, [groups, interaction, viewport]);
 
+  displayGroupsRef.current = displayGroups;
+
+  const isItemDraggingActive = Boolean(itemDrag?.active);
+
   // Transition-aware Win32 SetWindowRgn sync (unions prev + next rects during 220ms roll-up & reflow glide)
   useEffect(() => {
-    if (interaction) return;
+    if (interaction || isItemDraggingActive) return;
     if (regionDelayTimerRef.current !== null) {
       window.clearTimeout(regionDelayTimerRef.current);
       regionDelayTimerRef.current = null;
@@ -1124,7 +1151,7 @@ export function DesktopOverlayApp() {
         regionDelayTimerRef.current = null;
       }
     };
-  }, [displayGroups, interaction, itemMenu, groupMenu]);
+  }, [displayGroups, interaction, isItemDraggingActive, itemMenu, groupMenu]);
 
   // Close context menus on Escape or outside click
   useEffect(() => {
@@ -1456,66 +1483,277 @@ export function DesktopOverlayApp() {
     }, 150);
   };
 
-  const handleGroupDragOver = (e: React.DragEvent, groupId: string) => {
-    const target = groupsRef.current.find((g) => g.id === groupId);
-    if (!target || target.isPasswordLocked || target.kind === 'todo' || target.kind === 'weather') return;
-    e.preventDefault();
-    const isInternal = e.dataTransfer.types.includes(INTERNAL_DRAG_MIME);
-    e.dataTransfer.dropEffect = isInternal ? 'move' : 'copy';
-    if (dropHighlightGroupId !== groupId) {
-      setDropHighlightGroupId(groupId);
-    }
-    // When hovering empty area of the group body, preview landing at the end of the group
-    if (!dropSlot || dropSlot.groupId !== groupId) {
-      const endIdx = isInternal ? target.items.length : 0;
-      setDropSlot({ groupId, index: endIdx, isExternal: !isInternal });
-    }
-  };
+  const computePointerDropTarget = useCallback(
+    (
+      clientX: number,
+      clientY: number
+    ): {
+      overAnyGroup: boolean;
+      targetGroup: DesktopGroupWindow | null;
+      targetIndex: number | null;
+    } => {
+      const list = displayGroupsRef.current;
+      let anyHit: DesktopGroupWindow | null = null;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const g = list[i];
+        const effH = g.collapsed ? HEADER_HEIGHT : g.height;
+        if (clientX >= g.x && clientX <= g.x + g.width && clientY >= g.y && clientY <= g.y + effH) {
+          anyHit = g;
+          break;
+        }
+      }
+      if (!anyHit) {
+        return { overAnyGroup: false, targetGroup: null, targetIndex: null };
+      }
+      if (anyHit.kind === 'todo' || anyHit.kind === 'weather' || anyHit.isPasswordLocked) {
+        return { overAnyGroup: true, targetGroup: null, targetIndex: null };
+      }
+      if (anyHit.collapsed || anyHit.items.length === 0) {
+        return { overAnyGroup: true, targetGroup: anyHit, targetIndex: 0 };
+      }
 
-  const handleGroupDrop = async (e: React.DragEvent, groupId: string, targetIndex?: number) => {
-    const target = groupsRef.current.find((g) => g.id === groupId);
-    if (!target || target.isPasswordLocked || target.kind === 'todo' || target.kind === 'weather') return;
-    e.preventDefault();
-    e.stopPropagation();
-    const fallbackIdx =
-      dropSlot && dropSlot.groupId === groupId ? dropSlot.index : target.items.length;
-    setDropHighlightGroupId(null);
-    setDropSlot(null);
-    setDraggingItemId(null);
+      const escapedId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(anyHit.id)
+          : anyHit.id.replace(/["\\]/g, '\\$&');
+      const sectionEl = document.querySelector<HTMLElement>(
+        `section.dg-window[data-group-id="${escapedId}"]`
+      );
+      if (!sectionEl) {
+        return { overAnyGroup: true, targetGroup: anyHit, targetIndex: anyHit.items.length };
+      }
+      const itemEls = Array.from(
+        sectionEl.querySelectorAll<HTMLElement>('.dg-item[data-item-index]')
+      );
+      if (itemEls.length === 0) {
+        return { overAnyGroup: true, targetGroup: anyHit, targetIndex: 0 };
+      }
 
-    const internalRaw = e.dataTransfer.getData(INTERNAL_DRAG_MIME);
-    if (internalRaw) {
-      try {
-        const parsed = JSON.parse(internalRaw) as { fromGroupId: string; itemId: string };
-        if (parsed.fromGroupId && parsed.itemId) {
-          internalDropHandledRef.current = true;
-          const resolvedIdx = targetIndex ?? fallbackIdx;
-          // If the user manually reorders a sorted group, switch to manual order so the new slot sticks
-          if (resolveGroupAppearance(target).sortOrder !== 'manual') {
-            await window.kapsul.groups.update(groupId, { sortOrder: 'manual' });
+      const appearance = resolveGroupAppearance(anyHit);
+      const isList = appearance.viewMode === 'list';
+
+      for (let i = 0; i < itemEls.length; i++) {
+        const rect = itemEls[i].getBoundingClientRect();
+        if (
+          clientX >= rect.left &&
+          clientX <= rect.right &&
+          clientY >= rect.top &&
+          clientY <= rect.bottom
+        ) {
+          const insertAfter = isList
+            ? clientY > rect.top + rect.height / 2
+            : clientX > rect.left + rect.width / 2;
+          return {
+            overAnyGroup: true,
+            targetGroup: anyHit,
+            targetIndex: insertAfter ? i + 1 : i,
+          };
+        }
+      }
+
+      if (isList) {
+        for (let i = 0; i < itemEls.length; i++) {
+          const rect = itemEls[i].getBoundingClientRect();
+          if (clientY < rect.top + rect.height / 2) {
+            return { overAnyGroup: true, targetGroup: anyHit, targetIndex: i };
+          }
+        }
+        return { overAnyGroup: true, targetGroup: anyHit, targetIndex: itemEls.length };
+      }
+
+      let firstRowTop = Infinity;
+      const rowEntries: Array<{ idx: number; rect: DOMRect }> = [];
+      for (let i = 0; i < itemEls.length; i++) {
+        const rect = itemEls[i].getBoundingClientRect();
+        if (rect.top < firstRowTop) firstRowTop = rect.top;
+        if (clientY >= rect.top - 8 && clientY <= rect.bottom + 8) {
+          rowEntries.push({ idx: i, rect });
+        }
+      }
+      if (rowEntries.length > 0) {
+        for (const entry of rowEntries) {
+          if (clientX < entry.rect.left + entry.rect.width / 2) {
+            return { overAnyGroup: true, targetGroup: anyHit, targetIndex: entry.idx };
+          }
+        }
+        return {
+          overAnyGroup: true,
+          targetGroup: anyHit,
+          targetIndex: rowEntries[rowEntries.length - 1].idx + 1,
+        };
+      }
+      if (clientY < firstRowTop) {
+        return { overAnyGroup: true, targetGroup: anyHit, targetIndex: 0 };
+      }
+      return { overAnyGroup: true, targetGroup: anyHit, targetIndex: itemEls.length };
+    },
+    []
+  );
+
+  // Pointer-based internal item drag-and-drop (works seamlessly alongside Tauri v2's native
+  // Windows OLE IDropTarget, which disables WebView2 HTML5 draggable drops).
+  useEffect(() => {
+    if (!itemDrag) return;
+
+    const clearItemDrag = () => {
+      if (dragCaptureRef.current) {
+        try {
+          dragCaptureRef.current.el.releasePointerCapture(dragCaptureRef.current.pointerId);
+        } catch {
+          // ignore if capture was already released
+        }
+        dragCaptureRef.current = null;
+      }
+      itemDragRef.current = null;
+      setItemDrag(null);
+      setDraggingItemId(null);
+      setDropHighlightGroupId(null);
+      setDropSlot(null);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const cur = itemDragRef.current;
+      if (!cur) return;
+      if (!cur.active) {
+        const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY);
+        if (dist < ITEM_DRAG_THRESHOLD_PX) return;
+        setDraggingItemId(cur.item.id);
+        window.kapsul.groups.setInteractiveMode(true);
+        if (dragCaptureRef.current) {
+          try {
+            dragCaptureRef.current.el.setPointerCapture(dragCaptureRef.current.pointerId);
+          } catch {
+            // ignore if pointer capture is unavailable
+          }
+        }
+      }
+
+      const hit = computePointerDropTarget(e.clientX, e.clientY);
+      if (hit.targetGroup && hit.targetIndex !== null) {
+        setDropHighlightGroupId(hit.targetGroup.id);
+        setDropSlot({
+          groupId: hit.targetGroup.id,
+          index: hit.targetIndex,
+          isExternal: false,
+        });
+      } else {
+        setDropHighlightGroupId(null);
+        setDropSlot(null);
+      }
+
+      const next: ItemDragState = {
+        ...cur,
+        active: true,
+        curX: e.clientX,
+        curY: e.clientY,
+        targetGroupId: hit.targetGroup?.id ?? null,
+        targetGroupTitle: hit.targetGroup?.title ?? null,
+        overAnyGroup: hit.overAnyGroup,
+      };
+      itemDragRef.current = next;
+      setItemDrag(next);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && itemDragRef.current) {
+        e.preventDefault();
+        clearItemDrag();
+      }
+    };
+
+    const onPointerCancel = () => {
+      clearItemDrag();
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const cur = itemDragRef.current;
+      clearItemDrag();
+      if (!cur || !cur.active) return;
+
+      suppressClickUntilRef.current = Date.now() + 250;
+      const hit = computePointerDropTarget(e.clientX, e.clientY);
+
+      if (hit.targetGroup) {
+        const targetGroup = hit.targetGroup;
+        const sameGroup = targetGroup.id === cur.fromGroupId;
+        const targetAppearance = resolveGroupAppearance(targetGroup);
+        const rawSlot = hit.targetIndex ?? targetGroup.items.length;
+
+        let finalIndex = rawSlot;
+        if (sameGroup) {
+          const visualItems = sortDesktopGroupItems(
+            targetGroup.items,
+            targetAppearance.sortOrder,
+            getLocaleTag(lang)
+          );
+          const origIdx =
+            targetAppearance.sortOrder === 'manual'
+              ? visualItems.findIndex((it) => it.id === cur.item.id)
+              : targetGroup.items.findIndex((it) => it.id === cur.item.id);
+          if (origIdx >= 0 && rawSlot > origIdx) {
+            finalIndex = rawSlot - 1;
+          }
+          if (targetAppearance.sortOrder === 'manual' && finalIndex === origIdx) {
+            return;
+          }
+        }
+
+        void (async () => {
+          if (targetAppearance.sortOrder !== 'manual') {
+            await window.kapsul.groups.update(targetGroup.id, { sortOrder: 'manual' });
           }
           await window.kapsul.groups.moveItem({
-            fromGroupId: parsed.fromGroupId,
-            toGroupId: groupId,
-            itemId: parsed.itemId,
-            targetIndex: resolvedIdx,
+            fromGroupId: cur.fromGroupId,
+            toGroupId: targetGroup.id,
+            itemId: cur.item.id,
+            targetIndex: finalIndex,
           });
-          return;
-        }
-      } catch {
-        // fall through to OS file drop
+        })().catch(() => {});
+        return;
       }
-    }
 
-    const files = Array.from(e.dataTransfer.files ?? []);
-    if (files.length === 0) return;
-    const paths = files
-      .map((f) => window.kapsul.groups.getPathForFile(f))
-      .filter((p): p is string => Boolean(p && p.trim()));
+      if (!hit.overAnyGroup) {
+        void window.kapsul.groups.dropOutToDesktop(cur.fromGroupId, cur.item.id).catch(() => {});
+      }
+    };
 
-    if (paths.length > 0) {
-      await window.kapsul.groups.addItems(groupId, paths);
-    }
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('blur', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [Boolean(itemDrag), computePointerDropTarget, lang]);
+
+  const startItemPointerDrag = (
+    e: React.PointerEvent<HTMLElement>,
+    group: DesktopGroupWindow,
+    item: DesktopGroupItem
+  ) => {
+    if (e.button !== 0 || group.isPasswordLocked || removingItemIds.has(item.id)) return;
+    setItemMenu(null);
+    setGroupMenu(null);
+    dragCaptureRef.current = { el: e.currentTarget, pointerId: e.pointerId };
+    const initial: ItemDragState = {
+      fromGroupId: group.id,
+      item,
+      startX: e.clientX,
+      startY: e.clientY,
+      curX: e.clientX,
+      curY: e.clientY,
+      active: false,
+      targetGroupId: null,
+      targetGroupTitle: null,
+      overAnyGroup: true,
+    };
+    itemDragRef.current = initial;
+    setItemDrag(initial);
   };
 
   return (
@@ -1617,6 +1855,7 @@ export function DesktopOverlayApp() {
         return (
           <section
             key={group.id}
+            data-group-id={group.id}
             className={`dg-window theme-${appearance.surfaceTheme} border-${appearance.borderStyle} shadow-${appearance.shadowStyle} header-${appearance.headerStyle} ${appearance.titleAlign === 'center' ? 'title-center' : ''} ${useSmoothBlur ? 'has-blur' : ''} ${useSmoothBlur && isSolidBackground ? 'has-solid-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''} ${isEditing ? 'is-editing' : ''}`}
             style={
               {
@@ -1631,14 +1870,6 @@ export function DesktopOverlayApp() {
                 '--dg-accent': group.color,
               } as CSSProperties
             }
-            onDragOver={(e) => handleGroupDragOver(e, group.id)}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                if (dropHighlightGroupId === group.id) setDropHighlightGroupId(null);
-                setDropSlot((prev) => (prev?.groupId === group.id ? null : prev));
-              }
-            }}
-            onDrop={(e) => void handleGroupDrop(e, group.id)}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -2371,14 +2602,6 @@ export function DesktopOverlayApp() {
                   ) : (
                     <div
                       className={`dg-grid view-${appearance.viewMode} size-${appearance.iconSize} labels-${appearance.labelLines}`}
-                      onDragOver={(e) => {
-                        if (e.dataTransfer.types.includes(INTERNAL_DRAG_MIME) && e.target === e.currentTarget) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setDropHighlightGroupId(group.id);
-                          setDropSlot({ groupId: group.id, index: sortedItems.length });
-                        }
-                      }}
                     >
                       {isDropTarget && dropSlot?.groupId === group.id && dropSlot.isExternal && (
                         <div className="dg-drop-ghost-slot" aria-hidden="true">
@@ -2403,62 +2626,14 @@ export function DesktopOverlayApp() {
                           <button
                             key={item.id}
                             type="button"
+                            data-item-index={idx}
                             className={`dg-item ${isItemDragging ? 'dragging-item' : ''} ${isDropBefore ? 'drop-before' : ''} ${isDropAfter ? 'drop-after' : ''} ${isRemoving ? 'removing' : ''}`}
-                            draggable
                             title={item.name}
-                            onDragStart={(e) => {
-                              internalDropHandledRef.current = false;
-                              dragCancelledByKeyRef.current = false;
-                              setDraggingItemId(item.id);
-                              e.dataTransfer.setData(
-                                INTERNAL_DRAG_MIME,
-                                JSON.stringify({ fromGroupId: group.id, itemId: item.id })
-                              );
-                              e.dataTransfer.effectAllowed = 'move';
+                            onPointerDown={(e) => startItemPointerDrag(e, group, item)}
+                            onDoubleClick={() => {
+                              if (Date.now() < suppressClickUntilRef.current) return;
+                              void window.kapsul.groups.openItem(item.currentPath);
                             }}
-                            onDragEnd={() => {
-                              const wasHandledInGroup = internalDropHandledRef.current;
-                              const wasCancelled = dragCancelledByKeyRef.current;
-                              setDraggingItemId(null);
-                              setDropSlot(null);
-                              setDropHighlightGroupId(null);
-                              if (!wasHandledInGroup && !wasCancelled) {
-                                void window.kapsul.groups.dropOutToDesktop(group.id, item.id);
-                              }
-                            }}
-                            onDragOver={(e) => {
-                              if (e.dataTransfer.types.includes(INTERNAL_DRAG_MIME)) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                const rect = e.currentTarget.getBoundingClientRect();
-                                const insertAfter =
-                                  appearance.viewMode === 'list'
-                                    ? e.clientY > rect.top + rect.height / 2
-                                    : e.clientX > rect.left + rect.width / 2;
-                                const targetSlot = insertAfter ? idx + 1 : idx;
-                                if (dropHighlightGroupId !== group.id) {
-                                  setDropHighlightGroupId(group.id);
-                                }
-                                if (
-                                  !dropSlot ||
-                                  dropSlot.groupId !== group.id ||
-                                  dropSlot.index !== targetSlot ||
-                                  dropSlot.isExternal
-                                ) {
-                                  setDropSlot({ groupId: group.id, index: targetSlot });
-                                }
-                              }
-                            }}
-                            onDrop={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const insertAfter =
-                                appearance.viewMode === 'list'
-                                  ? e.clientY > rect.top + rect.height / 2
-                                  : e.clientX > rect.left + rect.width / 2;
-                              const targetSlot = insertAfter ? idx + 1 : idx;
-                              void handleGroupDrop(e, group.id, targetSlot);
-                            }}
-                            onDoubleClick={() => void window.kapsul.groups.openItem(item.currentPath)}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
@@ -2711,6 +2886,34 @@ export function DesktopOverlayApp() {
               ? ui.ctxReturnToDesktop
               : ui.ctxRemoveFromGroup}
           </button>
+        </div>
+      )}
+      {/* Floating Drag Ghost for Pointer-Based Item Dragging */}
+      {itemDrag?.active && (
+        <div
+          className="dg-drag-ghost"
+          style={{ left: itemDrag.curX + 14, top: itemDrag.curY + 14 }}
+          aria-hidden="true"
+        >
+          <div className="dg-drag-ghost-icon">
+            {itemDrag.item.storageMode === 'system' && itemDrag.item.systemIconId ? (
+              <SystemIconGlyph id={itemDrag.item.systemIconId} size={20} />
+            ) : icons[itemDrag.item.currentPath] ? (
+              <img src={icons[itemDrag.item.currentPath]} alt="" draggable={false} />
+            ) : itemDrag.item.isDirectory ? (
+              <Folder size={18} color="#c49a5c" />
+            ) : (
+              <AppWindow size={18} color="#d4d4d8" />
+            )}
+          </div>
+          <div className="dg-drag-ghost-meta">
+            <span className="dg-drag-ghost-label">{itemDrag.item.name}</span>
+            {itemDrag.targetGroupId && itemDrag.targetGroupId !== itemDrag.fromGroupId && itemDrag.targetGroupTitle ? (
+              <span className="dg-drag-ghost-badge">{itemDrag.targetGroupTitle}</span>
+            ) : !itemDrag.overAnyGroup ? (
+              <span className="dg-drag-ghost-badge">{ui.dropToDesktop}</span>
+            ) : null}
+          </div>
         </div>
       )}
     </div>
