@@ -185,7 +185,13 @@ pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize,
     // "Kapsul Desktop Overlay" label during drag or focus transitions.
     // Disable minimizable/maximizable/focused up front so tao creates fewer chrome bits;
     // keep `closable` at its default (true) to avoid tao's deferred `set_closable` apply_diff
-    // calling `ShowWindow(SW_HIDE)` on the hidden window asynchronously.
+    // calling `ShowWindow(SW_HIDE)` asynchronously.
+    // MUST build with `.visible(true)` (alongside `.focused(false)` + `.transparent(true)` +
+    // immediate `set_regions(&[], None)`): with `.visible(false)` on Windows WebView2 (Tauri
+    // #14643 / wry < PR #1638), `Chrome_RenderWidgetHostHWND` is not created yet when wry's
+    // `DragDropController` runs `EnumChildWindows`, leaving `OleDropTargetInterface` unregistered
+    // on `Chrome_RenderWidgetHostHWND` and causing Windows OLE to show a forbidden cursor on all
+    // Desktop / File Explorer drops.
     let win = WebviewWindowBuilder::new(
         app,
         OVERLAY_WINDOW_LABEL,
@@ -202,7 +208,7 @@ pub fn ensure_overlay_window(app: &AppHandle, state: &AppState) -> Result<isize,
     .minimizable(false)
     .maximizable(false)
     .focused(false)
-    .visible(false)
+    .visible(true)
     .build()
     .map_err(|e| format!("failed to build overlay window: {e}"))?;
 

@@ -155,8 +155,17 @@ fn run_automated_spike_verification(app: &AppHandle, state: &AppState) -> Result
         .send_to_bottom()
         .map_err(|e| format!("send_to_bottom failed: {e}"))?;
 
+    let drop_targets = kapsul_win32::overlay_bridge::inspect_overlay_drop_targets(hwnd);
+    let has_render_drop_target = drop_targets
+        .iter()
+        .any(|(cls, _, has_dt)| cls == "Chrome_RenderWidgetHostHWND" && *has_dt);
+    if !has_render_drop_target {
+        return Err(format!(
+            "overlay missing OLE IDropTarget on Chrome_RenderWidgetHostHWND: {drop_targets:?}"
+        ));
+    }
     println!(
-        "KAPSUL_SPIKE_OK hwnd={} dpi={} screen={}x{} work={}x{} icons={} reposition={} rgn=({},{},{},{})",
+        "KAPSUL_SPIKE_OK hwnd={} dpi={} screen={}x{} work={}x{} icons={} reposition={} rgn=({},{},{},{}) drop_targets={:?}",
         hwnd,
         diag.dpi,
         snapshot.screen_width,
@@ -168,7 +177,8 @@ fn run_automated_spike_verification(app: &AppHandle, state: &AppState) -> Result
         left,
         top,
         right,
-        bottom
+        bottom,
+        drop_targets
     );
     Ok(())
 }

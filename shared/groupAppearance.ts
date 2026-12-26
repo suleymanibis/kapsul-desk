@@ -398,6 +398,223 @@ export function rgbaFromHex(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${clamped.toFixed(2)})`;
 }
 
+function mixRgb(
+  base: [number, number, number],
+  accent: [number, number, number],
+  weight: number
+): [number, number, number] {
+  const t = Math.max(0, Math.min(1, weight));
+  return [
+    Math.round(base[0] + (accent[0] - base[0]) * t),
+    Math.round(base[1] + (accent[1] - base[1]) * t),
+    Math.round(base[2] + (accent[2] - base[2]) * t),
+  ];
+}
+
+function rgbaTuple([r, g, b]: [number, number, number], alpha: number): string {
+  const clamped = Math.max(0, Math.min(1, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${clamped.toFixed(2)})`;
+}
+
+function rgbLuminance([r, g, b]: [number, number, number]): number {
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+export function isNeutralGroupColor(hex: string): boolean {
+  const [r, g, b] = parseHexRgb(hex);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return (max - min) / 255 < 0.08;
+}
+
+export interface GroupSurfaceVisuals {
+  accentRgb: [number, number, number];
+  accentRgbCss: string;
+  isNeutralColor: boolean;
+  /** True when dark foreground ink (#141418) should be rendered for high contrast. */
+  useLightForegroundTheme: boolean;
+  /** Window background when blur is disabled */
+  nonBlurBg: string;
+  /** Tint layer over blurred wallpaper */
+  blurTintBg: string;
+  /** Acrylic frosted glass when wallpaper is a solid color */
+  solidBlurBg: string;
+  /** Live preview card background (mirrors overlay) */
+  previewBg: string;
+  /** Header bar background (applied when headerStyle === 'bar') */
+  headerBarBg: string;
+  /** Header bar bottom divider color */
+  headerBarBorder: string;
+  /** Window outer border color */
+  borderColor: string;
+  /** Window outer box-shadow */
+  boxShadow: string;
+  /** Item count badge background */
+  countBg: string;
+  /** Readable icon/glyph accent color on the active header */
+  headerGlyphColor: string;
+}
+
+/**
+ * Single source of truth for rendering Desktop Group color & surface themes identically
+ * across both the live Windows overlay (`DesktopOverlayApp`) and the Studio preview (`LiveDesktopPreview`).
+ *
+ * Standard behavior (Fences / modern OS widgets):
+ * - Neutral colors (e.g. `#e4e4e7`) render classic neutral monochrome glass.
+ * - Any chromatic color cohesively tints the header bar, glass/matte body, border, and badges
+ *   proportionally to `surfaceTheme`:
+ *     - `dark`: Deep dark glass richly infused with the group color + distinct tinted header bar.
+ *     - `light`: Bright frosted glass softly tinted with the group color + pastel tinted header bar.
+ *     - `tinted`: Full vibrant colored panel across header + body with automatic WCAG text contrast.
+ */
+export function computeGroupSurfaceVisuals(
+  colorHex: string,
+  bgOpacity: number,
+  appearance: ResolvedGroupAppearance,
+  solidWallpaperHex = '#0b0c10'
+): GroupSurfaceVisuals {
+  const accent = parseHexRgb(colorHex);
+  const accentRgbCss = `${accent[0]}, ${accent[1]}, ${accent[2]}`;
+  const isNeutral = isNeutralGroupColor(colorHex);
+  const op = Math.max(0.15, Math.min(0.95, Number.isFinite(bgOpacity) ? bgOpacity : 0.72));
+  const theme = appearance.surfaceTheme;
+
+  let useLightForegroundTheme = theme === 'light';
+  let nonBlurBg: string;
+  let blurTintBg: string;
+  let solidBlurBg: string;
+  let previewBg: string;
+  let headerBarBg: string;
+  let headerBarBorder: string;
+  let countBg: string;
+
+  if (theme === 'light') {
+    if (isNeutral) {
+      nonBlurBg = `rgba(246, 247, 250, ${op.toFixed(2)})`;
+      blurTintBg = `rgba(246, 247, 251, ${Math.min(0.86, Math.max(0.42, op * 0.82)).toFixed(2)})`;
+      solidBlurBg = `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.94) 0%, rgba(244, 245, 249, ${Math.min(0.92, Math.max(0.58, op * 0.92)).toFixed(2)}) 58%, rgba(232, 235, 242, ${Math.min(0.88, Math.max(0.5, op * 0.85)).toFixed(2)}) 100%)`;
+      previewBg = appearance.blurEnabled ? solidBlurBg : nonBlurBg;
+      headerBarBg = 'rgba(255, 255, 255, 0.36)';
+      headerBarBorder = 'rgba(15, 15, 20, 0.09)';
+      countBg = 'rgba(15, 15, 20, 0.08)';
+    } else {
+      const top = mixRgb([248, 249, 252], accent, 0.22);
+      const bot = mixRgb([240, 242, 248], accent, 0.14);
+      const bTopA = Math.min(0.88, Math.max(0.46, op * 0.84));
+      const bBotA = Math.min(0.84, Math.max(0.4, op * 0.78));
+      nonBlurBg = `linear-gradient(160deg, ${rgbaTuple(top, op)} 0%, ${rgbaTuple(bot, op)} 100%)`;
+      blurTintBg = `linear-gradient(160deg, ${rgbaTuple(top, bTopA)} 0%, ${rgbaTuple(bot, bBotA)} 100%)`;
+      solidBlurBg = `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.86) 0%, ${rgbaTuple(top, Math.min(0.94, Math.max(0.62, op * 0.92)))} 52%, ${rgbaTuple(bot, Math.min(0.9, Math.max(0.56, op * 0.88)))} 100%)`;
+      previewBg = appearance.blurEnabled ? blurTintBg : nonBlurBg;
+      headerBarBg = `linear-gradient(180deg, ${rgbaTuple(accent, 0.30)} 0%, ${rgbaTuple(accent, 0.14)} 100%)`;
+      headerBarBorder = rgbaTuple(accent, 0.28);
+      countBg = rgbaTuple(accent, 0.18);
+    }
+  } else if (theme === 'tinted') {
+    const top = isNeutral ? mixRgb([34, 36, 44], accent, 0.45) : mixRgb([16, 18, 24], accent, 0.84);
+    const bot = isNeutral ? mixRgb([18, 20, 26], accent, 0.32) : mixRgb([12, 14, 20], accent, 0.62);
+    const blendedLum = rgbLuminance(mixRgb(top, bot, 0.45));
+    useLightForegroundTheme = blendedLum > 0.62 && op >= 0.45;
+
+    const bTopA = Math.min(0.84, Math.max(0.36, op * 0.76));
+    const bBotA = Math.min(0.88, Math.max(0.4, op * 0.82));
+    nonBlurBg = `linear-gradient(160deg, ${rgbaTuple(top, op)} 0%, ${rgbaTuple(bot, op)} 100%)`;
+    blurTintBg = `linear-gradient(160deg, ${rgbaTuple(top, bTopA)} 0%, ${rgbaTuple(bot, bBotA)} 100%)`;
+    solidBlurBg = `radial-gradient(130% 115% at 14% 0%, ${rgbaTuple(top, Math.min(0.92, Math.max(0.5, op * 0.88)))} 0%, ${rgbaTuple(bot, Math.min(0.94, Math.max(0.56, op * 0.92)))} 100%)`;
+    previewBg = appearance.blurEnabled ? blurTintBg : nonBlurBg;
+    headerBarBg = useLightForegroundTheme
+      ? `linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(0, 0, 0, 0.04) 100%)`
+      : `linear-gradient(180deg, ${rgbaTuple(accent, 0.52)} 0%, ${rgbaTuple(accent, 0.26)} 100%)`;
+    headerBarBorder = useLightForegroundTheme
+      ? 'rgba(15, 15, 20, 0.14)'
+      : 'rgba(255, 255, 255, 0.16)';
+    countBg = useLightForegroundTheme ? 'rgba(15, 15, 20, 0.12)' : 'rgba(0, 0, 0, 0.24)';
+  } else {
+    // 'dark' surfaceTheme (Default): dark glass cohesively infused with group color
+    if (isNeutral) {
+      const [sr, sg, sb] = parseHexRgb(solidWallpaperHex);
+      const solidLum = rgbLuminance([sr, sg, sb]);
+      const baseA = Math.min(0.84, Math.max(0.42, op * 0.82));
+      nonBlurBg = `rgba(10, 11, 14, ${op.toFixed(2)})`;
+      blurTintBg = `rgba(10, 11, 15, ${Math.min(0.66, Math.max(0.2, op * 0.56)).toFixed(2)})`;
+      solidBlurBg =
+        solidLum < 0.35
+          ? `radial-gradient(125% 110% at 12% 0%, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(0, 0, 0, 0.16) 100%), linear-gradient(155deg, rgba(${Math.min(255, sr + 28)}, ${Math.min(255, sg + 30)}, ${Math.min(255, sb + 36)}, ${baseA.toFixed(2)}) 0%, rgba(${Math.min(255, sr + 12)}, ${Math.min(255, sg + 14)}, ${Math.min(255, sb + 18)}, ${baseA.toFixed(2)}) 100%)`
+          : `radial-gradient(125% 105% at 12% 0%, rgba(255, 255, 255, 0.2) 0%, rgba(22, 24, 30, ${Math.min(0.76, Math.max(0.44, op * 0.72)).toFixed(2)}) 58%, rgba(12, 14, 18, ${Math.min(0.82, op * 0.8).toFixed(2)}) 100%)`;
+      previewBg = appearance.blurEnabled
+        ? `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.14) 0%, rgba(15, 16, 22, ${Math.min(0.72, Math.max(0.32, op * 0.66)).toFixed(2)}) 64%, rgba(10, 11, 15, ${Math.min(0.78, Math.max(0.38, op * 0.74)).toFixed(2)}) 100%)`
+        : nonBlurBg;
+      headerBarBg = 'rgba(255, 255, 255, 0.04)';
+      headerBarBorder = 'rgba(255, 255, 255, 0.08)';
+      countBg = 'rgba(255, 255, 255, 0.07)';
+    } else {
+      const top = mixRgb([12, 13, 18], accent, 0.30);
+      const bot = mixRgb([9, 10, 14], accent, 0.16);
+      const bTopA = Math.min(0.74, Math.max(0.24, op * 0.64));
+      const bBotA = Math.min(0.80, Math.max(0.28, op * 0.72));
+      nonBlurBg = `linear-gradient(160deg, ${rgbaTuple(top, op)} 0%, ${rgbaTuple(bot, op)} 100%)`;
+      blurTintBg = `linear-gradient(160deg, ${rgbaTuple(top, bTopA)} 0%, ${rgbaTuple(bot, bBotA)} 100%)`;
+      solidBlurBg = `radial-gradient(125% 110% at 14% 0%, ${rgbaTuple(accent, Math.min(0.40, Math.max(0.18, op * 0.36)))} 0%, ${rgbaTuple(top, Math.min(0.82, Math.max(0.44, op * 0.78)))} 44%, ${rgbaTuple(bot, Math.min(0.88, Math.max(0.5, op * 0.84)))} 100%)`;
+      previewBg = appearance.blurEnabled ? blurTintBg : nonBlurBg;
+      headerBarBg = `linear-gradient(180deg, ${rgbaTuple(accent, 0.34)} 0%, ${rgbaTuple(accent, 0.16)} 100%)`;
+      headerBarBorder = rgbaTuple(accent, 0.30);
+      countBg = rgbaTuple(accent, 0.22);
+    }
+  }
+
+  const borderColor =
+    appearance.borderStyle === 'none'
+      ? 'transparent'
+      : appearance.borderStyle === 'accent'
+        ? isNeutral
+          ? useLightForegroundTheme
+            ? 'rgba(15, 15, 20, 0.38)'
+            : 'rgba(255, 255, 255, 0.44)'
+          : rgbaTuple(accent, theme === 'tinted' ? 0.90 : 0.78)
+        : isNeutral
+          ? useLightForegroundTheme
+            ? 'rgba(15, 15, 20, 0.15)'
+            : 'rgba(255, 255, 255, 0.13)'
+          : rgbaTuple(accent, theme === 'tinted' ? 0.56 : 0.38);
+
+  const boxShadow =
+    appearance.shadowStyle === 'none'
+      ? 'none'
+      : appearance.shadowStyle === 'deep'
+        ? useLightForegroundTheme
+          ? 'inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(15, 15, 20, 0.08), 0 14px 36px rgba(0, 0, 0, 0.34)'
+          : 'inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.56)'
+        : useLightForegroundTheme
+          ? 'inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 8px 24px rgba(0, 0, 0, 0.16)'
+          : '0 8px 24px rgba(0, 0, 0, 0.34)';
+
+  const lum = rgbLuminance(accent);
+  const headerGlyphColor = useLightForegroundTheme
+    ? lum > 0.72
+      ? '#27272a'
+      : colorHex
+    : lum < 0.30
+      ? '#f4f4f5'
+      : colorHex;
+
+  return {
+    accentRgb: accent,
+    accentRgbCss,
+    isNeutralColor: isNeutral,
+    useLightForegroundTheme,
+    nonBlurBg,
+    blurTintBg,
+    solidBlurBg,
+    previewBg,
+    headerBarBg,
+    headerBarBorder,
+    borderColor,
+    boxShadow,
+    countBg,
+    headerGlyphColor,
+  };
+}
+
 function getItemTypeRank(item: DesktopGroupItem): number {
   if (item.storageMode === 'system') return 0;
   if (item.isDirectory) return 1;

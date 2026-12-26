@@ -1525,6 +1525,152 @@ impl DesktopGroupManager {
         })
     }
 
+    /// Pulls system desktop icons into `group_id`.
+    /// - When `requested_ids` is `Some` and non-empty, pulls those specific icons (relocating any
+    ///   that currently live in other *unlocked* groups, never touching password-locked vaults).
+    /// - When `requested_ids` is `None` ("Pull System Icons Here"), pulls:
+    ///   1. all `desktop_visible_ids` currently shown on the Windows desktop, AND
+    ///   2. any system icons currently held in other *unlocked* Kapsül groups (moving them here).
+    ///   3. If neither (1) nor (2) yields any icons (e.g. Windows hid them in Settings), adds any
+    ///      standard Windows system icons not yet in `group_id` or a locked group.
+    pub fn pull_system_icons(
+        &self,
+        group_id: &str,
+        requested_ids: Option<&[SystemDesktopIconId]>,
+        desktop_visible_ids: &[SystemDesktopIconId],
+        lang: AppLanguage,
+        insert_at_start: bool,
+        expand_on_add: bool,
+    ) -> Result<GroupAddSystemIconsOutcome, String> {
+        let mut added_ids = Vec::new();
+        let groups = self
+            .storage
+            .mutate_user_data(|data| {
+                let Some(target_idx) = data.desktop_groups.iter().position(|g| g.id == group_id)
+                else {
+                    return Ok(data.desktop_groups.clone());
+                };
+                if self.is_group_locked(&data.desktop_groups[target_idx])
+                    || is_widget_group(&data.desktop_groups[target_idx])
+                {
+                    return Ok(data.desktop_groups.clone());
+                }
+
+                let mut locked_sys = HashSet::new();
+                let mut target_sys = HashSet::new();
+                let mut other_unlocked_sys = Vec::new();
+
+                for (idx, g) in data.desktop_groups.iter().enumerate() {
+                    let is_locked = self.is_group_locked(g);
+                    for it in &g.items {
+                        if it.storage_mode == DesktopGroupItemStorageMode::System {
+                            if let Some(sid) = it.system_icon_id {
+                                if idx == target_idx {
+                                    target_sys.insert(sid);
+                                } else if is_locked {
+                                    locked_sys.insert(sid);
+                                } else if !other_unlocked_sys.contains(&sid) {
+                                    other_unlocked_sys.push(sid);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let mut candidates: Vec<SystemDesktopIconId> = Vec::new();
+                let push_unique = |list: &mut Vec<SystemDesktopIconId>, id: SystemDesktopIconId| {
+                    if !locked_sys.contains(&id)
+                        && !target_sys.contains(&id)
+                        && !list.contains(&id)
+                    {
+                        list.push(id);
+                    }
+                };
+
+                if let Some(explicit) = requested_ids.filter(|ids| !ids.is_empty()) {
+                    for &id in explicit {
+                        push_unique(&mut candidates, id);
+                    }
+                } else {
+                    for &id in desktop_visible_ids {
+                        push_unique(&mut candidates, id);
+                    }
+                    for &id in &other_unlocked_sys {
+                        push_unique(&mut candidates, id);
+                    }
+                    if candidates.is_empty() {
+                        for meta in &SYSTEM_DESKTOP_ICONS {
+                            push_unique(&mut candidates, meta.id);
+                        }
+                    }
+                }
+
+                if candidates.is_empty() {
+                    return Ok(data.desktop_groups.clone());
+                }
+
+                let now = now_iso();
+                let candidate_set: HashSet<SystemDesktopIconId> =
+                    candidates.iter().copied().collect();
+
+                // Remove any relocated system icons from other unlocked groups
+                for (idx, g) in data.desktop_groups.iter_mut().enumerate() {
+                    if idx == target_idx || self.is_group_locked(g) {
+                        continue;
+                    }
+                    let before = g.items.len();
+                    g.items.retain(|it| {
+                        !(it.storage_mode == DesktopGroupItemStorageMode::System
+                            && it
+                                .system_icon_id
+                                .is_some_and(|sid| candidate_set.contains(&sid)))
+                    });
+                    if g.items.len() != before {
+                        g.updated_at = now.clone();
+                    }
+                }
+
+                let mut newly_added = Vec::new();
+                for id in candidates {
+                    let meta = system_icon_meta(id);
+                    let slug = system_icon_id_slug(id);
+                    added_ids.push(id);
+                    newly_added.push(DesktopGroupItem {
+                        id: format!("dsys-{slug}-{}", random_hex(2)),
+                        name: get_system_icon_label(id, lang).to_string(),
+                        current_path: format!("system://{slug}"),
+                        original_path: format!("::{}", meta.clsid),
+                        storage_mode: DesktopGroupItemStorageMode::System,
+                        system_icon_id: Some(id),
+                        is_directory: false,
+                        extension: String::new(),
+                        added_at: now.clone(),
+                    });
+                }
+
+                let target = &mut data.desktop_groups[target_idx];
+                if insert_at_start {
+                    let mut combined = newly_added;
+                    combined.append(&mut target.items);
+                    target.items = combined;
+                } else {
+                    target.items.extend(newly_added);
+                }
+                if expand_on_add {
+                    target.collapsed = false;
+                }
+                target.updated_at = now;
+                Ok(data.desktop_groups.clone())
+            })
+            .map_err(|e| e.to_string())?;
+
+        Ok(GroupAddSystemIconsOutcome {
+            added_count: added_ids.len(),
+            added_ids,
+            groups,
+        })
+    }
+
     pub fn refresh_groups(&self) -> Result<Vec<DesktopGroupWindow>, String> {
         let current = self.list_groups();
         let mut dead_by_group: HashMap<String, HashSet<String>> = HashMap::new();

@@ -25,18 +25,19 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_SWITCHEND, EnumWindows, FindWindowExW, FindWindowW,
-    GW_HWNDPREV, GWL_EXSTYLE, GWL_HWNDPARENT, GWL_STYLE, GetClassNameW, GetMessageW,
-    GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    HWND_BOTTOM, HWND_TOP, IsIconic, IsWindow, IsWindowVisible, MSG, PostThreadMessageW,
-    SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SM_CXSCREEN, SM_CYSCREEN,
-    STYLESTRUCT, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindowAsync, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCDESTROY, WM_NCPAINT, WM_QUIT, WM_STYLECHANGING, WM_SYSCOMMAND, WS_BORDER, WS_CAPTION,
-    WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE,
-    WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_SWITCHEND, EnumChildWindows, EnumWindows,
+    FindWindowExW, FindWindowW, GW_HWNDPREV, GWL_EXSTYLE, GWL_HWNDPARENT, GWL_STYLE,
+    GetClassNameW, GetMessageW, GetPropW, GetSystemMetrics, GetWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, HWND_BOTTOM, HWND_TOP, IsIconic, IsWindow,
+    IsWindowVisible, MSG, PostThreadMessageW, SC_KEYMENU, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE,
+    SC_RESTORE, SC_SIZE, SM_CXSCREEN, SM_CYSCREEN, STYLESTRUCT, SW_SHOWNOACTIVATE,
+    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, TranslateMessage,
+    WINEVENT_OUTOFCONTEXT, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_QUIT,
+    WM_STYLECHANGING, WM_SYSCOMMAND, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_APPWINDOW,
+    WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_NOACTIVATE, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 use windows::core::{PCWSTR, w};
 
@@ -615,6 +616,33 @@ impl Drop for OverlayBridge {
 }
 
 const OVERLAY_CHROME_SUBCLASS_ID: usize = 0x4B50_4F56; // "KPOV"
+
+/// Returns `(class_name, hwnd, has_ole_drop_target)` for `hwnd_raw` and all descendant child windows.
+pub fn inspect_overlay_drop_targets(hwnd_raw: isize) -> Vec<(String, isize, bool)> {
+    let mut out = Vec::new();
+    if hwnd_raw == 0 {
+        return out;
+    }
+    let root = HWND(hwnd_raw as *mut c_void);
+    if unsafe { !IsWindow(root).as_bool() } {
+        return out;
+    }
+    let has_dt = unsafe { !GetPropW(root, w!("OleDropTargetInterface")).is_invalid() };
+    out.push((get_window_class(root), hwnd_raw, has_dt));
+
+    unsafe extern "system" fn enum_children(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let vec = &mut *(lparam.0 as *mut Vec<(String, isize, bool)>);
+        let cls = get_window_class(hwnd);
+        let has_dt = !GetPropW(hwnd, w!("OleDropTargetInterface")).is_invalid();
+        vec.push((cls, hwnd.0 as isize, has_dt));
+        BOOL(1)
+    }
+
+    unsafe {
+        let _ = EnumChildWindows(root, Some(enum_children), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
 
 /// Installs a Win32 window subclass on the `#overlay` HWND (must be called on the window's
 /// owning UI thread) that permanently prevents `tao` or Windows from re-adding non-client

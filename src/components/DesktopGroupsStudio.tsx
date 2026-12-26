@@ -52,6 +52,7 @@ import type {
   LiveDesktopState,
   NamedDesktopGroupProfile,
   SemanticDesktopGroup,
+  SystemDesktopIconId,
 } from '@shared/types';
 import {
   DESKTOP_GROUP_COLORS,
@@ -60,10 +61,12 @@ import {
   getGroupTemplateTagline,
 } from '@shared/groupTemplates';
 import {
+  computeGroupSurfaceVisuals,
   DEFAULT_GROUP_APPEARANCE,
   DESKTOP_GROUP_HEADER_ICONS,
   DESKTOP_GROUP_STYLE_PRESETS,
   extractAppearanceForProfile,
+  isNeutralGroupColor,
   resolveGroupAppearance,
   sortDesktopGroupItems,
 } from '@shared/groupAppearance';
@@ -94,6 +97,67 @@ type PasswordModalState =
   | { mode: 'show-recovery-key'; title: string; recoveryKey: string };
 
 const MAX_DESKTOP_GROUPS = 5;
+
+const SYSTEM_ICON_DEFS: Array<{
+  id: SystemDesktopIconId;
+  labels: Record<AppLanguage, string>;
+}> = [
+  {
+    id: 'this-pc',
+    labels: {
+      tr: 'Bu Bilgisayar',
+      en: 'This PC',
+      de: 'Dieser PC',
+      es: 'Este equipo',
+      fr: 'Ce PC',
+      pt: 'Este Computador',
+    },
+  },
+  {
+    id: 'recycle-bin',
+    labels: {
+      tr: 'Geri Dönüşüm',
+      en: 'Recycle Bin',
+      de: 'Papierkorb',
+      es: 'Papelera',
+      fr: 'Corbeille',
+      pt: 'Lixeira',
+    },
+  },
+  {
+    id: 'control-panel',
+    labels: {
+      tr: 'Denetim Masası',
+      en: 'Control Panel',
+      de: 'Systemsteuerung',
+      es: 'Panel de control',
+      fr: 'Panneau de config.',
+      pt: 'Painel de Controle',
+    },
+  },
+  {
+    id: 'user-files',
+    labels: {
+      tr: 'Kullanıcı Dosyaları',
+      en: "User's Files",
+      de: 'Benutzerdateien',
+      es: 'Archivos de usuario',
+      fr: 'Fichiers utilisateur',
+      pt: 'Arquivos do Usuário',
+    },
+  },
+  {
+    id: 'network',
+    labels: {
+      tr: 'Ağ',
+      en: 'Network',
+      de: 'Netzwerk',
+      es: 'Red',
+      fr: 'Réseau',
+      pt: 'Rede',
+    },
+  },
+];
 
 const PRESET_SECURITY_QUESTIONS: Record<AppLanguage, string[]> = {
   tr: [
@@ -373,6 +437,18 @@ const UI: Record<
     pullSystemIconsBtn: string;
     toastFilesAdded: (count: number) => string;
     toastSystemIconsAdded: (count: number) => string;
+    sectionColorSurface: string;
+    sectionGlassOpacity: string;
+    sectionFrameShape: string;
+    sectionHeaderBar: string;
+    sectionContentDisplay: string;
+    sectionSystemIcons: string;
+    groupColorLabel: string;
+    neutralLabel: string;
+    pullAllSystemBtn: string;
+    themeDarkSub: string;
+    themeLightSub: string;
+    themeTintedSub: string;
   }
 > = {
   tr: {
@@ -549,7 +625,19 @@ const UI: Record<
     addFilesBtn: 'Öğe Ekle',
     pullSystemIconsBtn: 'Sistem İkonları',
     toastFilesAdded: (n) => `${n} öğe gruba eklendi.`,
-    toastSystemIconsAdded: (n) => (n > 0 ? `${n} sistem ikonu gruba alındı.` : 'Masaüstünde alınacak sistem ikonu yok.'),
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} sistem ikonu gruba alındı.` : 'Tüm sistem ikonları zaten bu grupta.'),
+    sectionColorSurface: 'Renk ve Yüzey',
+    sectionGlassOpacity: 'Cam ve Şeffaflık',
+    sectionFrameShape: 'Çerçeve ve Köşeler',
+    sectionHeaderBar: 'Başlık Çubuğu',
+    sectionContentDisplay: 'İçerik Görünümü',
+    sectionSystemIcons: 'Windows Sistem İkonları',
+    groupColorLabel: 'Grup Rengi',
+    neutralLabel: 'Nötr',
+    pullAllSystemBtn: 'Tümünü Al',
+    themeDarkSub: 'Koyu tonlu',
+    themeLightSub: 'Açık tonlu',
+    themeTintedSub: 'Tam renkli',
   },
   en: {
     defaultPrivateTitle: 'Private Vault',
@@ -725,7 +813,19 @@ const UI: Record<
     addFilesBtn: 'Add Items',
     pullSystemIconsBtn: 'System Icons',
     toastFilesAdded: (n) => `Added ${n} item${n === 1 ? '' : 's'} to group.`,
-    toastSystemIconsAdded: (n) => (n > 0 ? `Pulled ${n} system icon${n === 1 ? '' : 's'}.` : 'No visible system icons left on Desktop.'),
+    toastSystemIconsAdded: (n) => (n > 0 ? `Pulled ${n} system icon${n === 1 ? '' : 's'}.` : 'All system icons are already in this group.'),
+    sectionColorSurface: 'Color & Surface',
+    sectionGlassOpacity: 'Glass & Opacity',
+    sectionFrameShape: 'Frame & Corners',
+    sectionHeaderBar: 'Header Bar',
+    sectionContentDisplay: 'Content Display',
+    sectionSystemIcons: 'Windows System Icons',
+    groupColorLabel: 'Group Color',
+    neutralLabel: 'Neutral',
+    pullAllSystemBtn: 'Pull All',
+    themeDarkSub: 'Dark tint',
+    themeLightSub: 'Light tint',
+    themeTintedSub: 'Full color',
   },
   de: {
     defaultPrivateTitle: 'Privater Tresor',
@@ -901,7 +1001,19 @@ const UI: Record<
     addFilesBtn: 'Elemente hinzufügen',
     pullSystemIconsBtn: 'Systemsymbole',
     toastFilesAdded: (n) => `${n} Element${n === 1 ? '' : 'e'} zur Gruppe hinzugefügt.`,
-    toastSystemIconsAdded: (n) => (n > 0 ? `${n} Systemsymbole hinzugefügt.` : 'Keine Systemsymbole auf dem Desktop.'),
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} Systemsymbole hinzugefügt.` : 'Alle Systemsymbole sind bereits in dieser Gruppe.'),
+    sectionColorSurface: 'Farbe & Fläche',
+    sectionGlassOpacity: 'Glas & Deckkraft',
+    sectionFrameShape: 'Rahmen & Ecken',
+    sectionHeaderBar: 'Kopfzeile',
+    sectionContentDisplay: 'Inhaltsansicht',
+    sectionSystemIcons: 'Windows-Systemsymbole',
+    groupColorLabel: 'Gruppenfarbe',
+    neutralLabel: 'Neutral',
+    pullAllSystemBtn: 'Alle holen',
+    themeDarkSub: 'Dunkel getönt',
+    themeLightSub: 'Hell getönt',
+    themeTintedSub: 'Vollfarbe',
   },
   es: {
     defaultPrivateTitle: 'Bóveda privada',
@@ -1077,7 +1189,19 @@ const UI: Record<
     addFilesBtn: 'Añadir elementos',
     pullSystemIconsBtn: 'Iconos del sistema',
     toastFilesAdded: (n) => `Se añadieron ${n} elemento${n === 1 ? '' : 's'} al grupo.`,
-    toastSystemIconsAdded: (n) => (n > 0 ? `Se añadieron ${n} iconos del sistema.` : 'No hay iconos del sistema visibles en el escritorio.'),
+    toastSystemIconsAdded: (n) => (n > 0 ? `Se añadieron ${n} iconos del sistema.` : 'Todos los iconos del sistema ya están en este grupo.'),
+    sectionColorSurface: 'Color y superficie',
+    sectionGlassOpacity: 'Cristal y opacidad',
+    sectionFrameShape: 'Borde y esquinas',
+    sectionHeaderBar: 'Barra de título',
+    sectionContentDisplay: 'Vista del contenido',
+    sectionSystemIcons: 'Iconos del sistema',
+    groupColorLabel: 'Color del grupo',
+    neutralLabel: 'Neutro',
+    pullAllSystemBtn: 'Traer todos',
+    themeDarkSub: 'Tono oscuro',
+    themeLightSub: 'Tono claro',
+    themeTintedSub: 'Color total',
   },
   fr: {
     defaultPrivateTitle: 'Coffre privé',
@@ -1253,7 +1377,19 @@ const UI: Record<
     addFilesBtn: 'Ajouter',
     pullSystemIconsBtn: 'Icônes système',
     toastFilesAdded: (n) => `${n} élément${n > 1 ? 's' : ''} ajouté${n > 1 ? 's' : ''} au groupe.`,
-    toastSystemIconsAdded: (n) => (n > 0 ? `${n} icônes système ajoutées.` : 'Aucune icône système visible sur le bureau.'),
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} icônes système ajoutées.` : 'Toutes les icônes système sont déjà dans ce groupe.'),
+    sectionColorSurface: 'Couleur et surface',
+    sectionGlassOpacity: 'Verre et opacité',
+    sectionFrameShape: 'Bordure et coins',
+    sectionHeaderBar: 'Barre d’en-tête',
+    sectionContentDisplay: 'Affichage du contenu',
+    sectionSystemIcons: 'Icônes système Windows',
+    groupColorLabel: 'Couleur du groupe',
+    neutralLabel: 'Neutre',
+    pullAllSystemBtn: 'Tout importer',
+    themeDarkSub: 'Teinte sombre',
+    themeLightSub: 'Teinte claire',
+    themeTintedSub: 'Pleine couleur',
   },
   pt: {
     defaultPrivateTitle: 'Cofre privado',
@@ -1429,7 +1565,19 @@ const UI: Record<
     addFilesBtn: 'Adicionar itens',
     pullSystemIconsBtn: 'Ícones do sistema',
     toastFilesAdded: (n) => `${n} ite${n === 1 ? 'm adicionado' : 'ns adicionados'} ao grupo.`,
-    toastSystemIconsAdded: (n) => (n > 0 ? `${n} ícones do sistema adicionados.` : 'Nenhum ícone do sistema visível na Área de Trabalho.'),
+    toastSystemIconsAdded: (n) => (n > 0 ? `${n} ícones do sistema adicionados.` : 'Todos os ícones do sistema já estão neste grupo.'),
+    sectionColorSurface: 'Cor e superfície',
+    sectionGlassOpacity: 'Vidro e opacidade',
+    sectionFrameShape: 'Borda e cantos',
+    sectionHeaderBar: 'Barra superior',
+    sectionContentDisplay: 'Exibição de conteúdo',
+    sectionSystemIcons: 'Ícones do sistema',
+    groupColorLabel: 'Cor do grupo',
+    neutralLabel: 'Neutro',
+    pullAllSystemBtn: 'Trazer todos',
+    themeDarkSub: 'Tom escuro',
+    themeLightSub: 'Tom claro',
+    themeTintedSub: 'Cor total',
   },
 };
 
@@ -2007,6 +2155,23 @@ export function DesktopGroupsStudio({
     }
   };
 
+  const handleToggleSystemIcon = async (group: DesktopGroupWindow, iconId: SystemDesktopIconId) => {
+    try {
+      const existing = group.items.find(
+        (it) => it.storageMode === 'system' && it.systemIconId === iconId
+      );
+      if (existing) {
+        await window.kapsul.groups.removeItem(group.id, existing.id);
+        onDesktopMutated?.();
+      } else {
+        const res = await window.kapsul.groups.addSystemIcons(group.id, [iconId]);
+        if (res.addedCount > 0) onDesktopMutated?.();
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Error', true);
+    }
+  };
+
   const isSelectedLocked = Boolean(selectedGroup?.isPasswordLocked);
   const selectedAppearance = useMemo(
     () => (selectedGroup ? resolveGroupAppearance(selectedGroup) : null),
@@ -2235,12 +2400,17 @@ export function DesktopGroupsStudio({
 
                 {selectedGroup && selectedAppearance && (
                   <div className="desk-inspector-body">
-                    {/* Title */}
-                    <div className="desk-field-row">
-                      <label className="field-label" style={{ flex: 1 }}>
-                        <span>{ui.groupNameLabel}</span>
+                    {/* Group Identity Header Card */}
+                    <div className="desk-group-head-card">
+                      <div className="desk-group-head-top">
+                        <span
+                          className="desk-group-color-pill"
+                          style={{ background: selectedGroup.color }}
+                          aria-hidden="true"
+                        />
                         <input
-                          className="text-input"
+                          className="text-input desk-group-title-input"
+                          aria-label={ui.groupNameLabel}
                           value={titleDrafts[selectedGroup.id] ?? selectedGroup.title}
                           maxLength={48}
                           onChange={(e) =>
@@ -2261,90 +2431,89 @@ export function DesktopGroupsStudio({
                             if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                           }}
                         />
-                      </label>
-                    </div>
+                      </div>
 
-                    {/* Quick Actions Row */}
-                    <div className="desk-inspector-actions">
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${selectedGroup.locked ? 'btn-primary' : ''}`}
-                        onClick={() =>
-                          void window.kapsul.groups.update(selectedGroup.id, {
-                            locked: !selectedGroup.locked,
-                          })
-                        }
-                      >
-                        {selectedGroup.locked ? <Pin size={12} /> : <PinOff size={12} />}
-                        <span>{selectedGroup.locked ? ui.pinned : ui.pin}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() =>
-                          void window.kapsul.groups.update(selectedGroup.id, {
-                            collapsed: !selectedGroup.collapsed,
-                          })
-                        }
-                      >
-                        {selectedGroup.collapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-                        <span>
-                          {selectedGroup.collapsed ? ui.expand : ui.rollUp}
-                        </span>
-                      </button>
-
-                      {selectedGroup.kind === 'todo' || selectedGroup.kind === 'weather' ? null : isSelectedLocked ? (
+                      <div className="desk-inspector-actions">
                         <button
                           type="button"
-                          className="btn btn-sm btn-primary"
-                          onClick={() => openPwdModal({ mode: 'unlock', group: selectedGroup })}
+                          className={`btn btn-sm ${selectedGroup.locked ? 'btn-primary' : ''}`}
+                          onClick={() =>
+                            void window.kapsul.groups.update(selectedGroup.id, {
+                              locked: !selectedGroup.locked,
+                            })
+                          }
                         >
-                          <Unlock size={12} />
-                          <span>{ui.unlock}</span>
+                          {selectedGroup.locked ? <Pin size={12} /> : <PinOff size={12} />}
+                          <span>{selectedGroup.locked ? ui.pinned : ui.pin}</span>
                         </button>
-                      ) : selectedGroup.passwordProtected ? (
-                        <>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => void window.kapsul.groups.lock(selectedGroup.id)}
-                          >
-                            <Lock size={12} />
-                            <span>{ui.lock}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            style={{ width: 28, height: 28 }}
-                            onClick={() => openPwdModal({ mode: 'remove', group: selectedGroup })}
-                            title={ui.removePasswordTitle}
-                          >
-                            <ShieldOff size={13} />
-                          </button>
-                        </>
-                      ) : (
+
                         <button
                           type="button"
                           className="btn btn-sm"
-                          onClick={() => openPwdModal({ mode: 'set', group: selectedGroup })}
-                          title={ui.addPasswordTitle}
+                          onClick={() =>
+                            void window.kapsul.groups.update(selectedGroup.id, {
+                              collapsed: !selectedGroup.collapsed,
+                            })
+                          }
                         >
-                          <KeyRound size={12} />
-                          <span>{ui.passwordBtn}</span>
+                          {selectedGroup.collapsed ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+                          <span>
+                            {selectedGroup.collapsed ? ui.expand : ui.rollUp}
+                          </span>
                         </button>
-                      )}
 
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-danger"
-                        style={{ marginLeft: 'auto' }}
-                        disabled={isSelectedLocked}
-                        onClick={() => void handleDeleteGroup(selectedGroup)}
-                        title={t('groupsDeleteTitle')}
-                      >
-                        <Trash2 size={12} />
-                      </button>
+                        {selectedGroup.kind === 'todo' || selectedGroup.kind === 'weather' ? null : isSelectedLocked ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => openPwdModal({ mode: 'unlock', group: selectedGroup })}
+                          >
+                            <Unlock size={12} />
+                            <span>{ui.unlock}</span>
+                          </button>
+                        ) : selectedGroup.passwordProtected ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => void window.kapsul.groups.lock(selectedGroup.id)}
+                            >
+                              <Lock size={12} />
+                              <span>{ui.lock}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 28, height: 28 }}
+                              onClick={() => openPwdModal({ mode: 'remove', group: selectedGroup })}
+                              title={ui.removePasswordTitle}
+                            >
+                              <ShieldOff size={13} />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => openPwdModal({ mode: 'set', group: selectedGroup })}
+                            title={ui.addPasswordTitle}
+                          >
+                            <KeyRound size={12} />
+                            <span>{ui.passwordBtn}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger"
+                          style={{ marginLeft: 'auto' }}
+                          disabled={isSelectedLocked}
+                          onClick={() => void handleDeleteGroup(selectedGroup)}
+                          title={t('groupsDeleteTitle')}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     </div>
 
                     {/* Clean 3-Tab Sub-Switcher: Appearance / Layout / Items & Position */}
@@ -2377,72 +2546,123 @@ export function DesktopGroupsStudio({
 
                     {groupSubTab === 'appearance' ? (
                       <div className="desk-style-stack">
-                        {/* Quick Style Presets with visual swatch indicator */}
+                        {/* Section 1: Visual Style Presets */}
                         <div className="desk-panel-section">
-                          <div className="field-label">
-                            <span>{ui.stylePresetsLabel}</span>
-                            <div className="desk-preset-row">
-                              {DESKTOP_GROUP_STYLE_PRESETS.map((preset) => {
-                                const isActivePreset =
-                                  selectedAppearance.surfaceTheme === preset.patch.surfaceTheme &&
-                                  selectedAppearance.blurEnabled === preset.patch.blurEnabled &&
-                                  selectedAppearance.cornerRadius === preset.patch.cornerRadius &&
-                                  selectedAppearance.borderStyle === preset.patch.borderStyle &&
-                                  selectedAppearance.headerStyle === preset.patch.headerStyle;
-                                const dotColor =
-                                  preset.patch.surfaceTheme === 'light'
-                                    ? '#e4e4e7'
-                                    : preset.patch.surfaceTheme === 'tinted'
-                                      ? selectedGroup.color
-                                      : '#27272a';
-                                return (
-                                  <button
-                                    key={preset.id}
-                                    type="button"
-                                    className={`desk-preset-chip ${isActivePreset ? 'active' : ''}`}
-                                    onClick={() =>
-                                      void window.kapsul.groups.update(selectedGroup.id, preset.patch)
-                                    }
+                          <div className="desk-section-kicker">{ui.stylePresetsLabel}</div>
+                          <div className="desk-preset-visual-grid">
+                            {DESKTOP_GROUP_STYLE_PRESETS.map((preset) => {
+                              const isActivePreset =
+                                selectedAppearance.surfaceTheme === preset.patch.surfaceTheme &&
+                                selectedAppearance.blurEnabled === preset.patch.blurEnabled &&
+                                selectedAppearance.cornerRadius === preset.patch.cornerRadius &&
+                                selectedAppearance.borderStyle === preset.patch.borderStyle &&
+                                selectedAppearance.headerStyle === preset.patch.headerStyle;
+                              const presetVisuals = computeGroupSurfaceVisuals(
+                                selectedGroup.color,
+                                preset.patch.bgOpacity,
+                                resolveGroupAppearance(preset.patch)
+                              );
+                              return (
+                                <button
+                                  key={preset.id}
+                                  type="button"
+                                  className={`desk-preset-card ${isActivePreset ? 'active' : ''}`}
+                                  onClick={() =>
+                                    void window.kapsul.groups.update(selectedGroup.id, preset.patch)
+                                  }
+                                >
+                                  <span
+                                    className="desk-preset-thumb"
+                                    style={{
+                                      background: presetVisuals.nonBlurBg,
+                                      borderColor: presetVisuals.borderColor,
+                                      borderRadius: Math.min(8, Math.round((preset.patch.cornerRadius ?? 12) * 0.45)),
+                                    }}
+                                    aria-hidden="true"
                                   >
                                     <span
-                                      className="desk-preset-dot"
-                                      style={{ background: dotColor }}
-                                      aria-hidden="true"
-                                    />
-                                    <span>{preset.names[lang]}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                                      className="desk-preset-thumb-head"
+                                      style={{
+                                        background:
+                                          preset.patch.headerStyle === 'minimal'
+                                            ? 'transparent'
+                                            : presetVisuals.headerBarBg,
+                                        borderBottomColor:
+                                          preset.patch.headerStyle === 'minimal'
+                                            ? 'transparent'
+                                            : presetVisuals.headerBarBorder,
+                                      }}
+                                    >
+                                      <span
+                                        className="desk-preset-thumb-dot"
+                                        style={{ background: selectedGroup.color }}
+                                      />
+                                      <span
+                                        className="desk-preset-thumb-bar"
+                                        style={{
+                                          background: presetVisuals.useLightForegroundTheme
+                                            ? 'rgba(20, 20, 24, 0.42)'
+                                            : 'rgba(255, 255, 255, 0.55)',
+                                        }}
+                                      />
+                                    </span>
+                                  </span>
+                                  <span className="desk-preset-card-name">{preset.names[lang]}</span>
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
 
-                        {/* Color Swatches + Custom Color Picker */}
-                        <div className="field-label">
-                          <span>{t('accentColorLabel')}</span>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
-                            {DESKTOP_GROUP_COLORS.map((hex) => (
-                              <button
-                                key={hex}
-                                type="button"
-                                className={`color-swatch ${selectedGroup.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
-                                style={{ background: hex, width: 18, height: 18 }}
-                                onClick={() =>
-                                  void window.kapsul.groups.update(selectedGroup.id, { color: hex })
-                                }
-                                title={hex}
+                        {/* Section 2: Group Color & Surface Theme */}
+                        <div className="desk-panel-section">
+                          <div className="desk-section-head-row">
+                            <span className="desk-section-kicker">{ui.sectionColorSurface}</span>
+                            <span className="desk-hex-pill mono">
+                              <span
+                                className="desk-hex-pill-dot"
+                                style={{ background: selectedGroup.color }}
                               />
-                            ))}
+                              {isNeutralGroupColor(selectedGroup.color)
+                                ? ui.neutralLabel
+                                : selectedGroup.color.toUpperCase()}
+                            </span>
+                          </div>
+
+                          <div className="desk-color-swatch-grid">
+                            {DESKTOP_GROUP_COLORS.map((hex) => {
+                              const isActive = selectedGroup.color.toLowerCase() === hex.toLowerCase();
+                              const isNeutral = isNeutralGroupColor(hex);
+                              return (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  className={`desk-color-dot ${isActive ? 'active' : ''} ${isNeutral ? 'neutral' : ''}`}
+                                  style={{ background: hex }}
+                                  onClick={() =>
+                                    void window.kapsul.groups.update(selectedGroup.id, { color: hex })
+                                  }
+                                  title={isNeutral ? `${ui.neutralLabel} (${hex})` : hex}
+                                >
+                                  {isActive && (
+                                    <Check
+                                      size={11}
+                                      strokeWidth={2.75}
+                                      color={isNeutral || hex === '#38bdf8' || hex === '#f59e0b' ? '#111114' : '#ffffff'}
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
                             <label
-                              className="dg-color-picker-btn"
-                              style={{ width: 20, height: 20 }}
+                              className="dg-color-picker-btn desk-color-wheel"
                               title={ui.chooseCustomColor}
                             >
                               <input
                                 type="color"
                                 value={
                                   colorDrafts[selectedGroup.id] ??
-                                  (/^#[0-9a-f]{6}$/i.test(selectedGroup.color) ? selectedGroup.color : '#6b8cae')
+                                  (/^#[0-9a-f]{6}$/i.test(selectedGroup.color) ? selectedGroup.color : '#38bdf8')
                                 }
                                 onChange={(e) => {
                                   const val = e.target.value;
@@ -2468,270 +2688,293 @@ export function DesktopGroupsStudio({
                               />
                             </label>
                           </div>
-                        </div>
 
-                        {/* Surface Theme */}
-                        <div className="field-label">
-                          <span>{ui.surfaceThemeLabel}</span>
-                          <div className="desk-seg-group">
+                          <div className="desk-theme-card-grid">
                             {(
                               [
-                                ['dark', ui.themeDark],
-                                ['light', ui.themeLight],
-                                ['tinted', ui.themeTinted],
-                              ] as Array<[DesktopGroupSurfaceTheme, string]>
-                            ).map(([val, label]) => (
-                              <button
-                                key={val}
-                                type="button"
-                                className={selectedAppearance.surfaceTheme === val ? 'active' : ''}
-                                onClick={() =>
-                                  void window.kapsul.groups.update(selectedGroup.id, {
-                                    surfaceTheme: val,
-                                  })
-                                }
-                              >
-                                {label}
-                              </button>
-                            ))}
+                                ['dark', ui.themeDark, ui.themeDarkSub],
+                                ['light', ui.themeLight, ui.themeLightSub],
+                                ['tinted', ui.themeTinted, ui.themeTintedSub],
+                              ] as Array<[DesktopGroupSurfaceTheme, string, string]>
+                            ).map(([val, label, sub]) => {
+                              const sample = computeGroupSurfaceVisuals(
+                                selectedGroup.color,
+                                0.82,
+                                { ...selectedAppearance, surfaceTheme: val }
+                              );
+                              return (
+                                <button
+                                  key={val}
+                                  type="button"
+                                  className={`desk-theme-card ${selectedAppearance.surfaceTheme === val ? 'active' : ''}`}
+                                  onClick={() =>
+                                    void window.kapsul.groups.update(selectedGroup.id, {
+                                      surfaceTheme: val,
+                                    })
+                                  }
+                                >
+                                  <span
+                                    className="desk-theme-swatch"
+                                    style={{
+                                      background: sample.nonBlurBg,
+                                      borderColor: sample.borderColor,
+                                    }}
+                                    aria-hidden="true"
+                                  >
+                                    <span
+                                      className="desk-theme-swatch-bar"
+                                      style={{ background: sample.headerBarBg }}
+                                    />
+                                  </span>
+                                  <span className="desk-theme-card-copy">
+                                    <strong>{label}</strong>
+                                    <span>{sub}</span>
+                                  </span>
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
 
-                        {/* Opacity Slider */}
-                        <div className="slider-row">
-                          <div className="meter-label">
-                            <span>{t('panelOpacity')}</span>
-                            <strong className="mono">
-                              {Math.round((opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity) * 100)}%
-                            </strong>
-                          </div>
-                          <input
-                            type="range"
-                            min={0.15}
-                            max={0.95}
-                            step={0.05}
-                            value={opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity}
-                            style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              const gid = selectedGroup.id;
-                              setOpacityDrafts((prev) => ({ ...prev, [gid]: val }));
-                              setState((prev) => ({
-                                ...prev,
-                                groups: prev.groups.map((g) => (g.id === gid ? { ...g, bgOpacity: val } : g)),
-                              }));
-                            }}
-                            onPointerUp={(e) => {
-                              const val = Number((e.target as HTMLInputElement).value);
-                              setOpacityDrafts((prev) => {
-                                const next = { ...prev };
-                                delete next[selectedGroup.id];
-                                return next;
-                              });
-                              void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
-                            }}
-                            onKeyUp={(e) => {
-                              const val = Number((e.target as HTMLInputElement).value);
-                              setOpacityDrafts((prev) => {
-                                const next = { ...prev };
-                                delete next[selectedGroup.id];
-                                return next;
-                              });
-                              void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
-                            }}
-                            onBlur={(e) => {
-                              const val = Number((e.target as HTMLInputElement).value);
-                              setOpacityDrafts((prev) => {
-                                const next = { ...prev };
-                                delete next[selectedGroup.id];
-                                return next;
-                              });
-                              void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
-                            }}
-                          />
-                        </div>
-
-                        {/* Smooth Blur Switch + Blur Strength */}
-                        <div className="desk-v2-switch-row">
-                          <span className="desk-v2-switch-label">
-                            <Sparkles size={13} />
-                            <span>{ui.smoothGlassBlur}</span>
-                          </span>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={selectedAppearance.blurEnabled}
-                            className={`toggle-switch ${selectedAppearance.blurEnabled ? 'on' : ''}`}
-                            onClick={() =>
-                              void window.kapsul.groups.update(selectedGroup.id, {
-                                blurEnabled: !selectedAppearance.blurEnabled,
-                              })
-                            }
-                          >
-                            <span className="toggle-switch-thumb" />
-                          </button>
-                        </div>
-
-                        {selectedAppearance.blurEnabled && (
+                        {/* Section 3: Glass & Opacity */}
+                        <div className="desk-panel-section">
+                          <div className="desk-section-kicker">{ui.sectionGlassOpacity}</div>
                           <div className="slider-row">
                             <div className="meter-label">
-                              <span>{ui.blurStrengthLabel}</span>
+                              <span>{t('panelOpacity')}</span>
                               <strong className="mono">
-                                {blurDrafts[selectedGroup.id] ?? selectedAppearance.blurStrength}px
+                                {Math.round((opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity) * 100)}%
                               </strong>
                             </div>
                             <input
                               type="range"
-                              min={6}
-                              max={32}
-                              step={2}
-                              value={blurDrafts[selectedGroup.id] ?? selectedAppearance.blurStrength}
+                              min={0.15}
+                              max={0.95}
+                              step={0.05}
+                              value={opacityDrafts[selectedGroup.id] ?? selectedGroup.bgOpacity}
                               style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
                               onChange={(e) => {
                                 const val = Number(e.target.value);
                                 const gid = selectedGroup.id;
-                                setBlurDrafts((prev) => ({ ...prev, [gid]: val }));
+                                setOpacityDrafts((prev) => ({ ...prev, [gid]: val }));
                                 setState((prev) => ({
                                   ...prev,
-                                  groups: prev.groups.map((g) => (g.id === gid ? { ...g, blurStrength: val } : g)),
+                                  groups: prev.groups.map((g) => (g.id === gid ? { ...g, bgOpacity: val } : g)),
                                 }));
                               }}
                               onPointerUp={(e) => {
                                 const val = Number((e.target as HTMLInputElement).value);
-                                setBlurDrafts((prev) => {
+                                setOpacityDrafts((prev) => {
                                   const next = { ...prev };
                                   delete next[selectedGroup.id];
                                   return next;
                                 });
-                                void window.kapsul.groups.update(selectedGroup.id, { blurStrength: val });
+                                void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
                               }}
                               onKeyUp={(e) => {
                                 const val = Number((e.target as HTMLInputElement).value);
-                                setBlurDrafts((prev) => {
+                                setOpacityDrafts((prev) => {
                                   const next = { ...prev };
                                   delete next[selectedGroup.id];
                                   return next;
                                 });
-                                void window.kapsul.groups.update(selectedGroup.id, { blurStrength: val });
+                                void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
                               }}
                               onBlur={(e) => {
                                 const val = Number((e.target as HTMLInputElement).value);
-                                setBlurDrafts((prev) => {
+                                setOpacityDrafts((prev) => {
                                   const next = { ...prev };
                                   delete next[selectedGroup.id];
                                   return next;
                                 });
-                                void window.kapsul.groups.update(selectedGroup.id, { blurStrength: val });
+                                void window.kapsul.groups.update(selectedGroup.id, { bgOpacity: val });
                               }}
                             />
                           </div>
-                        )}
 
-                        {/* Corner Radius Slider */}
-                        <div className="slider-row">
-                          <div className="meter-label">
-                            <span>{ui.cornerRadiusLabel}</span>
-                            <strong className="mono">
-                              {radiusDrafts[selectedGroup.id] ?? selectedAppearance.cornerRadius}px
-                            </strong>
+                          <div className="desk-v2-switch-row">
+                            <span className="desk-v2-switch-label">
+                              <Sparkles size={13} />
+                              <span>{ui.smoothGlassBlur}</span>
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={selectedAppearance.blurEnabled}
+                              className={`toggle-switch ${selectedAppearance.blurEnabled ? 'on' : ''}`}
+                              onClick={() =>
+                                void window.kapsul.groups.update(selectedGroup.id, {
+                                  blurEnabled: !selectedAppearance.blurEnabled,
+                                })
+                              }
+                            >
+                              <span className="toggle-switch-thumb" />
+                            </button>
                           </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={24}
-                            step={2}
-                            value={radiusDrafts[selectedGroup.id] ?? selectedAppearance.cornerRadius}
-                            style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              const gid = selectedGroup.id;
-                              setRadiusDrafts((prev) => ({ ...prev, [gid]: val }));
-                              setState((prev) => ({
-                                ...prev,
-                                groups: prev.groups.map((g) => (g.id === gid ? { ...g, cornerRadius: val } : g)),
-                              }));
-                            }}
-                            onPointerUp={(e) => {
-                              const val = Number((e.target as HTMLInputElement).value);
-                              setRadiusDrafts((prev) => {
-                                const next = { ...prev };
-                                delete next[selectedGroup.id];
-                                return next;
-                              });
-                              void window.kapsul.groups.update(selectedGroup.id, { cornerRadius: val });
-                            }}
-                            onKeyUp={(e) => {
-                              const val = Number((e.target as HTMLInputElement).value);
-                              setRadiusDrafts((prev) => {
-                                const next = { ...prev };
-                                delete next[selectedGroup.id];
-                                return next;
-                              });
-                              void window.kapsul.groups.update(selectedGroup.id, { cornerRadius: val });
-                            }}
-                            onBlur={(e) => {
-                              const val = Number((e.target as HTMLInputElement).value);
-                              setRadiusDrafts((prev) => {
-                                const next = { ...prev };
-                                delete next[selectedGroup.id];
-                                return next;
-                              });
-                              void window.kapsul.groups.update(selectedGroup.id, { cornerRadius: val });
-                            }}
-                          />
+
+                          {selectedAppearance.blurEnabled && (
+                            <div className="slider-row">
+                              <div className="meter-label">
+                                <span>{ui.blurStrengthLabel}</span>
+                                <strong className="mono">
+                                  {blurDrafts[selectedGroup.id] ?? selectedAppearance.blurStrength}px
+                                </strong>
+                              </div>
+                              <input
+                                type="range"
+                                min={6}
+                                max={32}
+                                step={2}
+                                value={blurDrafts[selectedGroup.id] ?? selectedAppearance.blurStrength}
+                                style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value);
+                                  const gid = selectedGroup.id;
+                                  setBlurDrafts((prev) => ({ ...prev, [gid]: val }));
+                                  setState((prev) => ({
+                                    ...prev,
+                                    groups: prev.groups.map((g) => (g.id === gid ? { ...g, blurStrength: val } : g)),
+                                  }));
+                                }}
+                                onPointerUp={(e) => {
+                                  const val = Number((e.target as HTMLInputElement).value);
+                                  setBlurDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[selectedGroup.id];
+                                    return next;
+                                  });
+                                  void window.kapsul.groups.update(selectedGroup.id, { blurStrength: val });
+                                }}
+                                onKeyUp={(e) => {
+                                  const val = Number((e.target as HTMLInputElement).value);
+                                  setBlurDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[selectedGroup.id];
+                                    return next;
+                                  });
+                                  void window.kapsul.groups.update(selectedGroup.id, { blurStrength: val });
+                                }}
+                                onBlur={(e) => {
+                                  const val = Number((e.target as HTMLInputElement).value);
+                                  setBlurDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[selectedGroup.id];
+                                    return next;
+                                  });
+                                  void window.kapsul.groups.update(selectedGroup.id, { blurStrength: val });
+                                }}
+                              />
+                            </div>
+                          )}
                         </div>
 
-                        {/* Border Style & Depth Row */}
-                        <div className="desk-two-col">
-                          <div className="field-label">
-                            <span>{ui.borderStyleLabel}</span>
-                            <div className="desk-seg-group">
-                              {(
-                                [
-                                  ['subtle', ui.borderSubtle],
-                                  ['accent', ui.borderAccent],
-                                  ['none', ui.borderNone],
-                                ] as Array<[DesktopGroupBorderStyle, string]>
-                              ).map(([val, label]) => (
-                                <button
-                                  key={val}
-                                  type="button"
-                                  className={selectedAppearance.borderStyle === val ? 'active' : ''}
-                                  onClick={() =>
-                                    void window.kapsul.groups.update(selectedGroup.id, {
-                                      borderStyle: val,
-                                    })
-                                  }
-                                >
-                                  {label}
-                                </button>
-                              ))}
+                        {/* Section 4: Frame & Shape */}
+                        <div className="desk-panel-section">
+                          <div className="desk-section-kicker">{ui.sectionFrameShape}</div>
+                          <div className="slider-row">
+                            <div className="meter-label">
+                              <span>{ui.cornerRadiusLabel}</span>
+                              <strong className="mono">
+                                {radiusDrafts[selectedGroup.id] ?? selectedAppearance.cornerRadius}px
+                              </strong>
                             </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={24}
+                              step={2}
+                              value={radiusDrafts[selectedGroup.id] ?? selectedAppearance.cornerRadius}
+                              style={{ width: '100%', accentColor: 'var(--ink-primary)' }}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                const gid = selectedGroup.id;
+                                setRadiusDrafts((prev) => ({ ...prev, [gid]: val }));
+                                setState((prev) => ({
+                                  ...prev,
+                                  groups: prev.groups.map((g) => (g.id === gid ? { ...g, cornerRadius: val } : g)),
+                                }));
+                              }}
+                              onPointerUp={(e) => {
+                                const val = Number((e.target as HTMLInputElement).value);
+                                setRadiusDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[selectedGroup.id];
+                                  return next;
+                                });
+                                void window.kapsul.groups.update(selectedGroup.id, { cornerRadius: val });
+                              }}
+                              onKeyUp={(e) => {
+                                const val = Number((e.target as HTMLInputElement).value);
+                                setRadiusDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[selectedGroup.id];
+                                  return next;
+                                });
+                                void window.kapsul.groups.update(selectedGroup.id, { cornerRadius: val });
+                              }}
+                              onBlur={(e) => {
+                                const val = Number((e.target as HTMLInputElement).value);
+                                setRadiusDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[selectedGroup.id];
+                                  return next;
+                                });
+                                void window.kapsul.groups.update(selectedGroup.id, { cornerRadius: val });
+                              }}
+                            />
                           </div>
 
-                          <div className="field-label">
-                            <span>{ui.shadowStyleLabel}</span>
-                            <div className="desk-seg-group">
-                              {(
-                                [
-                                  ['soft', ui.shadowSoft],
-                                  ['deep', ui.shadowDeep],
-                                  ['none', ui.shadowNone],
-                                ] as Array<[DesktopGroupShadowStyle, string]>
-                              ).map(([val, label]) => (
-                                <button
-                                  key={val}
-                                  type="button"
-                                  className={selectedAppearance.shadowStyle === val ? 'active' : ''}
-                                  onClick={() =>
-                                    void window.kapsul.groups.update(selectedGroup.id, {
-                                      shadowStyle: val,
-                                    })
-                                  }
-                                >
-                                  {label}
-                                </button>
-                              ))}
+                          <div className="desk-two-col">
+                            <div className="field-label">
+                              <span>{ui.borderStyleLabel}</span>
+                              <div className="desk-seg-group">
+                                {(
+                                  [
+                                    ['subtle', ui.borderSubtle],
+                                    ['accent', ui.borderAccent],
+                                    ['none', ui.borderNone],
+                                  ] as Array<[DesktopGroupBorderStyle, string]>
+                                ).map(([val, label]) => (
+                                  <button
+                                    key={val}
+                                    type="button"
+                                    className={selectedAppearance.borderStyle === val ? 'active' : ''}
+                                    onClick={() =>
+                                      void window.kapsul.groups.update(selectedGroup.id, {
+                                        borderStyle: val,
+                                      })
+                                    }
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="field-label">
+                              <span>{ui.shadowStyleLabel}</span>
+                              <div className="desk-seg-group">
+                                {(
+                                  [
+                                    ['soft', ui.shadowSoft],
+                                    ['deep', ui.shadowDeep],
+                                    ['none', ui.shadowNone],
+                                  ] as Array<[DesktopGroupShadowStyle, string]>
+                                ).map(([val, label]) => (
+                                  <button
+                                    key={val}
+                                    type="button"
+                                    className={selectedAppearance.shadowStyle === val ? 'active' : ''}
+                                    onClick={() =>
+                                      void window.kapsul.groups.update(selectedGroup.id, {
+                                        shadowStyle: val,
+                                      })
+                                    }
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -2763,127 +3006,131 @@ export function DesktopGroupsStudio({
                       </div>
                     ) : groupSubTab === 'layout' ? (
                       <div className="desk-style-stack">
-                        {/* Header Bar Style */}
-                        <div className="field-label">
-                          <span>{ui.headerStyleLabel}</span>
-                          <div className="desk-seg-group">
-                            {(
-                              [
-                                ['bar', ui.headerBar],
-                                ['minimal', ui.headerMinimal],
-                                ['auto-hide', ui.headerAutoHide],
-                              ] as Array<[DesktopGroupHeaderStyle, string]>
-                            ).map(([val, label]) => (
-                              <button
-                                key={val}
-                                type="button"
-                                className={selectedAppearance.headerStyle === val ? 'active' : ''}
-                                onClick={() =>
-                                  void window.kapsul.groups.update(selectedGroup.id, {
-                                    headerStyle: val,
-                                  })
-                                }
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
+                        {/* Section 1: Header Bar */}
+                        <div className="desk-panel-section">
+                          <div className="desk-section-kicker">{ui.sectionHeaderBar}</div>
 
-                        {/* Title Alignment + Show Item Count */}
-                        <div className="desk-two-col">
                           <div className="field-label">
-                            <span>{ui.titleAlignLabel}</span>
+                            <span>{ui.headerStyleLabel}</span>
                             <div className="desk-seg-group">
-                              <button
-                                type="button"
-                                className={selectedAppearance.titleAlign === 'left' ? 'active' : ''}
-                                onClick={() =>
-                                  void window.kapsul.groups.update(selectedGroup.id, {
-                                    titleAlign: 'left',
-                                  })
-                                }
-                              >
-                                <AlignLeft size={11.5} />
-                                <span>{ui.alignLeft}</span>
-                              </button>
-                              <button
-                                type="button"
-                                className={selectedAppearance.titleAlign === 'center' ? 'active' : ''}
-                                onClick={() =>
-                                  void window.kapsul.groups.update(selectedGroup.id, {
-                                    titleAlign: 'center',
-                                  })
-                                }
-                              >
-                                <AlignCenter size={11.5} />
-                                <span>{ui.alignCenter}</span>
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="field-label">
-                            <span>{ui.showItemCountLabel}</span>
-                            <div className="desk-v2-switch-row" style={{ marginTop: 2, minHeight: 28 }}>
-                              <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                                {selectedAppearance.showItemCount ? ui.activeLabel : ui.inactiveLabel}
-                              </span>
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={selectedAppearance.showItemCount}
-                                className={`toggle-switch ${selectedAppearance.showItemCount ? 'on' : ''}`}
-                                onClick={() =>
-                                  void window.kapsul.groups.update(selectedGroup.id, {
-                                    showItemCount: !selectedAppearance.showItemCount,
-                                  })
-                                }
-                              >
-                                <span className="toggle-switch-thumb" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Header Icon Picker (for file groups) */}
-                        {(!selectedGroup.kind || selectedGroup.kind === 'files') && (
-                          <div className="field-label">
-                            <span>{ui.headerIconLabel}</span>
-                            <div className="desk-icon-picker-row">
-                              {DESKTOP_GROUP_HEADER_ICONS.map((iconId) => (
+                              {(
+                                [
+                                  ['bar', ui.headerBar],
+                                  ['minimal', ui.headerMinimal],
+                                  ['auto-hide', ui.headerAutoHide],
+                                ] as Array<[DesktopGroupHeaderStyle, string]>
+                              ).map(([val, label]) => (
                                 <button
-                                  key={iconId}
+                                  key={val}
                                   type="button"
-                                  className={`desk-icon-pick-btn ${selectedAppearance.headerIcon === iconId ? 'active' : ''}`}
-                                  title={iconId === 'none' ? ui.iconNoneTitle : iconId}
+                                  className={selectedAppearance.headerStyle === val ? 'active' : ''}
                                   onClick={() =>
                                     void window.kapsul.groups.update(selectedGroup.id, {
-                                      headerIcon: iconId,
+                                      headerStyle: val,
                                     })
                                   }
                                 >
-                                  {iconId === 'none' ? (
-                                    <span style={{ fontSize: 11, opacity: 0.7 }}>—</span>
-                                  ) : (
-                                    <GroupHeaderIconGlyph
-                                      icon={iconId}
-                                      color={
-                                        iconId === 'dot'
-                                          ? selectedGroup.color
-                                          : 'currentColor'
-                                      }
-                                      size={13}
-                                    />
-                                  )}
+                                  {label}
                                 </button>
                               ))}
                             </div>
                           </div>
-                        )}
 
-                        {/* File Group Display Controls: View Mode, Icon Size, Label Lines, Sort Order */}
+                          <div className="desk-two-col">
+                            <div className="field-label">
+                              <span>{ui.titleAlignLabel}</span>
+                              <div className="desk-seg-group">
+                                <button
+                                  type="button"
+                                  className={selectedAppearance.titleAlign === 'left' ? 'active' : ''}
+                                  onClick={() =>
+                                    void window.kapsul.groups.update(selectedGroup.id, {
+                                      titleAlign: 'left',
+                                    })
+                                  }
+                                >
+                                  <AlignLeft size={11.5} />
+                                  <span>{ui.alignLeft}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className={selectedAppearance.titleAlign === 'center' ? 'active' : ''}
+                                  onClick={() =>
+                                    void window.kapsul.groups.update(selectedGroup.id, {
+                                      titleAlign: 'center',
+                                    })
+                                  }
+                                >
+                                  <AlignCenter size={11.5} />
+                                  <span>{ui.alignCenter}</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="field-label">
+                              <span>{ui.showItemCountLabel}</span>
+                              <div className="desk-v2-switch-row" style={{ marginTop: 2, minHeight: 28 }}>
+                                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                  {selectedAppearance.showItemCount ? ui.activeLabel : ui.inactiveLabel}
+                                </span>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={selectedAppearance.showItemCount}
+                                  className={`toggle-switch ${selectedAppearance.showItemCount ? 'on' : ''}`}
+                                  onClick={() =>
+                                    void window.kapsul.groups.update(selectedGroup.id, {
+                                      showItemCount: !selectedAppearance.showItemCount,
+                                    })
+                                  }
+                                >
+                                  <span className="toggle-switch-thumb" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {(!selectedGroup.kind || selectedGroup.kind === 'files') && (
+                            <div className="field-label">
+                              <span>{ui.headerIconLabel}</span>
+                              <div className="desk-icon-picker-row">
+                                {DESKTOP_GROUP_HEADER_ICONS.map((iconId) => (
+                                  <button
+                                    key={iconId}
+                                    type="button"
+                                    className={`desk-icon-pick-btn ${selectedAppearance.headerIcon === iconId ? 'active' : ''}`}
+                                    title={iconId === 'none' ? ui.iconNoneTitle : iconId}
+                                    onClick={() =>
+                                      void window.kapsul.groups.update(selectedGroup.id, {
+                                        headerIcon: iconId,
+                                      })
+                                    }
+                                  >
+                                    {iconId === 'none' ? (
+                                      <span style={{ fontSize: 11, opacity: 0.7 }}>—</span>
+                                    ) : (
+                                      <GroupHeaderIconGlyph
+                                        icon={iconId}
+                                        color={
+                                          iconId === 'dot'
+                                            ? selectedGroup.color
+                                            : 'currentColor'
+                                        }
+                                        size={13}
+                                      />
+                                    )}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Section 2: Content Display (File groups) */}
                         {(!selectedGroup.kind || selectedGroup.kind === 'files') && (
-                          <>
+                          <div className="desk-panel-section">
+                            <div className="desk-section-kicker">{ui.sectionContentDisplay}</div>
+
                             <div className="desk-two-col">
                               <div className="field-label">
                                 <span>{ui.viewModeLabel}</span>
@@ -2997,37 +3244,66 @@ export function DesktopGroupsStudio({
                                 ))}
                               </div>
                             </div>
-                          </>
+                          </div>
                         )}
-
                       </div>
                     ) : (
                       <div className="desk-style-stack">
-                        {/* Quick Position Snap & Size Presets */}
+                        {/* Section 1: Visual Screen Snap Pad & Quick Size */}
                         <div className="desk-panel-section">
-                          <div className="field-label">
-                            <span>{ui.quickSnapLabel}</span>
-                            <div className="desk-snap-grid">
-                              {(
-                                [
-                                  ['tl', ui.snapTL],
-                                  ['tr', ui.snapTR],
-                                  ['center', ui.snapCenter],
-                                  ['bl', ui.snapBL],
-                                  ['br', ui.snapBR],
-                                ] as const
-                              ).map(([corner, label]) => (
-                                <button
-                                  key={corner}
-                                  type="button"
-                                  className="desk-snap-btn"
-                                  disabled={selectedGroup.locked}
-                                  onClick={() => void handleQuickSnap(selectedGroup, corner)}
-                                >
-                                  {label}
-                                </button>
-                              ))}
-                            </div>
+                          <div className="desk-section-head-row">
+                            <span className="desk-section-kicker">{ui.quickSnapLabel}</span>
+                            <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                              {Math.round(selectedGroup.width)} × {Math.round(selectedGroup.height)}
+                            </span>
+                          </div>
+
+                          <div className="desk-snap-pad">
+                            <button
+                              type="button"
+                              className="desk-snap-anchor pos-tl"
+                              disabled={selectedGroup.locked}
+                              onClick={() => void handleQuickSnap(selectedGroup, 'tl')}
+                              title={ui.snapTL}
+                            >
+                              {ui.snapTL}
+                            </button>
+                            <button
+                              type="button"
+                              className="desk-snap-anchor pos-tr"
+                              disabled={selectedGroup.locked}
+                              onClick={() => void handleQuickSnap(selectedGroup, 'tr')}
+                              title={ui.snapTR}
+                            >
+                              {ui.snapTR}
+                            </button>
+                            <button
+                              type="button"
+                              className="desk-snap-anchor pos-center"
+                              disabled={selectedGroup.locked}
+                              onClick={() => void handleQuickSnap(selectedGroup, 'center')}
+                              title={ui.snapCenter}
+                            >
+                              {ui.snapCenter}
+                            </button>
+                            <button
+                              type="button"
+                              className="desk-snap-anchor pos-bl"
+                              disabled={selectedGroup.locked}
+                              onClick={() => void handleQuickSnap(selectedGroup, 'bl')}
+                              title={ui.snapBL}
+                            >
+                              {ui.snapBL}
+                            </button>
+                            <button
+                              type="button"
+                              className="desk-snap-anchor pos-br"
+                              disabled={selectedGroup.locked}
+                              onClick={() => void handleQuickSnap(selectedGroup, 'br')}
+                              title={ui.snapBR}
+                            >
+                              {ui.snapBR}
+                            </button>
                           </div>
 
                           <div className="field-label">
@@ -3058,39 +3334,53 @@ export function DesktopGroupsStudio({
                           </div>
                         </div>
 
-                        {/* Quick Item Import Actions for File Groups */}
+                        {/* Section 2: Windows System Icons Picker (File groups) */}
                         {(!selectedGroup.kind || selectedGroup.kind === 'files') && !isSelectedLocked && (
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ flex: 1 }}
-                              disabled={busy}
-                              onClick={() => void handlePickAndAddFiles(selectedGroup.id)}
-                            >
-                              <FolderPlus size={12} />
-                              <span>{ui.addFilesBtn}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ flex: 1 }}
-                              disabled={busy}
-                              onClick={() => void handlePullSystemIcons(selectedGroup.id)}
-                            >
-                              <Monitor size={12} />
-                              <span>{ui.pullSystemIconsBtn}</span>
-                            </button>
+                          <div className="desk-panel-section">
+                            <div className="desk-section-head-row">
+                              <span className="desk-section-kicker">{ui.sectionSystemIcons}</span>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ height: 24, padding: '0 8px', fontSize: 10.5 }}
+                                disabled={busy}
+                                onClick={() => void handlePullSystemIcons(selectedGroup.id)}
+                              >
+                                <Monitor size={11} />
+                                <span>{ui.pullAllSystemBtn}</span>
+                              </button>
+                            </div>
+                            <div className="desk-sys-icon-grid">
+                              {SYSTEM_ICON_DEFS.map((sysDef) => {
+                                const inGroup = selectedGroup.items.some(
+                                  (it) => it.storageMode === 'system' && it.systemIconId === sysDef.id
+                                );
+                                return (
+                                  <button
+                                    key={sysDef.id}
+                                    type="button"
+                                    className={`desk-sys-pill ${inGroup ? 'active' : ''}`}
+                                    disabled={busy}
+                                    onClick={() => void handleToggleSystemIcon(selectedGroup, sysDef.id)}
+                                  >
+                                    {inGroup ? <Check size={11} /> : <Plus size={11} />}
+                                    <span>{sysDef.labels[lang]}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
 
-                        {/* Selected Group Contents / Widget Summary */}
-                        <div className="desk-inspector-items">
+                        {/* Section 3: Selected Group Contents / Widget Summary */}
+                        <div className="desk-panel-section">
                           {selectedGroup.kind === 'todo' ? (
                             <>
-                              <div className="desk-inspector-items-head">
-                                <span>{ui.todoWidgetLabel}</span>
-                                <span className="mono">{selectedGroup.todoItems?.length ?? 0}</span>
+                              <div className="desk-section-head-row">
+                                <span className="desk-section-kicker">{ui.todoWidgetLabel}</span>
+                                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                  {selectedGroup.todoItems?.length ?? 0}
+                                </span>
                               </div>
                               <div className="desk-locked-note">
                                 <CheckSquare size={14} />
@@ -3099,9 +3389,9 @@ export function DesktopGroupsStudio({
                             </>
                           ) : selectedGroup.kind === 'weather' ? (
                             <>
-                              <div className="desk-inspector-items-head">
-                                <span>{ui.weatherWidgetLabel}</span>
-                                <span className="mono">
+                              <div className="desk-section-head-row">
+                                <span className="desk-section-kicker">{ui.weatherWidgetLabel}</span>
+                                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                                   {selectedGroup.weatherConfig?.mode === 'manual' && selectedGroup.weatherConfig?.city
                                     ? selectedGroup.weatherConfig.city
                                     : ui.autoIp}
@@ -3114,13 +3404,26 @@ export function DesktopGroupsStudio({
                             </>
                           ) : (
                             <>
-                              <div className="desk-inspector-items-head">
-                                <span>{ui.itemsInGroup}</span>
-                                <span className="mono">
+                              <div className="desk-section-head-row">
+                                <span className="desk-section-kicker">
+                                  {ui.itemsInGroup} (
                                   {isSelectedLocked
                                     ? selectedGroup.hiddenItemCount ?? 0
                                     : selectedGroup.items.length}
+                                  )
                                 </span>
+                                {!isSelectedLocked && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    style={{ height: 24, padding: '0 8px', fontSize: 10.5 }}
+                                    disabled={busy}
+                                    onClick={() => void handlePickAndAddFiles(selectedGroup.id)}
+                                  >
+                                    <FolderPlus size={11} />
+                                    <span>{ui.addFilesBtn}</span>
+                                  </button>
+                                )}
                               </div>
 
                               {isSelectedLocked ? (

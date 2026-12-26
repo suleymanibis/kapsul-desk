@@ -870,3 +870,113 @@ fn desktop_drop_add_items_and_cross_group_and_same_group_move_item() {
     assert_eq!(dst_reordered.items[0].id, ref_item_id);
     assert_eq!(dst_reordered.items[1].id, code_item_id);
 }
+
+#[test]
+fn pull_system_icons_relocates_unlocked_and_respects_locked_vaults() {
+    let dir = tempdir().unwrap();
+    let storage = Arc::new(StorageManager::new(dir.path().to_path_buf()));
+    let mgr = DesktopGroupManager::new(storage);
+    let wa = default_work_area();
+
+    let g1 = mgr
+        .create_group(
+            CreateDesktopGroupParams {
+                title: Some("Sık Kullandıklarım".into()),
+                ..Default::default()
+            },
+            wa,
+            AppLanguage::Tr,
+        )
+        .unwrap()
+        .group;
+    let g2 = mgr
+        .create_group(
+            CreateDesktopGroupParams {
+                title: Some("Sistem & Klasörler".into()),
+                ..Default::default()
+            },
+            wa,
+            AppLanguage::Tr,
+        )
+        .unwrap()
+        .group;
+    let g_locked = mgr
+        .create_group(
+            CreateDesktopGroupParams {
+                title: Some("Gizli Kasa".into()),
+                password: Some("secret123".into()),
+                ..Default::default()
+            },
+            wa,
+            AppLanguage::Tr,
+        )
+        .unwrap()
+        .group;
+
+    // Seed g1 with ThisPc + RecycleBin, and g_locked with ControlPanel, then lock g_locked
+    let _ = mgr
+        .add_system_icons(
+            &g1.id,
+            &[SystemDesktopIconId::ThisPc, SystemDesktopIconId::RecycleBin],
+            AppLanguage::Tr,
+            true,
+            true,
+        )
+        .unwrap();
+    let _ = mgr
+        .add_system_icons(
+            &g_locked.id,
+            &[SystemDesktopIconId::ControlPanel],
+            AppLanguage::Tr,
+            true,
+            true,
+        )
+        .unwrap();
+    let _ = mgr.lock(&g_locked.id);
+
+    // 1. Pull into g2 when desktop reports 0 visible icons (all hidden in Registry):
+    // must relocate ThisPc + RecycleBin from unlocked g1 into g2, while NEVER stealing ControlPanel from locked g_locked.
+    let pulled = mgr
+        .pull_system_icons(&g2.id, None, &[], AppLanguage::Tr, true, true)
+        .unwrap();
+    assert_eq!(pulled.added_count, 2);
+    assert!(pulled.added_ids.contains(&SystemDesktopIconId::ThisPc));
+    assert!(pulled.added_ids.contains(&SystemDesktopIconId::RecycleBin));
+    assert!(!pulled.added_ids.contains(&SystemDesktopIconId::ControlPanel));
+
+    let g1_after = pulled.groups.iter().find(|g| g.id == g1.id).unwrap();
+    let g2_after = pulled.groups.iter().find(|g| g.id == g2.id).unwrap();
+    let gl_after = pulled.groups.iter().find(|g| g.id == g_locked.id).unwrap();
+    assert!(g1_after.items.is_empty(), "relocated system icons removed from g1");
+    assert_eq!(g2_after.items.len(), 2, "g2 received relocated system icons");
+    assert_eq!(gl_after.items.len(), 1, "locked vault system icon untouched");
+
+    // 2. Pulling again on g2 when desktop & other unlocked groups have none adds remaining unlocked standard icons (UserFiles + Network)
+    let pulled_rest = mgr
+        .pull_system_icons(&g2.id, None, &[], AppLanguage::Tr, true, true)
+        .unwrap();
+    assert_eq!(pulled_rest.added_count, 2);
+    assert!(pulled_rest.added_ids.contains(&SystemDesktopIconId::UserFiles));
+    assert!(pulled_rest.added_ids.contains(&SystemDesktopIconId::Network));
+
+    // 3. Explicit pull of ThisPc into g1 relocates just ThisPc back from g2 to g1
+    let pulled_one = mgr
+        .pull_system_icons(
+            &g1.id,
+            Some(&[SystemDesktopIconId::ThisPc]),
+            &[],
+            AppLanguage::Tr,
+            true,
+            true,
+        )
+        .unwrap();
+    assert_eq!(pulled_one.added_count, 1);
+    assert_eq!(
+        pulled_one.groups.iter().find(|g| g.id == g1.id).unwrap().items.len(),
+        1
+    );
+    assert_eq!(
+        pulled_one.groups.iter().find(|g| g.id == g2.id).unwrap().items.len(),
+        3
+    );
+}

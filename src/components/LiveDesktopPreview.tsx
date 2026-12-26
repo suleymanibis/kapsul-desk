@@ -30,9 +30,8 @@ import {
   getGroupTemplateSlotTitle,
 } from '@shared/groupTemplates';
 import {
-  parseHexRgb,
+  computeGroupSurfaceVisuals,
   resolveGroupAppearance,
-  rgbaFromHex,
   sortDesktopGroupItems,
 } from '@shared/groupAppearance';
 import { getLocaleTag, useI18n } from '../i18n';
@@ -477,9 +476,8 @@ export function GroupsLivePreview({
                 : Math.max(14, Math.min(96 - topPct, (g.height / layoutH) * 100));
               const isVaultLocked = Boolean(g.isPasswordLocked);
               const appearance = resolveGroupAppearance(g);
-              const isLight = appearance.surfaceTheme === 'light';
-              const isTinted = appearance.surfaceTheme === 'tinted';
-              const [ar, ag, ab] = parseHexRgb(g.color);
+              const visuals = computeGroupSurfaceVisuals(g.color, g.bgOpacity, appearance);
+              const isLight = visuals.useLightForegroundTheme;
               const scaledRadius = Math.max(0, Math.round(appearance.cornerRadius * 0.65));
               const scaledBlur = Math.max(4, Math.round(appearance.blurStrength * 0.55));
               const count =
@@ -491,29 +489,11 @@ export function GroupsLivePreview({
                       ? (g.hiddenItemCount ?? 0)
                       : g.items.length;
 
-              const previewBg = appearance.blurEnabled
-                ? isLight
-                  ? `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.92) 0%, rgba(242, 244, 249, ${Math.max(0.55, Math.min(0.88, g.bgOpacity * 0.9)).toFixed(2)}) 100%)`
-                  : isTinted
-                    ? `radial-gradient(125% 110% at 14% 0%, rgba(${ar}, ${ag}, ${ab}, ${Math.max(0.24, Math.min(0.5, g.bgOpacity * 0.48)).toFixed(2)}) 0%, rgba(14, 16, 22, ${Math.max(0.38, Math.min(0.78, g.bgOpacity * 0.72)).toFixed(2)}) 75%)`
-                    : `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.16) 0%, rgba(16, 18, 24, ${Math.max(0.28, Math.min(0.68, g.bgOpacity * 0.62)).toFixed(2)}) 62%, rgba(10, 11, 15, ${Math.max(0.36, Math.min(0.76, g.bgOpacity * 0.72)).toFixed(2)}) 100%)`
-                : isLight
-                  ? `rgba(246, 247, 250, ${Math.max(0.52, Math.min(0.95, g.bgOpacity)).toFixed(2)})`
-                  : isTinted
-                    ? `linear-gradient(155deg, rgba(${ar}, ${ag}, ${ab}, ${Math.max(0.2, Math.min(0.42, g.bgOpacity * 0.44)).toFixed(2)}) 0%, rgba(12, 13, 18, ${Math.max(0.45, Math.min(0.94, g.bgOpacity)).toFixed(2)}) 76%)`
-                    : `rgba(11, 11, 13, ${Math.max(0.42, Math.min(0.92, g.bgOpacity)).toFixed(2)})`;
-
               const previewBorder = isSelected
                 ? isLight
                   ? '#18181b'
                   : '#ffffff'
-                : appearance.borderStyle === 'none'
-                  ? 'transparent'
-                  : appearance.borderStyle === 'accent'
-                    ? rgbaFromHex(g.color, 0.65)
-                    : isLight
-                      ? 'rgba(15, 15, 20, 0.18)'
-                      : 'rgba(255, 255, 255, 0.2)';
+                : visuals.borderColor;
 
               const previewShadow =
                 appearance.shadowStyle === 'none'
@@ -542,28 +522,38 @@ export function GroupsLivePreview({
                 <button
                   key={g.id}
                   type="button"
-                  className={`live-group-win theme-${appearance.surfaceTheme} header-${appearance.headerStyle} ${appearance.titleAlign === 'center' ? 'title-center' : ''} ${isSelected ? 'selected' : ''} ${g.collapsed ? 'collapsed' : ''}`}
+                  className={`live-group-win theme-${appearance.surfaceTheme} ${isLight ? 'theme-light' : ''} header-${appearance.headerStyle} ${appearance.titleAlign === 'center' ? 'title-center' : ''} ${isSelected ? 'selected' : ''} ${g.collapsed ? 'collapsed' : ''}`}
                   onClick={() => onSelectGroup(g.id)}
-                  style={{
-                    left: `${leftPct}%`,
-                    top: `${topPct}%`,
-                    width: `${widthPct}%`,
-                    height: g.collapsed ? 'auto' : `${heightPct}%`,
-                    borderRadius: `${scaledRadius}px`,
-                    background: previewBg,
-                    backdropFilter: appearance.blurEnabled ? `blur(${scaledBlur}px) saturate(1.22)` : 'none',
-                    WebkitBackdropFilter: appearance.blurEnabled ? `blur(${scaledBlur}px) saturate(1.22)` : 'none',
-                    boxShadow: previewShadow,
-                    borderColor: previewBorder,
-                    opacity: enabled ? 1 : 0.45,
-                  }}
+                  style={
+                    {
+                      left: `${leftPct}%`,
+                      top: `${topPct}%`,
+                      width: `${widthPct}%`,
+                      height: g.collapsed ? 'auto' : `${heightPct}%`,
+                      borderRadius: `${scaledRadius}px`,
+                      background: visuals.previewBg,
+                      backdropFilter: appearance.blurEnabled ? `blur(${scaledBlur}px) saturate(1.22)` : 'none',
+                      WebkitBackdropFilter: appearance.blurEnabled ? `blur(${scaledBlur}px) saturate(1.22)` : 'none',
+                      boxShadow: previewShadow,
+                      borderColor: previewBorder,
+                      opacity: enabled ? 1 : 0.45,
+                      '--dg-accent': g.color,
+                      '--dg-header-bg': visuals.headerBarBg,
+                      '--dg-header-border': visuals.headerBarBorder,
+                      '--dg-count-bg': visuals.countBg,
+                    } as CSSProperties
+                  }
                   title={g.title}
                 >
                   <div className="live-group-win-head">
                     {(!g.kind || g.kind === 'files') ? (
                       <GroupHeaderIconGlyph
                         icon={appearance.headerIcon}
-                        color={g.color}
+                        color={
+                          appearance.headerIcon === 'dot'
+                            ? g.color
+                            : visuals.headerGlyphColor
+                        }
                         size={9.5}
                         dotClassName="live-group-dot"
                       />

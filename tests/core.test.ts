@@ -4,8 +4,10 @@ import path from 'node:path';
 import { normalizeTurkishSearch } from '../src/utils/format';
 import { parseInlineMarkdown, parseMarkdownBlocks } from '../src/components/MarkdownNotes';
 import {
+  computeGroupSurfaceVisuals,
   DEFAULT_GROUP_APPEARANCE,
   DESKTOP_GROUP_STYLE_PRESETS,
+  isNeutralGroupColor,
   resolveGroupAppearance,
   sanitizeGroupAppearancePatch,
   sortDesktopGroupItems,
@@ -560,5 +562,37 @@ describe('Shared & Frontend Core Regression Suite', () => {
     expect(ciYaml).toContain('cargo clippy');
     expect(ciYaml).toContain('cargo test');
     expect(ciYaml).not.toContain('dist-electron');
+  });
+
+  it('computes cohesive group surface visuals for neutral, dark, light, and full-tinted colors', () => {
+    expect(isNeutralGroupColor('#e4e4e7')).toBe(true);
+    expect(isNeutralGroupColor('#41c8ff')).toBe(false);
+
+    const neutralDark = computeGroupSurfaceVisuals('#e4e4e7', 0.72, DEFAULT_GROUP_APPEARANCE);
+    expect(neutralDark.isNeutralColor).toBe(true);
+    expect(neutralDark.useLightForegroundTheme).toBe(false);
+    expect(neutralDark.nonBlurBg).toContain('rgba(10, 11, 14');
+
+    const cyanDark = computeGroupSurfaceVisuals('#41c8ff', 0.72, DEFAULT_GROUP_APPEARANCE);
+    expect(cyanDark.isNeutralColor).toBe(false);
+    expect(cyanDark.headerBarBg).toContain('65, 200, 255');
+    expect(cyanDark.nonBlurBg).toContain('linear-gradient');
+    expect(cyanDark.blurTintBg).toContain('linear-gradient');
+    expect(cyanDark.borderColor).toContain('65, 200, 255');
+    expect(cyanDark.useLightForegroundTheme).toBe(false);
+
+    const cyanLight = computeGroupSurfaceVisuals('#41c8ff', 0.72, {
+      ...DEFAULT_GROUP_APPEARANCE,
+      surfaceTheme: 'light',
+    });
+    expect(cyanLight.useLightForegroundTheme).toBe(true);
+    expect(cyanLight.headerBarBg).toContain('65, 200, 255');
+    expect(cyanLight.nonBlurBg).toContain('linear-gradient');
+
+    const brightYellowTinted = computeGroupSurfaceVisuals('#fde047', 0.85, {
+      ...DEFAULT_GROUP_APPEARANCE,
+      surfaceTheme: 'tinted',
+    });
+    expect(brightYellowTinted.useLightForegroundTheme).toBe(true);
   });
 });

@@ -1,14 +1,16 @@
 import type { AppLanguage, DesktopGroupTemplateDef } from './types';
 
 export const DESKTOP_GROUP_COLORS = [
-  '#e4e4e7', // Neutral Chalk
-  '#94a3b8', // Slate
-  '#6b8cae', // Steel Blue
-  '#5f9a82', // Muted Sage
-  '#c49a5c', // Warm Sand
-  '#b56b78', // Dusty Rose
-  '#8b7cb8', // Muted Violet
-  '#b8845a', // Terracotta
+  '#e4e4e7', // Neutral (Classic Monochrome)
+  '#64748b', // Slate
+  '#38bdf8', // Sky Blue
+  '#4f7df3', // Cobalt Blue
+  '#10b981', // Emerald
+  '#14b8a6', // Teal
+  '#f59e0b', // Amber
+  '#f97316', // Coral Orange
+  '#ec4899', // Rose
+  '#8b5cf6', // Violet
 ];
 
 export const DESKTOP_GROUP_TEMPLATES: DesktopGroupTemplateDef[] = [

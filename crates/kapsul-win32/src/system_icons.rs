@@ -12,7 +12,8 @@ const HIDE_ICONS_NEW_START_PANEL: &str =
 const HIDE_ICONS_CLASSIC_START_MENU: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\ClassicStartMenu";
 
-/// Reads `HKCU\...\HideDesktopIcons\NewStartPanel` natively via Win32 Registry API (0 PowerShell).
+/// Reads `HKCU\...\HideDesktopIcons\NewStartPanel` (falling back to `ClassicStartMenu`)
+/// natively via Win32 Registry API (0 PowerShell).
 pub fn read_visible_system_desktop_icons() -> Vec<SystemDesktopIconId> {
     #[cfg(windows)]
     {
@@ -21,48 +22,56 @@ pub fn read_visible_system_desktop_icons() -> Vec<SystemDesktopIconId> {
         };
         use windows::core::HSTRING;
 
-        let mut values = HashMap::new();
-        unsafe {
-            let mut hkey = HKEY::default();
-            if RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                &HSTRING::from(HIDE_ICONS_NEW_START_PANEL),
-                0,
-                KEY_READ,
-                &mut hkey,
-            )
-            .is_ok()
-            {
-                let mut idx = 0u32;
-                let mut name_buf = [0u16; 128];
-                let mut data = 0u32;
-                loop {
-                    let mut name_len = name_buf.len() as u32;
-                    let mut val_type = 0u32;
-                    let mut data_len = std::mem::size_of::<u32>() as u32;
-                    let res = RegEnumValueW(
-                        hkey,
-                        idx,
-                        windows::core::PWSTR(name_buf.as_mut_ptr()),
-                        &mut name_len,
-                        None,
-                        Some(&mut val_type),
-                        Some(&mut data as *mut u32 as *mut u8),
-                        Some(&mut data_len),
-                    );
-                    if res.is_err() {
-                        break;
-                    }
-                    if val_type == REG_DWORD.0 {
-                        let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
-                        if name.starts_with('{') && name.ends_with('}') {
-                            values.insert(name, data);
+        let read_subkey = |subkey: &str| -> HashMap<String, u32> {
+            let mut map = HashMap::new();
+            unsafe {
+                let mut hkey = HKEY::default();
+                if RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(subkey),
+                    0,
+                    KEY_READ,
+                    &mut hkey,
+                )
+                .is_ok()
+                {
+                    let mut idx = 0u32;
+                    let mut name_buf = [0u16; 128];
+                    let mut data = 0u32;
+                    loop {
+                        let mut name_len = name_buf.len() as u32;
+                        let mut val_type = 0u32;
+                        let mut data_len = std::mem::size_of::<u32>() as u32;
+                        let res = RegEnumValueW(
+                            hkey,
+                            idx,
+                            windows::core::PWSTR(name_buf.as_mut_ptr()),
+                            &mut name_len,
+                            None,
+                            Some(&mut val_type),
+                            Some(&mut data as *mut u32 as *mut u8),
+                            Some(&mut data_len),
+                        );
+                        if res.is_err() {
+                            break;
                         }
+                        if val_type == REG_DWORD.0 {
+                            let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+                            if name.starts_with('{') && name.ends_with('}') {
+                                map.insert(name, data);
+                            }
+                        }
+                        idx += 1;
                     }
-                    idx += 1;
+                    let _ = RegCloseKey(hkey);
                 }
-                let _ = RegCloseKey(hkey);
             }
+            map
+        };
+
+        let mut values = read_subkey(HIDE_ICONS_NEW_START_PANEL);
+        if values.is_empty() {
+            values = read_subkey(HIDE_ICONS_CLASSIC_START_MENU);
         }
         resolve_visible_system_icon_ids(&values)
     }
@@ -74,7 +83,8 @@ pub fn read_visible_system_desktop_icons() -> Vec<SystemDesktopIconId> {
 }
 
 /// Hides or shows Windows System Desktop Icons natively in HKCU and triggers an immediate
-/// Explorer desktop refresh via `SHChangeNotify` + `SHELLDLL_DefView` `WM_COMMAND 0x7103`.
+/// Explorer desktop refresh via `SHChangeNotify` (`SHCNE_UPDATEDIR` on Desktop PIDL +
+/// `SHCNE_ASSOCCHANGED`) and `SHELLDLL_DefView` `WM_COMMAND 0x7103`.
 pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool) -> bool {
     if ids.is_empty() {
         return true;
@@ -83,11 +93,15 @@ pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
+        use windows::Win32::System::Com::CoTaskMemFree;
         use windows::Win32::System::Registry::{
             HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, RegCloseKey,
             RegCreateKeyExW, RegSetValueExW,
         };
-        use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+        use windows::Win32::UI::Shell::{
+            FOLDERID_Desktop, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNE_UPDATEDIR, SHCNF_IDLIST,
+            SHChangeNotify, SHGetKnownFolderIDList,
+        };
         use windows::Win32::UI::WindowsAndMessaging::{
             EnumWindows, FindWindowExW, FindWindowW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
             WM_COMMAND,
@@ -128,6 +142,15 @@ pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool
                 }
             }
 
+            if let Ok(desktop_pidl) = SHGetKnownFolderIDList(&FOLDERID_Desktop, KF_FLAG_DEFAULT.0 as u32, None) {
+                SHChangeNotify(
+                    SHCNE_UPDATEDIR,
+                    SHCNF_IDLIST,
+                    Some(desktop_pidl as *const std::ffi::c_void),
+                    None,
+                );
+                CoTaskMemFree(Some(desktop_pidl as *const std::ffi::c_void));
+            }
             SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
 
             let progman = FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default();

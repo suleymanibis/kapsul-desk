@@ -2,6 +2,23 @@
 
 All notable changes to **Kapsül** are documented here. Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.2] - 2026-12-26
+
+Desktop Groups experience & reliability release (`APPX 2.1.2.0`): fixes native external desktop drag-and-drop on WebView2 (Tauri `#14643`), fixes **Pull System Icons Here**, overhauls cohesive group color rendering across all surface themes, and redesigns the 6-language group customization UI/UX.
+
+### Fixed
+- **Desktop / Explorer → Capsule Group Drag-and-Drop (`#overlay` WebView2 OLE Drop Target):** Fixed the Windows WebView2 Tauri `#14643` bug where creating `#overlay` with `.visible(false)` prevented `Chrome_RenderWidgetHostHWND` from receiving `OleDropTargetInterface`, causing a 🚫 forbidden cursor on external desktop/Explorer file drops. `#overlay` is now built with `.visible(true)` (while remaining `.focused(false)`, transparent, chromeless, off-taskbar, and immediately clipped with an empty `SetWindowRgn`), added 4 px border-tolerance drop hit-testing, and added a permanent `inspect_overlay_drop_targets` assertion to `--spike`.
+- **Pull System Icons Here (`Sistem İkonlarını Buraya Al`):** Fixed the right-click and Studio action that silently returned 0 items whenever Windows system icons were already hidden in `HKCU\...\HideDesktopIcons` or located in another Kapsül group. Added `DesktopGroupManager::pull_system_icons` (collects visible desktop icons from `NewStartPanel`, `ClassicStartMenu`, and live `IFolderView2`; relocates system icons from other *unlocked* groups while never touching password-locked vaults; falls back to standard Windows system icons when all are hidden), strengthened Explorer desktop refresh with `SHCNE_UPDATEDIR` on `FOLDERID_Desktop` PIDL + `SHCNE_ASSOCCHANGED` + `WM_COMMAND 0x7103`, and added individual 5-icon toggle pills in the Studio panel.
+- **Studio Inspector Tab Bar Alignment:** Fixed `.desk-inspector-tabs` CSS grid (`repeat(4, ...)` → `repeat(3, ...)`) removing trailing empty space in the 3-tab inspector header.
+
+### Changed
+- **Cohesive Group Color Rendering (Header, Surface, Border & Badges):** Unified color/surface rendering into `computeGroupSurfaceVisuals` (`shared/groupAppearance.ts`) shared 1:1 by both the live Windows overlay (`DesktopOverlayApp.tsx`) and Studio preview (`LiveDesktopPreview.tsx`). Selecting any color now cohesively tints the header bar, glass/matte body, border, and item-count pill across **Dark** (dark color-infused glass), **Light** (soft pastel frosted glass), and **Tinted** (full-color panel with automatic WCAG foreground contrast), while Neutral (`#e4e4e7`) preserves classic monochrome glass. Updated `DESKTOP_GROUP_COLORS` to a curated 10-color palette.
+- **Redesigned Group Customization UI/UX (6 Languages — `en`, `tr`, `de`, `es`, `fr`, `pt`):**
+  - **Studio Appearance Tab:** Live mini-window style preset cards reflecting the selected group's actual color, 10-color swatch grid with active checkmarks + HEX/Neutral pill + custom color wheel, visual Surface Mode cards (`Dark` / `Light` / `Tinted`), and grouped `Glass & Opacity` and `Frame & Corners` cards.
+  - **Studio Layout & Content Tabs:** Separated `Header Bar` and `Content Display` cards, upgraded quick placement to a 2D visual Screen Snap Pad with live `W × H` readout, and added a dedicated `Windows System Icons` toggle section (`This PC`, `Recycle Bin`, `Control Panel`, `User's Files`, `Network`) + `Pull All`.
+  - **Overlay Quick Style Drawer (`.dg-style-bar`):** Reorganized with clear section labels, blur chip toggle, readable contrast on both light and dark group surfaces, and a direct **All Settings** button to open the full Studio inspector on that group.
+- **Regression Tests:** Added Rust tests for `pull_system_icons` relocation & locked-vault isolation (`phase5_desktop_groups.rs`) and Vitest coverage for `computeGroupSurfaceVisuals` (`core.test.ts`; **112/112** total tests).
+
 ## [2.1.1] - 2026-12-26
 
 Patch release (`APPX 2.1.1.0`) fixing Desktop-to-group file drag-and-drop and cross-group/in-group item drag-and-drop on Windows WebView2.

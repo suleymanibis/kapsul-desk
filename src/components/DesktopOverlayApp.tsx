@@ -38,17 +38,14 @@ import type {
   ActiveWallpaperInfo,
   AppLanguage,
   DesktopGroupItem,
-  DesktopGroupLabelLines,
   DesktopGroupRect,
   DesktopGroupSortOrder,
-  DesktopGroupSurfaceTheme,
   DesktopGroupWindow,
 } from '@shared/types';
 import { DESKTOP_GROUP_COLORS } from '@shared/groupTemplates';
 import {
-  parseHexRgb,
+  computeGroupSurfaceVisuals,
   resolveGroupAppearance,
-  rgbaFromHex,
   sortDesktopGroupItems,
 } from '@shared/groupAppearance';
 import {
@@ -140,6 +137,12 @@ const UI: Record<
     ctxSwitchToList: string;
     ctxSwitchToGrid: string;
     ctxApplyStyleAll: string;
+    drawerColor: string;
+    drawerSurface: string;
+    drawerCorners: string;
+    drawerView: string;
+    drawerBlur: string;
+    drawerAllSettings: string;
   }
 > = {
   tr: {
@@ -222,6 +225,12 @@ const UI: Record<
     ctxSwitchToList: 'Liste Görünümüne Geç',
     ctxSwitchToGrid: 'Izgara Görünümüne Geç',
     ctxApplyStyleAll: 'Stili Tüm Gruplara Uygula',
+    drawerColor: 'Renk',
+    drawerSurface: 'Yüzey',
+    drawerCorners: 'Köşe',
+    drawerView: 'Görünüm',
+    drawerBlur: 'Bulanıklık',
+    drawerAllSettings: 'Tüm Ayarlar',
   },
   en: {
     defaultSecQuestion: 'What was the name of your first pet?',
@@ -303,6 +312,12 @@ const UI: Record<
     ctxSwitchToList: 'Switch to List View',
     ctxSwitchToGrid: 'Switch to Grid View',
     ctxApplyStyleAll: 'Apply Style to All Groups',
+    drawerColor: 'Color',
+    drawerSurface: 'Surface',
+    drawerCorners: 'Corners',
+    drawerView: 'View',
+    drawerBlur: 'Blur',
+    drawerAllSettings: 'All Settings',
   },
   de: {
     defaultSecQuestion: 'Wie hieß dein erstes Haustier?',
@@ -384,6 +399,12 @@ const UI: Record<
     ctxSwitchToList: 'Zur Listenansicht wechseln',
     ctxSwitchToGrid: 'Zur Rasteransicht wechseln',
     ctxApplyStyleAll: 'Stil auf alle Gruppen anwenden',
+    drawerColor: 'Farbe',
+    drawerSurface: 'Fläche',
+    drawerCorners: 'Ecken',
+    drawerView: 'Ansicht',
+    drawerBlur: 'Unschärfe',
+    drawerAllSettings: 'Alle Optionen',
   },
   es: {
     defaultSecQuestion: '¿Cómo se llamaba tu primera mascota?',
@@ -465,6 +486,12 @@ const UI: Record<
     ctxSwitchToList: 'Cambiar a vista de lista',
     ctxSwitchToGrid: 'Cambiar a cuadrícula',
     ctxApplyStyleAll: 'Aplicar estilo a todos los grupos',
+    drawerColor: 'Color',
+    drawerSurface: 'Superficie',
+    drawerCorners: 'Bordes',
+    drawerView: 'Vista',
+    drawerBlur: 'Desenfoque',
+    drawerAllSettings: 'Más ajustes',
   },
   fr: {
     defaultSecQuestion: 'Quel était le nom de votre premier animal ?',
@@ -546,6 +573,12 @@ const UI: Record<
     ctxSwitchToList: 'Passer en vue liste',
     ctxSwitchToGrid: 'Passer en vue grille',
     ctxApplyStyleAll: 'Appliquer le style à tous les groupes',
+    drawerColor: 'Couleur',
+    drawerSurface: 'Surface',
+    drawerCorners: 'Coins',
+    drawerView: 'Vue',
+    drawerBlur: 'Flou',
+    drawerAllSettings: 'Tous les réglages',
   },
   pt: {
     defaultSecQuestion: 'Qual era o nome do seu primeiro animal de estimação?',
@@ -627,6 +660,12 @@ const UI: Record<
     ctxSwitchToList: 'Mudar para lista',
     ctxSwitchToGrid: 'Mudar para grade',
     ctxApplyStyleAll: 'Aplicar estilo a todos os grupos',
+    drawerColor: 'Cor',
+    drawerSurface: 'Superfície',
+    drawerCorners: 'Cantos',
+    drawerView: 'Exibição',
+    drawerBlur: 'Desfoque',
+    drawerAllSettings: 'Mais opções',
   },
 };
 
@@ -637,64 +676,6 @@ const SORT_CYCLE_ORDER: DesktopGroupSortOrder[] = [
   'type',
   'recent',
 ];
-
-function buildSolidFrostedStyle(
-  solidHex: string,
-  bgOpacity: number,
-  surfaceTheme: DesktopGroupSurfaceTheme,
-  accentHex: string
-): CSSProperties {
-  const clamped = Math.max(0.2, Math.min(0.94, bgOpacity));
-  if (surfaceTheme === 'light') {
-    const a1 = Math.min(0.92, Math.max(0.56, clamped * 0.92)).toFixed(2);
-    const a2 = Math.min(0.88, Math.max(0.48, clamped * 0.84)).toFixed(2);
-    return {
-      background: `radial-gradient(125% 110% at 14% 0%, rgba(255, 255, 255, 0.92) 0%, rgba(244, 245, 249, ${a1}) 58%, rgba(232, 235, 242, ${a2}) 100%)`,
-    };
-  }
-  if (surfaceTheme === 'tinted') {
-    const [ar, ag, ab] = parseHexRgb(accentHex);
-    const tintA = Math.min(0.52, Math.max(0.24, clamped * 0.48)).toFixed(2);
-    const baseA = Math.min(0.86, Math.max(0.42, clamped * 0.82)).toFixed(2);
-    return {
-      background: `radial-gradient(130% 110% at 12% 0%, rgba(${ar}, ${ag}, ${ab}, ${tintA}) 0%, rgba(16, 18, 24, ${baseA}) 65%, rgba(10, 11, 16, ${baseA}) 100%)`,
-    };
-  }
-  const [r, g, b] = parseHexRgb(solidHex);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  if (lum < 0.35) {
-    const lr = Math.min(255, r + 34);
-    const lg = Math.min(255, g + 36);
-    const lb = Math.min(255, b + 44);
-    const baseAlpha = Math.min(0.84, Math.max(0.42, clamped * 0.82)).toFixed(2);
-    return {
-      background: `radial-gradient(125% 110% at 12% 0%, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(0, 0, 0, 0.16) 100%), linear-gradient(155deg, rgba(${lr}, ${lg}, ${lb}, ${baseAlpha}) 0%, rgba(${Math.min(255, r + 14)}, ${Math.min(255, g + 16)}, ${Math.min(255, b + 22)}, ${baseAlpha}) 100%)`,
-    };
-  }
-  if (lum < 0.72) {
-    const tintAlpha = Math.min(0.62, Math.max(0.26, clamped * 0.58)).toFixed(2);
-    return {
-      background: `radial-gradient(125% 105% at 14% 0%, rgba(255, 255, 255, 0.24) 0%, rgba(${r}, ${g}, ${b}, 0.28) 50%, rgba(10, 12, 18, ${tintAlpha}) 100%), linear-gradient(160deg, rgba(${r}, ${g}, ${b}, 0.42) 0%, rgba(12, 14, 20, ${tintAlpha}) 100%)`,
-    };
-  }
-  const darkAlpha = Math.min(0.76, Math.max(0.46, clamped * 0.72)).toFixed(2);
-  return {
-    background: `radial-gradient(125% 105% at 12% 0%, rgba(255, 255, 255, 0.24) 0%, rgba(28, 32, 40, ${darkAlpha}) 54%, rgba(14, 16, 22, ${Math.min(0.82, clamped * 0.8).toFixed(2)}) 100%)`,
-  };
-}
-
-function readableHeaderAccent(hex: string, lightSurface = false): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
-  if (!m) return lightSurface ? '#27272a' : '#d4d4d8';
-  const r = parseInt(m[1].slice(0, 2), 16);
-  const g = parseInt(m[1].slice(2, 4), 16);
-  const b = parseInt(m[1].slice(4, 6), 16);
-  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-  if (lightSurface) {
-    return lum > 185 ? '#3f3f46' : `#${m[1]}`;
-  }
-  return lum < 85 ? '#d4d4d8' : `#${m[1]}`;
-}
 
 interface DragInteraction {
   kind: 'move' | 'resize';
@@ -859,6 +840,22 @@ export function DesktopOverlayApp() {
         if (dipX >= g.x && dipX <= g.x + g.width && dipY >= g.y && dipY <= g.y + effH) {
           hit = g;
           break;
+        }
+      }
+      if (!hit) {
+        for (let i = rendered.length - 1; i >= 0; i--) {
+          const g = rendered[i];
+          if (g.kind === 'todo' || g.kind === 'weather' || g.isPasswordLocked) continue;
+          const effH = g.collapsed ? HEADER_HEIGHT : g.height;
+          if (
+            dipX >= g.x - 4 &&
+            dipX <= g.x + g.width + 4 &&
+            dipY >= g.y - 4 &&
+            dipY <= g.y + effH + 4
+          ) {
+            hit = g;
+            break;
+          }
         }
       }
       if (ev.type === 'enter' || ev.type === 'over') {
@@ -1788,51 +1785,19 @@ export function DesktopOverlayApp() {
         const effectiveHeight = group.collapsed ? HEADER_HEIGHT : group.height;
         const appearance = resolveGroupAppearance(group);
         const useSmoothBlur = appearance.blurEnabled;
-        const isLightSurface = appearance.surfaceTheme === 'light';
-        const isTintedSurface = appearance.surfaceTheme === 'tinted';
         const isSolidBackground = Boolean(
           wallpaperInfo?.isSolidColor ||
             (!wallpaperUrl && !wallpaperInfo) ||
             (wallpaperUrl && wallpaperUrl.startsWith('data:image/svg+xml'))
         );
         const solidBgHex = wallpaperInfo?.solidColorHex || '#0b0c10';
-        const [ar, ag, ab] = parseHexRgb(group.color);
-
-        const nonBlurBg = isLightSurface
-          ? `rgba(246, 247, 250, ${group.bgOpacity})`
-          : isTintedSurface
-            ? `linear-gradient(155deg, rgba(${ar}, ${ag}, ${ab}, ${Math.min(0.42, Math.max(0.18, group.bgOpacity * 0.44)).toFixed(2)}) 0%, rgba(12, 13, 18, ${group.bgOpacity}) 74%)`
-            : `rgba(10, 10, 12, ${group.bgOpacity})`;
-
-        const borderColorStyle =
-          appearance.borderStyle === 'none'
-            ? 'transparent'
-            : appearance.borderStyle === 'accent'
-              ? rgbaFromHex(group.color, isLightSurface ? 0.55 : 0.48)
-              : undefined;
-
-        const boxShadowStyle =
-          appearance.shadowStyle === 'none'
-            ? 'none'
-            : appearance.shadowStyle === 'deep'
-              ? isLightSurface
-                ? 'inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(15, 15, 20, 0.08), 0 14px 36px rgba(0, 0, 0, 0.34)'
-                : 'inset 0 1px 0 rgba(255, 255, 255, 0.2), inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.56)'
-              : isLightSurface
-                ? 'inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 8px 24px rgba(0, 0, 0, 0.16)'
-                : '0 8px 24px rgba(0, 0, 0, 0.34)';
-
-        const blurTintStyle: CSSProperties = isLightSurface
-          ? {
-              backgroundColor: `rgba(246, 247, 251, ${Math.min(0.84, Math.max(0.38, group.bgOpacity * 0.8)).toFixed(2)})`,
-            }
-          : isTintedSurface
-            ? {
-                background: `linear-gradient(155deg, rgba(${ar}, ${ag}, ${ab}, ${Math.min(0.36, Math.max(0.16, group.bgOpacity * 0.36)).toFixed(2)}) 0%, rgba(10, 11, 16, ${Math.min(0.68, Math.max(0.22, group.bgOpacity * 0.58)).toFixed(2)}) 78%)`,
-              }
-            : {
-                backgroundColor: `rgba(10, 11, 15, ${Math.min(0.62, Math.max(0.16, group.bgOpacity * 0.52)).toFixed(2)})`,
-              };
+        const visuals = computeGroupSurfaceVisuals(
+          group.color,
+          group.bgOpacity,
+          appearance,
+          solidBgHex
+        );
+        const isLightSurface = visuals.useLightForegroundTheme;
 
         const sortedItems =
           !isWidget && !isVaultLocked
@@ -1856,7 +1821,7 @@ export function DesktopOverlayApp() {
           <section
             key={group.id}
             data-group-id={group.id}
-            className={`dg-window theme-${appearance.surfaceTheme} border-${appearance.borderStyle} shadow-${appearance.shadowStyle} header-${appearance.headerStyle} ${appearance.titleAlign === 'center' ? 'title-center' : ''} ${useSmoothBlur ? 'has-blur' : ''} ${useSmoothBlur && isSolidBackground ? 'has-solid-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''} ${isEditing ? 'is-editing' : ''}`}
+            className={`dg-window theme-${appearance.surfaceTheme} ${isLightSurface ? 'theme-light' : ''} ${visuals.isNeutralColor ? 'color-neutral' : 'color-tinted'} border-${appearance.borderStyle} shadow-${appearance.shadowStyle} header-${appearance.headerStyle} ${appearance.titleAlign === 'center' ? 'title-center' : ''} ${useSmoothBlur ? 'has-blur' : ''} ${useSmoothBlur && isSolidBackground ? 'has-solid-blur' : ''} ${group.collapsed ? 'collapsed' : ''} ${group.locked ? 'locked' : ''} ${isDropTarget ? 'drop-active' : ''} ${isDragging ? 'dragging' : ''} ${isClosing ? 'closing' : ''} ${isStyleOpen || isPwdOpen ? 'has-drawer' : ''} ${isEditing ? 'is-editing' : ''}`}
             style={
               {
                 left: group.x,
@@ -1864,10 +1829,14 @@ export function DesktopOverlayApp() {
                 width: group.width,
                 height: effectiveHeight,
                 borderRadius: appearance.cornerRadius,
-                background: useSmoothBlur ? 'transparent' : nonBlurBg,
-                ...(borderColorStyle ? { borderColor: borderColorStyle } : {}),
-                boxShadow: boxShadowStyle,
+                background: useSmoothBlur ? 'transparent' : visuals.nonBlurBg,
+                borderColor: visuals.borderColor,
+                boxShadow: visuals.boxShadow,
                 '--dg-accent': group.color,
+                '--dg-accent-rgb': visuals.accentRgbCss,
+                '--dg-header-bg': visuals.headerBarBg,
+                '--dg-header-border': visuals.headerBarBorder,
+                '--dg-count-bg': visuals.countBg,
               } as CSSProperties
             }
             onContextMenu={(e) => {
@@ -1894,20 +1863,15 @@ export function DesktopOverlayApp() {
                         width: viewport.screenW,
                         height: viewport.screenH,
                         objectFit: wallpaperInfo?.objectFit || 'cover',
-                        filter: `blur(${appearance.blurStrength}px) saturate(1.26) brightness(${isLightSurface ? 1.12 : 1.06})`,
+                        filter: `blur(${appearance.blurStrength}px) saturate(1.26) brightness(${appearance.surfaceTheme === 'light' ? 1.12 : 1.06})`,
                       }}
                     />
-                    <div className="dg-blur-tint" style={blurTintStyle} />
+                    <div className="dg-blur-tint" style={{ background: visuals.blurTintBg }} />
                   </>
                 ) : (
                   <div
                     className="dg-blur-solid-glass"
-                    style={buildSolidFrostedStyle(
-                      solidBgHex,
-                      group.bgOpacity,
-                      appearance.surfaceTheme,
-                      group.color
-                    )}
+                    style={{ background: visuals.solidBlurBg }}
                   />
                 )}
                 <div className="dg-blur-grain" />
@@ -1927,13 +1891,13 @@ export function DesktopOverlayApp() {
               {group.kind === 'todo' ? (
                 <CheckSquare
                   size={12}
-                  color={readableHeaderAccent(group.color, isLightSurface)}
+                  color={visuals.headerGlyphColor}
                   style={{ flexShrink: 0 }}
                 />
               ) : group.kind === 'weather' ? (
                 <CloudSun
                   size={12.5}
-                  color={readableHeaderAccent(group.color, isLightSurface)}
+                  color={visuals.headerGlyphColor}
                   style={{ flexShrink: 0 }}
                 />
               ) : (
@@ -1942,7 +1906,7 @@ export function DesktopOverlayApp() {
                   color={
                     appearance.headerIcon === 'dot'
                       ? group.color
-                      : readableHeaderAccent(group.color, isLightSurface)
+                      : visuals.headerGlyphColor
                   }
                   size={12.5}
                 />
@@ -2061,81 +2025,122 @@ export function DesktopOverlayApp() {
             {/* Inline Style & Custom Color Drawer */}
             {isStyleOpen && (
               <div className="dg-style-bar">
-                <div className="dg-swatch-row">
-                  {DESKTOP_GROUP_COLORS.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      className={`dg-swatch ${group.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
-                      style={{ background: hex }}
-                      onClick={() => {
-                        setHexDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[group.id];
-                          return next;
-                        });
-                        void window.kapsul.groups.update(group.id, { color: hex });
-                      }}
-                      title={hex}
-                    />
-                  ))}
-                  <div className="dg-custom-color-wrap">
-                    <label
-                      className="dg-color-picker-btn"
-                      title={ui.chooseAnyColor}
-                    >
+                <div className="dg-style-section">
+                  <div className="dg-style-head">
+                    <span>{ui.drawerColor}</span>
+                    <div className="dg-custom-color-wrap">
+                      <label
+                        className="dg-color-picker-btn"
+                        title={ui.chooseAnyColor}
+                      >
+                        <input
+                          type="color"
+                          value={/^#[0-9a-f]{6}$/i.test(group.color) ? group.color : '#38bdf8'}
+                          onPointerDown={() => window.kapsul.groups.setFocusable(true)}
+                          onBlur={() => window.kapsul.groups.setFocusable(false)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setGroups((prev) =>
+                              prev.map((g) => (g.id === group.id ? { ...g, color: val } : g))
+                            );
+                            setHexDrafts((prev) => ({ ...prev, [group.id]: val }));
+                            if (colorCommitTimerRef.current !== null) {
+                              window.clearTimeout(colorCommitTimerRef.current);
+                            }
+                            const gid = group.id;
+                            colorCommitTimerRef.current = window.setTimeout(() => {
+                              colorCommitTimerRef.current = null;
+                              void window.kapsul.groups.update(gid, { color: val });
+                            }, 140);
+                          }}
+                        />
+                      </label>
                       <input
-                        type="color"
-                        value={/^#[0-9a-f]{6}$/i.test(group.color) ? group.color : '#6b8cae'}
-                        onPointerDown={() => window.kapsul.groups.setFocusable(true)}
-                        onBlur={() => window.kapsul.groups.setFocusable(false)}
+                        className="dg-hex-input"
+                        value={hexDrafts[group.id] ?? group.color}
+                        maxLength={7}
+                        onFocus={() => window.kapsul.groups.setFocusable(true)}
                         onChange={(e) => {
-                          const val = e.target.value;
-                          setGroups((prev) =>
-                            prev.map((g) => (g.id === group.id ? { ...g, color: val } : g))
-                          );
-                          setHexDrafts((prev) => ({ ...prev, [group.id]: val }));
-                          if (colorCommitTimerRef.current !== null) {
-                            window.clearTimeout(colorCommitTimerRef.current);
+                          const v = e.target.value;
+                          setHexDrafts((prev) => ({ ...prev, [group.id]: v }));
+                          if (/^#[0-9a-f]{6}$/i.test(v.trim())) {
+                            void window.kapsul.groups.update(group.id, { color: v.trim() });
                           }
-                          const gid = group.id;
-                          colorCommitTimerRef.current = window.setTimeout(() => {
-                            colorCommitTimerRef.current = null;
-                            void window.kapsul.groups.update(gid, { color: val });
-                          }, 140);
+                        }}
+                        onBlur={() => {
+                          const draft = hexDrafts[group.id];
+                          if (draft) applyCustomHexColor(group.id, draft);
+                          setHexDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[group.id];
+                            return next;
+                          });
+                          window.kapsul.groups.setFocusable(false);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                         }}
                       />
-                    </label>
-                    <input
-                      className="dg-hex-input"
-                      value={hexDrafts[group.id] ?? group.color}
-                      maxLength={7}
-                      onFocus={() => window.kapsul.groups.setFocusable(true)}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setHexDrafts((prev) => ({ ...prev, [group.id]: v }));
-                        if (/^#[0-9a-f]{6}$/i.test(v.trim())) {
-                          void window.kapsul.groups.update(group.id, { color: v.trim() });
-                        }
-                      }}
-                      onBlur={() => {
-                        const draft = hexDrafts[group.id];
-                        if (draft) applyCustomHexColor(group.id, draft);
-                        setHexDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[group.id];
-                          return next;
-                        });
-                        window.kapsul.groups.setFocusable(false);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                      }}
-                    />
+                    </div>
+                  </div>
+                  <div className="dg-swatch-row">
+                    {DESKTOP_GROUP_COLORS.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        className={`dg-swatch ${group.color.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
+                        style={{ background: hex }}
+                        onClick={() => {
+                          setHexDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[group.id];
+                            return next;
+                          });
+                          void window.kapsul.groups.update(group.id, { color: hex });
+                        }}
+                        title={hex}
+                      />
+                    ))}
                   </div>
                 </div>
+
+                {/* Surface Theme + Blur */}
+                <div className="dg-quick-row">
+                  <span className="dg-quick-label">{ui.drawerSurface}</span>
+                  <div className="dg-seg-mini">
+                    {(['dark', 'light', 'tinted'] as const).map((themeVal) => (
+                      <button
+                        key={themeVal}
+                        type="button"
+                        className={appearance.surfaceTheme === themeVal ? 'active' : ''}
+                        onClick={() =>
+                          void window.kapsul.groups.update(group.id, { surfaceTheme: themeVal })
+                        }
+                      >
+                        {themeVal === 'dark'
+                          ? ui.themeDark
+                          : themeVal === 'light'
+                            ? ui.themeLight
+                            : ui.themeTinted}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`dg-quick-chip ${useSmoothBlur ? 'active' : ''}`}
+                    title={ui.toggleSmoothBlur}
+                    onClick={() =>
+                      void window.kapsul.groups.update(group.id, { blurEnabled: !useSmoothBlur })
+                    }
+                  >
+                    <Sparkles size={10} />
+                    <span>{ui.drawerBlur}</span>
+                  </button>
+                </div>
+
+                {/* Opacity */}
                 <div className="dg-opacity-row">
-                  <span>{ui.opacity}</span>
+                  <span className="dg-quick-label">{ui.opacity}</span>
                   <input
                     type="range"
                     min={0.15}
@@ -2161,82 +2166,13 @@ export function DesktopOverlayApp() {
                       void window.kapsul.groups.update(group.id, { bgOpacity: val });
                     }}
                   />
-                  <span className="mono">{Math.round(group.bgOpacity * 100)}%</span>
-                  <button
-                    type="button"
-                    className={`dg-icon-btn ${useSmoothBlur ? 'active' : ''}`}
-                    title={ui.toggleSmoothBlur}
-                    onClick={() =>
-                      void window.kapsul.groups.update(group.id, { blurEnabled: !useSmoothBlur })
-                    }
-                  >
-                    <Sparkles size={11.5} />
-                  </button>
-                  {!isVaultLocked && !isWidget && (
-                    <button
-                      type="button"
-                      className="dg-icon-btn"
-                      title={
-                        group.passwordProtected
-                          ? ui.managePasswordTitle
-                          : ui.protectWithPasswordTitle
-                      }
-                      onClick={() => beginPasswordDrawer(group, 'set')}
-                    >
-                      <KeyRound size={12} />
-                    </button>
-                  )}
-                  {!isVaultLocked && (
-                    <button
-                      type="button"
-                      className="dg-delete-btn"
-                      title={ui.deleteGroupRestoreTitle}
-                      onClick={() => animatedDeleteGroup(group.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  )}
+                  <span className="mono dg-opacity-val">{Math.round(group.bgOpacity * 100)}%</span>
                 </div>
 
-                {/* Quick Surface Theme & Corner Radius Row */}
-                <div className="dg-quick-row">
-                  <div className="dg-seg-mini">
-                    {(['dark', 'light', 'tinted'] as const).map((themeVal) => (
-                      <button
-                        key={themeVal}
-                        type="button"
-                        className={appearance.surfaceTheme === themeVal ? 'active' : ''}
-                        onClick={() =>
-                          void window.kapsul.groups.update(group.id, { surfaceTheme: themeVal })
-                        }
-                      >
-                        {themeVal === 'dark'
-                          ? ui.themeDark
-                          : themeVal === 'light'
-                            ? ui.themeLight
-                            : ui.themeTinted}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="dg-seg-mini">
-                    {([0, 8, 12, 18] as const).map((rad) => (
-                      <button
-                        key={rad}
-                        type="button"
-                        className={appearance.cornerRadius === rad ? 'active' : ''}
-                        onClick={() =>
-                          void window.kapsul.groups.update(group.id, { cornerRadius: rad })
-                        }
-                      >
-                        {rad}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Quick View Mode, Icon Size, Labels & Sort Row (File groups) */}
+                {/* Quick View Mode, Icon Size & Sort Row (File groups) */}
                 {!isWidget && !isVaultLocked && (
                   <div className="dg-quick-row">
+                    <span className="dg-quick-label">{ui.drawerView}</span>
                     <div className="dg-seg-mini">
                       <button
                         type="button"
@@ -2273,20 +2209,6 @@ export function DesktopOverlayApp() {
                         </button>
                       ))}
                     </div>
-                    <div className="dg-seg-mini">
-                      {([2, 1, 0] as DesktopGroupLabelLines[]).map((lines) => (
-                        <button
-                          key={lines}
-                          type="button"
-                          className={appearance.labelLines === lines ? 'active' : ''}
-                          onClick={() =>
-                            void window.kapsul.groups.update(group.id, { labelLines: lines })
-                          }
-                        >
-                          {lines === 0 ? ui.labelsOff : `${lines}L`}
-                        </button>
-                      ))}
-                    </div>
                     <button
                       type="button"
                       className={`dg-quick-chip ${appearance.sortOrder !== 'manual' ? 'active' : ''}`}
@@ -2301,6 +2223,47 @@ export function DesktopOverlayApp() {
                     </button>
                   </div>
                 )}
+
+                {/* Footer: Full Customize + Security + Delete */}
+                <div className="dg-style-footer">
+                  <button
+                    type="button"
+                    className="dg-style-open-btn"
+                    onClick={() => {
+                      setStyleOpenGroupId(null);
+                      void window.kapsul.groups.openCustomize(group.id);
+                    }}
+                  >
+                    <SlidersHorizontal size={11} />
+                    <span>{ui.drawerAllSettings}</span>
+                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {!isVaultLocked && !isWidget && (
+                      <button
+                        type="button"
+                        className="dg-icon-btn"
+                        title={
+                          group.passwordProtected
+                            ? ui.managePasswordTitle
+                            : ui.protectWithPasswordTitle
+                        }
+                        onClick={() => beginPasswordDrawer(group, 'set')}
+                      >
+                        <KeyRound size={12} />
+                      </button>
+                    )}
+                    {!isVaultLocked && (
+                      <button
+                        type="button"
+                        className="dg-delete-btn"
+                        title={ui.deleteGroupRestoreTitle}
+                        onClick={() => animatedDeleteGroup(group.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
 

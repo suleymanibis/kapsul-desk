@@ -1085,6 +1085,23 @@ pub struct AddSystemIconsResponse {
     pub groups: Vec<DesktopGroupWindow>,
 }
 
+fn detect_live_visible_system_desktop_icons(state: &AppState) -> Vec<SystemDesktopIconId> {
+    let mut visible = read_visible_system_desktop_icons();
+    if let Ok(snap) = state.desktop_icons.read_state() {
+        for ic in &snap.icons {
+            let Some(clsid_part) = ic.parsing_path.strip_prefix("::") else {
+                continue;
+            };
+            for meta in &kapsul_core::SYSTEM_DESKTOP_ICONS {
+                if clsid_part.eq_ignore_ascii_case(meta.clsid) && !visible.contains(&meta.id) {
+                    visible.push(meta.id);
+                }
+            }
+        }
+    }
+    visible
+}
+
 #[tauri::command]
 pub fn groups_add_system_icons(
     app: AppHandle,
@@ -1092,11 +1109,20 @@ pub fn groups_add_system_icons(
     group_id: String,
     icon_ids: Option<Vec<SystemDesktopIconId>>,
 ) -> Result<AddSystemIconsResponse, String> {
-    let ids = icon_ids.unwrap_or_else(read_visible_system_desktop_icons);
+    let desktop_visible = if icon_ids.is_none() {
+        detect_live_visible_system_desktop_icons(&state)
+    } else {
+        Vec::new()
+    };
     let lang = state.current_language();
-    let out = state
-        .groups
-        .add_system_icons(&group_id, &ids, lang, true, true)?;
+    let out = state.groups.pull_system_icons(
+        &group_id,
+        icon_ids.as_deref(),
+        &desktop_visible,
+        lang,
+        true,
+        true,
+    )?;
     if !out.added_ids.is_empty() {
         let _ = set_system_desktop_icons_hidden(&out.added_ids, true);
     }
