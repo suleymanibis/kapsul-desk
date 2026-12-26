@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-Setup-2.1.1.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-2.1.1-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-Setup-2.1.2.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-2.1.2-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -30,7 +30,7 @@
 
 Free, open-source (MIT) Windows 10/11 utility built on **Rust + Tauri v2 + React 19** — local-first, no accounts, no ads, zero telemetry.
 
-- **Desktop Capsule Groups** — Up to 5 translucent floating file groups plus To-Do and Weather widgets (max 1 each). Full appearance controls (surface themes, blur strength, corner radius, borders, headers, grid/list view, icon size, live sorting), quick position/size snap, right-click **Customize**, profiles, and `scrypt` password-locked private vaults.
+- **Desktop Capsule Groups** — Up to 5 translucent floating file groups plus To-Do and Weather widgets (max 1 each). Supports native Desktop/Explorer drag-and-drop and cross-group/in-group pointer dragging, cohesive full-panel color tinting across header, body, border, and badges (Dark, Light, full-color Tinted with automatic WCAG contrast, or Neutral monochrome), live mini-window preset cards, blur/radius/header/grid/list/sort controls, 2D Screen Snap Pad, one-click Windows System Icons toggles & Pull Here, right-click **Customize**, profiles, and `scrypt` password-locked private vaults.
 - **Folder Organizer & Auto-Watcher** — Sort Downloads, Documents, or any folder by type, date, size, glob, or regex rules; bulk subfolder tools; auto-watch up to 2 folders (skips unfinished downloads).
 - **Applications & WinGet** — Pin favorites, inspect size/usage, filter system components, run on-demand WinGet updates, and scan post-uninstall leftovers (never auto-deletes).
 - **Cleaner & Disk Analyzer** — Preview before cleaning across 14 categories (temp with 1-hour safety buffer + opt-in recent-file toggle, browser/app caches, logs, Explorer MRU, dev/gamer caches, plus **Advanced** SQLite `VACUUM` off by default). Defaults to **Recycle Bin** (with an inline notice for Temp categories); explicit confirmation for Permanent Delete and Secure Shred (with SSD/NVMe TRIM notice). Supports custom JSON rules, running-app warnings, duplicate/large file scans, and stale `node_modules` cleanup.
@@ -57,7 +57,7 @@ No analytics, crash reports, advertising IDs, or personal telemetry. Core featur
 
 ## Development Transparency & Safety
 
-Open-source project built with AI assistance; critical destructive modules (Cleaner, Folder Organizer, Subfolder Manager, Move Executor, Vault Undo/Redo) are native Rust (`crates/kapsul-core`, `crates/kapsul-win32`), manually reviewed, and verified on `windows-latest` CI (**110 passing tests**: 100 Rust + 10 Vitest), including `proptest` security fuzzing, partial-apply/undo rollback suites, real NTFS junction & locked-file tests, and `v1.9.18` Electron `scrypt` vault compatibility fixtures.
+Open-source project built with AI assistance; critical destructive modules (Cleaner, Folder Organizer, Subfolder Manager, Move Executor, Vault Undo/Redo) are native Rust (`crates/kapsul-core`, `crates/kapsul-win32`), manually reviewed, and verified on `windows-latest` CI (**112 passing tests**: 101 Rust + 11 Vitest), including `proptest` security fuzzing, partial-apply/undo rollback suites, real NTFS junction & locked-file tests, and `v1.9.18` Electron `scrypt` vault compatibility fixtures.
 
 - **Signed Updates (`Ed25519`):** Release manifests are signed in CI (`SHA256SUMS.txt.sig`) and verified fail-closed by the built-in updater against the embedded Ed25519 public key before trusting any binary SHA-256 hash.
 - **Path, 8.3 & Reparse Guards:** Blocks `\\?\`/`\\.\` prefixes, 8.3 short-path aliases (`GetLongPathNameW` + ancestor expansion), trailing dots/spaces, system roots, `.git`, symlinks, and NTFS junctions. Windows subdirectory traversal is strictly allowlisted to `Temp`, `Logs\CBS`, and `Logs\DISM` only.
@@ -77,7 +77,7 @@ Measured on Windows 11 Pro Build 26300 x64 across the Rust host and **every** de
 | **Main Window Open (Groups off)** | **120.12 MB** Private WS (`314.14 MB` commit / `447.83 MB` WS) | `7` processes incl. **6** `msedgewebview2.exe` (`91.75 MB` PrivWS); reclaimed 30 s after closing to tray. |
 | **Main Window + Overlay (2 groups)** | **177.86 MB** Private WS (`525.27 MB` commit / `587.23 MB` WS) | `8` processes incl. **7** `msedgewebview2.exe` (`147.80 MB` PrivWS, 2 renderers). |
 | **Release Binaries** | **~3.3 MB** Setup · **~9.6 MB** Portable · **~4.2 MB** Store `.appx` | Exact CI artifact sizes &amp; hashes published in each release's `SHA256SUMS.txt` (`lto="thin"`, `opt-level="s"`, `strip=true`). |
-| **Frontend Bundles** | **109.15 kB** main (`33.46 kB` gzip) · **84.96 kB** `#overlay` (`25.01 kB` gzip) | `v2.1.1` build; lazy-loaded tabs/modals and decoupled overlay entry. |
+| **Frontend Bundles** | **109.15 kB** main (`33.47 kB` gzip) · **83.51 kB** `#overlay` (`24.44 kB` gzip) | `v2.1.2` build; lazy-loaded tabs/modals and decoupled overlay entry. |
 
 ---
 
@@ -144,14 +144,15 @@ Screenshots adapt to your GitHub theme (Dark/Light). Toggle the preview under ea
 
 ---
 
-## Download (`v2.1.1`)
+## Download (`v2.1.2`)
 
 | Option | Link |
 | :--- | :--- |
 | **Microsoft Store** | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) (`winget install 9NHKP673L85Z`) |
-| **Windows Installer** | [Kapsul-Setup-2.1.1.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-Setup-2.1.1.exe) |
-| **Portable** | [Kapsul-2.1.1-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/Kapsul-2.1.1-Portable.exe) |
-| **Checksums &amp; Signature** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/SHA256SUMS.txt) · [SHA256SUMS.txt.sig](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.1/SHA256SUMS.txt.sig) |
+| **Windows Installer** | [Kapsul-Setup-2.1.2.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-Setup-2.1.2.exe) |
+| **Portable** | [Kapsul-2.1.2-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-2.1.2-Portable.exe) |
+| **Store Package (.appx)** | [Kapsul-2.1.2-Store.appx](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-2.1.2-Store.appx) |
+| **Checksums &amp; Signature** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/SHA256SUMS.txt) · [SHA256SUMS.txt.sig](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/SHA256SUMS.txt.sig) |
 
 ---
 
@@ -172,10 +173,10 @@ npm start
 | :--- | :--- |
 | `npm run dev:tauri` | Dev mode (Vite + Tauri v2) |
 | `npm run typecheck` | TypeScript check |
-| `npm test` | Vitest tests (`10`) |
+| `npm test` | Vitest tests (`11`) |
 | `npm run build` | Production frontend bundle (`dist/`) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Rust lint (0 warnings) |
-| `cargo test --workspace` | Rust tests (`100`) |
+| `cargo test --workspace` | Rust tests (`101`) |
 | `npm run dist:release` | Portable `.exe`, NSIS Setup (if `cargo-tauri` installed), Store `.appx`, `SHA256SUMS.txt` |
 | `npm run dist:msix` | Unsigned Store `.appx` via `MakeAppx.exe` |
 
