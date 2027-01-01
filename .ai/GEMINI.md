@@ -1,9 +1,9 @@
 # GEMINI.md — Kapsül (`kapsul-desk`) Proje Kuralları
 
 ## Proje Özeti & Yığın
-- **Uygulama:** Kapsül (`kapsul-desk`, `v2.1.2`) — Windows 10/11 açık kaynak (MIT) masaüstü düzenleyici, uygulama/başlangıç yöneticisi ve disk temizleyici.
-- **Yığın:** Rust + Tauri v2 (WebView2 Evergreen Bootstrapper, `windows` Win32/COM/WinRT), React 19, TypeScript 5, Vite 6, Vitest 5, `lucide-react`.
-- **İletişim:** Strict CSP + minimal Tauri v2 capability ACL (`src-tauri/capabilities/`), tek köprü `window.kapsul` (`src/bridge/kapsulBridge.ts` + `shared/kapsulApi.ts`, 25 ad alanı / 139 komut).
+- **Uygulama:** Kapsül (`kapsul-desk`, `v2.1.3`) — Windows 10/11 açık kaynak (MIT) masaüstü düzenleyici, uygulama/başlangıç yöneticisi ve disk temizleyici.
+- **Yığın:** Rust + Tauri v2 (WebView2 Evergreen Bootstrapper, `windows 0.62` Win32/COM/WinRT), React 19, TypeScript 7, Vite 8, Vitest 5, `lucide-react`.
+- **İletişim:** Strict CSP + minimal Tauri v2 capability ACL (`src-tauri/capabilities/`), tek köprü `window.kapsul` (`src/bridge/kapsulBridge.ts` + `shared/kapsulApi.ts`, 25 ad alanı / 134 üretim komutu).
 - **Tasarım:** Sıkı monokrom — Dark `#070708` / `#FFFFFF`, Light karşılığı; neon parıltı yok, rubber-band scroll yok.
 - **Diller:** 6 dil (`en`, `tr`, `de`, `es`, `fr`, `pt`, varsayılan `en`) — `src/i18n/index.tsx` + `src/i18n/locales/{de,es,fr,pt}.ts`.
 

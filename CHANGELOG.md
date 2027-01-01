@@ -2,7 +2,9 @@
 
 All notable changes to **Kapsül** are documented here. Follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.1.3] - 2027-01-01
+
+Comprehensive security hardening, Win32 FFI reliability, vault/service resilience, modular architecture, and toolchain speedup release (`APPX 2.1.3.0`).
 
 ### Security
 - **IPC Catalog & Path Validation (`apps.rs`, `desktop.rs`, `groups.rs`, `leftover_scanner.rs`, `move_executor.rs`):**

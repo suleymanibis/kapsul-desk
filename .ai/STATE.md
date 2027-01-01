@@ -1,13 +1,13 @@
 # STATE.md — Kapsül Mevcut Durum
 
-**Son Sürüm:** `v2.1.2` (kararlı, Rust/Tauri v2, APPX `2.1.2.0`)  
+**Son Sürüm:** `v2.1.3` (kararlı, Rust/Tauri v2, APPX `2.1.3.0`)  
 **Repo:** `https://github.com/suleymanibis/kapsul-desk`  
 **Microsoft Store ID:** `9NHKP673L85Z` (`SuleymanIbis.Kapsl`) · **WinGet PR:** `microsoft/winget-pkgs#503465`  
 **Testler:** **118/118** (`12/12` Vitest + `106/106` Rust: 85 `kapsul-core` + 19 `kapsul-win32` + 2 `kapsul-desk`)  
-**Paketler (`v2.1.2`):** `Kapsul-Setup-2.1.2.exe` (NSIS) · `Kapsul-2.1.2-Portable.exe` · `Kapsul-2.1.2-Store.appx` (`2.1.2.0`) · `SHA256SUMS.txt` · `SHA256SUMS.txt.sig`  
-**Ölçümler (Win11 Pro x64, tüm `msedgewebview2.exe` alt süreçleri dahil PrivWS):** Tray Idle (`--autostart`, Groups off) **3.24 MB** (`0` WV2) · Overlay Only (2 grup) **82.35 MB** (`6` WV2) · Main Window **120.12 MB** (`6` WV2) · Main + Overlay **177.86 MB** (`7` WV2) · `App` chunk **109.15 kB** (`33.46 kB` gzip) · `#overlay` **83.51 kB** (`24.44 kB` gzip)
+**Paketler (`v2.1.3`):** `Kapsul-Setup-2.1.3.exe` (NSIS) · `Kapsul-2.1.3-Portable.exe` · `Kapsul-2.1.3-Store.appx` (`2.1.3.0`) · `SHA256SUMS.txt` · `SHA256SUMS.txt.sig`  
+**Ölçümler (Win11 Pro x64, tüm `msedgewebview2.exe` alt süreçleri dahil PrivWS):** Tray Idle (`--autostart`, Groups off) **3.24 MB** (`0` WV2) · Overlay Only (2 grup) **82.35 MB** (`6` WV2) · Main Window **120.12 MB** (`6` WV2) · Main + Overlay **177.86 MB** (`7` WV2) · `App` chunk **103.85 kB** · `#overlay` **80.70 kB**
 
-## Aktif Özellikler & Mimari (`v2.1.2`)
+## Aktif Özellikler & Mimari (`v2.1.3`)
 - **Masaüstü Kapsül Grupları (Fences):** Tek şeffaf `#overlay` (`.visible(true)` ile Tauri `#14643` WebView2 OLE `IDropTarget` uyumlu + boş başlangıç `SetWindowRgn`, `WS_POPUP`, `install_overlay_chrome_guard`, DWM çerçeve/geçiş bastırma, `SWP_ASYNCWINDOWPOS`/`ShowWindowAsync`, zero-COM work-area, coalescing repin worker, `DisplayChangeListener`), 24 px ızgara, elastik kaydırma, pencere hedefli `WebviewWindow.onDragDropEvent` ile masaüstü/Explorer dosya sürükle-bırak ve Pointer Events tabanlı gruplar arası / grup içi / masaüstüne çıkarma öğe sürükle-bırak + kayan hayalet önizleme, maks 5 dosya grubu + 1 Yapılacaklar + 1 Hava Durumu widgetı (manuel şehir varsayılan, IP konumu onaya bağlı). Tek kaynak `computeGroupSurfaceVisuals` ile bütüncül grup renklendirme (başlık + cam/mat gövde + kenarlık + sayaç + otomatik WCAG kontrast), 3 alt sekmeli (`Görünüm`, `Düzen`, `İçerik`) yenilenmiş özelleştirme stüdyosu (canlı mini-pencere hazır stil kartları, 10'lu renk paleti + HEX rozeti, görsel yüzey modu kartları, 2D ekran konum hizalama pedi, tek tık aç/kapat 5 Windows sistem ikonu rozeti + kilitsiz gruplardan taşıyan `pull_system_icons` + `SHCNE_UPDATEDIR` masaüstü yenileme), etiketli overlay hızlı stil çekmecesi ve sağ tık → **Özelleştir** (`groups_open_customize`).
 - **Gizli Gruplar, Profiller & Sağ Tık:** `desktop-vault/`, Node-uyumlu `scrypt` parola + `KPS-XXXX-XXXX-XXXX` kurtarma anahtarı + güvenlik sorusu, özel profiller, 6 dilli tek `Kapsül` sağ tık alt menüsü.
 - **Klasör Düzenleyici & Oto-Gözcü:** 5 mod, glob/regex/yaş/boyut kuralları, alt klasör toplu araçları, `notify` tabanlı maks 2 klasör oto-gözcü (yarım indirme atlama), 2 aşamalı undo/redo (`EXDEV`/`ENOSPC`/kilit kurtarma).
@@ -25,7 +25,7 @@
 - **`v2.1.0` (`4c3f7df` → `a9f887b`):** Fail-closed Ed25519 imzalı güncellemeler (`SHA256SUMS.txt.sig` + `scripts/sign-release.mjs`), `GetLongPathNameW` 8.3 kısa yol koruması, daraltılmış Windows izin listesi (`Temp`, `Logs\CBS`, `Logs\DISM`), 1 saatlik Temp tamponu + opt-in agresif seçenek + Geri Dönüşüm Kutusu uyarısı + 6 dil senkronu, `proptest`/rollback/`v1.9.18` scrypt/NTFS junction testleri (`108/108`), `docs/OVERLAY_TEST_MATRIX.md` ve dürüst RAM/ekran görüntüsü belgeleri.
 - **`v2.1.1` (`5483b2f`):** Masaüstü/Explorer → Kapsül grubu sürükle-bırak onarımı (`WebviewWindow.onDragDropEvent` + pencere hedefli `tauri://drag-*` + `displayGroups` eşleme) ve gruplar arası/grup içi/masaüstüne çıkarma Pointer Events öğe sürükle-bırak + kayan hayalet önizleme (`110/110` test, APPX `2.1.1.0`).
 - **`v2.1.2`:** Tauri `#14643` `#overlay` `.visible(true)` WebView2 OLE `IDropTarget` kesin çözümü + `--spike` kalıcı kontrolü, **Sistem İkonlarını Buraya Al** (`pull_system_icons` + `IFolderView2` + `SHCNE_UPDATEDIR` + Stüdyo 5'li toggle rozetleri), tek kaynak `computeGroupSurfaceVisuals` ile bütüncül grup renklendirme (başlık + cam/mat gövde + kenarlık + sayaç + otomatik WCAG kontrast) ve 6 dilli yenilenmiş Grup Özelleştirme UI/UX + overlay hızlı çekmecesi (`112/112` test, APPX `2.1.2.0`).
+- **`v2.1.3`:** Tam kapsamlı güvenlik, Win32 FFI, servis/kasa dayanıklılığı, modüler parçalama (`types/`, `groups/`, 7 parçalı CSS, çıkarılmış i18n) ve toolchain hızlandırma sürümü (`windows 0.62`, `reqwest 0.13`, `rand 0.10`, `vite 8`, `typescript 7`, `lucide-react 1.98`, SHA sabitli CI, `118/118` test, APPX `2.1.3.0`).
 
 ## Sıradaki Yapılacaklar
-- Genel bakım kapsamındaki tüm Kritik, Yüksek, Orta ve Düşük öncelikli maddeler tamamlandı (`v2.1.2` üstü çalışma ağacı hazır, `118/118` test, `0` clippy/typecheck/audit uyarısı).
-- `v2.1.2` yayın sonrası Microsoft Store (`2.1.2.0`) güncelleme kontrolü, WinGet manifest güncellemesi ve `docs/OVERLAY_TEST_MATRIX.md` çoklu monitör/Win10 manuel QA çalıştırması.
+- `v2.1.3` GitHub Release & Microsoft Store (`2.1.3.0`) CI yayın kontrolü, WinGet manifest güncellemesi ve `docs/OVERLAY_TEST_MATRIX.md` çoklu monitör/Win10 manuel QA çalıştırması.

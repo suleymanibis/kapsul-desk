@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011-e4e4e7?style=for-the-badge&labelColor=070708)](https://github.com/suleymanibis/kapsul-desk/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-a1a1aa?style=for-the-badge&labelColor=070708)](LICENSE)
 
-[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-Setup-2.1.2.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-2.1.2-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
+[**Microsoft Store**](https://apps.microsoft.com/detail/9NHKP673L85Z) · [**Website**](https://suleymanibis.dev/apps/kapsul) · [**Installer (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.3/Kapsul-Setup-2.1.3.exe) · [**Portable (.exe)**](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.3/Kapsul-2.1.3-Portable.exe) · [**Releases**](https://github.com/suleymanibis/kapsul-desk/releases) · [**Security**](SECURITY.md)
 
 </div>
 
@@ -77,7 +77,7 @@ Measured on Windows 11 Pro Build 26300 x64 across the Rust host and **every** de
 | **Main Window Open (Groups off)** | **120.12 MB** Private WS (`314.14 MB` commit / `447.83 MB` WS) | `7` processes incl. **6** `msedgewebview2.exe` (`91.75 MB` PrivWS); reclaimed 30 s after closing to tray. |
 | **Main Window + Overlay (2 groups)** | **177.86 MB** Private WS (`525.27 MB` commit / `587.23 MB` WS) | `8` processes incl. **7** `msedgewebview2.exe` (`147.80 MB` PrivWS, 2 renderers). |
 | **Release Binaries** | **~3.3 MB** Setup · **~9.6 MB** Portable · **~4.2 MB** Store `.appx` | Exact CI artifact sizes &amp; hashes published in each release's `SHA256SUMS.txt` (`lto="thin"`, `opt-level="s"`, `strip=true`). |
-| **Frontend Bundles** | **109.15 kB** main (`33.47 kB` gzip) · **83.51 kB** `#overlay` (`24.44 kB` gzip) | `v2.1.2` build; lazy-loaded tabs/modals and decoupled overlay entry. |
+| **Frontend Bundles** | **103.85 kB** main · **80.70 kB** `#overlay` · **162.45 kB** CSS | `v2.1.3` Vite 8 (Rolldown) build; lazy-loaded tabs/modals and decoupled overlay entry. |
 
 ---
 
@@ -144,21 +144,21 @@ Screenshots adapt to your GitHub theme (Dark/Light). Toggle the preview under ea
 
 ---
 
-## Download (`v2.1.2`)
+## Download (`v2.1.3`)
 
 | Option | Link |
 | :--- | :--- |
 | **Microsoft Store** | [Install from Store](https://apps.microsoft.com/detail/9NHKP673L85Z) (`winget install 9NHKP673L85Z`) |
-| **Windows Installer** | [Kapsul-Setup-2.1.2.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-Setup-2.1.2.exe) |
-| **Portable** | [Kapsul-2.1.2-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-2.1.2-Portable.exe) |
-| **Store Package (.appx)** | [Kapsul-2.1.2-Store.appx](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/Kapsul-2.1.2-Store.appx) |
-| **Checksums &amp; Signature** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/SHA256SUMS.txt) · [SHA256SUMS.txt.sig](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.2/SHA256SUMS.txt.sig) |
+| **Windows Installer** | [Kapsul-Setup-2.1.3.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.3/Kapsul-Setup-2.1.3.exe) |
+| **Portable** | [Kapsul-2.1.3-Portable.exe](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.3/Kapsul-2.1.3-Portable.exe) |
+| **Store Package (.appx)** | [Kapsul-2.1.3-Store.appx](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.3/Kapsul-2.1.3-Store.appx) |
+| **Checksums &amp; Signature** | [SHA256SUMS.txt](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.3/SHA256SUMS.txt) · [SHA256SUMS.txt.sig](https://github.com/suleymanibis/kapsul-desk/releases/download/v2.1.3/SHA256SUMS.txt.sig) |
 
 ---
 
 ## Tech Stack & Build From Source
 
-- **Stack:** Rust (`kapsul-core`, `kapsul-win32`, `src-tauri`), Tauri v2 (WebView2 Evergreen Bootstrapper), `windows` (Win32/COM/WinRT), `rayon`, `rusqlite`, `notify`, `reqwest`; React 19, TypeScript 5, Vite 6, `lucide-react`, Vitest 5.
+- **Stack:** Rust (`kapsul-core`, `kapsul-win32`, `src-tauri`), Tauri v2 (WebView2 Evergreen Bootstrapper), `windows 0.62` (Win32/COM/WinRT), `rayon`, `rusqlite`, `notify`, `reqwest 0.13`; React 19, TypeScript 7, Vite 8, `lucide-react`, Vitest 5.
 - **Prerequisites:** Windows 10/11 (x64), **Node.js 22+**, **Rust stable** (MSVC).
 
 ```powershell

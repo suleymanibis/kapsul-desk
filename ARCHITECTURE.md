@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Kapsül Mimari Haritası
 
-## Klasör Yapısı (`v2.1.2`)
+## Klasör Yapısı (`v2.1.3`)
 ```text
 kapsul-desk/
 ├─ Cargo.toml              # Rust workspace kökü (dev: line-tables-only + dep debug=0 + scrypt opt=2; release: thin-LTO, cgu=4, opt-level="s", strip)
