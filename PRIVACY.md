@@ -1,6 +1,6 @@
 # Privacy Policy — Kapsül
 
-**Last Updated:** December 25, 2026  
+**Last Updated:** January 1, 2027  
 **Developer:** Süleyman İbiş  
 **Website:** https://suleymanibis.dev/apps/kapsul  
 **Source Code:** https://github.com/suleymanibis/kapsul-desk  
@@ -27,9 +27,10 @@ Settings, undo history, legacy zone snapshots, and usage statistics live locally
 
 ### 4. Optional Network Access
 Only three optional features make outbound requests:
-- **Update Checks (Opt-In, Default Off):** Enabled only if chosen during first-run setup, in **Settings → Updates**, or checked manually. Performs read-only HTTPS GET requests to `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ confirmed installer and `SHA256SUMS.txt` download). Store builds query only `displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...` and are strictly notify-only per Microsoft Store Policy 10.2.5. No personal or device ID is sent.
+- **Update Checks (Opt-In, Default Off):** Enabled only if chosen during first-run setup, in **Settings → Updates**, or checked manually. Performs read-only HTTPS GET requests to `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (+ confirmed installer, `SHA256SUMS.txt`, and Ed25519 `SHA256SUMS.txt.sig` download). Store builds query only `displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9NHKP673L85Z...` and are strictly notify-only per Microsoft Store Policy 10.2.5. No personal or device ID is sent.
 - **Weather Widget (Opt-In, Manual City Default):** Active only if you add the Weather widget. Uses `geocoding-api.open-meteo.com` and `api.open-meteo.com`. Automatic IP geolocation (`ipwho.is`, fallback `get.geojs.io/v1/ip/geo.json`) is **off by default** and requires explicit consent in widget settings.
 - **WinGet Updates (Manual Only):** Runs local `winget.exe` against Microsoft's configured WinGet sources only when you click **Check Updates** or **Upgrade**.
+- **WebView2 Runtime Bootstrapper (First Install Only, If Missing):** Windows 11 includes Microsoft Edge WebView2 Runtime out of the box. On Windows 10 systems where WebView2 Runtime is absent, the NSIS installer's WebView2 Evergreen Bootstrapper downloads the runtime directly from Microsoft during installation.
 - External links open in your default browser only when clicked.
 
 ### 5. Children's Privacy & Policy Updates
@@ -52,9 +53,10 @@ Tüm çekirdek özellikler cihazınızda yerel Rust / Win32 ile çalışır: yü
 Ayarlar, geri alma geçmişi, eski bölge yedekleri ve kullanım istatistikleri `%APPDATA%\kapsul-desk\kapsul-state` klasöründe saklanır. **Ayarlar** ekranından sıfırlayabilir, klasörü silebilir veya uygulamayı kaldırabilirsiniz.
 
 ### 4. İsteğe Bağlı Ağ Erişimi
-- **Güncelleme Kontrolü (Varsayılan Kapalı):** Yalnızca ilk kurulumda, **Ayarlar → Güncellemeler** altında etkinleştirirseniz veya manuel kontrol ederseniz çalışır. `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (onaylı indirmede paket + `SHA256SUMS.txt`) ve yalnızca Store sürümlerinde `displaycatalog.mp.microsoft.com` uç noktalarına salt okunur HTTPS isteği atar. Store sürümü yalnızca bildirim gösterir, dışarıdan indirmez/kurmaz (Store Politikası 10.2.5).
+- **Güncelleme Kontrolü (Varsayılan Kapalı):** Yalnızca ilk kurulumda, **Ayarlar → Güncellemeler** altında etkinleştirirseniz veya manuel kontrol ederseniz çalışır. `api.github.com/repos/suleymanibis/kapsul-desk/releases/latest` (onaylı indirmede paket, `SHA256SUMS.txt` ve Ed25519 `SHA256SUMS.txt.sig`) ve yalnızca Store sürümlerinde `displaycatalog.mp.microsoft.com` uç noktalarına salt okunur HTTPS isteği atar. Store sürümü yalnızca bildirim gösterir, dışarıdan indirmez/kurmaz (Store Politikası 10.2.5).
 - **Hava Durumu Widget'ı (Manuel Şehir Varsayılan):** Yalnızca widget eklendiyse çalışır (`geocoding-api.open-meteo.com`, `api.open-meteo.com`). IP ile otomatik konum (`ipwho.is`, yedek `get.geojs.io`) varsayılan kapalıdır ve açık onay ister.
 - **WinGet Güncellemeleri (Manuel):** Yalnızca Uygulamalar sekmesinde **Güncellemeleri Denetle / Güncelle** tıklanınca yerel `winget.exe` çalıştırılır.
+- **WebView2 Runtime Bootstrapper (Yalnızca Eksikse İlk Kurulumda):** Windows 11'de WebView2 hazırdır; WebView2 bulunmayan eski Windows 10 sistemlerinde NSIS kurucusu çalışma zamanını doğrudan Microsoft'tan indirir.
 
 ### 5. İletişim
 **suleymanibis1091@gmail.com** · https://suleymanibis.dev/apps/kapsul · https://github.com/suleymanibis/kapsul-desk/issues

@@ -15,7 +15,7 @@
 ## Kırmızı Çizgiler (Değiştirme)
 - **Monokrom Tema:** Dark `#070708` / `#FFFFFF` ve karşılığı Light tema korunur; neon parıltı ve rubber-band overscroll eklenmez.
 - **Navigasyon Düzeni:** Ana menü + alt `FloatingDock` + sol daraltılabilir `DiskRail` düzeni korunur; tam sol navigasyon çubuğu eklenmez.
-- **AUMID ve Pencere İkonu:** `src-tauri/src/main.rs` başında (`tauri::Builder` öncesi) dev için `com.kapsul.desk.dev`, kurulu sürüm için `com.kapsul.desk` atanır; Store MSIX kimliğine dokunulmaz. Cross-process `WM_SETICON` kullanılmaz; hibrit `build/icon.ico` + COM `IShellLinkW`/`PKEY_AppUserModel_ID` kullanılır.
+- **AUMID ve Pencere İkonu:** `src-tauri/src/main.rs` başında (`tauri::Builder` öncesi) dev için `com.kapsul.desk.dev`, kurulu sürüm için `com.kapsul.desk` atanır; Store MSIX kimliğine dokunulmaz. Cross-process `WM_SETICON` kullanılmaz; hibrit `src-tauri/icons/icon.ico` + COM `IShellLinkW`/`PKEY_AppUserModel_ID` kullanılır.
 - **Güncelleyici Güvenliği:** Hop-bazlı güvenilir HTTPS alan filtresi, fail-closed **Ed25519 imza doğrulaması** (`SHA256SUMS.txt.sig`, RFC 8032 `verify_strict`, gömülü açık anahtar `f378e98d7e508c70a7184c470ff4e27c27eef8ed85acd0c39a41295e87798f86`, CI'da `scripts/sign-release.mjs`) + `SHA256SUMS.txt` + PE başlık/boyut kontrolü, HTTP `Range` devam, 60 sn stall timeout ve saf Rust `--apply-portable-update` (geri almalı) zorunludur.
 - **Microsoft Store Kısıtları (`appxmanifest.xml` & Politika 10.2.5):**
   - `identityName`: `SuleymanIbis.Kapsl`, `publisher`: `CN=05ADAFF0-D3E1-4A6B-8530-E6143C840426`, `runFullTrust` sabit kalmalı.
