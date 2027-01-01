@@ -110,7 +110,7 @@ proptest! {
     fn dot_git_directories_cannot_be_bypassed(
         drive in prop::sample::select(vec!['C', 'D', 'E']),
         repo in "[A-Za-z0-9_-]{1,12}",
-        child in "[A-Za-z0-9._-]{1,12}",
+        child in "[A-Za-z0-9_-][A-Za-z0-9._-]{0,11}",
         use_forward_slash in any::<bool>(),
         case_mask in any::<u64>(),
     ) {

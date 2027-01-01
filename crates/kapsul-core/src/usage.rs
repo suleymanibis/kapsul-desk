@@ -6,8 +6,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, Timelike};
-use rand::RngCore;
-use rand::rngs::OsRng;
+use crate::crypto::fill_os_random;
 use serde::{Deserialize, Serialize};
 
 use crate::categories::{CategorizeInput, categorize_app};
@@ -429,6 +428,7 @@ pub fn build_usage_timeline(
 pub struct UsageTrackerStore {
     data_dir: PathBuf,
     loaded: bool,
+    load_failed: bool,
     running: bool,
     paused: bool,
     mode: UsageSamplingMode,
@@ -449,6 +449,7 @@ impl UsageTrackerStore {
         Self {
             data_dir,
             loaded: false,
+            load_failed: false,
             running: false,
             paused: false,
             mode: UsageSamplingMode::Background,
@@ -473,12 +474,36 @@ impl UsageTrackerStore {
         if self.loaded {
             return;
         }
-        self.loaded = true;
-        if let Ok(raw) = fs::read_to_string(self.store_path()) {
-            let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-            if let Ok(parsed) = serde_json::from_str::<PersistedUsageFile>(trimmed) {
-                self.records = parsed.records;
-                self.prune_stale_daily_buckets(365);
+        let path = self.store_path();
+        match fs::read_to_string(&path) {
+            Ok(raw) => {
+                let trimmed = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+                match serde_json::from_str::<PersistedUsageFile>(trimmed) {
+                    Ok(parsed) => {
+                        self.records = parsed.records;
+                        self.prune_stale_daily_buckets(365);
+                        self.loaded = true;
+                        self.load_failed = false;
+                    }
+                    Err(_) => {
+                        // Preserve corrupt history file as a backup before starting fresh
+                        let backup = self.data_dir.join(format!(
+                            "usage-stats.corrupt.{}.json",
+                            chrono::Utc::now().timestamp_millis()
+                        ));
+                        let _ = fs::copy(&path, &backup);
+                        self.loaded = true;
+                        self.load_failed = false;
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.loaded = true;
+                self.load_failed = false;
+            }
+            Err(_) => {
+                // Transient I/O / lock error: keep load_failed=true so flush_save never overwrites 365d history
+                self.load_failed = true;
             }
         }
     }
@@ -505,6 +530,12 @@ impl UsageTrackerStore {
     }
 
     pub fn flush_save(&mut self, force: bool) {
+        if self.load_failed {
+            self.ensure_loaded();
+            if self.load_failed {
+                return;
+            }
+        }
         if !self.dirty && !force {
             return;
         }
@@ -530,7 +561,7 @@ impl UsageTrackerStore {
             return;
         };
         let mut rand_bytes = [0u8; 4];
-        OsRng.fill_bytes(&mut rand_bytes);
+        fill_os_random(&mut rand_bytes);
         let tmp_path = self
             .data_dir
             .join(format!("usage-stats.{}.tmp", hex::encode(rand_bytes)));

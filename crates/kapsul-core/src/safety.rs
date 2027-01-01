@@ -337,7 +337,18 @@ fn is_protected_path_normalized(normalized: &str) -> bool {
 
 /// Returns `true` when `target_path` must NEVER be mutated, deleted, or moved by Kapsul.
 pub fn is_protected_path(target_path: &str) -> bool {
-    if target_path.trim().is_empty() || target_path.contains('\0') {
+    let trimmed = target_path.trim();
+    if trimmed.is_empty() || target_path.contains('\0') {
+        return true;
+    }
+    let slashed = trimmed.replace('/', "\\");
+    let lower_slashed = slashed.to_ascii_lowercase();
+    if (lower_slashed.starts_with("\\\\?\\") || lower_slashed.starts_with("\\\\.\\"))
+        && !lower_slashed.starts_with("\\\\?\\unc\\")
+        && !(slashed.len() >= 6
+            && slashed.as_bytes()[4].is_ascii_alphabetic()
+            && slashed.as_bytes()[5] == b':')
+    {
         return true;
     }
     let normalized = normalize_for_protection_check(target_path);
@@ -734,6 +745,13 @@ mod tests {
         assert!(is_protected_path(
             "\\\\.\\C:\\Windows\\System32\\drivers\\etc\\hosts"
         ));
+        assert!(is_protected_path(
+            "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\Windows\\System32\\cmd.exe"
+        ));
+        assert!(is_protected_path(
+            "\\\\?\\GlobalRoot\\Device\\HarddiskVolume1\\Windows\\win.ini"
+        ));
+        assert!(is_protected_path("\\\\.\\PhysicalDrive0"));
         assert!(is_protected_path("C:\\Windows\\System32. \\"));
         assert!(is_protected_path("C:\\Windows\\System32\\..\\win.ini"));
         assert!(is_protected_path("C:\\Program Files\\SomeApp\\app.exe"));

@@ -17,6 +17,7 @@ const HIDE_ICONS_CLASSIC_START_MENU: &str =
 pub fn read_visible_system_desktop_icons() -> Vec<SystemDesktopIconId> {
     #[cfg(windows)]
     {
+        use windows::Win32::Foundation::ERROR_MORE_DATA;
         use windows::Win32::System::Registry::{
             HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, RegCloseKey, RegEnumValueW, RegOpenKeyExW,
         };
@@ -29,7 +30,7 @@ pub fn read_visible_system_desktop_icons() -> Vec<SystemDesktopIconId> {
                 if RegOpenKeyExW(
                     HKEY_CURRENT_USER,
                     &HSTRING::from(subkey),
-                    0,
+                    Some(0),
                     KEY_READ,
                     &mut hkey,
                 )
@@ -45,13 +46,17 @@ pub fn read_visible_system_desktop_icons() -> Vec<SystemDesktopIconId> {
                         let res = RegEnumValueW(
                             hkey,
                             idx,
-                            windows::core::PWSTR(name_buf.as_mut_ptr()),
+                            Some(windows::core::PWSTR(name_buf.as_mut_ptr())),
                             &mut name_len,
                             None,
                             Some(&mut val_type),
                             Some(&mut data as *mut u32 as *mut u8),
                             Some(&mut data_len),
                         );
+                        if res == ERROR_MORE_DATA {
+                            idx += 1;
+                            continue;
+                        }
                         if res.is_err() {
                             break;
                         }
@@ -92,7 +97,7 @@ pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool
 
     #[cfg(windows)]
     {
-        use windows::Win32::Foundation::{BOOL, HWND, LPARAM, WPARAM};
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::System::Com::CoTaskMemFree;
         use windows::Win32::System::Registry::{
             HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, RegCloseKey,
@@ -106,7 +111,7 @@ pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool
             EnumWindows, FindWindowExW, FindWindowW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
             WM_COMMAND,
         };
-        use windows::core::{HSTRING, PCWSTR, w};
+        use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
         let val: u32 = if hidden { 1 } else { 0 };
         let val_bytes = val.to_le_bytes();
@@ -117,7 +122,7 @@ pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool
                 if RegCreateKeyExW(
                     HKEY_CURRENT_USER,
                     &HSTRING::from(subkey),
-                    0,
+                    Some(0),
                     None,
                     REG_OPTION_NON_VOLATILE,
                     KEY_WRITE,
@@ -133,7 +138,7 @@ pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool
                         let _ = RegSetValueExW(
                             hkey,
                             PCWSTR(name.as_ptr()),
-                            0,
+                            Some(0),
                             REG_DWORD,
                             Some(&val_bytes),
                         );
@@ -155,17 +160,26 @@ pub fn set_system_desktop_icons_hidden(ids: &[SystemDesktopIconId], hidden: bool
 
             let progman = FindWindowW(w!("Progman"), PCWSTR::null()).unwrap_or_default();
             let mut def_view = if !progman.0.is_null() {
-                FindWindowExW(progman, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null())
-                    .unwrap_or_default()
+                FindWindowExW(
+                    Some(progman),
+                    None,
+                    w!("SHELLDLL_DefView"),
+                    PCWSTR::null(),
+                )
+                .unwrap_or_default()
             } else {
                 HWND::default()
             };
 
             if def_view.0.is_null() {
                 unsafe extern "system" fn enum_find(hwnd: HWND, lparam: LPARAM) -> BOOL {
-                    let child =
-                        FindWindowExW(hwnd, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null())
-                            .unwrap_or_default();
+                    let child = FindWindowExW(
+                        Some(hwnd),
+                        None,
+                        w!("SHELLDLL_DefView"),
+                        PCWSTR::null(),
+                    )
+                    .unwrap_or_default();
                     if !child.0.is_null() {
                         let out = lparam.0 as *mut HWND;
                         if !out.is_null() {
@@ -236,13 +250,46 @@ pub fn launch_system_desktop_icon(id: SystemDesktopIconId) -> Result<(), String>
 }
 
 pub fn show_item_in_explorer(item_path: &str) -> Result<(), String> {
-    if item_path.is_empty() {
-        return Err("Empty path".into());
+    let trimmed = item_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Empty or invalid path".into());
     }
-    Command::new("explorer.exe")
-        .arg(format!("/select,\"{item_path}\""))
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        };
+        use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+        use windows::core::PCWSTR;
+
+        let normalized = trimmed.replace('/', "\\");
+        let wide: Vec<u16> = OsStr::new(&normalized)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+
+        let com_ok = unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok()
+        };
+        let result = unsafe {
+            let pidl = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+            if pidl.is_null() {
+                Err(format!("Item not found: {normalized}"))
+            } else {
+                let hr = SHOpenFolderAndSelectItems(pidl, None, 0);
+                ILFree(Some(pidl as *const _));
+                hr.map_err(|e| format!("SHOpenFolderAndSelectItems failed: {e}"))
+            }
+        };
+        if com_ok {
+            unsafe { CoUninitialize() };
+        }
+        result
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Windows only".into())
+    }
 }

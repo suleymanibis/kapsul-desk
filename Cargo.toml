@@ -18,10 +18,10 @@ futures-util = "0.3"
 hex = "0.4"
 notify = "6"
 png = "0.18"
-rand = "0.8"
+rand = "0.10"
 rayon = "1"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "native-tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 scrypt = { version = "0.11", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -37,8 +37,19 @@ walkdir = "2"
 kapsul-core = { path = "crates/kapsul-core" }
 kapsul-win32 = { path = "crates/kapsul-win32" }
 
+[profile.dev]
+debug = "line-tables-only"
+
+# Skip PDB debuginfo for third-party crates to slash dev/test link time and CI cache size.
+[profile.dev.package."*"]
+debug = 0
+
+# Keep scrypt vault crypto tests fast in debug/test profiles.
+[profile.dev.package.scrypt]
+opt-level = 2
+
 [profile.release]
-codegen-units = 1
+codegen-units = 4
 lto = "thin"
 opt-level = "s"
 panic = "abort"

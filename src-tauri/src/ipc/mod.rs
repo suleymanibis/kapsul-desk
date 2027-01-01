@@ -16,10 +16,13 @@ use std::sync::Arc;
 
 use kapsul_core::{
     AppSettings, AppSettingsPatch, AutoLaunchStatus, BackupExportResult, BackupImportResult,
-    BackupImportSummary, DesktopGroupRect, DesktopViewSnapshot, DiagnosticsBuildParams,
-    DiagnosticsExportResult, PositionIconTarget, PositionIconsResult, RuntimeAboutInfo,
+    BackupImportSummary, DiagnosticsBuildParams, DiagnosticsExportResult, RuntimeAboutInfo,
     SystemTelemetry, UndoRedoActionResult, UndoRedoStatus, build_diagnostics_report,
     build_portable_backup, normalize_watched_folder_paths, parse_and_validate_backup,
+};
+#[cfg(debug_assertions)]
+use kapsul_core::{
+    DesktopGroupRect, DesktopViewSnapshot, PositionIconTarget, PositionIconsResult,
 };
 use kapsul_win32::context_menu::{register_desktop_context_menu, unregister_desktop_context_menu};
 use kapsul_win32::paths::get_known_windows_paths;
@@ -37,7 +40,9 @@ use crate::services::folder_watcher::FolderWatcherConfig;
 use crate::services::uptime_service::UptimeConfig;
 use crate::state::AppState;
 use crate::tray::{destroy_tray, ensure_tray, refresh_tray_menu};
-use crate::windows::{MAIN_WINDOW_LABEL, ensure_overlay_window, sync_overlay_visibility};
+#[cfg(debug_assertions)]
+use crate::windows::ensure_overlay_window;
+use crate::windows::{MAIN_WINDOW_LABEL, sync_overlay_visibility};
 
 #[derive(Debug, Serialize)]
 pub struct OkResult {
@@ -341,6 +346,16 @@ pub fn palette_save_pinned_apps(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn palette_take_pending_open(state: State<'_, AppState>) -> bool {
+    state
+        .runtime
+        .lock()
+        .ok()
+        .map(|mut rt| std::mem::take(&mut rt.open_palette_on_load))
+        .unwrap_or(false)
+}
+
 // ============================================================================
 // Global Undo/Redo Commands (`actions:*`)
 // ============================================================================
@@ -597,9 +612,9 @@ pub async fn backup_import(
 pub fn about_get_info(app: AppHandle, state: State<'_, AppState>) -> RuntimeAboutInfo {
     RuntimeAboutInfo {
         app_version: app.package_info().version.to_string(),
-        electron_version: format!("Tauri {}", tauri::VERSION),
-        node_version: "Rust (native)".into(),
-        chrome_version: "WebView2".into(),
+        runtime_engine: format!("Tauri {}", tauri::VERSION),
+        backend_engine: "Rust (native)".into(),
+        webview_engine: "WebView2".into(),
         data_dir: state.storage.data_dir().to_string_lossy().into_owned(),
     }
 }
@@ -688,9 +703,10 @@ pub async fn about_export_diagnostics(
 }
 
 // ============================================================================
-// Phase 0 Spike & Overlay Bridge Commands (Preserved for Verification)
+// Phase 0 Spike & Overlay Bridge Commands (Debug-Only IPC; --spike uses Rust directly)
 // ============================================================================
 
+#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn spike_overlay_sync_regions(
     app: AppHandle,
@@ -705,6 +721,7 @@ pub fn spike_overlay_sync_regions(
     bridge.set_regions(&rects, None).map_err(|e| e.to_string())
 }
 
+#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn spike_overlay_set_interactive(
     app: AppHandle,
@@ -723,6 +740,7 @@ pub fn spike_overlay_set_interactive(
     }
 }
 
+#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn spike_overlay_set_focusable(
     app: AppHandle,
@@ -737,6 +755,7 @@ pub fn spike_overlay_set_focusable(
     bridge.set_focusable(focusable).map_err(|e| e.to_string())
 }
 
+#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn spike_overlay_send_to_bottom(
     app: AppHandle,
@@ -750,11 +769,13 @@ pub fn spike_overlay_send_to_bottom(
     bridge.send_to_bottom().map_err(|e| e.to_string())
 }
 
+#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn spike_desktop_read_icons(state: State<'_, AppState>) -> Result<DesktopViewSnapshot, String> {
     state.desktop_icons.read_state().map_err(|e| e.to_string())
 }
 
+#[cfg(debug_assertions)]
 #[tauri::command]
 pub fn spike_desktop_position_icons(
     state: State<'_, AppState>,

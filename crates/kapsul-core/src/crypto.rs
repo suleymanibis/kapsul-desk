@@ -1,7 +1,15 @@
-use rand::RngCore;
+use rand::TryRng;
+use rand::rngs::SysRng;
 use scrypt::{Params, scrypt};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
+
+/// Fills `buf` from the OS cryptographic RNG (`rand 0.10` `SysRng`).
+pub(crate) fn fill_os_random(buf: &mut [u8]) {
+    SysRng
+        .try_fill_bytes(buf)
+        .expect("OS cryptographic RNG unavailable");
+}
 
 /// Exact recovery alphabet used by `electron/services/desktopGroupManager.ts`.
 pub const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -30,7 +38,7 @@ pub struct PasswordHashPair {
 /// Generates a one-time recovery key formatted as `KPS-XXXX-XXXX-XXXX`.
 pub fn generate_recovery_key() -> String {
     let mut bytes = [0u8; 12];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    fill_os_random(&mut bytes);
     let chars: String = bytes
         .iter()
         .map(|&b| RECOVERY_ALPHABET[(b as usize) % RECOVERY_ALPHABET.len()] as char)
@@ -86,7 +94,7 @@ pub fn hash_group_password(
         Some(s) if !s.is_empty() => s.to_string(),
         _ => {
             let mut salt_bytes = [0u8; 16];
-            rand::rngs::OsRng.fill_bytes(&mut salt_bytes);
+            fill_os_random(&mut salt_bytes);
             hex::encode(salt_bytes)
         }
     };

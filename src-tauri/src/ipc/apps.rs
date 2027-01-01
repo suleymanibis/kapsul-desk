@@ -8,7 +8,7 @@ use kapsul_core::{
     PcHealthSummary, ScanLeftoversInput, StartupAppEntry, StartupOpResult, StartupScope,
     UptimeAlertStatus, UptimeNotificationPayload, UsageRange, UsageSnapshot, WingetAvailability,
     WingetBatchUpgradeResult, WingetCheckResult, WingetUpgradeResult, build_pc_health_summary,
-    clean_leftover_paths, scan_app_leftovers,
+    clean_leftover_paths, normalize_for_protection_check, scan_app_leftovers,
 };
 use kapsul_win32::app_scanner::{invalidate_app_scan_cache, scan_installed_apps_win32};
 use kapsul_win32::app_uninstaller::{
@@ -48,10 +48,21 @@ pub async fn apps_scan(
     let user_data = state.storage.load_user_data();
     let force = force_refresh.unwrap_or(false);
     let usage = Arc::clone(&state.usage);
+    let verified_locs = Arc::clone(&state.verified_install_locations);
 
     tokio::task::spawn_blocking(move || {
         let res = scan_installed_apps_win32(&user_data, force);
         usage.seed_installed_apps(&res.apps);
+        if let Ok(mut guard) = verified_locs.lock() {
+            for app in &res.apps {
+                if let Some(ref loc) = app.install_location {
+                    let norm = normalize_for_protection_check(loc);
+                    if !norm.is_empty() {
+                        guard.insert(norm);
+                    }
+                }
+            }
+        }
         res
     })
     .await
@@ -89,12 +100,59 @@ pub struct AppLaunchTarget {
     pub prefer_focus_existing: Option<bool>,
 }
 
+fn is_safe_app_launch_target(target: &str, launch_type: AppLaunchType) -> bool {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return false;
+    }
+    match launch_type {
+        AppLaunchType::Uri => {
+            let lower = trimmed.to_ascii_lowercase();
+            (lower.starts_with("steam://rungameid/")
+                && trimmed[18..].chars().all(|c| c.is_ascii_digit())
+                && trimmed.len() > 18)
+                || lower.starts_with("com.epicgames.launcher://")
+                || lower.starts_with("ms-settings:")
+        }
+        AppLaunchType::Uwp => {
+            trimmed.contains('!')
+                && trimmed.len() <= 260
+                && trimmed
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '!'))
+        }
+        AppLaunchType::Exe | AppLaunchType::Lnk => {
+            if trimmed.starts_with("\\\\") || trimmed.contains("://") {
+                return false;
+            }
+            let p = std::path::Path::new(trimmed);
+            p.is_absolute() && p.exists()
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn apps_launch(target: AppLaunchTarget) -> Result<AppLaunchResult, String> {
+pub async fn apps_launch(
+    state: State<'_, AppState>,
+    target: AppLaunchTarget,
+) -> Result<AppLaunchResult, String> {
     let prefer_focus = target.prefer_focus_existing.unwrap_or(true);
+    let ud = state.storage.load_user_data();
     tokio::task::spawn_blocking(move || {
+        let trimmed = target.launch_target.trim();
+        let in_catalog = scan_installed_apps_win32(&ud, false).apps.iter().any(|app| {
+            app.launch_type == target.launch_type
+                && app.launch_target.trim().eq_ignore_ascii_case(trimmed)
+        });
+        if !in_catalog && !is_safe_app_launch_target(trimmed, target.launch_type) {
+            return AppLaunchResult {
+                ok: false,
+                focused_existing: None,
+                error: Some("Launch target blocked by security validation.".into()),
+            };
+        }
         launch_application_win32(
-            &target.launch_target,
+            trimmed,
             target.launch_type,
             target.name.as_deref(),
             prefer_focus,
@@ -106,9 +164,23 @@ pub async fn apps_launch(target: AppLaunchTarget) -> Result<AppLaunchResult, Str
 
 #[tauri::command]
 pub async fn apps_open_folder(target_path: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || open_folder_or_select_win32(&target_path))
-        .await
-        .map_err(|e| format!("open folder failed: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        let trimmed = target_path.trim();
+        if trimmed.is_empty()
+            || trimmed.contains('\0')
+            || trimmed.starts_with("\\\\")
+            || trimmed.contains("://")
+        {
+            return Err("Invalid or unsupported folder path.".into());
+        }
+        let pb = std::path::Path::new(trimmed);
+        if !pb.is_absolute() || !pb.exists() {
+            return Err("Target path does not exist.".into());
+        }
+        open_folder_or_select_win32(trimmed)
+    })
+    .await
+    .map_err(|e| format!("open folder failed: {e}"))?
 }
 
 #[tauri::command]
@@ -163,6 +235,7 @@ pub async fn apps_uninstall(
     target: AppUninstallTarget,
 ) -> Result<AppUninstallResult, String> {
     let ud = state.storage.load_user_data();
+    let verified_locs = Arc::clone(&state.verified_install_locations);
     tokio::task::spawn_blocking(move || {
         // Verify the requested uninstall target belongs to a real installed app from the scanner
         // so untrusted IPC payloads cannot execute arbitrary commands via ShellExecuteExW.
@@ -190,6 +263,15 @@ pub async fn apps_uninstall(
                 message: Some("App entry could not be verified in installed catalog.".into()),
             };
         };
+
+        if let Some(ref loc) = verified.install_location {
+            let norm = normalize_for_protection_check(loc);
+            if !norm.is_empty() {
+                if let Ok(mut guard) = verified_locs.lock() {
+                    guard.insert(norm);
+                }
+            }
+        }
 
         let res = uninstall_application_win32(
             verified.launch_type,
@@ -237,12 +319,37 @@ pub struct CleanLeftoversPayload {
 
 #[tauri::command]
 pub async fn apps_clean_leftovers(
+    state: State<'_, AppState>,
     payload: CleanLeftoversPayload,
 ) -> Result<LeftoverCleanResult, String> {
+    let ud = state.storage.load_user_data();
+    let verified_locs = Arc::clone(&state.verified_install_locations);
     tokio::task::spawn_blocking(move || {
+        // Only honor `allowed_install_location` when it was previously observed from the
+        // installed-app catalog (either via `apps_scan`, `apps_uninstall`, or live scan).
+        let verified_install = payload.allowed_install_location.as_deref().and_then(|raw| {
+            let norm = normalize_for_protection_check(raw);
+            if norm.is_empty() {
+                return None;
+            }
+            let in_cache = verified_locs
+                .lock()
+                .ok()
+                .is_some_and(|guard| guard.contains(&norm));
+            if in_cache {
+                return Some(raw);
+            }
+            let scanned = scan_installed_apps_win32(&ud, false);
+            let in_live = scanned.apps.iter().any(|app| {
+                app.install_location
+                    .as_deref()
+                    .is_some_and(|loc| normalize_for_protection_check(loc) == norm)
+            });
+            in_live.then_some(raw)
+        });
         clean_leftover_paths(
             &payload.paths,
-            payload.allowed_install_location.as_deref(),
+            verified_install,
             None,
             trash_single_path_win32,
         )

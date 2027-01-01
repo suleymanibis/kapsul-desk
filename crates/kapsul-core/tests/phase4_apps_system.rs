@@ -188,6 +188,13 @@ fn leftover_scanner_finds_app_leftovers_and_blocks_blacklisted_roots() {
     assert!(is_blacklisted_leftover_folder("kapsul-desk"));
     assert!(!is_blacklisted_leftover_folder("MyCoolEditor"));
 
+    // Hardened install-location leftover safety checks
+    assert!(!kapsul_core::leftover_scanner::is_safe_install_location_leftover("C:\\Boot\\Evil"));
+    assert!(!kapsul_core::leftover_scanner::is_safe_install_location_leftover("C:\\Recovery\\Evil"));
+    assert!(!kapsul_core::leftover_scanner::is_safe_install_location_leftover("C:\\Apps\\repo\\.git"));
+    assert!(!kapsul_core::leftover_scanner::is_safe_install_location_leftover("\\\\host\\share\\app"));
+    assert!(kapsul_core::leftover_scanner::is_safe_install_location_leftover("C:\\Program Files\\MyCoolEditor"));
+
     let roots = LeftoverRoots {
         app_data: appdata.clone(),
         local_app_data: local.clone(),
@@ -576,4 +583,35 @@ fn pc_health_prevents_false_60_day_unused_positives() {
         .collect();
     long_ids.sort();
     assert_eq!(long_ids, vec!["old-suite", "unseen-yet"]);
+}
+
+#[test]
+fn usage_store_backs_up_corrupt_json_and_never_clobbers_unreadable_history() {
+    // 1. Corrupt JSON must be backed up as usage-stats.corrupt.<ts>.json
+    let tmp_corrupt = TempDir::new().unwrap();
+    let corrupt_file = tmp_corrupt.path().join("usage-stats.json");
+    fs::write(&corrupt_file, "{not valid json").unwrap();
+
+    let mut store = UsageTrackerStore::new(tmp_corrupt.path().to_path_buf());
+    store.ensure_loaded();
+    let has_backup = fs::read_dir(tmp_corrupt.path())
+        .unwrap()
+        .flatten()
+        .any(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("usage-stats.corrupt.") && name.ends_with(".json")
+        });
+    assert!(has_backup, "corrupt usage-stats.json must be backed up");
+
+    // 2. Transient read error (e.g. directory or locked file at store path) must prevent flush_save overwrite
+    let tmp_err = TempDir::new().unwrap();
+    let blocked_path = tmp_err.path().join("usage-stats.json");
+    fs::create_dir(&blocked_path).unwrap();
+    let mut store_err = UsageTrackerStore::new(tmp_err.path().to_path_buf());
+    store_err.ensure_loaded();
+    store_err.flush_save(true);
+    assert!(
+        blocked_path.is_dir(),
+        "flush_save must abort when initial load failed"
+    );
 }

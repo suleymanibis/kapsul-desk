@@ -345,9 +345,16 @@ fn measure_directory_safe(dir_path: &Path, max_depth: usize, max_files: usize) -
 }
 
 pub fn is_safe_install_location_leftover(install_loc: &str) -> bool {
-    let norm = normalize_for_protection_check(install_loc);
+    let trimmed = install_loc.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.starts_with("\\\\") {
+        return false;
+    }
+    let norm = normalize_for_protection_check(trimmed);
     let parts: Vec<&str> = norm.split('\\').filter(|s| !s.is_empty()).collect();
     if parts.len() < 3 {
+        return false;
+    }
+    if norm.contains("\\.git\\") || norm.ends_with("\\.git") {
         return false;
     }
     let sys_root = std::env::var("SystemRoot")
@@ -355,7 +362,19 @@ pub fn is_safe_install_location_leftover(install_loc: &str) -> bool {
         .replace('/', "\\")
         .trim_end_matches('\\')
         .to_lowercase();
-    if norm.starts_with(&sys_root) {
+    if norm == sys_root || norm.starts_with(&format!("{sys_root}\\")) {
+        return false;
+    }
+    // Reject critical OS system directories even under a 3-segment path (e.g. C:\Boot\..., C:\Recovery\...)
+    let top_two = format!("{}\\{}", parts[0], parts[1]);
+    static SYSTEM_TOP_RX: OnceLock<Regex> = OnceLock::new();
+    if SYSTEM_TOP_RX
+        .get_or_init(|| {
+            Regex::new(r"(?i)^[a-z]:\\(windows|boot|recovery|system volume information|\$recycle\.bin|perflogs|efi)$")
+                .expect("rx")
+        })
+        .is_match(&top_two)
+    {
         return false;
     }
     let base_name = parts.last().copied().unwrap_or("");

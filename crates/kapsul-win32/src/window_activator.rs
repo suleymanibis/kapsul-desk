@@ -44,7 +44,9 @@ pub fn try_focus_running_app_window(
 fn focus_any_process_win32(proc_names: &[String]) -> FocusWindowResult {
     use std::collections::HashSet;
 
-    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::core::BOOL;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
@@ -104,6 +106,21 @@ fn focus_any_process_win32(proc_names: &[String]) -> FocusWindowResult {
         if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
             return BOOL(1);
         }
+        // Skip DWM-cloaked UWP / inactive virtual-desktop ghost windows
+        let mut cloaked: u32 = 0;
+        if unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&mut cloaked as *mut u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        }
+        .is_ok()
+            && cloaked != 0
+        {
+            return BOOL(1);
+        }
         let title_len = unsafe { GetWindowTextLengthW(hwnd) };
         if title_len <= 0 {
             return BOOL(1);
@@ -132,7 +149,7 @@ fn focus_any_process_win32(proc_names: &[String]) -> FocusWindowResult {
         };
         let _ = unsafe { EnumWindows(Some(enum_proc), LPARAM((&mut ctx as *mut EnumCtx) as isize)) };
         if !ctx.matched_hwnd.is_invalid() && !ctx.matched_hwnd.0.is_null() {
-            unsafe {
+            let focused_ok = unsafe {
                 let cmd = if IsIconic(ctx.matched_hwnd).as_bool() {
                     SW_RESTORE
                 } else {
@@ -150,16 +167,19 @@ fn focus_any_process_win32(proc_names: &[String]) -> FocusWindowResult {
                     && fg_thread != my_thread
                     && AttachThreadInput(my_thread, fg_thread, true).as_bool();
                 let _ = BringWindowToTop(ctx.matched_hwnd);
-                let _ = SetForegroundWindow(ctx.matched_hwnd);
+                let sf_ok = SetForegroundWindow(ctx.matched_hwnd).as_bool();
                 if attached {
                     let _ = AttachThreadInput(my_thread, fg_thread, false);
                 }
-            }
-            return FocusWindowResult {
-                focused: true,
-                process_name: Some(candidate.clone()),
-                window_title: Some(ctx.matched_title),
+                sf_ok || GetForegroundWindow() == ctx.matched_hwnd
             };
+            if focused_ok {
+                return FocusWindowResult {
+                    focused: true,
+                    process_name: Some(candidate.clone()),
+                    window_title: Some(ctx.matched_title),
+                };
+            }
         }
     }
 

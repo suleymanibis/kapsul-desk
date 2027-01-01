@@ -34,10 +34,8 @@ pub struct PcHealthBuildInput<'a> {
 
 fn parse_install_date_ms(install_date: Option<&str>) -> Option<i64> {
     let raw = install_date?.trim();
-    if raw.len() < 10 {
-        return None;
-    }
-    let date = NaiveDate::parse_from_str(&raw[..10], "%Y-%m-%d").ok()?;
+    let prefix = raw.get(..10)?;
+    let date = NaiveDate::parse_from_str(prefix, "%Y-%m-%d").ok()?;
     date.and_hms_opt(0, 0, 0).map(|dt| dt.and_utc().timestamp_millis())
 }
 

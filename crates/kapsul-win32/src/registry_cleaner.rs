@@ -46,7 +46,7 @@ pub fn inspect_winreg_key_win32(reg_path: &str, value_name: Option<&str>) -> Win
         RegOpenKeyExW(
             HKEY_CURRENT_USER,
             PCWSTR(subkey_w.as_ptr()),
-            0,
+            Some(0),
             KEY_READ,
             &mut hkey,
         )
@@ -78,7 +78,7 @@ pub fn inspect_winreg_key_win32(reg_path: &str, value_name: Option<&str>) -> Win
                 RegEnumValueW(
                     hkey,
                     index,
-                    PWSTR(name_buf.as_mut_ptr()),
+                    Some(PWSTR(name_buf.as_mut_ptr())),
                     &mut name_len,
                     None,
                     None,
@@ -136,7 +136,7 @@ pub fn delete_winreg_win32(reg_path: &str, value_name: Option<&str>) -> Result<(
         RegOpenKeyExW(
             HKEY_CURRENT_USER,
             PCWSTR(subkey_w.as_ptr()),
-            0,
+            Some(0),
             KEY_QUERY_VALUE | KEY_SET_VALUE,
             &mut hkey,
         )
@@ -164,7 +164,7 @@ pub fn delete_winreg_win32(reg_path: &str, value_name: Option<&str>) -> Result<(
                 RegEnumValueW(
                     hkey,
                     index,
-                    PWSTR(name_buf.as_mut_ptr()),
+                    Some(PWSTR(name_buf.as_mut_ptr())),
                     &mut name_len,
                     None,
                     None,

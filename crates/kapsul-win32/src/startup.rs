@@ -91,7 +91,7 @@ pub fn read_pe_version_string_win32(file_path: &str, field: &str) -> String {
     if unsafe {
         GetFileVersionInfoW(
             PCWSTR(wide_path.as_ptr()),
-            handle,
+            Some(handle),
             size,
             buf.as_mut_ptr().cast(),
         )
@@ -193,7 +193,7 @@ fn read_reg_binary(
 
     let sub_w = to_wide_null(subkey);
     let mut hkey = HKEY::default();
-    if unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut hkey) }
+    if unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), Some(0), KEY_READ, &mut hkey) }
         != ERROR_SUCCESS
     {
         return None;
@@ -252,7 +252,7 @@ fn read_reg_string_value(
 
     let sub_w = to_wide_null(subkey);
     let mut hkey = HKEY::default();
-    if unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut hkey) }
+    if unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), Some(0), KEY_READ, &mut hkey) }
         != ERROR_SUCCESS
     {
         return None;
@@ -283,14 +283,20 @@ fn read_reg_string_value(
                 Some(&mut len),
             ) == ERROR_SUCCESS
             {
-                let u16s: Vec<u16> = buf
+                let used = (len as usize).min(buf.len());
+                let u16s: Vec<u16> = buf[..used]
                     .as_chunks::<2>()
                     .0
                     .iter()
                     .map(|c| u16::from_le_bytes(*c))
                     .collect();
                 let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
-                let s = String::from_utf16_lossy(&u16s[..end]).trim().to_string();
+                let raw_s = String::from_utf16_lossy(&u16s[..end]).trim().to_string();
+                let s = if vtype == REG_EXPAND_SZ {
+                    crate::paths::expand_windows_env_vars(&raw_s)
+                } else {
+                    raw_s
+                };
                 (!s.is_empty()).then_some(s)
             } else {
                 None
@@ -323,7 +329,7 @@ fn write_reg_binary(
         RegCreateKeyExW(
             hive,
             PCWSTR(sub_w.as_ptr()),
-            0,
+            Some(0),
             PCWSTR::null(),
             REG_OPTION_NON_VOLATILE,
             KEY_SET_VALUE,
@@ -336,7 +342,7 @@ fn write_reg_binary(
         return Err(format!("RegCreateKeyExW failed: {:?}", rc));
     }
     let val_w = to_wide_null(value_name);
-    let set_rc = unsafe { RegSetValueExW(hkey, PCWSTR(val_w.as_ptr()), 0, REG_BINARY, Some(bytes)) };
+    let set_rc = unsafe { RegSetValueExW(hkey, PCWSTR(val_w.as_ptr()), Some(0), REG_BINARY, Some(bytes)) };
     let _ = unsafe { RegCloseKey(hkey) };
     if set_rc == ERROR_SUCCESS {
         Ok(())
@@ -365,7 +371,7 @@ fn write_reg_string(
         RegCreateKeyExW(
             hive,
             PCWSTR(sub_w.as_ptr()),
-            0,
+            Some(0),
             PCWSTR::null(),
             REG_OPTION_NON_VOLATILE,
             KEY_SET_VALUE,
@@ -381,7 +387,7 @@ fn write_reg_string(
     let data_w = to_wide_null(data);
     let raw_bytes: &[u8] =
         unsafe { std::slice::from_raw_parts(data_w.as_ptr().cast::<u8>(), data_w.len() * 2) };
-    let set_rc = unsafe { RegSetValueExW(hkey, PCWSTR(val_w.as_ptr()), 0, REG_SZ, Some(raw_bytes)) };
+    let set_rc = unsafe { RegSetValueExW(hkey, PCWSTR(val_w.as_ptr()), Some(0), REG_SZ, Some(raw_bytes)) };
     let _ = unsafe { RegCloseKey(hkey) };
     if set_rc == ERROR_SUCCESS {
         Ok(())
@@ -404,7 +410,7 @@ fn delete_reg_value(
 
     let sub_w = to_wide_null(subkey);
     let mut hkey = HKEY::default();
-    let rc = unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), 0, KEY_SET_VALUE, &mut hkey) };
+    let rc = unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), Some(0), KEY_SET_VALUE, &mut hkey) };
     if rc != ERROR_SUCCESS {
         return Err(format!("RegOpenKeyExW failed: {:?}", rc));
     }
@@ -467,7 +473,7 @@ pub fn list_startup_apps_win32() -> Vec<StartupAppEntry> {
     for (hive, subkey, access, scope) in reg_sources {
         let sub_w = to_wide_null(subkey);
         let mut hkey = HKEY::default();
-        if unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), 0, access, &mut hkey) }
+        if unsafe { RegOpenKeyExW(hive, PCWSTR(sub_w.as_ptr()), Some(0), access, &mut hkey) }
             != ERROR_SUCCESS
         {
             continue;
@@ -485,7 +491,7 @@ pub fn list_startup_apps_win32() -> Vec<StartupAppEntry> {
                 RegEnumValueW(
                     hkey,
                     index,
-                    PWSTR(name_buf.as_mut_ptr()),
+                    Some(PWSTR(name_buf.as_mut_ptr())),
                     &mut name_len,
                     None,
                     Some(&mut vtype),
@@ -514,7 +520,12 @@ pub fn list_startup_apps_win32() -> Vec<StartupAppEntry> {
                 .map(|c| u16::from_le_bytes(*c))
                 .collect();
             let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
-            let command = String::from_utf16_lossy(&u16s[..end]).trim().to_string();
+            let raw_cmd = String::from_utf16_lossy(&u16s[..end]).trim().to_string();
+            let command = if rt == REG_EXPAND_SZ {
+                crate::paths::expand_windows_env_vars(&raw_cmd)
+            } else {
+                raw_cmd
+            };
             if command.is_empty() {
                 continue;
             }
@@ -689,13 +700,18 @@ pub fn add_startup_app_win32(input: &AddStartupAppInput) -> StartupOpResult {
         .name
         .trim()
         .chars()
-        .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\r' | '\n' | '\0'
+            )
+        })
         .collect();
     let clean_path: String = input
         .target_path
         .trim()
         .chars()
-        .filter(|c| !matches!(c, '\r' | '\n'))
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
         .collect();
     let clean_args: String = input
         .args
@@ -703,7 +719,7 @@ pub fn add_startup_app_win32(input: &AddStartupAppInput) -> StartupOpResult {
         .unwrap_or("")
         .trim()
         .chars()
-        .filter(|c| !matches!(c, '\r' | '\n'))
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
         .collect();
 
     if clean_name.is_empty() {
@@ -907,13 +923,13 @@ fn invoke_store_startup_task(action: &str) -> AutoLaunchStatus {
     let res = (|| -> Result<String, String> {
         let task = StartupTask::GetAsync(&HSTRING::from(STARTUP_TASK_ID))
             .map_err(|e| e.to_string())?
-            .get()
+            .join()
             .map_err(|e| e.to_string())?;
         let state = match action {
             "enable" => task
                 .RequestEnableAsync()
                 .map_err(|e| e.to_string())?
-                .get()
+                .join()
                 .map_err(|e| e.to_string())?,
             "disable" => {
                 task.Disable().map_err(|e| e.to_string())?;
@@ -921,7 +937,17 @@ fn invoke_store_startup_task(action: &str) -> AutoLaunchStatus {
             }
             _ => task.State().map_err(|e| e.to_string())?,
         };
-        Ok(format!("{state:?}"))
+        // WinRT StartupTaskState is a transparent i32 enum; Debug prints "StartupTaskState(N)",
+        // so map the ABI discriminants explicitly instead of relying on `{:?}`.
+        let state_name = match state.0 {
+            0 => "Disabled",
+            1 => "DisabledByUser",
+            2 => "Enabled",
+            3 => "DisabledByPolicy",
+            4 => "EnabledByPolicy",
+            _ => "Unsupported",
+        };
+        Ok(state_name.to_string())
     })();
 
     match res {

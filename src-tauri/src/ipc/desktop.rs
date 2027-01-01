@@ -270,23 +270,24 @@ pub async fn desktop_apply(
 ) -> Result<ApplyPlanResult, String> {
     let storage = Arc::clone(&state.storage);
     let label = payload.label.clone();
-    state.desktop_watcher.suspend();
-    let res = tokio::task::spawn_blocking(move || {
-        apply_planned_moves(
-            &storage,
-            kapsul_core::ApplyMovesParams {
-                kind: HistoryTransactionKind::Desktop,
-                label: payload.label,
-                root_path: payload.root_path.into(),
-                moves: payload.moves,
-            },
-        )
-        .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| format!("desktop apply failed: {e}"))
-    .and_then(|inner| inner);
-    state.desktop_watcher.resume();
+    let res = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        tokio::task::spawn_blocking(move || {
+            apply_planned_moves(
+                &storage,
+                kapsul_core::ApplyMovesParams {
+                    kind: HistoryTransactionKind::Desktop,
+                    label: payload.label,
+                    root_path: payload.root_path.into(),
+                    moves: payload.moves,
+                },
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("desktop apply failed: {e}"))
+        .and_then(|inner| inner)
+    };
 
     let res = res?;
     if res.moved_count > 0 && !res.transaction_id.is_empty() {
@@ -341,12 +342,14 @@ pub async fn desktop_apply(
 // Desktop Zones Commands (`zones:*`)
 // ============================================================================
 
-fn read_live_desktop_state_inner(state: &AppState) -> Result<LiveDesktopState, String> {
-    let snap = state
-        .desktop_icons
+fn read_live_desktop_state_inner(
+    storage: &kapsul_core::StorageManager,
+    desktop_icons: &kapsul_win32::desktop_icons::DesktopIconService,
+) -> Result<LiveDesktopState, String> {
+    let snap = desktop_icons
         .read_state()
         .map_err(|e| format!("IFolderView2 read failed: {e}"))?;
-    let data = state.storage.load_user_data();
+    let data = storage.load_user_data();
 
     let mut lnk_paths = Vec::new();
     for ic in &snap.icons {
@@ -435,7 +438,11 @@ fn read_live_desktop_state_inner(state: &AppState) -> Result<LiveDesktopState, S
 
 #[tauri::command]
 pub async fn zones_read_state(state: State<'_, AppState>) -> Result<LiveDesktopState, String> {
-    read_live_desktop_state_inner(&state)
+    let storage = Arc::clone(&state.storage);
+    let desktop_icons = Arc::clone(&state.desktop_icons);
+    tokio::task::spawn_blocking(move || read_live_desktop_state_inner(&storage, &desktop_icons))
+        .await
+        .map_err(|e| format!("zones_read_state task failed: {e}"))?
 }
 
 #[derive(Debug, Deserialize)]
@@ -485,10 +492,12 @@ pub struct ZonesApplyPayload {
 }
 
 fn apply_zone_layout_inner(
-    state: &AppState,
+    storage: &kapsul_core::StorageManager,
+    desktop_icons: &kapsul_win32::desktop_icons::DesktopIconService,
+    anti_scramble: &crate::services::anti_scramble::AntiScrambleService,
     payload: ZonesApplyPayload,
 ) -> Result<ApplyZoneLayoutResult, String> {
-    let live = read_live_desktop_state_inner(state)?;
+    let live = read_live_desktop_state_inner(storage, desktop_icons)?;
     let plan = compute_zone_layout_plan(
         live.work_area,
         live.dpi,
@@ -519,42 +528,60 @@ fn apply_zone_layout_inner(
             .collect(),
         restored: false,
     };
-    let _ = state.storage.append_zone_snapshot(snap);
+    let _ = storage.append_zone_snapshot(snap);
 
     let mut generated_wp: Option<String> = None;
     if payload.style.apply_wallpaper {
-        let wp_dir = state.storage.data_dir().join("wallpapers");
-        let _ = fs::create_dir_all(&wp_dir);
-        let out_path = wp_dir.join(format!("kapsul-zones-{}.png", Utc::now().timestamp_millis()));
-        let zone_rects: Vec<ZoneWallpaperRectSpec> = plan
-            .zones
-            .iter()
-            .map(|z| ZoneWallpaperRectSpec {
-                x: z.px_rect.x,
-                y: z.px_rect.y,
-                width: z.px_rect.width,
-                height: z.px_rect.height,
-                accent_hex: z.zone.accent.clone(),
-            })
-            .collect();
-        let theme = if payload.style.theme == ZoneWallpaperTheme::CustomImage {
-            ZoneWallpaperTheme::CustomImage
+        let custom_applied = if payload.style.theme == ZoneWallpaperTheme::CustomImage {
+            payload
+                .style
+                .custom_image_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && !p.starts_with("\\\\") && !p.contains('\0'))
+                .and_then(|p| {
+                    let pb = Path::new(p);
+                    if pb.is_file() && set_desktop_wallpaper(pb, Some("10"), Some("0")) {
+                        Some(p.to_string())
+                    } else {
+                        None
+                    }
+                })
         } else {
-            payload.style.theme
+            None
         };
-        if render_zone_wallpaper_png(
-            live.screen_width.max(640) as u32,
-            live.screen_height.max(400) as u32,
-            theme,
-            payload.style.panel_opacity,
-            payload.style.show_grid_overlay,
-            &zone_rects,
-            &out_path,
-        )
-        .is_ok()
-            && set_desktop_wallpaper(&out_path, Some("10"), Some("0"))
-        {
-            generated_wp = Some(out_path.to_string_lossy().into_owned());
+
+        if let Some(applied_path) = custom_applied {
+            generated_wp = Some(applied_path);
+        } else {
+            let wp_dir = storage.data_dir().join("wallpapers");
+            let _ = fs::create_dir_all(&wp_dir);
+            let out_path = wp_dir.join(format!("kapsul-zones-{}.png", Utc::now().timestamp_millis()));
+            let zone_rects: Vec<ZoneWallpaperRectSpec> = plan
+                .zones
+                .iter()
+                .map(|z| ZoneWallpaperRectSpec {
+                    x: z.px_rect.x,
+                    y: z.px_rect.y,
+                    width: z.px_rect.width,
+                    height: z.px_rect.height,
+                    accent_hex: z.zone.accent.clone(),
+                })
+                .collect();
+            if render_zone_wallpaper_png(
+                live.screen_width.max(640) as u32,
+                live.screen_height.max(400) as u32,
+                payload.style.theme,
+                payload.style.panel_opacity,
+                payload.style.show_grid_overlay,
+                &zone_rects,
+                &out_path,
+            )
+            .is_ok()
+                && set_desktop_wallpaper(&out_path, Some("10"), Some("0"))
+            {
+                generated_wp = Some(out_path.to_string_lossy().into_owned());
+            }
         }
     }
 
@@ -570,14 +597,13 @@ fn apply_zone_layout_inner(
                 y: p.y,
             })
             .collect();
-        positioned_count = state
-            .desktop_icons
+        positioned_count = desktop_icons
             .position_icons(targets, true, false, 0)
             .map(|r| r.positioned)
             .unwrap_or(0);
     }
 
-    let _ = state.storage.save_active_zone_profile(ActiveZoneProfile {
+    let _ = storage.save_active_zone_profile(ActiveZoneProfile {
         profile_id: payload.profile_id,
         profile_name: payload.profile_name,
         pattern_id: payload.pattern_id.unwrap_or(ZonePatternId::CommandQuad),
@@ -588,9 +614,7 @@ fn apply_zone_layout_inner(
         screen_height: Some(live.screen_height.max(0) as u32),
         updated_at: now_iso(),
     });
-    state
-        .anti_scramble
-        .set_expected_resolution(live.screen_width, live.screen_height);
+    anti_scramble.set_expected_resolution(live.screen_width, live.screen_height);
 
     Ok(ApplyZoneLayoutResult {
         snapshot_id,
@@ -605,7 +629,14 @@ pub async fn zones_apply(
     state: State<'_, AppState>,
     payload: ZonesApplyPayload,
 ) -> Result<ApplyZoneLayoutResult, String> {
-    apply_zone_layout_inner(&state, payload)
+    let storage = Arc::clone(&state.storage);
+    let desktop_icons = Arc::clone(&state.desktop_icons);
+    let anti_scramble = Arc::clone(&state.anti_scramble);
+    tokio::task::spawn_blocking(move || {
+        apply_zone_layout_inner(&storage, &desktop_icons, &anti_scramble, payload)
+    })
+    .await
+    .map_err(|e| format!("zones_apply task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -698,12 +729,14 @@ pub struct ProfileSwitchedEvent {
     pub positioned_count: Option<usize>,
 }
 
-pub fn apply_zone_profile_by_id(
+pub fn apply_zone_profile_by_id_blocking(
     app: &AppHandle,
-    state: &AppState,
+    storage: &kapsul_core::StorageManager,
+    desktop_icons: &kapsul_win32::desktop_icons::DesktopIconService,
+    anti_scramble: &crate::services::anti_scramble::AntiScrambleService,
     profile_id: &str,
 ) -> ApplyZoneProfileResponse {
-    let data = state.storage.load_user_data();
+    let data = storage.load_user_data();
     let Some(prof) = data
         .saved_zone_profiles
         .into_iter()
@@ -718,7 +751,9 @@ pub fn apply_zone_profile_by_id(
     };
     let name = prof.name.clone();
     match apply_zone_layout_inner(
-        state,
+        storage,
+        desktop_icons,
+        anti_scramble,
         ZonesApplyPayload {
             label: format!("Profil: {name}"),
             profile_id: Some(prof.id.clone()),
@@ -760,7 +795,14 @@ pub async fn zones_apply_profile(
     state: State<'_, AppState>,
     profile_id: String,
 ) -> Result<ApplyZoneProfileResponse, String> {
-    Ok(apply_zone_profile_by_id(&app, &state, &profile_id))
+    let storage = Arc::clone(&state.storage);
+    let desktop_icons = Arc::clone(&state.desktop_icons);
+    let anti_scramble = Arc::clone(&state.anti_scramble);
+    tokio::task::spawn_blocking(move || {
+        apply_zone_profile_by_id_blocking(&app, &storage, &desktop_icons, &anti_scramble, &profile_id)
+    })
+    .await
+    .map_err(|e| format!("zones_apply_profile task failed: {e}"))
 }
 
 #[tauri::command]
@@ -768,68 +810,71 @@ pub async fn zones_restore(
     state: State<'_, AppState>,
     snapshot_id: String,
 ) -> Result<DesktopZoneRestoreResult, String> {
-    let data = state.storage.load_user_data();
-    let Some(snap) = data
-        .zone_snapshots
-        .into_iter()
-        .find(|s| s.id == snapshot_id)
-    else {
-        return Err("Geri yüklenecek masaüstü kaydı bulunamadı.".into());
-    };
+    let storage = Arc::clone(&state.storage);
+    let desktop_icons = Arc::clone(&state.desktop_icons);
+    tokio::task::spawn_blocking(move || {
+        let data = storage.load_user_data();
+        let Some(snap) = data
+            .zone_snapshots
+            .into_iter()
+            .find(|s| s.id == snapshot_id)
+        else {
+            return Err("Geri yüklenecek masaüstü kaydı bulunamadı.".into());
+        };
 
-    let mut restored_wp = false;
-    let mut wp_warning = None;
-    if !snap.original_wallpaper_path.is_empty() {
-        let wp_path = Path::new(&snap.original_wallpaper_path);
-        if wp_path.exists() {
-            restored_wp = set_desktop_wallpaper(
-                wp_path,
-                Some(&snap.original_wallpaper_style),
-                Some(&snap.original_tile_wallpaper),
-            );
-            if !restored_wp {
-                wp_warning = Some("Wallpaper could not be applied by Windows.".into());
+        let mut restored_wp = false;
+        let mut wp_warning = None;
+        if !snap.original_wallpaper_path.is_empty() {
+            let wp_path = Path::new(&snap.original_wallpaper_path);
+            if wp_path.exists() {
+                restored_wp = set_desktop_wallpaper(
+                    wp_path,
+                    Some(&snap.original_wallpaper_style),
+                    Some(&snap.original_tile_wallpaper),
+                );
+                if !restored_wp {
+                    wp_warning = Some("Wallpaper could not be applied by Windows.".into());
+                }
+            } else {
+                wp_warning = Some(format!(
+                    "Original wallpaper file not found: {}",
+                    snap.original_wallpaper_path
+                ));
             }
+        }
+
+        let total_snapshot_icons = snap.icons.len();
+        let targets: Vec<PositionIconTarget> = snap
+            .icons
+            .into_iter()
+            .map(|ic| PositionIconTarget {
+                parsing_path: ic.parsing_path,
+                name: ic.name,
+                x: ic.x,
+                y: ic.y,
+            })
+            .collect();
+
+        let (restored_icons, unplaced_icons) = if targets.is_empty() {
+            (0, Vec::new())
         } else {
-            wp_warning = Some(format!(
-                "Original wallpaper file not found: {}",
-                snap.original_wallpaper_path
-            ));
-        }
-    }
+            match desktop_icons.position_icons(targets, true, true, snap.original_folder_flags) {
+                Ok(r) => (r.positioned, r.unplaced),
+                Err(_) => (0, Vec::new()),
+            }
+        };
 
-    let total_snapshot_icons = snap.icons.len();
-    let targets: Vec<PositionIconTarget> = snap
-        .icons
-        .into_iter()
-        .map(|ic| PositionIconTarget {
-            parsing_path: ic.parsing_path,
-            name: ic.name,
-            x: ic.x,
-            y: ic.y,
+        let _ = storage.mark_zone_snapshot_restored(&snapshot_id);
+        Ok(DesktopZoneRestoreResult {
+            restored_icons,
+            total_snapshot_icons,
+            unplaced_icons,
+            restored_wallpaper: restored_wp,
+            wallpaper_warning: wp_warning,
         })
-        .collect();
-
-    let (restored_icons, unplaced_icons) = if targets.is_empty() {
-        (0, Vec::new())
-    } else {
-        match state
-            .desktop_icons
-            .position_icons(targets, true, true, snap.original_folder_flags)
-        {
-            Ok(r) => (r.positioned, r.unplaced),
-            Err(_) => (0, Vec::new()),
-        }
-    };
-
-    let _ = state.storage.mark_zone_snapshot_restored(&snapshot_id);
-    Ok(DesktopZoneRestoreResult {
-        restored_icons,
-        total_snapshot_icons,
-        unplaced_icons,
-        restored_wallpaper: restored_wp,
-        wallpaper_warning: wp_warning,
     })
+    .await
+    .map_err(|e| format!("zones_restore task failed: {e}"))?
 }
 
 #[derive(Debug, Serialize)]
@@ -841,18 +886,26 @@ pub struct PickedImageResult {
 
 #[tauri::command]
 pub async fn zones_pick_image(app: AppHandle) -> Result<Option<PickedImageResult>, String> {
-    let picked = app
-        .dialog()
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
         .file()
         .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
-        .blocking_pick_file();
-    let Some(fp) = picked else {
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(fp) = rx.await.ok().flatten() else {
         return Ok(None);
     };
     let Ok(path_buf) = fp.into_path() else {
         return Ok(None);
     };
-    let preview = encode_image_file_to_data_url(&path_buf);
+    let preview = tokio::task::spawn_blocking({
+        let p = path_buf.clone();
+        move || encode_image_file_to_data_url(&p)
+    })
+    .await
+    .ok()
+    .flatten();
     Ok(Some(PickedImageResult {
         path: path_buf.to_string_lossy().into_owned(),
         preview_data_url: preview,
@@ -1003,12 +1056,12 @@ pub fn groups_add_items(
     file_paths: Vec<String>,
 ) -> Result<AddItemsResponse, String> {
     let (user_d, pub_d) = get_desktop_dirs();
-    state.desktop_watcher.suspend();
-    let res = state
-        .groups
-        .add_items(&group_id, &file_paths, &user_d, Some(&pub_d), true, true);
-    state.desktop_watcher.resume();
-    let out = res?;
+    let out = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        state
+            .groups
+            .add_items(&group_id, &file_paths, &user_d, Some(&pub_d), true, true)
+    }?;
 
     if out.added_count > 0 {
         let added_ids: Vec<String> = out.added_items.iter().map(|i| i.id.clone()).collect();
@@ -1035,15 +1088,16 @@ pub fn groups_add_items(
                 Box::pin(async move {
                     let (ud, _) = get_desktop_dirs();
                     if let Some(st) = a.try_state::<AppState>() {
-                        st.desktop_watcher.suspend();
-                        for id in &ids {
-                            if let Ok(rem) = gm.remove_item(&gid, id, &ud) {
-                                if let Some(rp) = rem.restored_path {
-                                    st.desktop_watcher.mark_known_path(&rp);
+                        {
+                            let _watch_guard = st.desktop_watcher.suspend_guard();
+                            for id in &ids {
+                                if let Ok(rem) = gm.remove_item(&gid, id, &ud) {
+                                    if let Some(rp) = rem.restored_path {
+                                        st.desktop_watcher.mark_known_path(&rp);
+                                    }
                                 }
                             }
                         }
-                        st.desktop_watcher.resume();
                         broadcast_groups_changed(&a, &st);
                     }
                     Ok(())
@@ -1057,9 +1111,10 @@ pub fn groups_add_items(
                 Box::pin(async move {
                     let (ud, pd) = get_desktop_dirs();
                     if let Some(st) = a.try_state::<AppState>() {
-                        st.desktop_watcher.suspend();
-                        let _ = gm.add_items(&gid, &paths, &ud, Some(&pd), true, true);
-                        st.desktop_watcher.resume();
+                        {
+                            let _watch_guard = st.desktop_watcher.suspend_guard();
+                            let _ = gm.add_items(&gid, &paths, &ud, Some(&pd), true, true);
+                        }
                         broadcast_groups_changed(&a, &st);
                     }
                     Ok(())
@@ -1167,12 +1222,14 @@ fn remove_item_with_undo(
     item_id: &str,
 ) -> Result<(bool, Vec<DesktopGroupWindow>), String> {
     let (user_d, _) = get_desktop_dirs();
-    state.desktop_watcher.suspend();
-    let out = state.groups.remove_item(group_id, item_id, &user_d)?;
-    if let Some(ref rp) = out.restored_path {
-        state.desktop_watcher.mark_known_path(rp);
-    }
-    state.desktop_watcher.resume();
+    let out = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        let out = state.groups.remove_item(group_id, item_id, &user_d)?;
+        if let Some(ref rp) = out.restored_path {
+            state.desktop_watcher.mark_known_path(rp);
+        }
+        out
+    };
     if let Some(sid) = out.restored_system_id {
         let _ = set_system_desktop_icons_hidden(&[sid], false);
     }
@@ -1210,9 +1267,8 @@ fn remove_item_with_undo(
                                 }
                             } else {
                                 let (ud, pd) = get_desktop_dirs();
-                                st.desktop_watcher.suspend();
+                                let _watch_guard = st.desktop_watcher.suspend_guard();
                                 let _ = gm.add_items(&gid, &[rp], &ud, Some(&pd), true, true);
-                                st.desktop_watcher.resume();
                             }
                             broadcast_groups_changed(&a, &st);
                         }
@@ -1238,16 +1294,17 @@ fn remove_item_with_undo(
                                 });
                             if let Some(tid) = target_item_id {
                                 let (ud, _) = get_desktop_dirs();
-                                st.desktop_watcher.suspend();
-                                if let Ok(r) = gm.remove_item(&gid, &tid, &ud) {
-                                    if let Some(rp) = r.restored_path {
-                                        st.desktop_watcher.mark_known_path(&rp);
-                                    }
-                                    if let Some(sid) = r.restored_system_id {
-                                        let _ = set_system_desktop_icons_hidden(&[sid], false);
+                                {
+                                    let _watch_guard = st.desktop_watcher.suspend_guard();
+                                    if let Ok(r) = gm.remove_item(&gid, &tid, &ud) {
+                                        if let Some(rp) = r.restored_path {
+                                            st.desktop_watcher.mark_known_path(&rp);
+                                        }
+                                        if let Some(sid) = r.restored_system_id {
+                                            let _ = set_system_desktop_icons_hidden(&[sid], false);
+                                        }
                                     }
                                 }
-                                st.desktop_watcher.resume();
                                 broadcast_groups_changed(&a, &st);
                             }
                         }
@@ -1335,14 +1392,16 @@ pub fn groups_delete(
 ) -> Result<GroupRestoreCountResponse, String> {
     let (user_d, _) = get_desktop_dirs();
     let lang = state.current_language();
-    state.desktop_watcher.suspend();
-    let out = state.groups.delete_group(&group_id, &user_d, lang)?;
-    for (_, rp) in &out.restored_entries {
-        if let Some(p) = rp {
-            state.desktop_watcher.mark_known_path(p);
+    let out = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        let out = state.groups.delete_group(&group_id, &user_d, lang)?;
+        for (_, rp) in &out.restored_entries {
+            if let Some(p) = rp {
+                state.desktop_watcher.mark_known_path(p);
+            }
         }
-    }
-    state.desktop_watcher.resume();
+        out
+    };
     if !out.restored_system_ids.is_empty() {
         let _ = set_system_desktop_icons_hidden(&out.restored_system_ids, false);
     }
@@ -1375,18 +1434,19 @@ pub fn groups_delete(
                     gm.restore_deleted_group_snapshot(snap)?;
                     if let Some(st) = a.try_state::<AppState>() {
                         let (ud, pd) = get_desktop_dirs();
-                        st.desktop_watcher.suspend();
-                        if !paths.is_empty() {
-                            let _ = gm.add_items(&gid, &paths, &ud, Some(&pd), false, false);
-                        }
-                        if !sys.is_empty() {
-                            let lang = st.current_language();
-                            let r = gm.add_system_icons(&gid, &sys, lang, false, false)?;
-                            if !r.added_ids.is_empty() {
-                                let _ = set_system_desktop_icons_hidden(&r.added_ids, true);
+                        {
+                            let _watch_guard = st.desktop_watcher.suspend_guard();
+                            if !paths.is_empty() {
+                                let _ = gm.add_items(&gid, &paths, &ud, Some(&pd), false, false);
+                            }
+                            if !sys.is_empty() {
+                                let lang = st.current_language();
+                                let r = gm.add_system_icons(&gid, &sys, lang, false, false)?;
+                                if !r.added_ids.is_empty() {
+                                    let _ = set_system_desktop_icons_hidden(&r.added_ids, true);
+                                }
                             }
                         }
-                        st.desktop_watcher.resume();
                         broadcast_groups_changed(&a, &st);
                     }
                     Ok(())
@@ -1400,19 +1460,22 @@ pub fn groups_delete(
                     if let Some(st) = a.try_state::<AppState>() {
                         let (ud, _) = get_desktop_dirs();
                         let lang = st.current_language();
-                        st.desktop_watcher.suspend();
-                        if let Ok(res) = gm.delete_group(&gid, &ud, lang) {
-                            for (_, rp) in &res.restored_entries {
-                                if let Some(p) = rp {
-                                    st.desktop_watcher.mark_known_path(p);
+                        {
+                            let _watch_guard = st.desktop_watcher.suspend_guard();
+                            if let Ok(res) = gm.delete_group(&gid, &ud, lang) {
+                                for (_, rp) in &res.restored_entries {
+                                    if let Some(p) = rp {
+                                        st.desktop_watcher.mark_known_path(p);
+                                    }
+                                }
+                                if !res.restored_system_ids.is_empty() {
+                                    let _ = set_system_desktop_icons_hidden(
+                                        &res.restored_system_ids,
+                                        false,
+                                    );
                                 }
                             }
-                            if !res.restored_system_ids.is_empty() {
-                                let _ =
-                                    set_system_desktop_icons_hidden(&res.restored_system_ids, false);
-                            }
                         }
-                        st.desktop_watcher.resume();
                         broadcast_groups_changed(&a, &st);
                     }
                     Ok(())
@@ -1438,14 +1501,16 @@ pub fn groups_restore_all(
 ) -> Result<GroupRestoreCountResponse, String> {
     let clear = clear_groups.unwrap_or(false);
     let (user_d, _) = get_desktop_dirs();
-    state.desktop_watcher.suspend();
-    let out = state.groups.restore_all(clear, false, &user_d)?;
-    for (_, _, rp) in &out.restored_entries {
-        if let Some(p) = rp {
-            state.desktop_watcher.mark_known_path(p);
+    let out = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        let out = state.groups.restore_all(clear, false, &user_d)?;
+        for (_, _, rp) in &out.restored_entries {
+            if let Some(p) = rp {
+                state.desktop_watcher.mark_known_path(p);
+            }
         }
-    }
-    state.desktop_watcher.resume();
+        out
+    };
     if !out.restored_system_ids.is_empty() {
         let _ = set_system_desktop_icons_hidden(&out.restored_system_ids, false);
     }
@@ -1565,11 +1630,12 @@ pub fn groups_emergency_reset_legacy(
 ) -> GroupEmergencyResetResponse {
     let (user_d, _) = get_desktop_dirs();
     let lang = state.current_language();
-    state.desktop_watcher.suspend();
-    let out = state
-        .groups
-        .emergency_reset_legacy(&group_id, &confirm_title, &user_d, lang);
-    state.desktop_watcher.resume();
+    let out = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        state
+            .groups
+            .emergency_reset_legacy(&group_id, &confirm_title, &user_d, lang)
+    };
     if !out.restored_system_ids.is_empty() {
         let _ = set_system_desktop_icons_hidden(&out.restored_system_ids, false);
     }
@@ -1660,25 +1726,24 @@ pub fn groups_apply_template(
     let (user_d, pub_d) = get_desktop_dirs();
     let auto_pop = auto_populate_desktop.unwrap_or(false);
 
-    state.desktop_watcher.suspend();
-    let vis_sys = if auto_pop {
-        read_visible_system_desktop_icons()
-    } else {
-        Vec::new()
-    };
-    let res = state.groups.apply_template(
-        template_id,
-        work_area,
-        lang,
-        auto_pop,
-        &user_d,
-        Some(&pub_d),
-        &vis_sys,
-        resolve_shortcuts_for_paths,
-    );
-    state.desktop_watcher.resume();
-
-    let (raw, populated_count, restored_sys, hidden_sys) = res?;
+    let (raw, populated_count, restored_sys, hidden_sys) = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        let vis_sys = if auto_pop {
+            read_visible_system_desktop_icons()
+        } else {
+            Vec::new()
+        };
+        state.groups.apply_template(
+            template_id,
+            work_area,
+            lang,
+            auto_pop,
+            &user_d,
+            Some(&pub_d),
+            &vis_sys,
+            resolve_shortcuts_for_paths,
+        )
+    }?;
     if !restored_sys.is_empty() {
         let _ = set_system_desktop_icons_hidden(&restored_sys, false);
     }
@@ -1788,25 +1853,24 @@ pub fn apply_group_profile_by_id(
     let lang = state.current_language();
     let (user_d, pub_d) = get_desktop_dirs();
 
-    state.desktop_watcher.suspend();
-    let vis_sys = if auto_populate {
-        read_visible_system_desktop_icons()
-    } else {
-        Vec::new()
-    };
-    let res = state.groups.apply_profile(
-        &profile,
-        work_area,
-        lang,
-        auto_populate,
-        &user_d,
-        Some(&pub_d),
-        &vis_sys,
-        resolve_shortcuts_for_paths,
-    );
-    state.desktop_watcher.resume();
-
-    let (raw, populated_count, restored_sys, hidden_sys) = res?;
+    let (raw, populated_count, restored_sys, hidden_sys) = {
+        let _watch_guard = state.desktop_watcher.suspend_guard();
+        let vis_sys = if auto_populate {
+            read_visible_system_desktop_icons()
+        } else {
+            Vec::new()
+        };
+        state.groups.apply_profile(
+            &profile,
+            work_area,
+            lang,
+            auto_populate,
+            &user_d,
+            Some(&pub_d),
+            &vis_sys,
+            resolve_shortcuts_for_paths,
+        )
+    }?;
     if !restored_sys.is_empty() {
         let _ = set_system_desktop_icons_hidden(&restored_sys, false);
     }
@@ -1950,13 +2014,20 @@ pub fn groups_open_item(
     state: State<'_, AppState>,
     item_path: String,
 ) -> OpenItemResult {
-    if state.groups.is_path_inside_locked_group(&item_path) {
+    let trimmed = item_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.starts_with("\\\\") {
+        return OpenItemResult {
+            ok: false,
+            error: Some("Invalid or unsupported item path.".into()),
+        };
+    }
+    if state.groups.is_path_inside_locked_group(trimmed) {
         return OpenItemResult {
             ok: false,
             error: Some("Group is password locked.".into()),
         };
     }
-    if let Some(slug) = item_path.strip_prefix("system://") {
+    if let Some(slug) = trimmed.strip_prefix("system://") {
         let id = match slug {
             "this-pc" => Some(SystemDesktopIconId::ThisPc),
             "recycle-bin" => Some(SystemDesktopIconId::RecycleBin),
@@ -1977,9 +2048,20 @@ pub fn groups_open_item(
                 },
             };
         }
+        return OpenItemResult {
+            ok: false,
+            error: Some("Unknown system icon target.".into()),
+        };
     }
 
-    match app.opener().open_path(&item_path, None::<&str>) {
+    if !state.groups.has_unlocked_item_path(trimmed) {
+        return OpenItemResult {
+            ok: false,
+            error: Some("Item path does not belong to an unlocked desktop group.".into()),
+        };
+    }
+
+    match app.opener().open_path(trimmed, None::<&str>) {
         Ok(()) => OpenItemResult {
             ok: true,
             error: None,
@@ -1996,13 +2078,20 @@ pub fn groups_show_item_in_folder(
     state: State<'_, AppState>,
     item_path: String,
 ) -> Result<(), String> {
-    if state.groups.is_path_inside_locked_group(&item_path) {
+    let trimmed = item_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.starts_with("\\\\") {
+        return Err("Invalid or unsupported item path.".into());
+    }
+    if state.groups.is_path_inside_locked_group(trimmed) {
         return Err("Group is password locked.".into());
     }
-    if item_path.starts_with("system://") {
+    if trimmed.starts_with("system://") {
         return Ok(());
     }
-    show_item_in_explorer(&item_path)
+    if !state.groups.has_unlocked_item_path(trimmed) {
+        return Err("Item path does not belong to an unlocked desktop group.".into());
+    }
+    show_item_in_explorer(trimmed)
 }
 
 #[tauri::command]
@@ -2112,9 +2201,14 @@ pub struct AntiScrambleRestoreResponse {
 pub async fn antiscramble_restore_now(
     state: State<'_, AppState>,
 ) -> Result<AntiScrambleRestoreResponse, String> {
-    let restored = state
-        .anti_scramble
-        .trigger_restore(&state.storage, &state.desktop_icons);
+    let anti_scramble = Arc::clone(&state.anti_scramble);
+    let storage = Arc::clone(&state.storage);
+    let desktop_icons = Arc::clone(&state.desktop_icons);
+    let restored = tokio::task::spawn_blocking(move || {
+        anti_scramble.trigger_restore(&storage, &desktop_icons)
+    })
+    .await
+    .map_err(|e| format!("antiscramble_restore_now task failed: {e}"))?;
     Ok(AntiScrambleRestoreResponse {
         restored_icons: restored,
     })

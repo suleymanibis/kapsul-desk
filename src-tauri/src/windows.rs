@@ -115,16 +115,6 @@ pub fn create_or_show_main_window(app: &AppHandle, open_palette: bool) -> Result
     attach_main_window_handlers(&win);
     let _ = win.set_focus();
 
-    if open_palette {
-        let app_clone = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(350)).await;
-            if let Some(w) = app_clone.get_webview_window(MAIN_WINDOW_LABEL) {
-                let _ = w.emit("palette:open", ());
-            }
-        });
-    }
-
     Ok(())
 }
 

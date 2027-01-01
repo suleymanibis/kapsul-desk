@@ -2,8 +2,7 @@ use std::ffi::c_void;
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -179,7 +178,7 @@ fn read_reg_sz(subkey: &str, name: &str) -> Option<String> {
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
             &HSTRING::from(subkey),
-            0,
+            Some(0),
             KEY_READ,
             &mut hkey,
         )
@@ -215,14 +214,20 @@ fn read_reg_sz(subkey: &str, name: &str) -> Option<String> {
         if q2.is_err() {
             return None;
         }
-        let u16s: Vec<u16> = buf
+        let used = (size as usize).min(buf.len());
+        let u16s: Vec<u16> = buf[..used]
             .as_chunks::<2>()
             .0
             .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .take_while(|&c| c != 0)
             .collect();
-        Some(String::from_utf16_lossy(&u16s).trim().to_string())
+        let raw_str = String::from_utf16_lossy(&u16s).trim().to_string();
+        if val_type == REG_EXPAND_SZ {
+            Some(crate::paths::expand_windows_env_vars(&raw_str))
+        } else {
+            Some(raw_str)
+        }
     }
 }
 
@@ -239,7 +244,7 @@ fn read_reg_dword(subkey: &str, name: &str) -> Option<u32> {
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
             &HSTRING::from(subkey),
-            0,
+            Some(0),
             KEY_READ,
             &mut hkey,
         )
@@ -281,7 +286,7 @@ fn read_reg_binary(subkey: &str, name: &str) -> Option<Vec<u8>> {
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
             &HSTRING::from(subkey),
-            0,
+            Some(0),
             KEY_READ,
             &mut hkey,
         )
@@ -513,7 +518,7 @@ pub fn set_desktop_wallpaper(
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
             &HSTRING::from(r"Control Panel\Desktop"),
-            0,
+            Some(0),
             KEY_WRITE,
             &mut hkey,
         )
@@ -526,7 +531,7 @@ pub fn set_desktop_wallpaper(
                 let _ = RegSetValueExW(
                     hkey,
                     PCWSTR(HSTRING::from("WallpaperStyle").as_ptr()),
-                    0,
+                    Some(0),
                     REG_SZ,
                     Some(bytes),
                 );
@@ -538,7 +543,7 @@ pub fn set_desktop_wallpaper(
                 let _ = RegSetValueExW(
                     hkey,
                     PCWSTR(HSTRING::from("TileWallpaper").as_ptr()),
-                    0,
+                    Some(0),
                     REG_SZ,
                     Some(bytes),
                 );
@@ -586,7 +591,7 @@ pub struct ZoneWallpaperRectSpec {
 
 fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
     let clean = hex.trim().trim_start_matches('#');
-    if clean.len() == 6 {
+    if clean.len() == 6 && clean.is_ascii() {
         let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(56);
         let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(189);
         let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(248);
@@ -642,8 +647,8 @@ pub fn render_zone_wallpaper_png(
     for z in zones {
         let x0 = z.x.max(0) as u32;
         let y0 = z.y.max(0) as u32;
-        let x1 = (z.x + z.width).min(w as i32).max(0) as u32;
-        let y1 = (z.y + z.height).min(h as i32).max(0) as u32;
+        let x1 = z.x.saturating_add(z.width).min(w as i32).max(0) as u32;
+        let y1 = z.y.saturating_add(z.height).min(h as i32).max(0) as u32;
         if x1 <= x0 || y1 <= y0 {
             continue;
         }
@@ -689,10 +694,10 @@ pub fn render_zone_wallpaper_png(
     Ok(())
 }
 
-/// Event-driven native wallpaper watcher using `notify` on `%APPDATA%\Microsoft\Windows\Themes`
-/// plus low-cost registry signature change detection (0 `reg.exe` subprocesses).
+/// Native wallpaper watcher using a Condvar-interruptible low-cost registry/mtime check
+/// (0 `reg.exe` subprocesses, instant shutdown on `stop()`).
 pub struct WallpaperWatcher {
-    stop_flag: Arc<AtomicBool>,
+    stop_signal: Arc<(Mutex<bool>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -705,7 +710,7 @@ impl Default for WallpaperWatcher {
 impl WallpaperWatcher {
     pub fn new() -> Self {
         Self {
-            stop_flag: Arc::new(AtomicBool::new(false)),
+            stop_signal: Arc::new((Mutex::new(false), Condvar::new())),
             handle: None,
         }
     }
@@ -715,20 +720,29 @@ impl WallpaperWatcher {
         F: Fn(ActiveWallpaperInfo) + Send + Sync + 'static,
     {
         self.stop();
-        let stop = Arc::new(AtomicBool::new(false));
-        self.stop_flag = Arc::clone(&stop);
+        let signal = Arc::new((Mutex::new(false), Condvar::new()));
+        self.stop_signal = Arc::clone(&signal);
 
         let handle = thread::Builder::new()
             .name("kapsul-wallpaper-watcher".into())
             .spawn(move || {
+                let (lock, cvar) = &*signal;
                 let mut last_sig = current_registry_signature();
                 let mut last_themes_mtime = themes_transcoded_mtime();
 
-                while !stop.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_secs(3));
-                    if stop.load(Ordering::Acquire) {
+                loop {
+                    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if *guard {
                         break;
                     }
+                    let (guard, _) = cvar
+                        .wait_timeout(guard, Duration::from_secs(3))
+                        .unwrap_or_else(|e| e.into_inner());
+                    if *guard {
+                        break;
+                    }
+                    drop(guard);
+
                     let sig = current_registry_signature();
                     let mtime = themes_transcoded_mtime();
                     if sig != last_sig || mtime != last_themes_mtime {
@@ -745,7 +759,11 @@ impl WallpaperWatcher {
     }
 
     pub fn stop(&mut self) {
-        self.stop_flag.store(true, Ordering::Release);
+        let (lock, cvar) = &*self.stop_signal;
+        if let Ok(mut stopped) = lock.lock() {
+            *stopped = true;
+            cvar.notify_all();
+        }
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }

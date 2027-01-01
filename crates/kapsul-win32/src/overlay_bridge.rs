@@ -5,7 +5,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kapsul_core::{DesktopGroupRect, PhysicalRegionRect, scale_group_rects_to_physical};
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CLOAKED, DWMWA_COLOR_NONE,
     DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW,
-    GetWindowRgnBox, HRGN, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, RGN_OR,
+    GetWindowRgnBox, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, RGN_OR,
     SetWindowRgn,
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
     WS_THICKFRAME,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{BOOL, PCWSTR, w};
 
 use crate::Win32Error;
 
@@ -255,7 +255,7 @@ impl OverlayBridge {
         self.detach();
 
         let hwnd = HWND(hwnd_raw as *mut c_void);
-        if hwnd_raw == 0 || unsafe { !IsWindow(hwnd).as_bool() } {
+        if hwnd_raw == 0 || unsafe { !IsWindow(Some(hwnd)).as_bool() } {
             return Err(Win32Error::InvalidWindow);
         }
 
@@ -297,7 +297,7 @@ impl OverlayBridge {
                         continue;
                     }
                     let target = state_for_repin.target();
-                    if target.0.is_null() || unsafe { !IsWindow(target).as_bool() } {
+                    if target.0.is_null() || unsafe { !IsWindow(Some(target)).as_bool() } {
                         continue;
                     }
                     pin_to_bottom(&state_for_repin);
@@ -316,7 +316,39 @@ impl OverlayBridge {
         let state_for_thread = Arc::clone(&state);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), Win32Error>>(1);
 
-        let handle = thread::Builder::new()
+        let cleanup_on_attach_err = |state: &Arc<BridgeState>,
+                                     repin_handle: Option<JoinHandle<()>>,
+                                     pump_tid: &Arc<AtomicU32>,
+                                     pump_handle: Option<JoinHandle<()>>| {
+            let tid = pump_tid.swap(0, Ordering::AcqRel);
+            if tid != 0 {
+                unsafe {
+                    let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+                }
+            }
+            if let Some(h) = pump_handle {
+                let _ = h.join();
+            }
+            state.target_hwnd.store(0, Ordering::Release);
+            state.repin_gen.fetch_add(1, Ordering::AcqRel);
+            if let Ok(mut tx_slot) = state.repin_tx.lock() {
+                *tx_slot = None;
+            }
+            if let Ok(mut slot) = active_bridge_slot().lock() {
+                if slot
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .is_some_and(|cur| Arc::ptr_eq(&cur, state))
+                {
+                    *slot = None;
+                }
+            }
+            if let Some(h) = repin_handle {
+                let _ = h.join();
+            }
+        };
+
+        let handle = match thread::Builder::new()
             .name("kapsul-overlay-winevent".into())
             .spawn(move || {
                 let tid = unsafe { GetCurrentThreadId() };
@@ -371,7 +403,7 @@ impl OverlayBridge {
                 unsafe {
                     let _ = windows::Win32::UI::WindowsAndMessaging::PeekMessageW(
                         &mut msg,
-                        HWND::default(),
+                        None,
                         0,
                         0,
                         windows::Win32::UI::WindowsAndMessaging::PM_NOREMOVE,
@@ -380,7 +412,7 @@ impl OverlayBridge {
 
                 let _ = ready_tx.send(Ok(()));
 
-                while unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 } {
+                while unsafe { GetMessageW(&mut msg, None, 0, 0).0 > 0 } {
                     unsafe {
                         let _ = TranslateMessage(&msg);
                         DispatchMessageW(&msg);
@@ -396,18 +428,31 @@ impl OverlayBridge {
                 }
                 drop(state_for_thread);
                 thread_id_ref.store(0, Ordering::Release);
-            })
-            .map_err(|e| Win32Error::Api {
-                context: "spawn_overlay_pump",
-                message: e.to_string(),
-            })?;
+            }) {
+            Ok(h) => h,
+            Err(e) => {
+                cleanup_on_attach_err(&state, repin_handle, &self.pump_thread_id, None);
+                return Err(Win32Error::Api {
+                    context: "spawn_overlay_pump",
+                    message: e.to_string(),
+                });
+            }
+        };
 
-        ready_rx
-            .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| Win32Error::Api {
-                context: "overlay_pump_ready",
-                message: "timed out waiting for WinEventHook pump".into(),
-            })??;
+        match ready_rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                cleanup_on_attach_err(&state, repin_handle, &self.pump_thread_id, Some(handle));
+                return Err(err);
+            }
+            Err(_) => {
+                cleanup_on_attach_err(&state, repin_handle, &self.pump_thread_id, Some(handle));
+                return Err(Win32Error::Api {
+                    context: "overlay_pump_ready",
+                    message: "timed out waiting for WinEventHook pump".into(),
+                });
+            }
+        }
 
         self.state = Some(state);
         self.pump_handle = Some(handle);
@@ -421,7 +466,7 @@ impl OverlayBridge {
             return get_primary_monitor_work_area().scale();
         };
         let hwnd = state.target();
-        if hwnd.0.is_null() || unsafe { !IsWindow(hwnd).as_bool() } {
+        if hwnd.0.is_null() || unsafe { !IsWindow(Some(hwnd)).as_bool() } {
             return get_primary_monitor_work_area().scale();
         }
         let dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -437,13 +482,13 @@ impl OverlayBridge {
     pub fn resize_to_work_area(&self, work: PrimaryMonitorWorkArea) -> Result<(), Win32Error> {
         let state = self.state.as_ref().ok_or(Win32Error::InvalidWindow)?;
         let hwnd = state.target();
-        if hwnd.0.is_null() || unsafe { !IsWindow(hwnd).as_bool() } {
+        if hwnd.0.is_null() || unsafe { !IsWindow(Some(hwnd)).as_bool() } {
             return Err(Win32Error::InvalidWindow);
         }
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
-                HWND::default(),
+                None,
                 work.work_x,
                 work.work_y,
                 work.work_width.max(640),
@@ -458,7 +503,7 @@ impl OverlayBridge {
     pub fn show_no_activate(&self) -> Result<(), Win32Error> {
         let state = self.state.as_ref().ok_or(Win32Error::InvalidWindow)?;
         let hwnd = state.target();
-        if hwnd.0.is_null() || unsafe { !IsWindow(hwnd).as_bool() } {
+        if hwnd.0.is_null() || unsafe { !IsWindow(Some(hwnd)).as_bool() } {
             return Err(Win32Error::InvalidWindow);
         }
         suppress_overlay_dwm_chrome(hwnd);
@@ -496,13 +541,13 @@ impl OverlayBridge {
         state.is_interactive.store(true, Ordering::Release);
         state.no_activate_desired.store(true, Ordering::Release);
         let hwnd = state.target();
-        if hwnd.0.is_null() || unsafe { !IsWindow(hwnd).as_bool() } {
+        if hwnd.0.is_null() || unsafe { !IsWindow(Some(hwnd)).as_bool() } {
             return Err(Win32Error::InvalidWindow);
         }
         enforce_overlay_frameless_styles(hwnd, true);
         suppress_overlay_dwm_chrome(hwnd);
         unsafe {
-            let _ = SetWindowRgn(hwnd, HRGN::default(), true);
+            let _ = SetWindowRgn(hwnd, None, true);
         }
         pin_to_bottom(state);
         Ok(())
@@ -514,7 +559,7 @@ impl OverlayBridge {
         set_no_activate_style(state, !focusable);
         if focusable {
             let hwnd = state.target();
-            if !hwnd.0.is_null() && unsafe { IsWindow(hwnd).as_bool() } {
+            if !hwnd.0.is_null() && unsafe { IsWindow(Some(hwnd)).as_bool() } {
                 unsafe {
                     let _ = SetForegroundWindow(hwnd);
                 }
@@ -536,7 +581,7 @@ impl OverlayBridge {
     pub fn diagnostics(&self) -> Option<OverlayWindowDiagnostics> {
         let state = self.state.as_ref()?;
         let hwnd = state.target();
-        let is_valid = !hwnd.0.is_null() && unsafe { IsWindow(hwnd).as_bool() };
+        let is_valid = !hwnd.0.is_null() && unsafe { IsWindow(Some(hwnd)).as_bool() };
         if !is_valid {
             return Some(OverlayWindowDiagnostics {
                 hwnd: hwnd.0 as isize,
@@ -587,7 +632,8 @@ impl OverlayBridge {
             let _ = handle.join();
         }
         if let Some(state) = self.state.take() {
-            state.target_hwnd.store(0, Ordering::Release);
+            let prev_target = state.target_hwnd.swap(0, Ordering::AcqRel);
+            let prev_owner = state.desktop_host_hwnd.swap(0, Ordering::AcqRel);
             state.is_interactive.store(false, Ordering::Release);
             state.repin_gen.fetch_add(1, Ordering::AcqRel);
             if let Ok(mut tx_slot) = state.repin_tx.lock() {
@@ -602,8 +648,20 @@ impl OverlayBridge {
                     *slot = None;
                 }
             }
-        }
-        if let Some(handle) = self.repin_handle.take() {
+            if let Some(handle) = self.repin_handle.take() {
+                let _ = handle.join();
+            }
+            // Clear cross-process Progman/WorkerW owner on detach so the window never stays
+            // attached to Explorer's input queue after the overlay is disabled or torn down.
+            if prev_target != 0 && prev_owner != 0 {
+                let target = HWND(prev_target as *mut c_void);
+                if unsafe { IsWindow(Some(target)).as_bool() } {
+                    unsafe {
+                        let _ = SetWindowLongPtrW(target, GWL_HWNDPARENT, 0);
+                    }
+                }
+            }
+        } else if let Some(handle) = self.repin_handle.take() {
             let _ = handle.join();
         }
     }
@@ -624,7 +682,7 @@ pub fn inspect_overlay_drop_targets(hwnd_raw: isize) -> Vec<(String, isize, bool
         return out;
     }
     let root = HWND(hwnd_raw as *mut c_void);
-    if unsafe { !IsWindow(root).as_bool() } {
+    if unsafe { !IsWindow(Some(root)).as_bool() } {
         return out;
     }
     let has_dt = unsafe { !GetPropW(root, w!("OleDropTargetInterface")).is_invalid() };
@@ -639,7 +697,7 @@ pub fn inspect_overlay_drop_targets(hwnd_raw: isize) -> Vec<(String, isize, bool
     }
 
     unsafe {
-        let _ = EnumChildWindows(root, Some(enum_children), LPARAM(&mut out as *mut _ as isize));
+        let _ = EnumChildWindows(Some(root), Some(enum_children), LPARAM(&mut out as *mut _ as isize));
     }
     out
 }
@@ -657,7 +715,7 @@ pub fn install_overlay_chrome_guard(hwnd_raw: isize) -> bool {
     }
     let hwnd = HWND(hwnd_raw as *mut c_void);
     unsafe {
-        if !IsWindow(hwnd).as_bool() {
+        if !IsWindow(Some(hwnd)).as_bool() {
             return false;
         }
         let owner_tid = GetWindowThreadProcessId(hwnd, None);
@@ -802,7 +860,7 @@ fn enforce_overlay_frameless_styles(target: HWND, no_activate: bool) {
         if changed {
             let _ = SetWindowPos(
                 target,
-                HWND::default(),
+                None,
                 0,
                 0,
                 0,
@@ -823,7 +881,7 @@ fn apply_physical_regions(
     rects: &[PhysicalRegionRect],
 ) -> Result<(), Win32Error> {
     let hwnd = state.target();
-    if hwnd.0.is_null() || unsafe { !IsWindow(hwnd).as_bool() } {
+    if hwnd.0.is_null() || unsafe { !IsWindow(Some(hwnd)).as_bool() } {
         return Err(Win32Error::InvalidWindow);
     }
 
@@ -835,10 +893,10 @@ fn apply_physical_regions(
                 message: "returned null HRGN".into(),
             });
         }
-        let applied = unsafe { SetWindowRgn(hwnd, empty, true) };
+        let applied = unsafe { SetWindowRgn(hwnd, Some(empty), true) };
         if applied == 0 {
             unsafe {
-                let _ = DeleteObject(empty);
+                let _ = DeleteObject(empty.into());
             }
         }
         return Ok(());
@@ -879,17 +937,17 @@ fn apply_physical_regions(
         };
         if !region.is_invalid() {
             unsafe {
-                let _ = CombineRgn(combined, combined, region, RGN_OR);
-                let _ = DeleteObject(region);
+                let _ = CombineRgn(Some(combined), Some(combined), Some(region), RGN_OR);
+                let _ = DeleteObject(region.into());
             }
         }
     }
 
     // OS takes ownership of `combined` only when `SetWindowRgn` returns non-zero.
-    let applied = unsafe { SetWindowRgn(hwnd, combined, true) };
+    let applied = unsafe { SetWindowRgn(hwnd, Some(combined), true) };
     if applied == 0 {
         unsafe {
-            let _ = DeleteObject(combined);
+            let _ = DeleteObject(combined.into());
         }
     }
 
@@ -913,7 +971,7 @@ fn find_desktop_shell_host() -> HWND {
     let progman = unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.unwrap_or_default();
     if !progman.0.is_null() {
         let def_view =
-            unsafe { FindWindowExW(progman, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null()) }
+            unsafe { FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
                 .unwrap_or_default();
         if !def_view.0.is_null() {
             return progman;
@@ -922,7 +980,7 @@ fn find_desktop_shell_host() -> HWND {
 
     let mut found = HWND::default();
     unsafe extern "system" fn enum_find_defview(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let def_view = FindWindowExW(hwnd, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null())
+        let def_view = FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), PCWSTR::null())
             .unwrap_or_default();
         if !def_view.0.is_null() {
             let out = lparam.0 as *mut HWND;
@@ -947,11 +1005,11 @@ fn find_desktop_shell_host() -> HWND {
 
 fn ensure_desktop_owner(state: &BridgeState) {
     let target = state.target();
-    if target.0.is_null() || unsafe { !IsWindow(target).as_bool() } {
+    if target.0.is_null() || unsafe { !IsWindow(Some(target)).as_bool() } {
         return;
     }
     let host = find_desktop_shell_host();
-    if !host.0.is_null() && unsafe { IsWindow(host).as_bool() } {
+    if !host.0.is_null() && unsafe { IsWindow(Some(host)).as_bool() } {
         let host_raw = host.0 as isize;
         let prev = state.desktop_host_hwnd.load(Ordering::Acquire);
         if prev != host_raw {
@@ -1027,7 +1085,7 @@ fn set_no_activate_style(state: &BridgeState, no_activate: bool) {
         .no_activate_desired
         .store(no_activate, Ordering::Release);
     let target = state.target();
-    if target.0.is_null() || unsafe { !IsWindow(target).as_bool() } {
+    if target.0.is_null() || unsafe { !IsWindow(Some(target)).as_bool() } {
         return;
     }
     ensure_desktop_owner(state);
@@ -1065,7 +1123,7 @@ unsafe extern "system" fn enum_z_order_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 
 fn pin_to_bottom(state: &BridgeState) {
     let target = state.target();
-    if target.0.is_null() || unsafe { !IsWindow(target).as_bool() } {
+    if target.0.is_null() || unsafe { !IsWindow(Some(target)).as_bool() } {
         return;
     }
 
@@ -1109,12 +1167,12 @@ fn pin_to_bottom(state: &BridgeState) {
             {
                 return;
             }
-            let _ = SetWindowPos(target, scan.bottom_normal_app, 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(target, Some(scan.bottom_normal_app), 0, 0, 0, 0, flags);
             return;
         }
 
         // Case 2: Genuine Show Desktop / Win+D — keep overlay directly above desktop shell host.
-        if !desktop_host.0.is_null() && IsWindow(desktop_host).as_bool() {
+        if !desktop_host.0.is_null() && IsWindow(Some(desktop_host)).as_bool() {
             let above_host = GetWindow(desktop_host, GW_HWNDPREV).unwrap_or_default();
             if above_host == target {
                 return;
@@ -1122,17 +1180,17 @@ fn pin_to_bottom(state: &BridgeState) {
             if !above_host.0.is_null() {
                 let above_ex = GetWindowLongPtrW(above_host, GWL_EXSTYLE) as u32;
                 if (above_ex & WS_EX_TOPMOST.0) == 0 {
-                    let _ = SetWindowPos(target, above_host, 0, 0, 0, 0, flags);
+                    let _ = SetWindowPos(target, Some(above_host), 0, 0, 0, 0, flags);
                     return;
                 }
             }
             if desktop_raised_above_apps {
-                let _ = SetWindowPos(target, HWND_TOP, 0, 0, 0, 0, flags);
+                let _ = SetWindowPos(target, Some(HWND_TOP), 0, 0, 0, 0, flags);
                 return;
             }
         }
 
-        let _ = SetWindowPos(target, HWND_BOTTOM, 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(target, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
     }
 }
 
@@ -1161,7 +1219,7 @@ unsafe extern "system" fn win_event_proc(
         return;
     }
     let target = state.target();
-    if target.0.is_null() || hwnd == target || !IsWindow(target).as_bool() {
+    if target.0.is_null() || hwnd == target || !IsWindow(Some(target)).as_bool() {
         return;
     }
 
@@ -1295,7 +1353,7 @@ mod tests {
                 600,
                 None,
                 None,
-                hinstance,
+                Some(hinstance.into()),
                 None,
             )
         }

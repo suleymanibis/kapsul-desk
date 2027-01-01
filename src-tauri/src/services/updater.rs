@@ -68,12 +68,15 @@ impl AppUpdaterService {
             .settings
             .skipped_update_version
             .map(|v| normalize_version(&v));
-        let norm_ver = normalize_version(
-            &std::env::var("KAPSUL_SIMULATE_VERSION")
+        let simulated_ver = if cfg!(debug_assertions) {
+            std::env::var("KAPSUL_SIMULATE_VERSION")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| current_version.to_string()),
-        );
+        } else {
+            None
+        };
+        let norm_ver =
+            normalize_version(&simulated_ver.unwrap_or_else(|| current_version.to_string()));
 
         if install_mode != UpdateInstallMode::Store {
             let _ = cleanup_update_cache(&norm_ver, &update_cache_dir(), None);
@@ -767,43 +770,82 @@ impl AppUpdaterService {
     }
 
     pub fn install_update(&self) -> Result<(), String> {
-        let (install_mode, status, downloaded_path, release, portable_exe) = {
-            let Ok(g) = self.inner.lock() else {
+        let (install_mode, downloaded_path, release, portable_exe) = {
+            let Ok(mut g) = self.inner.lock() else {
                 return Err("Updater state unavailable.".into());
             };
+            if g.state.install_mode == UpdateInstallMode::Store {
+                return Err(
+                    "Microsoft Store builds must be updated through Microsoft Store.".into(),
+                );
+            }
+            if g.state.status == UpdateStatus::Installing {
+                return Ok(());
+            }
+            let Some(file_str) = g.state.downloaded_path.clone() else {
+                return Err("No downloaded update file found.".into());
+            };
+            let release = g.state.release.clone();
+            if release
+                .as_ref()
+                .and_then(|r| r.expected_sha256.as_deref())
+                .is_none()
+            {
+                return Err(
+                    "Refused to install update without a verified signed SHA-256 checksum."
+                        .to_string(),
+                );
+            }
+            // Atomically claim Installing state under lock so concurrent clicks cannot spawn duplicate installers.
+            g.state.status = UpdateStatus::Installing;
+            g.state.error_message = None;
             (
                 g.state.install_mode,
-                g.state.status,
-                g.state.downloaded_path.clone(),
-                g.state.release.clone(),
+                file_str,
+                release,
                 g.portable_exe_path.clone(),
             )
         };
 
-        if install_mode == UpdateInstallMode::Store {
-            return Err("Microsoft Store builds must be updated through Microsoft Store.".into());
-        }
-        if status == UpdateStatus::Installing {
-            return Ok(());
-        }
-        let Some(file_str) = downloaded_path else {
-            return Err("No downloaded update file found.".into());
+        let revert_installing = |err: String| -> String {
+            self.emit_update(|s| {
+                if s.status == UpdateStatus::Installing {
+                    s.status = if s.downloaded_path.is_some() {
+                        UpdateStatus::Downloaded
+                    } else if s.release.is_some() {
+                        UpdateStatus::Available
+                    } else {
+                        UpdateStatus::Idle
+                    };
+                }
+                s.error_message = Some(err.clone());
+            });
+            err
         };
-        let file_path = PathBuf::from(&file_str);
+
+        let file_path = PathBuf::from(&downloaded_path);
         let cache_dir = update_cache_dir();
-        if !file_path.starts_with(&cache_dir) {
-            return Err("Update path outside cache directory.".into());
+        let canonical_cache = fs::canonicalize(&cache_dir).unwrap_or_else(|_| cache_dir.clone());
+        let canonical_file = fs::canonicalize(&file_path)
+            .map_err(|_| revert_installing("Update file not found in cache directory.".into()))?;
+        if !canonical_file.starts_with(&canonical_cache) {
+            return Err(revert_installing(
+                "Update path outside cache directory.".into(),
+            ));
         }
 
         let expected_sha = release
             .as_ref()
             .and_then(|r| r.expected_sha256.as_deref())
             .ok_or_else(|| {
-                "Refused to install update without a verified signed SHA-256 checksum.".to_string()
+                revert_installing(
+                    "Refused to install update without a verified signed SHA-256 checksum."
+                        .to_string(),
+                )
             })?;
 
         let ver = verify_windows_executable(
-            &file_path,
+            &canonical_file,
             release
                 .as_ref()
                 .and_then(|r| (r.asset_size > 0).then_some(r.asset_size)),
@@ -832,36 +874,40 @@ impl AppUpdaterService {
         if install_mode == UpdateInstallMode::Portable {
             if let Some(target_portable) = portable_exe {
                 // Verify target directory is writable before exiting the current Portable process.
-                let parent = target_portable
-                    .parent()
-                    .ok_or_else(|| "Cannot resolve portable executable directory.".to_string())?;
+                let parent = target_portable.parent().ok_or_else(|| {
+                    revert_installing("Cannot resolve portable executable directory.".to_string())
+                })?;
                 let probe = parent.join(format!(".kapsul-write-probe-{}", std::process::id()));
                 fs::write(&probe, b"ok").map_err(|e| {
-                    format!(
+                    revert_installing(format!(
                         "Portable folder is not writable ({}): {e}",
                         parent.display()
-                    )
+                    ))
                 })?;
                 let _ = fs::remove_file(&probe);
 
                 // Spawn verified cached binary in pure-Rust self-update handoff mode
                 // (waits for current PID to exit, swaps target with .kapsul-bak rollback, relaunches).
-                Command::new(&file_path)
+                Command::new(&canonical_file)
                     .arg("--apply-portable-update")
                     .arg(std::process::id().to_string())
                     .arg(&target_portable)
                     .spawn()
-                    .map_err(|e| format!("Failed to launch portable update handoff: {e}"))?;
+                    .map_err(|e| {
+                        revert_installing(format!("Failed to launch portable update handoff: {e}"))
+                    })?;
             } else {
-                Command::new(&file_path)
+                Command::new(&canonical_file)
                     .spawn()
-                    .map_err(|e| format!("Failed to launch portable update: {e}"))?;
+                    .map_err(|e| {
+                        revert_installing(format!("Failed to launch portable update: {e}"))
+                    })?;
             }
         } else {
             // Launch NSIS Setup via Win32 ShellExecuteW("open") so UAC elevation works cleanly
             // without ERROR_ELEVATION_REQUIRED (OS error 740).
-            shell_execute_open(&file_path)
-                .map_err(|e| format!("Failed to launch installer: {e}"))?;
+            shell_execute_open(&canonical_file)
+                .map_err(|e| revert_installing(format!("Failed to launch installer: {e}")))?;
         }
 
         self.emit_update(|s| {
@@ -1369,6 +1415,18 @@ enum DownloadAbortKind {
 }
 
 pub fn update_cache_dir() -> PathBuf {
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        return local_app_data.join("kapsul-desk").join("updates");
+    }
+    if let Some(app_data) = std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        return app_data.join("kapsul-desk").join("updates");
+    }
     std::env::temp_dir().join("kapsul-updates")
 }
 

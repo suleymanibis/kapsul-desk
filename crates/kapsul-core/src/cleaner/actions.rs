@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use rand::RngCore;
-use rand::rngs::OsRng;
+use crate::crypto::fill_os_random;
 use regex::Regex;
 use rusqlite::Connection;
 use serde_json::Value;
@@ -231,7 +230,7 @@ fn make_command_id(
 
 fn random_hex(num_bytes: usize) -> String {
     let mut buf = vec![0u8; num_bytes];
-    OsRng.fill_bytes(&mut buf);
+    fill_os_random(&mut buf);
     hex::encode(buf)
 }
 
@@ -379,7 +378,8 @@ pub fn execute_sqlite_vacuum(db_path: &Path) -> ActionExecOutcome {
     }
     let before_size = meta.len();
 
-    let conn = match Connection::open(db_path) {
+    let conn = match Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+    {
         Ok(c) => c,
         Err(err) => {
             let msg = err.to_string();
@@ -931,8 +931,11 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
         let mut remaining = total_size;
         while remaining > 0 {
             let n = (remaining as usize).min(chunk_size);
-            OsRng.fill_bytes(&mut rand_buf[..n]);
+            fill_os_random(&mut rand_buf[..n]);
             if let Err(err) = file.write_all(&rand_buf[..n]) {
+                if cleared_ro {
+                    restore_readonly_safe(file_path);
+                }
                 return ActionExecOutcome {
                     ok: false,
                     error: Some(err.to_string()),
@@ -942,6 +945,9 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
             remaining -= n as u64;
         }
         if let Err(err) = file.sync_all() {
+            if cleared_ro {
+                restore_readonly_safe(file_path);
+            }
             return ActionExecOutcome {
                 ok: false,
                 error: Some(err.to_string()),
@@ -956,6 +962,9 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
             while rem > 0 {
                 let n = (rem as usize).min(chunk_size);
                 if let Err(err) = file.write_all(&zero_buf[..n]) {
+                    if cleared_ro {
+                        restore_readonly_safe(file_path);
+                    }
                     return ActionExecOutcome {
                         ok: false,
                         error: Some(err.to_string()),
@@ -971,15 +980,15 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
     }
 
     // Rename obfuscation before unlink
-    let unlink_target = if let Some(parent) = fs_path.parent() {
+    let (unlink_target, was_renamed) = if let Some(parent) = fs_path.parent() {
         let obfuscated = parent.join(format!(".kshred-{}.tmp", random_hex(8)));
         if fs::rename(&fs_path, &obfuscated).is_ok() {
-            obfuscated
+            (obfuscated, true)
         } else {
-            fs_path.into_owned()
+            (fs_path.clone().into_owned(), false)
         }
     } else {
-        fs_path.into_owned()
+        (fs_path.clone().into_owned(), false)
     };
 
     match fs::remove_file(&unlink_target) {
@@ -994,6 +1003,9 @@ pub fn execute_shred_file(file_path: &Path) -> ActionExecOutcome {
             ..Default::default()
         },
         Err(err) => {
+            if was_renamed {
+                let _ = fs::rename(&unlink_target, &fs_path);
+            }
             if cleared_ro {
                 restore_readonly_safe(file_path);
             }

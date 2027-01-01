@@ -1,8 +1,14 @@
 use kapsul_core::{WallpaperObjectFit, ZoneWallpaperTheme};
-use kapsul_win32::file_ops::{resolve_long_path_win32, trash_single_path_win32};
+use kapsul_win32::file_ops::{
+    resolve_long_path_win32, schedule_delete_on_reboot_win32, trash_paths_batch_win32,
+    trash_single_path_win32,
+};
+use kapsul_win32::paths::expand_windows_env_vars;
+use kapsul_win32::power_events::install_frameless_sysmenu_guard;
 use kapsul_win32::wallpaper::{
-    ZoneWallpaperRectSpec, decode_transcoded_image_cache_bytes, make_solid_color_svg_data_url,
-    map_wallpaper_style_to_object_fit, parse_windows_rgb_to_hex, render_zone_wallpaper_png,
+    WallpaperWatcher, ZoneWallpaperRectSpec, decode_transcoded_image_cache_bytes,
+    make_solid_color_svg_data_url, map_wallpaper_style_to_object_fit, parse_windows_rgb_to_hex,
+    render_zone_wallpaper_png,
 };
 use tempfile::tempdir;
 
@@ -122,4 +128,66 @@ fn resolve_long_path_and_trash_safety_guards() {
             let _ = std::fs::remove_dir(&junction);
         }
     }
+}
+
+#[test]
+fn env_var_expansion_and_batch_trash_rejection_guards() {
+    let profile = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users\\Default".into());
+    // Unpaired leading % must NOT swallow the following %USERPROFILE%
+    let expanded = expand_windows_env_vars("100% %USERPROFILE%\\app.exe");
+    assert_eq!(expanded, format!("100% {profile}\\app.exe"));
+
+    // Case-insensitive lookup and unknown variable preservation
+    let mixed = expand_windows_env_vars("%userprofile%\\%KAPSUL_NONEXISTENT_VAR_999%\\bin");
+    assert_eq!(mixed, format!("{profile}\\%KAPSUL_NONEXISTENT_VAR_999%\\bin"));
+
+    // trash_paths_batch_win32 must report false when relative or protected paths are rejected
+    assert!(!trash_paths_batch_win32(&["relative\\file.txt".into()]));
+    assert!(!trash_paths_batch_win32(&["C:\\Windows\\win.ini".into()]));
+
+    // schedule_delete_on_reboot_win32 must reject relative and protected paths
+    assert_eq!(
+        schedule_delete_on_reboot_win32(&[
+            "relative\\locked.tmp".into(),
+            "C:\\Windows\\win.ini".into(),
+        ]),
+        0
+    );
+
+    // install_frameless_sysmenu_guard must reject null or foreign/invalid HWNDs
+    assert!(!install_frameless_sysmenu_guard(0));
+    assert!(!install_frameless_sysmenu_guard(0x1234));
+}
+
+#[test]
+fn wallpaper_watcher_stops_immediately_via_condvar_and_renderer_handles_extreme_rects() {
+    let mut watcher = WallpaperWatcher::new();
+    watcher.start(|_| {});
+    let start = std::time::Instant::now();
+    watcher.stop();
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(1),
+        "WallpaperWatcher::stop should wake Condvar immediately instead of sleeping 3s"
+    );
+
+    let dir = tempdir().unwrap();
+    let out = dir.path().join("extreme.png");
+    let zones = vec![ZoneWallpaperRectSpec {
+        x: 100,
+        y: 100,
+        width: i32::MAX,
+        height: i32::MAX,
+        accent_hex: "#ffffff".into(),
+    }];
+    render_zone_wallpaper_png(
+        640,
+        400,
+        ZoneWallpaperTheme::ObsidianGrid,
+        0.5,
+        false,
+        &zones,
+        &out,
+    )
+    .expect("saturating_add prevents i32 overflow");
+    assert!(out.is_file());
 }

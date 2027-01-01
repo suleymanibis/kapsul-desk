@@ -9,7 +9,10 @@ pub fn read_url_shortcut_target(url_path: &Path) -> String {
     };
     for line in content.lines() {
         let trimmed = line.trim();
-        if trimmed.len() >= 4 && trimmed[..4].eq_ignore_ascii_case("url=") {
+        if trimmed
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("url="))
+        {
             return trimmed[4..].trim().to_string();
         }
     }
@@ -265,7 +268,7 @@ pub fn register_windows_aumid_registry(
             if RegCreateKeyExW(
                 HKEY_CURRENT_USER,
                 &HSTRING::from(subkey),
-                0,
+                Some(0),
                 None,
                 REG_OPTION_NON_VOLATILE,
                 KEY_WRITE,
@@ -282,7 +285,7 @@ pub fn register_windows_aumid_registry(
                     let _ = RegSetValueExW(
                         hkey,
                         PCWSTR(HSTRING::from(name).as_ptr()),
-                        0,
+                        Some(0),
                         REG_SZ,
                         Some(bytes),
                     );
@@ -350,15 +353,16 @@ unsafe fn reconcile_start_menu_sta(
     ico_path: &str,
     display_name: &str,
 ) -> String {
-    use windows::Win32::Foundation::MAX_PATH;
+    use windows::Win32::Foundation::{MAX_PATH, PROPERTYKEY};
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ, STGM_READWRITE,
     };
-    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PROPERTYKEY};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
     use windows::Win32::UI::Shell::{
         IShellLinkW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink,
     };
-    use windows::core::{GUID, HSTRING, Interface, PROPVARIANT};
+    use windows::core::{GUID, HSTRING, Interface};
 
     const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
         fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),

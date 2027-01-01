@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use chrono::{SecondsFormat, Utc};
-use rand::RngCore;
+use crate::crypto::fill_os_random;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -681,7 +681,7 @@ pub fn now_iso() -> String {
 
 pub fn random_hex(num_bytes: usize) -> String {
     let mut buf = vec![0u8; num_bytes];
-    rand::rngs::OsRng.fill_bytes(&mut buf);
+    fill_os_random(&mut buf);
     hex::encode(buf)
 }
 

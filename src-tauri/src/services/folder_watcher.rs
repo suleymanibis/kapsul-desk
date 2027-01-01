@@ -103,7 +103,7 @@ impl FolderAutoWatcher {
     pub fn get_status(&self, storage: &StorageManager) -> FolderAutoWatchStatus {
         let data = storage.load_user_data();
         let default_dl = get_known_windows_paths().downloads;
-        let g = self.inner.lock().expect("folder_watcher lock");
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
 
         let resolved_dirs: Vec<String> = if !g.watched_dirs.is_empty() {
             g.watched_dirs
@@ -131,7 +131,7 @@ impl FolderAutoWatcher {
     }
 
     fn ensure_worker_started(&self, storage: Arc<StorageManager>) {
-        let mut started = self.worker_started.lock().expect("worker_started lock");
+        let mut started = self.worker_started.lock().unwrap_or_else(|e| e.into_inner());
         if *started {
             return;
         }
@@ -145,7 +145,7 @@ impl FolderAutoWatcher {
                 notify.notified().await;
                 loop {
                     let delay = {
-                        let g = inner.lock().expect("folder_watcher lock");
+                        let g = inner.lock().unwrap_or_else(|e| e.into_inner());
                         if g.watchers.is_empty() || g.pending_files.is_empty() {
                             break;
                         }
@@ -183,7 +183,7 @@ impl FolderAutoWatcher {
         );
 
         let should_restart = {
-            let mut g = self.inner.lock().expect("folder_watcher lock");
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.mode = config.mode;
             g.prefix_numbers = config.prefix_numbers;
             if let Some(d) = config.delay_ms {
@@ -226,7 +226,7 @@ impl FolderAutoWatcher {
     fn start_many(&self, target_dirs: &[String]) {
         self.stop();
 
-        let mut g = self.inner.lock().expect("folder_watcher lock");
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let generation = g.generation;
         g.watched_dirs.clear();
         g.known_paths.clear();
@@ -366,7 +366,7 @@ fn folder_mode_from_watch_mode(mode: FolderAutoWatchMode) -> FolderMode {
 
 async fn flush_pending_once(inner: &Arc<Mutex<WatcherInner>>, storage: &Arc<StorageManager>) -> bool {
     let (batch, mode, prefix_numbers, stability_ms, generation) = {
-        let mut g = inner.lock().expect("folder_watcher lock");
+        let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.processing || g.pending_files.is_empty() || g.watchers.is_empty() {
             return false;
         }
@@ -524,8 +524,12 @@ async fn flush_pending_once(inner: &Arc<Mutex<WatcherInner>>, storage: &Arc<Stor
     }
 
     let (callback, has_more) = {
-        let mut g = inner.lock().expect("folder_watcher lock");
+        let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
         g.processing = false;
+        // Re-check generation after blocking work so a stop()/reconfigure() isn't polluted by stale retries
+        if g.generation != generation || g.watchers.is_empty() {
+            return false;
+        }
         for k in new_known_keys {
             g.known_paths.insert(k);
         }

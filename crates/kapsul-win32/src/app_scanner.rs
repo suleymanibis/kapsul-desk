@@ -111,14 +111,23 @@ fn read_reg_string(hkey: windows::Win32::System::Registry::HKEY, name: &str) -> 
     if rc2 != ERROR_SUCCESS {
         return None;
     }
-    let u16s: Vec<u16> = buf
+    let used = (byte_len as usize).min(buf.len());
+    let u16s: Vec<u16> = buf[..used]
         .as_chunks::<2>()
         .0
         .iter()
         .map(|c| u16::from_le_bytes(*c))
         .collect();
     let len = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
-    let s = String::from_utf16_lossy(&u16s[..len]).trim().to_string();
+    let raw_str = String::from_utf16_lossy(&u16s[..len]).trim().to_string();
+    if raw_str.is_empty() {
+        return None;
+    }
+    let s = if val_type == REG_EXPAND_SZ {
+        crate::paths::expand_windows_env_vars(&raw_str)
+    } else {
+        raw_str
+    };
     (!s.is_empty()).then_some(s)
 }
 
@@ -182,7 +191,7 @@ fn scan_registry_uninstall() -> Vec<RawAppEntry> {
     for (root_hive, subkey_path, access) in sources {
         let sub_w = to_wide_null(subkey_path);
         let mut parent_key = HKEY::default();
-        if unsafe { RegOpenKeyExW(root_hive, PCWSTR(sub_w.as_ptr()), 0, access, &mut parent_key) }
+        if unsafe { RegOpenKeyExW(root_hive, PCWSTR(sub_w.as_ptr()), Some(0), access, &mut parent_key) }
             != ERROR_SUCCESS
         {
             continue;
@@ -195,10 +204,10 @@ fn scan_registry_uninstall() -> Vec<RawAppEntry> {
                 RegEnumKeyExW(
                     parent_key,
                     index,
-                    PWSTR(sub_name.as_mut_ptr()),
+                    Some(PWSTR(sub_name.as_mut_ptr())),
                     &mut len,
                     None,
-                    PWSTR::null(),
+                    None,
                     None,
                     None,
                 )
@@ -215,7 +224,7 @@ fn scan_registry_uninstall() -> Vec<RawAppEntry> {
             let child_w = to_wide_null(&child_name);
             let mut child_key = HKEY::default();
             if unsafe {
-                RegOpenKeyExW(parent_key, PCWSTR(child_w.as_ptr()), 0, access, &mut child_key)
+                RegOpenKeyExW(parent_key, PCWSTR(child_w.as_ptr()), Some(0), access, &mut child_key)
             } != ERROR_SUCCESS
             {
                 continue;
@@ -417,7 +426,7 @@ fn scan_uwp_apps_folder() -> Vec<RawAppEntry> {
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
     };
-    use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
+    use windows::Win32::Foundation::PROPERTYKEY;
     use windows::Win32::UI::Shell::{
         BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2,
         SHGetKnownFolderItem, SIGDN_NORMALDISPLAY,
@@ -535,7 +544,7 @@ fn get_steam_install_path() -> Option<PathBuf> {
             RegOpenKeyExW(
                 HKEY_CURRENT_USER,
                 PCWSTR(sub_w.as_ptr()),
-                0,
+                Some(0),
                 KEY_READ,
                 &mut hkey,
             )

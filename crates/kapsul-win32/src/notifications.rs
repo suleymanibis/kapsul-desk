@@ -111,14 +111,15 @@ fn show_shell_balloon_toast(title: String, body: String) -> Result<(), String> {
                     || code == NIN_BALLOONHIDE
                     || code == NIN_BALLOONUSERCLICK
                 {
-                    let _ = unsafe { DestroyWindow(hwnd) };
+                    // Quit message loop first so NIM_DELETE runs while hwnd is still valid
+                    unsafe { PostQuitMessage(0) };
                 }
                 LRESULT(0)
             }
             WM_TIMER => {
                 if wparam.0 == CLEANUP_TIMER_ID {
-                    let _ = unsafe { KillTimer(hwnd, CLEANUP_TIMER_ID) };
-                    let _ = unsafe { DestroyWindow(hwnd) };
+                    let _ = unsafe { KillTimer(Some(hwnd), CLEANUP_TIMER_ID) };
+                    unsafe { PostQuitMessage(0) };
                 }
                 LRESULT(0)
             }
@@ -160,7 +161,7 @@ fn show_shell_balloon_toast(title: String, body: String) -> Result<(), String> {
                 0,
                 None,
                 None,
-                hinstance,
+                Some(hinstance.into()),
                 None,
             ) else {
                 let _ = tx.send(Err("Failed to create notification helper window.".into()));
@@ -218,15 +219,20 @@ fn show_shell_balloon_toast(title: String, body: String) -> Result<(), String> {
             }
 
             // Keep temporary notify icon alive briefly while Windows displays the toast, then clean up.
-            let _ = SetTimer(hwnd, CLEANUP_TIMER_ID, 9_500, None);
-
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
+            if SetTimer(Some(hwnd), CLEANUP_TIMER_ID, 9_500, None) != 0 {
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let _ = KillTimer(Some(hwnd), CLEANUP_TIMER_ID);
+            } else {
+                std::thread::sleep(Duration::from_secs(5));
             }
 
+            // Always remove tray icon BEFORE destroying hwnd to avoid ghost tray icons
             let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+            let _ = DestroyWindow(hwnd);
             if owned_icon {
                 let _ = DestroyIcon(hicon);
             }

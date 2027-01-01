@@ -59,20 +59,7 @@ pub fn open_folder_or_select_win32(target_path: &str) -> Result<(), String> {
     if pb.is_dir() {
         return shell_open_win32(trimmed);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = Command::new("explorer.exe")
-            .arg(format!("/select,{trimmed}"))
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Err("Windows only".into())
-    }
+    crate::system_icons::show_item_in_explorer(trimmed)
 }
 
 /// Launches an installed application (or focuses its already-running window first).
@@ -149,7 +136,9 @@ pub fn launch_application_win32(
 fn run_uninstaller_and_wait_win32(file: &str, args: &str) -> Result<bool, (bool, String)> {
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
     use windows::Win32::System::Threading::WaitForSingleObject;
-    use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_DOENVSUBST, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::PCWSTR;
 
@@ -158,7 +147,7 @@ fn run_uninstaller_and_wait_win32(file: &str, args: &str) -> Result<bool, (bool,
 
     let mut sei = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_DOENVSUBST,
         lpFile: PCWSTR(file_w.as_ptr()),
         lpParameters: args_w
             .as_ref()
@@ -219,7 +208,7 @@ fn remove_uwp_package_winrt(aumid: &str) -> Result<bool, String> {
 
         let full_name = id.FullName().map_err(|e| e.to_string())?;
         let op = pm.RemovePackageAsync(&full_name).map_err(|e| e.to_string())?;
-        let deploy_res = op.get().map_err(|e| e.to_string())?;
+        let deploy_res = op.join().map_err(|e| e.to_string())?;
         let err_text = deploy_res
             .ErrorText()
             .map(|s| s.to_string())

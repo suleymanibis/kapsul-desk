@@ -980,3 +980,99 @@ fn pull_system_icons_relocates_unlocked_and_respects_locked_vaults() {
         3
     );
 }
+
+#[test]
+fn locked_vault_canonical_path_guards_and_unlocked_item_membership() {
+    let dir = tempdir().unwrap();
+    let desktop_dir = dir.path().join("Desktop");
+    fs::create_dir_all(&desktop_dir).unwrap();
+    let locked_src = desktop_dir.join("vault-secret.txt");
+    let unlocked_src = desktop_dir.join("open-note.txt");
+    let external_file = dir.path().join("untracked.txt");
+    fs::write(&locked_src, b"secret").unwrap();
+    fs::write(&unlocked_src, b"public").unwrap();
+    fs::write(&external_file, b"outside").unwrap();
+
+    let storage = Arc::new(StorageManager::new(dir.path().join("data")));
+    let mgr = DesktopGroupManager::new(storage);
+    let wa = default_work_area();
+
+    let locked_group = mgr
+        .create_group(
+            CreateDesktopGroupParams {
+                title: Some("Locked Vault".into()),
+                password: Some("vaultPass123".into()),
+                ..Default::default()
+            },
+            wa,
+            AppLanguage::En,
+        )
+        .unwrap()
+        .group;
+    let unlocked_group = mgr
+        .create_group(
+            CreateDesktopGroupParams {
+                title: Some("Open Group".into()),
+                ..Default::default()
+            },
+            wa,
+            AppLanguage::En,
+        )
+        .unwrap()
+        .group;
+
+    let locked_path = mgr
+        .add_items(
+            &locked_group.id,
+            &[locked_src.to_string_lossy().into_owned()],
+            &desktop_dir,
+            None,
+            true,
+            true,
+        )
+        .unwrap()
+        .added_items[0]
+        .current_path
+        .clone();
+    let unlocked_path = mgr
+        .add_items(
+            &unlocked_group.id,
+            &[unlocked_src.to_string_lossy().into_owned()],
+            &desktop_dir,
+            None,
+            true,
+            true,
+        )
+        .unwrap()
+        .added_items[0]
+        .current_path
+        .clone();
+
+    mgr.lock(&locked_group.id);
+
+    // Locked vault path must be blocked across slash, dot-dot, and extended-prefix variants
+    let forward_slash_variant = locked_path.replace('\\', "/");
+    let parent_dir = std::path::Path::new(&locked_path).parent().unwrap();
+    let file_name = std::path::Path::new(&locked_path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
+    let dotdot_variant = format!(
+        "{}\\..\\{}\\{}",
+        parent_dir.display(),
+        parent_dir.file_name().unwrap().to_string_lossy(),
+        file_name
+    );
+    let extended_variant = format!("\\\\?\\{}", locked_path);
+
+    assert!(mgr.is_path_inside_locked_group(&locked_path));
+    assert!(mgr.is_path_inside_locked_group(&forward_slash_variant));
+    assert!(mgr.is_path_inside_locked_group(&dotdot_variant));
+    assert!(mgr.is_path_inside_locked_group(&extended_variant));
+
+    // Membership check must allow only unlocked group items, rejecting locked or arbitrary external paths
+    assert!(mgr.has_unlocked_item_path(&unlocked_path));
+    assert!(mgr.has_unlocked_item_path(&unlocked_path.replace('\\', "/")));
+    assert!(!mgr.has_unlocked_item_path(&locked_path));
+    assert!(!mgr.has_unlocked_item_path(&external_file.to_string_lossy()));
+}

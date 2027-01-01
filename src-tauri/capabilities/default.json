@@ -5,8 +5,6 @@
   "windows": ["main", "overlay"],
   "permissions": [
     "core:default",
-    "core:window:allow-start-dragging",
-    "dialog:default",
-    "opener:default"
+    "core:window:allow-start-dragging"
   ]
 }

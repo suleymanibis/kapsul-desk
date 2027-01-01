@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -85,6 +86,7 @@ pub struct AppState {
     pub overlay: Mutex<OverlayBridge>,
     pub desktop_icons: Arc<DesktopIconService>,
     pub runtime: Arc<Mutex<RuntimeFlags>>,
+    pub verified_install_locations: Arc<Mutex<HashSet<String>>>,
 }
 
 impl AppState {
@@ -128,6 +130,7 @@ impl AppState {
             overlay: Mutex::new(OverlayBridge::new()),
             desktop_icons,
             runtime: Arc::new(Mutex::new(runtime)),
+            verified_install_locations: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 

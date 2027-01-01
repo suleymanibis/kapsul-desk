@@ -206,7 +206,7 @@ fn read_hostname() -> String {
     let ok = unsafe {
         GetComputerNameExW(
             ComputerNameDnsHostname,
-            PWSTR(buf.as_mut_ptr()),
+            Some(PWSTR(buf.as_mut_ptr())),
             &mut len,
         )
         .is_ok()
@@ -227,7 +227,7 @@ fn read_username() -> String {
 
     let mut len: u32 = 256;
     let mut buf = vec![0u16; len as usize];
-    let ok = unsafe { GetUserNameW(PWSTR(buf.as_mut_ptr()), &mut len).is_ok() };
+    let ok = unsafe { GetUserNameW(Some(PWSTR(buf.as_mut_ptr())), &mut len).is_ok() };
     if ok && len > 0 {
         let s = utf16_z_to_string(&buf);
         if !s.is_empty() {
@@ -272,7 +272,7 @@ pub fn get_os_release_string() -> String {
 
     fn read_reg_string(subkey: windows::core::PCWSTR, value: windows::core::PCWSTR) -> Option<String> {
         let mut hkey = windows::Win32::System::Registry::HKEY::default();
-        if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_READ, &mut hkey).is_err() } {
+        if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, Some(0), KEY_READ, &mut hkey).is_err() } {
             return None;
         }
         let mut reg_type = REG_VALUE_TYPE(0);
@@ -342,12 +342,13 @@ pub fn get_process_rss_bytes() -> u64 {
 
 #[cfg(windows)]
 pub fn list_diagnostic_displays() -> Vec<DiagnosticDisplayInfo> {
-    use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
+    use windows::Win32::Foundation::{LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
     };
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+    use windows::core::BOOL;
 
     unsafe extern "system" fn enum_proc(
         monitor: HMONITOR,
@@ -392,7 +393,7 @@ pub fn list_diagnostic_displays() -> Vec<DiagnosticDisplayInfo> {
 
     let mut displays = Vec::new();
     let ptr = (&mut displays as *mut Vec<DiagnosticDisplayInfo>) as isize;
-    let _ = unsafe { EnumDisplayMonitors(HDC::default(), None, Some(enum_proc), LPARAM(ptr)) };
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(enum_proc), LPARAM(ptr)) };
     displays
 }
 

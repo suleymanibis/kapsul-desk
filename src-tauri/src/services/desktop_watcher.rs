@@ -46,6 +46,21 @@ impl Default for DesktopAutoWatcher {
     }
 }
 
+pub struct DesktopWatchSuspendGuard<'a>(&'a DesktopAutoWatcher);
+
+impl Drop for DesktopWatchSuspendGuard<'_> {
+    fn drop(&mut self) {
+        self.0.resume();
+    }
+}
+
+impl DesktopAutoWatcher {
+    pub fn suspend_guard(&self) -> DesktopWatchSuspendGuard<'_> {
+        self.suspend();
+        DesktopWatchSuspendGuard(self)
+    }
+}
+
 impl DesktopAutoWatcher {
     pub fn new() -> Self {
         let user_desktop = get_known_windows_paths().desktop;
@@ -445,7 +460,11 @@ fn process_ready_items(
                 if res.added_count > 0 {
                     mutated = true;
                     events.push(AutoWatchEvent {
-                        id: format!("aw-{}", Utc::now().timestamp_millis()),
+                        id: format!(
+                            "aw-{}-{}",
+                            Utc::now().timestamp_millis(),
+                            events.len()
+                        ),
                         timestamp: now_iso(),
                         icon_name: name,
                         zone_title: target_group.title.clone(),
@@ -575,7 +594,11 @@ fn process_ready_items(
             y: sy,
         });
         events.push(AutoWatchEvent {
-            id: format!("aw-{}", Utc::now().timestamp_millis()),
+            id: format!(
+                "aw-{}-{}",
+                Utc::now().timestamp_millis(),
+                events.len()
+            ),
             timestamp: now_iso(),
             icon_name: live_coord.name.clone(),
             zone_title: target_zone.title.clone(),

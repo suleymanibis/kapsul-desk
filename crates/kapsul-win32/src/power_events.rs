@@ -1,5 +1,6 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerSessionEvent {
@@ -9,16 +10,19 @@ pub enum PowerSessionEvent {
     SessionUnlock,
 }
 
-/// Handle for the dedicated Win32 message-only power/session event listener thread.
+/// Handle for the dedicated hidden top-level Win32 power/session event listener thread.
 pub struct PowerEventListener {
     stopped: Arc<AtomicBool>,
     #[cfg(windows)]
-    hwnd: isize,
+    hwnd: AtomicIsize,
+    #[cfg(windows)]
+    handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl PowerEventListener {
-    /// Starts a lightweight `HWND_MESSAGE` Win32 window thread listening for `WM_POWERBROADCAST`
-    /// and `WTSRegisterSessionNotification` (`WM_WTSSESSION_CHANGE`) with ~0% idle CPU.
+    /// Starts a lightweight hidden top-level (`WS_POPUP | WS_EX_TOOLWINDOW`) Win32 window thread
+    /// listening for `WM_POWERBROADCAST` (which `HWND_MESSAGE` windows do not receive) and
+    /// `WTSRegisterSessionNotification` (`WM_WTSSESSION_CHANGE`) with ~0% idle CPU.
     pub fn start<F>(on_event: F) -> Option<Self>
     where
         F: Fn(PowerSessionEvent) + Send + Sync + 'static,
@@ -37,17 +41,27 @@ impl PowerEventListener {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         #[cfg(windows)]
-        if self.hwnd != 0 {
-            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-            let _ = unsafe {
-                PostMessageW(
-                    HWND(self.hwnd as *mut std::ffi::c_void),
-                    WM_CLOSE,
-                    WPARAM(0),
-                    LPARAM(0),
-                )
-            };
+        {
+            let raw = self.hwnd.swap(0, Ordering::AcqRel);
+            if raw != 0 {
+                use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+                let _ = unsafe {
+                    PostMessageW(
+                        Some(HWND(raw as *mut std::ffi::c_void)),
+                        WM_CLOSE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                };
+            }
+            if let Ok(mut guard) = self.handle.lock() {
+                if let Some(h) = guard.take() {
+                    if h.thread().id() != std::thread::current().id() {
+                        let _ = h.join();
+                    }
+                }
+            }
         }
     }
 }
@@ -71,10 +85,10 @@ fn start_win32(callback: Arc<dyn Fn(PowerSessionEvent) + Send + Sync>) -> Option
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-        GetMessageW, GetWindowLongPtrW, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC,
-        PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PostQuitMessage, RegisterClassW, SetWindowLongPtrW,
-        TranslateMessage, WM_CLOSE, WM_DESTROY, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE,
-        WNDCLASSW, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+        GetMessageW, GetWindowLongPtrW, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+        PBT_APMSUSPEND, PostQuitMessage, RegisterClassW, SetWindowLongPtrW, TranslateMessage,
+        WM_CLOSE, WM_DESTROY, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSW,
+        WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
     };
     use windows::core::PCWSTR;
 
@@ -130,7 +144,7 @@ fn start_win32(callback: Arc<dyn Fn(PowerSessionEvent) + Send + Sync>) -> Option
     let stopped = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<isize>();
 
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("kapsul-power-events".into())
         .spawn(move || unsafe {
             let class_name: Vec<u16> = OsStr::new("KapsulPowerEventMsgWindow")
@@ -146,18 +160,20 @@ fn start_win32(callback: Arc<dyn Fn(PowerSessionEvent) + Send + Sync>) -> Option
             };
             let _ = RegisterClassW(&wc);
 
+            // Top-level hidden WS_POPUP window (never shown) is required for Windows to deliver
+            // WM_POWERBROADCAST suspend/resume broadcasts; HWND_MESSAGE does not receive broadcasts.
             let Ok(hwnd) = CreateWindowExW(
-                Default::default(),
+                WS_EX_TOOLWINDOW,
                 PCWSTR(class_name.as_ptr()),
                 PCWSTR::null(),
-                Default::default(),
+                WS_POPUP,
                 0,
                 0,
                 0,
                 0,
-                HWND_MESSAGE,
                 None,
-                hinstance,
+                None,
+                Some(hinstance.into()),
                 None,
             ) else {
                 let _ = tx.send(0);
@@ -171,13 +187,13 @@ fn start_win32(callback: Arc<dyn Fn(PowerSessionEvent) + Send + Sync>) -> Option
             let _ = tx.send(hwnd.0 as isize);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
             let _ = WTSUnRegisterSessionNotification(hwnd);
-            if windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() {
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)).as_bool() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             }
             drop(Box::from_raw(boxed));
@@ -186,17 +202,24 @@ fn start_win32(callback: Arc<dyn Fn(PowerSessionEvent) + Send + Sync>) -> Option
 
     let hwnd = rx.recv().ok()?;
     if hwnd == 0 {
+        let _ = handle.join();
         return None;
     }
 
-    Some(PowerEventListener { stopped, hwnd })
+    Some(PowerEventListener {
+        stopped,
+        hwnd: AtomicIsize::new(hwnd),
+        handle: Mutex::new(Some(handle)),
+    })
 }
 
 /// Dedicated hidden top-level Win32 message window listening for `WM_DISPLAYCHANGE`
 /// broadcasts (resolution / monitor topology changes) for Anti-Scramble Guard (~0% idle CPU).
 pub struct DisplayChangeListener {
     #[cfg(windows)]
-    hwnd: isize,
+    hwnd: AtomicIsize,
+    #[cfg(windows)]
+    handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl DisplayChangeListener {
@@ -217,17 +240,27 @@ impl DisplayChangeListener {
 
     pub fn stop(&self) {
         #[cfg(windows)]
-        if self.hwnd != 0 {
-            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-            let _ = unsafe {
-                PostMessageW(
-                    HWND(self.hwnd as *mut std::ffi::c_void),
-                    WM_CLOSE,
-                    WPARAM(0),
-                    LPARAM(0),
-                )
-            };
+        {
+            let raw = self.hwnd.swap(0, Ordering::AcqRel);
+            if raw != 0 {
+                use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+                let _ = unsafe {
+                    PostMessageW(
+                        Some(HWND(raw as *mut std::ffi::c_void)),
+                        WM_CLOSE,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                };
+            }
+            if let Ok(mut guard) = self.handle.lock() {
+                if let Some(h) = guard.take() {
+                    if h.thread().id() != std::thread::current().id() {
+                        let _ = h.join();
+                    }
+                }
+            }
         }
     }
 }
@@ -300,7 +333,7 @@ fn start_display_listener_win32(
     }
 
     let (tx, rx) = mpsc::channel::<isize>();
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("kapsul-display-events".into())
         .spawn(move || unsafe {
             let class_name: Vec<u16> = OsStr::new("KapsulDisplayChangeMsgWindow")
@@ -327,7 +360,7 @@ fn start_display_listener_win32(
                 0,
                 None,
                 None,
-                hinstance,
+                Some(hinstance.into()),
                 None,
             ) else {
                 let _ = tx.send(0);
@@ -339,12 +372,12 @@ fn start_display_listener_win32(
             let _ = tx.send(hwnd.0 as isize);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
-            if windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() {
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)).as_bool() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             }
             drop(Box::from_raw(boxed));
@@ -353,9 +386,13 @@ fn start_display_listener_win32(
 
     let hwnd = rx.recv().ok()?;
     if hwnd == 0 {
+        let _ = handle.join();
         return None;
     }
-    Some(DisplayChangeListener { hwnd })
+    Some(DisplayChangeListener {
+        hwnd: AtomicIsize::new(hwnd),
+        handle: Mutex::new(Some(handle)),
+    })
 }
 
 
@@ -363,7 +400,9 @@ fn start_display_listener_win32(
 /// for the Command Palette (~0% idle CPU, zero external crates).
 pub struct GlobalHotkeyListener {
     #[cfg(windows)]
-    hwnd: isize,
+    hwnd: AtomicIsize,
+    #[cfg(windows)]
+    handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl GlobalHotkeyListener {
@@ -385,16 +424,24 @@ impl GlobalHotkeyListener {
     pub fn stop(&self) {
         #[cfg(windows)]
         {
-            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-            if self.hwnd != 0 {
+            let raw = self.hwnd.swap(0, Ordering::AcqRel);
+            if raw != 0 {
+                use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
                 unsafe {
                     let _ = PostMessageW(
-                        HWND(self.hwnd as *mut std::ffi::c_void),
+                        Some(HWND(raw as *mut std::ffi::c_void)),
                         WM_CLOSE,
                         WPARAM(0),
                         LPARAM(0),
                     );
+                }
+            }
+            if let Ok(mut guard) = self.handle.lock() {
+                if let Some(h) = guard.take() {
+                    if h.thread().id() != std::thread::current().id() {
+                        let _ = h.join();
+                    }
                 }
             }
         }
@@ -444,7 +491,7 @@ fn start_hotkey_listener_win32(callback: Arc<dyn Fn() + Send + Sync>) -> Option<
                 LRESULT(0)
             }
             WM_CLOSE => {
-                let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
+                let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
                 let _ = DestroyWindow(hwnd);
                 LRESULT(0)
             }
@@ -457,7 +504,7 @@ fn start_hotkey_listener_win32(callback: Arc<dyn Fn() + Send + Sync>) -> Option<
     }
 
     let (tx, rx) = mpsc::channel::<isize>();
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("kapsul-hotkey-listener".into())
         .spawn(move || unsafe {
             let class_name: Vec<u16> = "KapsulHotkeyMsgWindow"
@@ -482,16 +529,22 @@ fn start_hotkey_listener_win32(callback: Arc<dyn Fn() + Send + Sync>) -> Option<
                 0,
                 0,
                 0,
-                HWND_MESSAGE,
+                Some(HWND_MESSAGE),
                 None,
-                hinstance,
+                Some(hinstance.into()),
                 None,
             ) else {
                 let _ = tx.send(0);
                 return;
             };
 
-            if RegisterHotKey(hwnd, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, u32::from(VK_SPACE.0)).is_err()
+            if RegisterHotKey(
+                Some(hwnd),
+                HOTKEY_ID,
+                MOD_ALT | MOD_NOREPEAT,
+                u32::from(VK_SPACE.0),
+            )
+            .is_err()
             {
                 let _ = DestroyWindow(hwnd);
                 let _ = tx.send(0);
@@ -503,13 +556,13 @@ fn start_hotkey_listener_win32(callback: Arc<dyn Fn() + Send + Sync>) -> Option<
             let _ = tx.send(hwnd.0 as isize);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
-            let _ = UnregisterHotKey(hwnd, HOTKEY_ID);
-            if IsWindow(hwnd).as_bool() {
+            let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID);
+            if IsWindow(Some(hwnd)).as_bool() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             }
             drop(Box::from_raw(boxed));
@@ -518,9 +571,13 @@ fn start_hotkey_listener_win32(callback: Arc<dyn Fn() + Send + Sync>) -> Option<
 
     let hwnd = rx.recv().ok()?;
     if hwnd == 0 {
+        let _ = handle.join();
         return None;
     }
-    Some(GlobalHotkeyListener { hwnd })
+    Some(GlobalHotkeyListener {
+        hwnd: AtomicIsize::new(hwnd),
+        handle: Mutex::new(Some(handle)),
+    })
 }
 
 /// Subclasses a frameless top-level window HWND so pressing `Alt+Space` when the global
@@ -533,13 +590,23 @@ pub fn install_frameless_sysmenu_guard(hwnd: isize) -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::Threading::GetCurrentThreadId;
         use windows::Win32::UI::Shell::{
             DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
         };
-        use windows::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_NCDESTROY, WM_SYSCOMMAND};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowThreadProcessId, SC_KEYMENU, WM_NCDESTROY, WM_SYSCOMMAND,
+        };
 
         const SUBCLASS_ID: usize = 0x4B50_534D; // "KPSM"
         const VK_SPACE_LPARAM: isize = 0x20;
+
+        let target = HWND(hwnd as *mut std::ffi::c_void);
+        // SetWindowSubclass is strictly single-threaded and must run on the window's owning thread
+        let owner_tid = unsafe { GetWindowThreadProcessId(target, None) };
+        if owner_tid == 0 || owner_tid != unsafe { GetCurrentThreadId() } {
+            return false;
+        }
 
         unsafe extern "system" fn sysmenu_guard_proc(
             hwnd: HWND,
@@ -563,7 +630,7 @@ pub fn install_frameless_sysmenu_guard(hwnd: isize) -> bool {
 
         unsafe {
             SetWindowSubclass(
-                HWND(hwnd as *mut std::ffi::c_void),
+                target,
                 Some(sysmenu_guard_proc),
                 SUBCLASS_ID,
                 0,

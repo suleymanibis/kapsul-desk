@@ -33,7 +33,14 @@ pub fn clear_icon_cache() {
 pub fn evict_icon_cache_paths(paths: &[String]) {
     if let Ok(mut guard) = icon_cache().lock() {
         for p in paths {
-            guard.remove(p.trim());
+            let trimmed = p.trim();
+            if !trimmed.is_empty() {
+                guard.remove(trimmed);
+                let normalized = sanitize_icon_candidate(trimmed);
+                if !normalized.is_empty() {
+                    guard.remove(&normalized);
+                }
+            }
         }
     }
 }
@@ -60,32 +67,7 @@ fn set_cache_entry(key: String, data_url: Option<String>) {
 }
 
 pub fn expand_windows_env_vars(raw: &str) -> String {
-    let chars: Vec<char> = raw.chars().collect();
-    let mut out = String::with_capacity(raw.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '%' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '%' {
-                j += 1;
-            }
-            if j > i + 1 && j < chars.len() && chars[j] == '%' {
-                let var_name: String = chars[i + 1..j].iter().collect();
-                if let Ok(val) = std::env::var(&var_name) {
-                    out.push_str(&val);
-                } else {
-                    out.push('%');
-                    out.push_str(&var_name);
-                    out.push('%');
-                }
-                i = j + 1;
-                continue;
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
+    crate::paths::expand_windows_env_vars(raw)
 }
 
 fn sanitize_icon_candidate(raw: &str) -> String {
@@ -144,7 +126,10 @@ fn resolve_icon_source_path_with_map(
         if let Ok(raw) = fs::read_to_string(pb) {
             for line in raw.lines() {
                 let trimmed = line.trim();
-                if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("iconfile=") {
+                if trimmed
+                    .get(..9)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("iconfile="))
+                {
                     let clean = sanitize_icon_candidate(&trimmed[9..]);
                     if Path::new(&clean).is_file() {
                         return clean;
@@ -166,11 +151,25 @@ fn extract_hicon_to_png_data_url(path: &str) -> Option<String> {
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS,
         DeleteDC, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC,
     };
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::Shell::{
         SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
     use windows::core::PCWSTR;
+
+    // SHGetFileInfoW requires COM initialized on the calling thread.
+    let com_hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let com_owned = com_hr.is_ok();
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+    let _com_guard = ComGuard(com_owned);
 
     let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
     let mut sfi = SHFILEINFOW::default();
@@ -196,13 +195,19 @@ fn extract_hicon_to_png_data_url(path: &str) -> Option<String> {
 
         let result = (|| -> Option<String> {
             let color_bmp = icon_info.hbmColor;
-            if color_bmp.is_invalid() {
+            let is_monochrome = color_bmp.is_invalid();
+            let probe_bmp = if is_monochrome {
+                icon_info.hbmMask
+            } else {
+                color_bmp
+            };
+            if probe_bmp.is_invalid() {
                 return None;
             }
             let mut bm = BITMAP::default();
             let got = unsafe {
                 GetObjectW(
-                    color_bmp,
+                    probe_bmp.into(),
                     std::mem::size_of::<BITMAP>() as i32,
                     Some((&mut bm as *mut BITMAP).cast()),
                 )
@@ -211,74 +216,145 @@ fn extract_hicon_to_png_data_url(path: &str) -> Option<String> {
                 return None;
             }
             let width = bm.bmWidth as u32;
-            let height = bm.bmHeight as u32;
-            if width > 256 || height > 256 {
+            let height = if is_monochrome {
+                (bm.bmHeight / 2) as u32
+            } else {
+                bm.bmHeight as u32
+            };
+            if width == 0 || height == 0 || width > 256 || height > 256 {
                 return None;
             }
 
             let screen_dc = unsafe { GetDC(None) };
-            let mem_dc = unsafe { CreateCompatibleDC(screen_dc) };
-
-            let mut bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: bm.bmWidth,
-                    biHeight: -bm.bmHeight, // top-down DIB
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
+            if screen_dc.is_invalid() {
+                return None;
+            }
+            let mem_dc = unsafe { CreateCompatibleDC(Some(screen_dc)) };
+            if mem_dc.is_invalid() {
+                let _ = unsafe { ReleaseDC(None, screen_dc) };
+                return None;
+            }
 
             let mut bgra = vec![0u8; (width * height * 4) as usize];
-            let lines = unsafe {
-                GetDIBits(
-                    mem_dc,
-                    color_bmp,
-                    0,
-                    height,
-                    Some(bgra.as_mut_ptr().cast()),
-                    &mut bmi,
-                    DIB_RGB_COLORS,
-                )
-            };
-
-            // If all alpha bytes are zero (legacy 24-bit icon with mask), read hbmMask
-            let mut has_any_alpha = bgra.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
-            if lines > 0 && !has_any_alpha && !icon_info.hbmMask.is_invalid() {
-                let mut mask_bgra = vec![0u8; (width * height * 4) as usize];
-                let mut mask_bmi = bmi;
-                let mask_lines = unsafe {
+            let mut has_any_alpha = false;
+            let ok_read = if is_monochrome {
+                // Monochrome 1-bpp icon: hbmMask holds AND mask (top half) + XOR mask (bottom half)
+                let full_h = height * 2;
+                let mut mask_bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: width as i32,
+                        biHeight: -(full_h as i32),
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut full_buf = vec![0u8; (width * full_h * 4) as usize];
+                let lines = unsafe {
                     GetDIBits(
                         mem_dc,
                         icon_info.hbmMask,
                         0,
-                        height,
-                        Some(mask_bgra.as_mut_ptr().cast()),
+                        full_h,
+                        Some(full_buf.as_mut_ptr().cast()),
                         &mut mask_bmi,
                         DIB_RGB_COLORS,
                     )
                 };
-                if mask_lines > 0 {
-                    for (px, mpx) in bgra
+                if lines > 0 {
+                    let half = (width * height * 4) as usize;
+                    let (and_half, xor_half) = full_buf.split_at(half);
+                    for ((dst, and_px), xor_px) in bgra
                         .as_chunks_mut::<4>()
                         .0
                         .iter_mut()
-                        .zip(mask_bgra.as_chunks::<4>().0.iter())
+                        .zip(and_half.as_chunks::<4>().0.iter())
+                        .zip(xor_half.as_chunks::<4>().0.iter())
                     {
-                        // AND mask: 0 = opaque, 255 = transparent
-                        px[3] = if mpx[0] == 0 { 255 } else { 0 };
+                        if and_px[0] == 0 {
+                            // Opaque pixel from XOR plane
+                            dst[0] = xor_px[0];
+                            dst[1] = xor_px[1];
+                            dst[2] = xor_px[2];
+                            dst[3] = 255;
+                        } else {
+                            // Transparent background
+                            dst[0] = 0;
+                            dst[1] = 0;
+                            dst[2] = 0;
+                            dst[3] = 0;
+                        }
                     }
                     has_any_alpha = true;
+                    true
+                } else {
+                    false
                 }
-            }
+            } else {
+                let mut bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: bm.bmWidth,
+                        biHeight: -bm.bmHeight, // top-down DIB
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+
+                let lines = unsafe {
+                    GetDIBits(
+                        mem_dc,
+                        color_bmp,
+                        0,
+                        height,
+                        Some(bgra.as_mut_ptr().cast()),
+                        &mut bmi,
+                        DIB_RGB_COLORS,
+                    )
+                };
+
+                // If all alpha bytes are zero (legacy 24-bit icon with mask), read hbmMask
+                has_any_alpha = bgra.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
+                if lines > 0 && !has_any_alpha && !icon_info.hbmMask.is_invalid() {
+                    let mut mask_bgra = vec![0u8; (width * height * 4) as usize];
+                    let mut mask_bmi = bmi;
+                    let mask_lines = unsafe {
+                        GetDIBits(
+                            mem_dc,
+                            icon_info.hbmMask,
+                            0,
+                            height,
+                            Some(mask_bgra.as_mut_ptr().cast()),
+                            &mut mask_bmi,
+                            DIB_RGB_COLORS,
+                        )
+                    };
+                    if mask_lines > 0 {
+                        for (px, mpx) in bgra
+                            .as_chunks_mut::<4>()
+                            .0
+                            .iter_mut()
+                            .zip(mask_bgra.as_chunks::<4>().0.iter())
+                        {
+                            // AND mask: 0 = opaque, 255 = transparent
+                            px[3] = if mpx[0] == 0 { 255 } else { 0 };
+                        }
+                        has_any_alpha = true;
+                    }
+                }
+                lines > 0
+            };
 
             let _ = unsafe { DeleteDC(mem_dc) };
             let _ = unsafe { ReleaseDC(None, screen_dc) };
 
-            if lines == 0 {
+            if !ok_read {
                 return None;
             }
 
@@ -303,10 +379,10 @@ fn extract_hicon_to_png_data_url(path: &str) -> Option<String> {
         })();
 
         if !icon_info.hbmColor.is_invalid() {
-            let _ = unsafe { DeleteObject(icon_info.hbmColor) };
+            let _ = unsafe { DeleteObject(icon_info.hbmColor.into()) };
         }
         if !icon_info.hbmMask.is_invalid() {
-            let _ = unsafe { DeleteObject(icon_info.hbmMask) };
+            let _ = unsafe { DeleteObject(icon_info.hbmMask.into()) };
         }
         result
     })();

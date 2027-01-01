@@ -551,3 +551,47 @@ fn legacy_v1_9_18_electron_scrypt_vault_password_and_recovery_fixture_compatibil
         .ok);
     assert!(mgr.unlock("grp-legacy-1918", "FinalPass#210", AppLanguage::En).ok);
 }
+
+#[test]
+fn move_executor_blocks_file_name_traversal_and_root_escape() {
+    let root = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let storage = StorageManager::new(root.path().join("_state"));
+
+    let src_inside = root.path().join("doc.txt");
+    let src_outside = outside.path().join("external.txt");
+    fs::write(&src_inside, "INSIDE").unwrap();
+    fs::write(&src_outside, "OUTSIDE").unwrap();
+
+    let safe_dir = root.path().join("Docs");
+    let outside_dir = outside.path().join("Escape");
+
+    let moves = vec![
+        // 1. file_name path traversal
+        mk_move("m1", &src_inside, &safe_dir, "..\\escape.txt", false),
+        // 2. file_name absolute path
+        mk_move("m2", &src_inside, &safe_dir, "C:\\Windows\\System32\\x.dll", false),
+        // 3. target_dir outside root_path
+        mk_move("m3", &src_inside, &outside_dir, "doc.txt", false),
+        // 4. source_path outside root_path (Folder kind)
+        mk_move("m4", &src_outside, &safe_dir, "external.txt", false),
+    ];
+
+    let applied = apply_planned_moves(
+        &storage,
+        ApplyMovesParams {
+            kind: HistoryTransactionKind::Folder,
+            root_path: root.path().to_path_buf(),
+            label: "Security boundary test".into(),
+            moves,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(applied.moved_count, 0);
+    assert_eq!(applied.failed_count, 4);
+    assert!(src_inside.exists());
+    assert!(src_outside.exists());
+    assert!(!outside_dir.join("doc.txt").exists());
+    assert!(!root.path().join("escape.txt").exists());
+}

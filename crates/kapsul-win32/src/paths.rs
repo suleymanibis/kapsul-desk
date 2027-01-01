@@ -3,6 +3,40 @@ use std::sync::OnceLock;
 
 use kapsul_core::QuickPaths;
 
+/// Expands Windows `%VAR%` environment variables case-insensitively without desynchronizing
+/// on unpaired `%` characters (e.g. `"100% %USERPROFILE%"` expands `%USERPROFILE%` cleanly).
+pub fn expand_windows_env_vars(raw: &str) -> String {
+    if !raw.contains('%') {
+        return raw.to_string();
+    }
+    let env_map: std::collections::HashMap<String, String> = std::env::vars()
+        .map(|(k, v)| (k.to_ascii_uppercase(), v))
+        .collect();
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let Some(rel_end) = raw[i + 1..].find('%') {
+                let var_name = &raw[i + 1..i + 1 + rel_end];
+                if !var_name.is_empty()
+                    && !var_name.contains(['\\', '/', '\r', '\n'])
+                {
+                    if let Some(val) = env_map.get(&var_name.to_ascii_uppercase()) {
+                        out.push_str(val);
+                        i += 1 + rel_end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 #[cfg(windows)]
 fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;

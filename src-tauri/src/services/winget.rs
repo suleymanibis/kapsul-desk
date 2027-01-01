@@ -15,6 +15,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn winget_command() -> Command {
     let mut cmd = Command::new("winget.exe");
+    cmd.kill_on_drop(true);
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -25,6 +26,7 @@ fn winget_command() -> Command {
 pub struct WingetService {
     cached_avail: Mutex<Option<WingetAvailability>>,
     cancel_token: Mutex<CancellationToken>,
+    batch_lock: tokio::sync::Mutex<()>,
 }
 
 impl Default for WingetService {
@@ -38,6 +40,7 @@ impl WingetService {
         Self {
             cached_avail: Mutex::new(None),
             cancel_token: Mutex::new(CancellationToken::new()),
+            batch_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -89,8 +92,11 @@ impl WingetService {
             },
         };
 
-        if let Ok(mut guard) = self.cached_avail.lock() {
-            *guard = Some(avail.clone());
+        // Cache only positive availability; never lock out retries after a transient timeout/failure
+        if avail.available {
+            if let Ok(mut guard) = self.cached_avail.lock() {
+                *guard = Some(avail.clone());
+            }
         }
         avail
     }
@@ -293,6 +299,16 @@ impl WingetService {
     where
         F: FnMut(WingetUpgradeProgress),
     {
+        // Serialize batch upgrades so concurrent invocations cannot overwrite cancel_token or interleave progress
+        let Ok(_batch_guard) = self.batch_lock.try_lock() else {
+            return WingetBatchUpgradeResult {
+                total: packages.len(),
+                succeeded: 0,
+                failed: 0,
+                cancelled: Some(false),
+                results: Vec::new(),
+            };
+        };
         let token = self.reset_cancel_token();
         let total = packages.len();
         let mut results = Vec::with_capacity(total);

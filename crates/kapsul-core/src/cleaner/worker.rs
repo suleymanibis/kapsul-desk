@@ -1124,6 +1124,11 @@ impl CleanerWorker {
         if let Ok(mut guard) = self.last_preview.lock() {
             *guard = working_previews;
         }
+        if cleaned_files > 0 || freed_bytes > 0 {
+            if let Ok(mut scan_guard) = self.last_scan.lock() {
+                *scan_guard = None;
+            }
+        }
 
         Ok(JunkCleanResult {
             cleaned_files,

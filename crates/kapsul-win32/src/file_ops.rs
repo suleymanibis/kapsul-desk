@@ -100,6 +100,9 @@ fn prepare_path_for_shell_op(raw: &str) -> Option<String> {
     } else if normalized.starts_with("\\\\?\\") {
         normalized = normalized[4..].to_string();
     }
+    if !Path::new(&normalized).is_absolute() {
+        return None;
+    }
     let meta_path = to_extended_path_for_meta(&normalized);
     let meta = fs::symlink_metadata(&meta_path).ok()?;
     if is_metadata_symlink_or_reparse_point(&meta) {
@@ -155,9 +158,24 @@ pub fn trash_paths_batch_win32(paths: &[String]) -> bool {
 
     let mut double_null: Vec<u16> = Vec::new();
     let mut existing_count = 0usize;
+    let mut rejected_count = 0usize;
 
     for raw in paths {
-        let Some(shell_path) = prepare_path_for_shell_op(raw) else {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(shell_path) = prepare_path_for_shell_op(trimmed) else {
+            // Distinguish already-absent files from security/validation rejections (protected,
+            // symlink/junction, relative path, embedded NUL).
+            let norm_check = trimmed.replace('/', "\\");
+            let blocked = trimmed.contains('\0')
+                || is_protected_path(trimmed)
+                || !Path::new(&norm_check).is_absolute()
+                || fs::symlink_metadata(to_extended_path_for_meta(&norm_check)).is_ok();
+            if blocked {
+                rejected_count += 1;
+            }
             continue;
         };
         double_null.extend(OsStr::new(&shell_path).encode_wide());
@@ -166,7 +184,7 @@ pub fn trash_paths_batch_win32(paths: &[String]) -> bool {
     }
 
     if existing_count == 0 {
-        return true;
+        return rejected_count == 0;
     }
     double_null.push(0);
 
@@ -180,7 +198,7 @@ pub fn trash_paths_batch_win32(paths: &[String]) -> bool {
     };
 
     let rc = unsafe { SHFileOperationW(&mut op) };
-    rc == 0 && !op.fAnyOperationsAborted.as_bool()
+    rc == 0 && !op.fAnyOperationsAborted.as_bool() && rejected_count == 0
 }
 
 #[cfg(not(windows))]
@@ -251,7 +269,11 @@ pub fn schedule_delete_on_reboot_win32(paths: &[String]) -> usize {
     let mut scheduled = 0usize;
     for raw in paths {
         let trimmed = raw.trim();
-        if trimmed.is_empty() || is_protected_path(trimmed) {
+        if trimmed.is_empty() || trimmed.contains('\0') || is_protected_path(trimmed) {
+            continue;
+        }
+        let p = Path::new(trimmed);
+        if !p.is_absolute() || kapsul_core::is_symlink_or_reparse_point(p) {
             continue;
         }
         let wide: Vec<u16> = OsStr::new(trimmed).encode_wide().chain(Some(0)).collect();
@@ -401,18 +423,23 @@ pub fn scan_recycle_bin_win32() -> RecycleBinInfo {
 #[cfg(windows)]
 pub fn empty_recycle_bin_win32() -> Result<(), String> {
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::Shell::{
         SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW,
     };
     use windows::core::PCWSTR;
 
+    let com_owned = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
     let res = unsafe {
         SHEmptyRecycleBinW(
-            HWND::default(),
+            Some(HWND::default()),
             PCWSTR::null(),
             SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
         )
     };
+    if com_owned {
+        unsafe { CoUninitialize() };
+    }
     match res {
         Ok(()) => Ok(()),
         Err(err) => {

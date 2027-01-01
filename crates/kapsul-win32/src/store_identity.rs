@@ -21,7 +21,7 @@ pub fn is_running_as_msix_package() -> bool {
         use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 
         let mut len: u32 = 0;
-        let rc = unsafe { GetCurrentPackageFullName(&mut len, windows::core::PWSTR::null()) };
+        let rc = unsafe { GetCurrentPackageFullName(&mut len, None) };
         rc == ERROR_SUCCESS || rc == ERROR_INSUFFICIENT_BUFFER
     }
 

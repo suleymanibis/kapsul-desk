@@ -33,7 +33,8 @@ fn cached_file_description(exe_path: &str) -> String {
 /// and ZERO runtime C# DLLs (`kapsul-fg-v1.dll` completely eliminated).
 #[cfg(windows)]
 pub fn sample_processes_win32(include_gpu: bool) -> RawSamplePayload {
-    use windows::Win32::Foundation::{BOOL, CloseHandle, FILETIME, HWND, LPARAM};
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM};
+    use windows::core::BOOL;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
@@ -84,7 +85,7 @@ pub fn sample_processes_win32(include_gpu: bool) -> RawSamplePayload {
             found_pid: 0,
         };
         let _ = EnumChildWindows(
-            hwnd,
+            Some(hwnd),
             Some(enum_child),
             LPARAM((&mut search as *mut ChildSearch) as isize),
         );
@@ -261,13 +262,14 @@ fn sample_gpu_utilization_pdh() -> HashMap<u32, f64> {
     use std::time::Duration;
 
     use windows::Win32::System::Performance::{
-        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_MORE_DATA, PdhAddEnglishCounterW,
-        PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PdhOpenQueryW,
     };
     use windows::core::PCWSTR;
 
     let mut gpu_map: HashMap<u32, f64> = HashMap::new();
-    let mut query = 0isize;
+    let mut query = PDH_HQUERY::default();
     if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) } != 0 {
         return gpu_map;
     }
@@ -276,7 +278,7 @@ fn sample_gpu_utilization_pdh() -> HashMap<u32, f64> {
         .encode_wide()
         .chain(Some(0))
         .collect();
-    let mut counter = 0isize;
+    let mut counter = PDH_HCOUNTER::default();
     if unsafe { PdhAddEnglishCounterW(query, PCWSTR(counter_path.as_ptr()), 0, &mut counter) } != 0
     {
         let _ = unsafe { PdhCloseQuery(query) };
@@ -299,45 +301,62 @@ fn sample_gpu_utilization_pdh() -> HashMap<u32, f64> {
                 )
             };
             if rc == PDH_MORE_DATA && buf_size > 0 && item_count > 0 {
-                // Allocate 8-byte aligned buffer to satisfy PDH_FMT_COUNTERVALUE_ITEM_W alignment.
-                let word_count = (buf_size as usize).div_ceil(std::mem::size_of::<u64>());
-                let mut raw = vec![0u64; word_count];
-                let mut alloc_bytes = (raw.len() * std::mem::size_of::<u64>()) as u32;
-                let rc2 = unsafe {
-                    PdhGetFormattedCounterArrayW(
-                        counter,
-                        PDH_FMT_DOUBLE,
-                        &mut alloc_bytes,
-                        &mut item_count,
-                        Some(raw.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>()),
-                    )
-                };
-                let needed_bytes = (item_count as usize)
-                    .checked_mul(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>());
-                if rc2 == 0
-                    && needed_bytes.is_some_and(|n| n <= raw.len() * std::mem::size_of::<u64>())
-                {
-                    let items = unsafe {
-                        std::slice::from_raw_parts(
-                            raw.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
-                            item_count as usize,
+                // Retry up to 3 times if new GPU engine instances appear between size probe and read.
+                const PDH_CSTATUS_VALID_DATA: u32 = 0x0000_0000;
+                const PDH_CSTATUS_NEW_DATA: u32 = 0x0000_0001;
+                let mut cur_buf_size = buf_size;
+                let mut cur_item_count = item_count;
+                for _ in 0..3 {
+                    // Allocate 8-byte aligned buffer to satisfy PDH_FMT_COUNTERVALUE_ITEM_W alignment.
+                    let word_count = (cur_buf_size as usize).div_ceil(std::mem::size_of::<u64>());
+                    let mut raw = vec![0u64; word_count];
+                    let mut alloc_bytes = (raw.len() * std::mem::size_of::<u64>()) as u32;
+                    let rc2 = unsafe {
+                        PdhGetFormattedCounterArrayW(
+                            counter,
+                            PDH_FMT_DOUBLE,
+                            &mut alloc_bytes,
+                            &mut cur_item_count,
+                            Some(raw.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>()),
                         )
                     };
-                    for item in items {
-                        let val = unsafe { item.FmtValue.Anonymous.doubleValue };
-                        if val > 0.01 && !item.szName.is_null() {
-                            if let Ok(inst_name) = unsafe { item.szName.to_string() } {
-                                if let Some(rest) = inst_name.strip_prefix("pid_") {
-                                    if let Some(pid_str) = rest.split('_').next() {
-                                        if let Ok(pid) = pid_str.parse::<u32>() {
-                                            let entry = gpu_map.entry(pid).or_insert(0.0);
-                                            *entry = (*entry + val).min(100.0);
+                    if rc2 == PDH_MORE_DATA && alloc_bytes > cur_buf_size {
+                        cur_buf_size = alloc_bytes;
+                        continue;
+                    }
+                    let needed_bytes = (cur_item_count as usize)
+                        .checked_mul(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>());
+                    if rc2 == 0
+                        && needed_bytes.is_some_and(|n| n <= raw.len() * std::mem::size_of::<u64>())
+                    {
+                        let items = unsafe {
+                            std::slice::from_raw_parts(
+                                raw.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
+                                cur_item_count as usize,
+                            )
+                        };
+                        for item in items {
+                            let cstatus = item.FmtValue.CStatus;
+                            if cstatus != PDH_CSTATUS_VALID_DATA && cstatus != PDH_CSTATUS_NEW_DATA
+                            {
+                                continue;
+                            }
+                            let val = unsafe { item.FmtValue.Anonymous.doubleValue };
+                            if val.is_finite() && val > 0.01 && !item.szName.is_null() {
+                                if let Ok(inst_name) = unsafe { item.szName.to_string() } {
+                                    if let Some(rest) = inst_name.strip_prefix("pid_") {
+                                        if let Some(pid_str) = rest.split('_').next() {
+                                            if let Ok(pid) = pid_str.parse::<u32>() {
+                                                let entry = gpu_map.entry(pid).or_insert(0.0);
+                                                *entry = (*entry + val).min(100.0);
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    break;
                 }
             }
         }
@@ -404,7 +423,7 @@ pub fn read_windows_user_assist_last_used() -> HashMap<String, i64> {
             .chain(Some(0))
             .collect();
     let mut root_key = HKEY::default();
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(root_wide.as_ptr()), 0, KEY_READ, &mut root_key) }
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(root_wide.as_ptr()), Some(0), KEY_READ, &mut root_key) }
         .is_err()
     {
         return out;
@@ -418,10 +437,10 @@ pub fn read_windows_user_assist_last_used() -> HashMap<String, i64> {
             RegEnumKeyExW(
                 root_key,
                 sub_idx,
-                PWSTR(sub_buf.as_mut_ptr()),
+                Some(PWSTR(sub_buf.as_mut_ptr())),
                 &mut sub_len,
                 None,
-                PWSTR::null(),
+                None,
                 None,
                 None,
             )
@@ -440,7 +459,7 @@ pub fn read_windows_user_assist_last_used() -> HashMap<String, i64> {
             .chain(Some(0))
             .collect();
         let mut count_key = HKEY::default();
-        if unsafe { RegOpenKeyExW(root_key, PCWSTR(count_path.as_ptr()), 0, KEY_READ, &mut count_key) }
+        if unsafe { RegOpenKeyExW(root_key, PCWSTR(count_path.as_ptr()), Some(0), KEY_READ, &mut count_key) }
             .is_err()
         {
             continue;
@@ -457,7 +476,7 @@ pub fn read_windows_user_assist_last_used() -> HashMap<String, i64> {
                 RegEnumValueW(
                     count_key,
                     val_idx,
-                    PWSTR(name_buf.as_mut_ptr()),
+                    Some(PWSTR(name_buf.as_mut_ptr())),
                     &mut name_len,
                     None,
                     Some(&mut val_type),

@@ -3,7 +3,9 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::safety::{is_protected_path, is_symlink_or_reparse_point};
+use crate::safety::{
+    is_protected_path, is_symlink_or_reparse_point, normalize_for_protection_check,
+};
 use crate::storage::{StorageError, StorageManager, now_iso, random_hex};
 use crate::types::{
     ApplyPlanResult, HistoryMove, HistoryTransaction, HistoryTransactionKind, MovePathError,
@@ -96,6 +98,29 @@ fn split_stem_and_ext(file_name: &str, is_directory: bool) -> (&str, &str) {
         return (&file_name[..dot_idx], &file_name[dot_idx..]);
     }
     (file_name, "")
+}
+
+fn is_safe_single_file_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.contains('\0')
+        || name.contains('/')
+        || name.contains('\\')
+        || name == "."
+        || name == ".."
+    {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+}
+
+fn is_path_within_root(root: &Path, candidate: &Path) -> bool {
+    let root_norm = normalize_for_protection_check(&root.to_string_lossy());
+    let cand_norm = normalize_for_protection_check(&candidate.to_string_lossy());
+    if root_norm.is_empty() || cand_norm.is_empty() {
+        return false;
+    }
+    cand_norm == root_norm || cand_norm.starts_with(&format!("{root_norm}\\"))
 }
 
 pub fn resolve_collision_path(target_dir: &Path, file_name: &str, is_directory: bool) -> PathBuf {
@@ -240,9 +265,35 @@ pub fn apply_planned_moves_with_ops(
             });
             continue;
         }
+        if !is_safe_single_file_name(&mv.file_name) {
+            errors.push(MovePathError {
+                path: mv.source_path,
+                message: "Geçersiz dosya adı güvenlik nedeniyle atlandı.".into(),
+            });
+            continue;
+        }
 
         let src_path = Path::new(&mv.source_path);
         let target_dir = Path::new(&mv.target_dir);
+
+        if !params.root_path.as_os_str().is_empty() {
+            if !is_path_within_root(&params.root_path, target_dir) {
+                errors.push(MovePathError {
+                    path: mv.source_path,
+                    message: "Hedef klasör seçili kök dizin dışında olduğu için atlandı.".into(),
+                });
+                continue;
+            }
+            if params.kind == HistoryTransactionKind::Folder
+                && !is_path_within_root(&params.root_path, src_path)
+            {
+                errors.push(MovePathError {
+                    path: mv.source_path,
+                    message: "Kaynak dosya seçili kök dizin dışında olduğu için atlandı.".into(),
+                });
+                continue;
+            }
+        }
 
         if fs::symlink_metadata(src_path).is_err() {
             errors.push(MovePathError {
@@ -286,6 +337,13 @@ pub fn apply_planned_moves_with_ops(
         }
 
         let final_target = resolve_collision_path(target_dir, &mv.file_name, mv.is_directory);
+        if is_protected_path(&final_target.to_string_lossy()) {
+            errors.push(MovePathError {
+                path: mv.source_path,
+                message: "Korumalı hedef yol güvenlik nedeniyle atlandı.".into(),
+            });
+            continue;
+        }
         match safe_move_with_ops(src_path, &final_target, ops) {
             Ok(()) => {
                 executed_moves.push(HistoryMove {

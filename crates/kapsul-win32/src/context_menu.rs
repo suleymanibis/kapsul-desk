@@ -85,7 +85,7 @@ pub fn register_desktop_context_menu(
                 None => PCWSTR::null(),
             };
             unsafe {
-                RegSetValueExW(hkey, name_ptr, 0, REG_SZ, Some(bytes))
+                RegSetValueExW(hkey, name_ptr, Some(0), REG_SZ, Some(bytes))
                     .ok()
                     .map_err(|e| format!("RegSetValueExW failed: {e}"))
             }
@@ -97,7 +97,7 @@ pub fn register_desktop_context_menu(
                 RegCreateKeyExW(
                     HKEY_CURRENT_USER,
                     &HSTRING::from(subkey),
-                    0,
+                    Some(0),
                     None,
                     REG_OPTION_NON_VOLATILE,
                     KEY_WRITE,

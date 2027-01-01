@@ -1,18 +1,23 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use kapsul_core::{
     DesktopViewSnapshot, LiveDesktopIconCoord, PositionIconTarget, PositionIconsResult,
 };
 use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     CoUninitialize, IServiceProvider,
 };
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
+    SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
@@ -21,10 +26,12 @@ use windows::Win32::UI::Shell::{
     SWFO_NEEDDISPATCH, ShellWindows, StrRetToBufW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SPI_GETDESKWALLPAPER, SPI_GETWORKAREA,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    DispatchMessageW, FindWindowW, GetSystemMetrics, MSG, PM_REMOVE, PeekMessageW, SM_CXSCREEN,
+    SM_CYSCREEN, SPI_GETDESKWALLPAPER, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SystemParametersInfoW, TranslateMessage,
 };
-use windows::core::{GUID, Interface, VARIANT};
+use windows::Win32::System::Variant::VARIANT;
+use windows::core::{GUID, Interface, PCWSTR};
 
 use crate::Win32Error;
 
@@ -41,7 +48,17 @@ enum IconCommand {
         target_flags: u32,
         reply: mpsc::SyncSender<Result<PositionIconsResult, Win32Error>>,
     },
-    Shutdown,
+    Shutdown(mpsc::SyncSender<()>),
+}
+
+fn pump_sta_messages() {
+    unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
 }
 
 /// Dedicated Single-Threaded Apartment (STA) COM worker for Windows Explorer `IFolderView2`.
@@ -70,18 +87,19 @@ impl DesktopIconService {
                 }
                 let _ = init_tx.send(Ok(()));
 
-                while let Ok(cmd) = rx.recv() {
-                    match cmd {
-                        IconCommand::ReadState { reply } => {
+                loop {
+                    pump_sta_messages();
+                    match rx.recv_timeout(Duration::from_millis(50)) {
+                        Ok(IconCommand::ReadState { reply }) => {
                             let _ = reply.send(read_desktop_state_sta());
                         }
-                        IconCommand::PositionIcons {
+                        Ok(IconCommand::PositionIcons {
                             targets,
                             disable_auto_arrange,
                             restore_flags,
                             target_flags,
                             reply,
-                        } => {
+                        }) => {
                             let _ = reply.send(position_icons_sta(
                                 &targets,
                                 disable_auto_arrange,
@@ -89,7 +107,12 @@ impl DesktopIconService {
                                 target_flags,
                             ));
                         }
-                        IconCommand::Shutdown => break,
+                        Ok(IconCommand::Shutdown(ack)) => {
+                            let _ = ack.send(());
+                            break;
+                        }
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
 
@@ -145,11 +168,21 @@ impl DesktopIconService {
 
 impl Drop for DesktopIconService {
     fn drop(&mut self) {
+        let mut ack_rx = None;
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(IconCommand::Shutdown);
+            let (ack_tx, rx) = mpsc::sync_channel(1);
+            if tx.send(IconCommand::Shutdown(ack_tx)).is_ok() {
+                ack_rx = Some(rx);
+            }
         }
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
+        // Wait bounded time so a hung Explorer COM call cannot block app exit indefinitely
+        let exited = ack_rx
+            .map(|rx| rx.recv_timeout(Duration::from_secs(2)).is_ok())
+            .unwrap_or(false);
+        if exited {
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
         }
     }
 }
@@ -239,22 +272,54 @@ fn read_desktop_state_sta() -> Result<DesktopViewSnapshot, Win32Error> {
     enable_per_monitor_dpi();
 
     let (screen_width, screen_height, dpi, work_area, wallpaper_path) = unsafe {
-        let sw = GetSystemMetrics(SM_CXSCREEN);
-        let sh = GetSystemMetrics(SM_CYSCREEN);
-        let dpi = GetDpiForSystem();
+        let progman_w: Vec<u16> = "Progman\0".encode_utf16().collect();
+        let desktop_hwnd = FindWindowW(PCWSTR(progman_w.as_ptr()), PCWSTR::null())
+            .unwrap_or_default();
 
-        let mut wa = RECT::default();
-        let wa_ok = SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some(&mut wa as *mut RECT as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok();
-        let work = if wa_ok {
-            (wa.left, wa.top, wa.right - wa.left, wa.bottom - wa.top)
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mon = MonitorFromWindow(desktop_hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let (sw, sh, work) = if !mon.is_invalid() && GetMonitorInfoW(mon, &mut mi).as_bool() {
+            (
+                mi.rcMonitor.right - mi.rcMonitor.left,
+                mi.rcMonitor.bottom - mi.rcMonitor.top,
+                (
+                    mi.rcWork.left,
+                    mi.rcWork.top,
+                    mi.rcWork.right - mi.rcWork.left,
+                    mi.rcWork.bottom - mi.rcWork.top,
+                ),
+            )
         } else {
-            (0, 0, sw, (sh - 48).max(0))
+            let sw = GetSystemMetrics(SM_CXSCREEN);
+            let sh = GetSystemMetrics(SM_CYSCREEN);
+            let mut wa = RECT::default();
+            let wa_ok = SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                Some(&mut wa as *mut RECT as *mut c_void),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .is_ok();
+            let work = if wa_ok {
+                (wa.left, wa.top, wa.right - wa.left, wa.bottom - wa.top)
+            } else {
+                (0, 0, sw, (sh - 48).max(0))
+            };
+            (sw, sh, work)
+        };
+
+        let win_dpi = if !desktop_hwnd.is_invalid() && !desktop_hwnd.0.is_null() {
+            GetDpiForWindow(desktop_hwnd)
+        } else {
+            0
+        };
+        let dpi = if win_dpi >= 96 {
+            win_dpi
+        } else {
+            GetDpiForSystem()
         };
 
         let mut wp_buf = [0u16; 1024];
@@ -337,14 +402,23 @@ fn position_icons_sta(
     }
 
     let mut by_path: HashMap<String, POINT> = HashMap::new();
-    let mut by_name: HashMap<String, POINT> = HashMap::new();
+    let mut by_name_fallback: HashMap<String, POINT> = HashMap::new();
+    let mut name_counts: HashMap<String, usize> = HashMap::new();
+    for t in targets {
+        if !t.name.is_empty() {
+            *name_counts.entry(t.name.to_lowercase()).or_insert(0) += 1;
+        }
+    }
     for t in targets {
         let pt = POINT { x: t.x, y: t.y };
         if !t.parsing_path.is_empty() {
             by_path.entry(t.parsing_path.to_lowercase()).or_insert(pt);
-        }
-        if !t.name.is_empty() {
-            by_name.entry(t.name.to_lowercase()).or_insert(pt);
+        } else if !t.name.is_empty() {
+            // Only allow display-name fallback for targets without an explicit parsing_path and with a unique name
+            let nkey = t.name.to_lowercase();
+            if name_counts.get(&nkey).copied().unwrap_or(0) == 1 {
+                by_name_fallback.entry(nkey).or_insert(pt);
+            }
         }
     }
 
@@ -358,11 +432,13 @@ fn position_icons_sta(
             if !pidl.is_null() {
                 let p_path = get_pidl_display_name(&sf, pidl, SHGDN_FORPARSING);
                 let d_name = get_pidl_display_name(&sf, pidl, SHGDN_NORMAL);
+                let p_key = p_path.to_lowercase();
+                let n_key = d_name.to_lowercase();
                 let matched = by_path
-                    .get(&p_path.to_lowercase())
-                    .or_else(|| by_name.get(&d_name.to_lowercase()))
-                    .copied();
+                    .remove(&p_key)
+                    .or_else(|| by_name_fallback.remove(&n_key));
                 if let Some(pt) = matched {
+                    by_name_fallback.remove(&n_key);
                     pidls.push(pidl as *const ITEMIDLIST);
                     pts.push(pt);
                     labels.push(if !d_name.is_empty() { d_name } else { p_path });
