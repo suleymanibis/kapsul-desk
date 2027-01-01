@@ -14,11 +14,29 @@ try {
   $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
   if ([string]::IsNullOrWhiteSpace($Version)) {
     $clean = $pkg.version.Trim() -replace '^[vV]', ''
-    if ($clean -match '^(\d+)\.(\d+)\.(\d+)$') {
-      $Version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
-    } elseif ($clean -match '^(\d+)\.(\d+)\.(\d+)-') {
-      $maj = [int]$Matches[1]; $min = [int]$Matches[2]; $pat = [int]$Matches[3]
-      $Version = if ($pat -gt 0) { "$maj.$min.$($pat - 1).9001" } elseif ($min -gt 0) { "$maj.$($min - 1).999.9001" } else { "$($maj - 1).999.999.9001" }
+    if ($clean -match '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$') {
+      $maj = [int]$Matches[1]; $min = [int]$Matches[2]; $pat = [int]$Matches[3]; $pre = $Matches[4]
+      if ([string]::IsNullOrEmpty($pre)) {
+        $Version = "$maj.$min.$pat.0"
+      } else {
+        $lower = $pre.ToLowerInvariant()
+        $baseOffset = 9000
+        $numPart = $lower -replace '^alpha', ''
+        if ($lower.StartsWith('rc')) {
+          $baseOffset = 9200
+          $numPart = $lower -replace '^rc', ''
+        } elseif ($lower.StartsWith('beta')) {
+          $baseOffset = 9100
+          $numPart = $lower -replace '^beta', ''
+        }
+        $iter = 1
+        $numClean = $numPart.TrimStart('.', '-')
+        if ($numClean -match '^\d+$') {
+          $iter = [Math]::Min(99, [Math]::Max(1, [int]$numClean))
+        }
+        $rev = $baseOffset + $iter
+        $Version = if ($pat -gt 0) { "$maj.$min.$($pat - 1).$rev" } elseif ($min -gt 0) { "$maj.$($min - 1).999.$rev" } else { "$($maj - 1).999.999.$rev" }
+      }
     } else {
       throw "Unsupported package.json version '$($pkg.version)'"
     }

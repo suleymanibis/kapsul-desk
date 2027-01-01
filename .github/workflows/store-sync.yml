@@ -47,10 +47,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
 
@@ -79,10 +79,13 @@ jobs:
 
       - name: Resolve target tag
         id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_LATEST_TAG: ${{ steps.status.outputs.github_latest_tag }}
         run: |
-          TAG="${{ inputs.tag }}"
+          TAG="$INPUT_TAG"
           if [ -z "$TAG" ]; then
-            TAG="${{ steps.status.outputs.github_latest_tag }}"
+            TAG="$GH_LATEST_TAG"
           fi
           echo "target_tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -97,37 +100,59 @@ jobs:
 
     steps:
       - name: Checkout target tag
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.check-drift.outputs.target_tag }}
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Cache Cargo registry & target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --prefer-offline
 
       - name: Build production frontend bundle
         run: npm run build
 
       - name: Build Rust release binary & Package Microsoft Store APPX
+        id: build_appx
         shell: pwsh
+        env:
+          INPUT_ACTION: ${{ inputs.action }}
         run: |
           $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
           $ver = $pkg.version
-          if ($ver -match '-' -and "${{ inputs.action }}" -ne "dry-run") {
+          if ($ver -match '-' -and $env:INPUT_ACTION -ne "dry-run") {
             throw "Refusing to publish prerelease version '$ver' to Microsoft Store."
           }
-          $storeVer = ($ver -replace '-.*$', '') + ".0"
+          if ($ver -match '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$') {
+            $maj = [int]$Matches[1]; $min = [int]$Matches[2]; $pat = [int]$Matches[3]; $pre = $Matches[4]
+            if ([string]::IsNullOrEmpty($pre)) {
+              $storeVer = "$maj.$min.$pat.0"
+            } else {
+              $lower = $pre.ToLowerInvariant()
+              $baseOffset = 9000
+              $numPart = $lower -replace '^alpha', ''
+              if ($lower.StartsWith('rc')) { $baseOffset = 9200; $numPart = $lower -replace '^rc', '' }
+              elseif ($lower.StartsWith('beta')) { $baseOffset = 9100; $numPart = $lower -replace '^beta', '' }
+              $iter = 1
+              $numClean = $numPart.TrimStart('.', '-')
+              if ($numClean -match '^\d+$') { $iter = [Math]::Min(99, [Math]::Max(1, [int]$numClean)) }
+              $rev = $baseOffset + $iter
+              $storeVer = if ($pat -gt 0) { "$maj.$min.$($pat - 1).$rev" } elseif ($min -gt 0) { "$maj.$($min - 1).999.$rev" } else { "$($maj - 1).999.999.$rev" }
+            }
+          } else {
+            throw "Invalid SemVer version '$ver'"
+          }
+          "store_version=$storeVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           cargo build --release -p kapsul-desk --features custom-protocol
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & scripts/build-msix.ps1 -Version $storeVer -ExePath "target/release/kapsul-desk.exe" -OutPath "release/Kapsul-$ver-Store.appx"
@@ -141,15 +166,18 @@ jobs:
           AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
           MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID || '9NHKP673L85Z' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_ROLLOUT_PERCENTAGE: ${{ inputs.rollout_percentage }}
+          EXPECTED_STORE_VERSION: ${{ steps.build_appx.outputs.store_version }}
         run: |
           $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
           $appx = "release/Kapsul-$($pkg.version)-Store.appx"
-          $cmdArgs = @("publish", "--package", $appx, "--allow-deferred")
-          if ("${{ inputs.action }}" -eq "dry-run") {
+          $cmdArgs = @("publish", "--package", $appx, "--expected-version", $env:EXPECTED_STORE_VERSION, "--allow-deferred")
+          if ($env:INPUT_ACTION -eq "dry-run") {
             $cmdArgs += @("--dry-run", "--force")
           }
-          if ("${{ inputs.rollout_percentage }}".Trim().Length -gt 0) {
-            $cmdArgs += @("--rollout", "${{ inputs.rollout_percentage }}".Trim())
+          if (-not [string]::IsNullOrWhiteSpace($env:INPUT_ROLLOUT_PERCENTAGE)) {
+            $cmdArgs += @("--rollout", $env:INPUT_ROLLOUT_PERCENTAGE.Trim())
           }
           node scripts/store-publish.mjs @cmdArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -165,10 +193,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
 
@@ -178,9 +206,11 @@ jobs:
           AZURE_AD_CLIENT_ID: ${{ secrets.AZURE_AD_CLIENT_ID }}
           AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
           MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID || '9NHKP673L85Z' }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_ROLLOUT_PERCENTAGE: ${{ inputs.rollout_percentage }}
         run: |
-          if [ "${{ inputs.action }}" = "rollout-finalize" ]; then
+          if [ "$INPUT_ACTION" = "rollout-finalize" ]; then
             node scripts/store-publish.mjs rollout --finalize
           else
-            node scripts/store-publish.mjs rollout --percentage "${{ inputs.rollout_percentage }}"
+            node scripts/store-publish.mjs rollout --percentage "$INPUT_ROLLOUT_PERCENTAGE"
           fi

@@ -16,7 +16,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -25,6 +25,8 @@ concurrency:
 jobs:
   build-and-release:
     name: Build & Publish Windows Binaries (Rust / Tauri v2)
+    permissions:
+      contents: write
     runs-on: windows-latest
     timeout-minutes: 35
     outputs:
@@ -34,38 +36,52 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
 
       - name: Cache Cargo registry & target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Cache Tauri CLI binary
+        id: tauri-cli-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/cargo-tauri.exe
+          key: tauri-cli-2.13.1-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install cargo-binstall
-        uses: taiki-e/install-action@v2
+        if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2
         with:
           tool: cargo-binstall
 
       - name: Install Tauri CLI v2
-        run: cargo binstall tauri-cli --version "^2" --no-confirm
+        if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
+        run: cargo binstall tauri-cli --version "=2.13.1" --no-confirm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --prefer-offline
 
       - name: Resolve version and validate all manifests against tag
         id: meta
         shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_SHORT: ${{ github.ref_name }}
         run: |
           $pkg = Get-Content -Raw "package.json" | ConvertFrom-Json
           $tauriConf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
@@ -83,10 +99,10 @@ jobs:
           }
 
           $tag = ""
-          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}".StartsWith("refs/tags/")) {
-            $tag = "${{ github.ref_name }}"
-          } elseif ("${{ inputs.tag }}".Trim().Length -gt 0) {
-            $tag = "${{ inputs.tag }}".Trim()
+          if ($env:EVENT_NAME -eq "push" -and $env:GITHUB_REF_FULL.StartsWith("refs/tags/")) {
+            $tag = $env:GITHUB_REF_SHORT
+          } elseif (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) {
+            $tag = $env:INPUT_TAG.Trim()
           } else {
             $tag = "v$version"
           }
@@ -139,7 +155,7 @@ jobs:
       - name: Build Portable, NSIS Installer & Microsoft Store APPX
         shell: pwsh
         run: |
-          & scripts/build-release.ps1 -Version "${{ steps.meta.outputs.version }}" -StoreVersion "${{ steps.meta.outputs.store_version }}" -RequireNsis
+          & scripts/build-release.ps1 -Version "${{ steps.meta.outputs.version }}" -StoreVersion "${{ steps.meta.outputs.store_version }}" -SkipFrontendBuild -RequireNsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Sign SHA256SUMS.txt (Ed25519)
@@ -187,7 +203,7 @@ jobs:
           }
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kapsul-windows-${{ steps.meta.outputs.version }}
           retention-days: 14
@@ -267,17 +283,17 @@ jobs:
 
       - name: Checkout repository
         if: steps.creds.outputs.configured == 'true'
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js 22
         if: steps.creds.outputs.configured == 'true'
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
 
       - name: Download Store APPX artifact
         if: steps.creds.outputs.configured == 'true'
-        uses: actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kapsul-windows-${{ needs.build-and-release.outputs.version }}
           path: release
@@ -290,9 +306,11 @@ jobs:
           AZURE_AD_CLIENT_SECRET: ${{ secrets.AZURE_AD_CLIENT_SECRET }}
           MSSTORE_APP_ID: ${{ vars.MSSTORE_APP_ID || '9NHKP673L85Z' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.build-and-release.outputs.version }}
+          INPUT_STORE_ROLLOUT: ${{ inputs.store_rollout }}
         run: |
-          ARGS=("publish" "--package" "release/Kapsul-${{ needs.build-and-release.outputs.version }}-Store.appx" "--allow-deferred")
-          if [ -n "${{ inputs.store_rollout }}" ]; then
-            ARGS+=("--rollout" "${{ inputs.store_rollout }}")
+          ARGS=("publish" "--package" "release/Kapsul-${RELEASE_VERSION}-Store.appx" "--allow-deferred")
+          if [ -n "$INPUT_STORE_ROLLOUT" ]; then
+            ARGS+=("--rollout" "$INPUT_STORE_ROLLOUT")
           fi
           node scripts/store-publish.mjs "${ARGS[@]}"

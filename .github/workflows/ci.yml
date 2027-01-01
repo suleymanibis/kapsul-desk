@@ -17,31 +17,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Typecheck, Test, Clippy & Build (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 25
+  frontend:
+    name: Frontend Typecheck, Vitest & Build (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
 
-      - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Cache Cargo registry & target
-        uses: Swatinem/rust-cache@v2
-
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --prefer-offline
 
       - name: TypeScript typecheck
         run: npm run typecheck
@@ -52,14 +44,36 @@ jobs:
       - name: Build production frontend bundle
         run: npm run build
 
+      - name: Verify compiled frontend output
+        run: |
+          test -f dist/index.html || { echo "Missing dist/index.html"; exit 1; }
+          echo "CI Frontend verification passed."
+
+  rust:
+    name: Rust Clippy & Workspace Tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Prepare placeholder frontendDist for tauri_build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "dist" -Force | Out-Null
+          Set-Content -Path "dist/index.html" -Value "<!doctype html><html><body></body></html>" -NoNewline
+
       - name: Rust clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run Rust workspace tests
         run: cargo test --workspace
-
-      - name: Verify compiled frontend output
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "dist/index.html")) { throw "Missing dist/index.html" }
-          Write-Host "CI Frontend + Rust verification passed."

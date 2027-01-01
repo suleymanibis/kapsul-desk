@@ -71,8 +71,16 @@ try {
     if (Test-Path $nsisDir) {
       Get-ChildItem "$nsisDir\*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
     }
-    # cargo tauri build invokes beforeBuildCommand ("npm run build") and embeds dist/
-    cargo tauri build --bundles nsis
+    if ($SkipFrontendBuild) {
+      if (-not (Test-Path "dist\index.html")) {
+        throw "-SkipFrontendBuild was set, but dist\index.html is missing."
+      }
+      # Avoid running beforeBuildCommand ("npm run build") a second time when dist/ is already built
+      cargo tauri build --bundles nsis --config '{"build":{"beforeBuildCommand":""}}'
+    } else {
+      # cargo tauri build invokes beforeBuildCommand ("npm run build") and embeds dist/
+      cargo tauri build --bundles nsis
+    }
     if ($LASTEXITCODE -ne 0) {
       throw "cargo tauri build --bundles nsis failed with exit code $LASTEXITCODE"
     }

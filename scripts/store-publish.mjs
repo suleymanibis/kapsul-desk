@@ -56,6 +56,42 @@ export function updateCrc32(crc, chunk) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+export function deriveAppx4PartVersion(raw) {
+  const clean = String(raw || '').trim().replace(/^v/i, '');
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$/.exec(clean);
+  if (!m) return null;
+  const maj = Number(m[1]);
+  const min = Number(m[2]);
+  const pat = Number(m[3]);
+  const revExplicit = m[4];
+  const pre = m[5];
+  if (revExplicit !== undefined) {
+    return `${maj}.${min}.${pat}.${Number(revExplicit)}`;
+  }
+  if (!pre) {
+    return `${maj}.${min}.${pat}.0`;
+  }
+  const lower = pre.toLowerCase();
+  let baseOffset = 9000;
+  let numPart = lower.replace(/^alpha/, '');
+  if (lower.startsWith('rc')) {
+    baseOffset = 9200;
+    numPart = lower.replace(/^rc/, '');
+  } else if (lower.startsWith('beta')) {
+    baseOffset = 9100;
+    numPart = lower.replace(/^beta/, '');
+  }
+  let iter = 1;
+  const numClean = numPart.replace(/^[.-]+/, '');
+  if (/^\d+$/.test(numClean)) {
+    iter = Math.min(99, Math.max(1, Number(numClean)));
+  }
+  const rev = baseOffset + iter;
+  if (pat > 0) return `${maj}.${min}.${pat - 1}.${rev}`;
+  if (min > 0) return `${maj}.${min - 1}.999.${rev}`;
+  return `${Math.max(0, maj - 1)}.999.999.${rev}`;
+}
+
 export function normalize4PartVersion(raw) {
   const clean = String(raw || '').trim().replace(/^v/i, '');
   const m = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$/.exec(clean);
@@ -721,12 +757,25 @@ async function writeStepSummary(markdown) {
   }
 }
 
+const BOOLEAN_CLI_FLAGS = new Set([
+  'dry-run',
+  'force',
+  'allow-deferred',
+  'finalize',
+  'wait-published',
+  'help',
+]);
+
 function parseCliArgs(argv) {
   const args = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token.startsWith('--')) {
       const key = token.slice(2);
+      if (BOOLEAN_CLI_FLAGS.has(key)) {
+        args[key] = true;
+        continue;
+      }
       const next = argv[i + 1];
       if (next && !next.startsWith('--')) {
         args[key] = next;
@@ -854,8 +903,8 @@ async function runPublishCommand(args) {
   const expectedIdentity = pkg.build?.appx?.identityName || DEFAULT_IDENTITY_NAME;
   const expectedPublisher = pkg.build?.appx?.publisher || DEFAULT_PUBLISHER;
   const expectedVersion4 = args['expected-version']
-    ? normalize4PartVersion(args['expected-version'])
-    : normalize4PartVersion(pkg.version);
+    ? deriveAppx4PartVersion(args['expected-version'])
+    : deriveAppx4PartVersion(pkg.version);
 
   const packagePath = path.resolve(
     process.cwd(),
