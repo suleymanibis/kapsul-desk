@@ -4,6 +4,7 @@ release/
 release-*/
 store-assets/
 .vitest/
+*.tsbuildinfo
 target/
 src-tauri/target/
 src-tauri/gen/schemas/

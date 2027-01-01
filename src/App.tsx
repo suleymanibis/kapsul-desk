@@ -80,6 +80,7 @@ const UI: Record<
     antiScrambleToggled: (enabled: boolean) => string;
     desktopGroupsToggled: (enabled: boolean) => string;
     desktopContextMenuToggled: (enabled: boolean) => string;
+    defaultCleanModeUpdated: (mode: 'trash' | 'permanent') => string;
     restoredIconsOk: (count: number) => string;
     restoredIconsNeedLayout: string;
     backupExported: (filePath: string) => string;
@@ -142,6 +143,8 @@ const UI: Record<
       `Masaüstü Grup Pencereleri ${enabled ? 'açıldı' : 'kapatıldı'}.`,
     desktopContextMenuToggled: (enabled) =>
       `Masaüstü sağ tık menüsü ${enabled ? 'eklendi' : 'kaldırıldı'}.`,
+    defaultCleanModeUpdated: (mode) =>
+      `Varsayılan silme modu: ${mode === 'permanent' ? 'Kalıcı Sil' : 'Geri Dönüşüm Kutusu'}`,
     restoredIconsOk: (count) => `${count} masaüstü ikonu kayıtlı konumuna oturtuldu.`,
     restoredIconsNeedLayout:
       'Kapsül ikon konumlarını kilitlemek için önce bir görsel bölge düzeni uygula.',
@@ -213,6 +216,8 @@ const UI: Record<
       `Desktop Group Windows ${enabled ? 'enabled' : 'disabled'}.`,
     desktopContextMenuToggled: (enabled) =>
       `Desktop right-click menu ${enabled ? 'registered' : 'removed'}.`,
+    defaultCleanModeUpdated: (mode) =>
+      `Default delete mode: ${mode === 'permanent' ? 'Permanent Delete' : 'Recycle Bin'}`,
     restoredIconsOk: (count) => `Snapped ${count} desktop icons back into place.`,
     restoredIconsNeedLayout:
       'Apply a visual zone layout first so Kapsül knows your saved icon positions.',
@@ -285,6 +290,8 @@ const UI: Record<
       `Desktop-Gruppenfenster ${enabled ? 'aktiviert' : 'deaktiviert'}.`,
     desktopContextMenuToggled: (enabled) =>
       `Desktop-Kontextmenü ${enabled ? 'registriert' : 'entfernt'}.`,
+    defaultCleanModeUpdated: (mode) =>
+      `Standard-Löschmodus: ${mode === 'permanent' ? 'Dauerhaft löschen' : 'Papierkorb'}`,
     restoredIconsOk: (count) => `${count} Desktopsymbole wieder an ihren Platz gesetzt.`,
     restoredIconsNeedLayout:
       'Wenden Sie zuerst ein Zonenlayout an, damit Kapsül Ihre gespeicherten Symbolpositionen kennt.',
@@ -358,6 +365,8 @@ const UI: Record<
       `Ventanas de grupos de escritorio ${enabled ? 'activadas' : 'desactivadas'}.`,
     desktopContextMenuToggled: (enabled) =>
       `Menú contextual del escritorio ${enabled ? 'registrado' : 'eliminado'}.`,
+    defaultCleanModeUpdated: (mode) =>
+      `Modo de eliminación predeterminado: ${mode === 'permanent' ? 'Eliminación permanente' : 'Papelera de reciclaje'}`,
     restoredIconsOk: (count) => `${count} iconos del escritorio devueltos a su posición.`,
     restoredIconsNeedLayout:
       'Aplica primero un diseño de zonas para que Kapsül guarde la posición de tus iconos.',
@@ -431,6 +440,8 @@ const UI: Record<
       `Fenêtres de groupes du bureau ${enabled ? 'activées' : 'désactivées'}.`,
     desktopContextMenuToggled: (enabled) =>
       `Menu contextuel du bureau ${enabled ? 'ajouté' : 'retiré'}.`,
+    defaultCleanModeUpdated: (mode) =>
+      `Mode de suppression par défaut : ${mode === 'permanent' ? 'Suppression définitive' : 'Corbeille'}`,
     restoredIconsOk: (count) => `${count} icônes du bureau replacées à leur position.`,
     restoredIconsNeedLayout:
       'Appliquez d’abord une disposition en zones pour que Kapsül enregistre la position de vos icônes.',
@@ -504,6 +515,8 @@ const UI: Record<
       `Janelas de grupos na Área de Trabalho ${enabled ? 'ativadas' : 'desativadas'}.`,
     desktopContextMenuToggled: (enabled) =>
       `Menu de contexto da Área de Trabalho ${enabled ? 'registrado' : 'removido'}.`,
+    defaultCleanModeUpdated: (mode) =>
+      `Modo de exclusão padrão: ${mode === 'permanent' ? 'Exclusão permanente' : 'Lixeira'}`,
     restoredIconsOk: (count) => `${count} ícones da Área de Trabalho restaurados à posição.`,
     restoredIconsNeedLayout:
       'Aplique primeiro um layout de zonas para que o Kapsül salve as posições dos ícones.',
@@ -860,7 +873,7 @@ export function App() {
         }
         if (removedNames.length > 0) {
           void loadHealthSummary(false);
-          const u = UI[lang];
+          const u = UI[langRef.current];
           showToast(
             removedNames.length === 1
               ? u.appUninstalledOne(removedNames[0])
@@ -880,7 +893,7 @@ export function App() {
         }, nextDelayMs);
       }
     }
-  }, [clearUninstallPollTimer, lang, loadHealthSummary, scanApps, showToast]);
+  }, [clearUninstallPollTimer, loadHealthSummary, scanApps, showToast]);
 
   const trackPendingUninstall = useCallback(
     (app: Pick<InstalledApp, 'id' | 'name'>) => {
@@ -898,15 +911,19 @@ export function App() {
   );
 
   useEffect(() => {
+    let focusTimer: number | null = null;
     const onWindowFocus = () => {
       if (pendingUninstallsRef.current.size === 0) return;
-      window.setTimeout(() => {
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
+      focusTimer = window.setTimeout(() => {
+        focusTimer = null;
         void checkPendingUninstalls();
       }, 450);
     };
     window.addEventListener('focus', onWindowFocus);
     return () => {
       window.removeEventListener('focus', onWindowFocus);
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
       clearUninstallPollTimer();
     };
   }, [checkPendingUninstalls, clearUninstallPollTimer]);
@@ -955,7 +972,7 @@ export function App() {
       .then((snap) => setUsageSnapshotItems(snap.items ?? []))
       .catch(() => {});
 
-    const unsubPalette = window.kapsul.palette.onOpen(() => {
+    const openPaletteNow = () => {
       void loadProfiles();
       window.kapsul.usage
         .snapshot('7d')
@@ -963,7 +980,14 @@ export function App() {
         .catch(() => {});
       setPaletteEditFrequent(false);
       setPaletteOpen(true);
-    });
+    };
+    const unsubPalette = window.kapsul.palette.onOpen(openPaletteNow);
+    void window.kapsul.palette
+      .takePendingOpen?.()
+      .then((shouldOpen) => {
+        if (shouldOpen) openPaletteNow();
+      })
+      .catch(() => {});
 
     const unsubWatch = window.kapsul.autowatch.onEvent((ev) => {
       void loadSettingsAndWatch();
@@ -1097,18 +1121,10 @@ export function App() {
       } else if (patch.desktopContextMenuEnabled !== undefined) {
         showToast(nextUi.desktopContextMenuToggled(updated.desktopContextMenuEnabled));
       } else if (patch.defaultCleanMode !== undefined) {
-        const modeLabel =
-          updated.defaultCleanMode === 'permanent'
-            ? updated.language === 'tr'
-              ? 'Kalıcı Sil'
-              : 'Permanent Delete'
-            : updated.language === 'tr'
-              ? 'Geri Dönüşüm Kutusu'
-              : 'Recycle Bin';
         showToast(
-          updated.language === 'tr'
-            ? `Varsayılan silme modu: ${modeLabel}`
-            : `Default delete mode: ${modeLabel}`
+          nextUi.defaultCleanModeUpdated(
+            updated.defaultCleanMode === 'permanent' ? 'permanent' : 'trash'
+          )
         );
       }
     } catch (err) {

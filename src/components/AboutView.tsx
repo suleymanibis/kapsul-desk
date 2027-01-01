@@ -473,7 +473,7 @@ export function AboutView({
                 <dt>{ui.runtimeLabel}</dt>
                 <dd className="mono">
                   {info
-                    ? `${info.electronVersion} · ${info.chromeVersion} · ${info.nodeVersion}`
+                    ? `${info.runtimeEngine} · ${info.webviewEngine} · ${info.backendEngine}`
                     : '—'}
                 </dd>
               </div>

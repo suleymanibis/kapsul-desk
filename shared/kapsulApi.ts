@@ -293,7 +293,6 @@ export interface KapsulApi {
     setInteractiveMode: (full: boolean) => void;
     setFocusable: (focusable: boolean) => void;
     sendToBottom: () => void;
-    getPathForFile: (file: File) => string;
     onNativeFileDrop?: (
       cb: (ev: {
         type: 'enter' | 'over' | 'drop' | 'leave';
@@ -398,6 +397,7 @@ export interface KapsulApi {
   palette: {
     getPinnedApps: () => Promise<string[] | null>;
     savePinnedApps: (appIds: string[] | null) => Promise<string[] | null>;
+    takePendingOpen: () => Promise<boolean>;
     onOpen: (cb: () => void) => () => void;
   };
   settings: {

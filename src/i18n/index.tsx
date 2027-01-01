@@ -7,9 +7,7 @@ import {
   type JunkCategoryId,
   type SemanticDesktopGroup,
   type SubfolderCategoryGroup,
-  type ZonePatternId,
 } from '@shared/types';
-import { ZONE_PATTERNS } from '@shared/zonePatterns';
 import { DE_LOCALE } from './locales/de';
 import { ES_LOCALE } from './locales/es';
 import { FR_LOCALE } from './locales/fr';
@@ -215,98 +213,6 @@ export const DESKTOP_PATTERN_I18N: Record<
   fr: FR_LOCALE.desktopPatterns,
   pt: PT_LOCALE.desktopPatterns,
 };
-
-export const ZONE_PATTERN_EN: Record<
-  ZonePatternId,
-  {
-    name: string;
-    tagline: string;
-    description: string;
-    zones: Record<string, { title: string; subtitle: string }>;
-  }
-> = {
-  'command-quad': {
-    name: 'Command Quad',
-    tagline: '4 balanced zones, crisp headers',
-    description: 'Creates four clean labeled stations for Development, Games, Browsers/Chat, and Folders/System.',
-    zones: {
-      dev: { title: 'DEVELOPMENT & IDE', subtitle: 'Code editors, terminals, and dev tools' },
-      games: { title: 'GAMES', subtitle: 'Steam, Epic, Riot, and game shortcuts' },
-      'web-comm': { title: 'BROWSERS & CHAT', subtitle: 'Web, messaging, media, and office' },
-      'files-sys': { title: 'FOLDERS & SYSTEM', subtitle: 'Folders, documents, system, and misc' },
-    },
-  },
-  'dev-workbench': {
-    name: 'Developer Workbench',
-    tagline: 'Wide left IDE rail + projects & system',
-    description: 'Dedicates the wide left column to IDEs and dev tools, center to folders/docs, and right to browsers & system.',
-    zones: {
-      'dev-main': { title: 'IDE & DEVELOPMENT', subtitle: 'VS Code, IntelliJ, Git, Terminal' },
-      projects: { title: 'FOLDERS & PROJECTS', subtitle: 'Working folders and repositories' },
-      'docs-media': { title: 'DOCUMENTS & GAMES', subtitle: 'Files, media, and games' },
-      'tools-dock': { title: 'BROWSERS & SYSTEM', subtitle: 'Web, chat, and system icons' },
-    },
-  },
-  'edge-minimal': {
-    name: 'Minimalist Edge Rails',
-    tagline: 'Center completely open for wallpaper',
-    description: 'Keeps the center of your wallpaper completely clean; apps on left rail, games and folders on right rail.',
-    zones: {
-      'left-rail': { title: 'APPS & CODE', subtitle: 'IDEs, browsers, and daily tools' },
-      'right-rail': { title: 'GAMES & FOLDERS', subtitle: 'Games, folders, and system' },
-    },
-  },
-  'gamer-arena': {
-    name: 'Gamer Arena',
-    tagline: 'Wide game showcase + streaming & work',
-    description: 'Gives the left half to games and launchers; top right to chat/media, bottom right to work and files.',
-    zones: {
-      'arena-games': { title: 'GAME ARENA', subtitle: 'Games and launchers' },
-      'stream-comm': { title: 'CHAT & MEDIA', subtitle: 'Discord, browsers, music, streaming' },
-      'workspace-sys': { title: 'WORK & FILES', subtitle: 'Dev tools, folders, and system' },
-    },
-  },
-  'six-deck': {
-    name: '6-Zone Full Split',
-    tagline: 'Dedicated box per category',
-    description: 'Six labeled panels for Development, Browsers/Chat, Games, Folders, Docs/Media, and System.',
-    zones: {
-      'z-dev': { title: 'DEVELOPMENT', subtitle: 'IDEs and dev tools' },
-      'z-web': { title: 'BROWSERS & CHAT', subtitle: 'Web, messaging, and office' },
-      'z-games': { title: 'GAMES', subtitle: 'Games and launchers' },
-      'z-folders': { title: 'FOLDERS', subtitle: 'Desktop folders' },
-      'z-media': { title: 'DOCS & MEDIA', subtitle: 'PDF, images, video, design' },
-      'z-sys': { title: 'SYSTEM & TOOLS', subtitle: 'System icons and utilities' },
-    },
-  },
-};
-
-const ZONE_PATTERNS_BY_LANG = {
-  en: ZONE_PATTERN_EN,
-  de: DE_LOCALE.zonePatterns,
-  es: ES_LOCALE.zonePatterns,
-  fr: FR_LOCALE.zonePatterns,
-  pt: PT_LOCALE.zonePatterns,
-} as const;
-
-export function getLocalizedZonePatterns(lang: AppLanguage) {
-  if (lang === 'tr') return ZONE_PATTERNS;
-  const localized = ZONE_PATTERNS_BY_LANG[lang] ?? ZONE_PATTERN_EN;
-  return ZONE_PATTERNS.map((pat) => {
-    const loc = localized[pat.id] ?? ZONE_PATTERN_EN[pat.id];
-    return {
-      ...pat,
-      name: loc.name,
-      tagline: loc.tagline,
-      description: loc.description,
-      zones: pat.zones.map((z) => ({
-        ...z,
-        title: loc.zones[z.id]?.title ?? z.title,
-        subtitle: loc.zones[z.id]?.subtitle ?? z.subtitle,
-      })),
-    };
-  });
-}
 
 export const JUNK_CATEGORY_I18N: Record<
   AppLanguage,

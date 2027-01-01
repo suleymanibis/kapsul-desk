@@ -88,68 +88,6 @@ export const FR_LOCALE: LocaleBundle = {
     },
   },
 
-  zonePatterns: {
-    'command-quad': {
-      name: 'Quadrant de commande',
-      tagline: '4 zones équilibrées, titres nets',
-      description:
-        'Crée quatre zones étiquetées : Développement, Jeux, Navigateurs/Chat et Dossiers/Système.',
-      zones: {
-        dev: { title: 'DÉVELOPPEMENT & IDE', subtitle: 'Éditeurs de code, terminaux et outils' },
-        games: { title: 'JEUX', subtitle: 'Steam, Epic, Riot et raccourcis de jeux' },
-        'web-comm': { title: 'NAVIGATEURS & CHAT', subtitle: 'Web, messagerie, médias et bureautique' },
-        'files-sys': { title: 'DOSSIERS & SYSTÈME', subtitle: 'Dossiers, documents, système et divers' },
-      },
-    },
-    'dev-workbench': {
-      name: 'Poste développeur',
-      tagline: 'Large colonne IDE à gauche + projets et système',
-      description:
-        'Dédie la colonne gauche aux IDE et outils de développement, le centre aux dossiers et documents, et la droite aux navigateurs et au système.',
-      zones: {
-        'dev-main': { title: 'IDE & DÉVELOPPEMENT', subtitle: 'VS Code, IntelliJ, Git, Terminal' },
-        projects: { title: 'DOSSIERS & PROJETS', subtitle: 'Dossiers de travail et dépôts' },
-        'docs-media': { title: 'DOCUMENTS & JEUX', subtitle: 'Fichiers, médias et jeux' },
-        'tools-dock': { title: 'NAVIGATEURS & SYSTÈME', subtitle: 'Web, chat et icônes système' },
-      },
-    },
-    'edge-minimal': {
-      name: 'Bandes latérales minimalistes',
-      tagline: 'Centre dégagé pour le fond d\'écran',
-      description:
-        'Laisse le centre du fond d\'écran dégagé : applications sur la bande gauche, jeux et dossiers sur la bande droite.',
-      zones: {
-        'left-rail': { title: 'APPS & CODE', subtitle: 'IDE, navigateurs et outils quotidiens' },
-        'right-rail': { title: 'JEUX & DOSSIERS', subtitle: 'Jeux, dossiers et système' },
-      },
-    },
-    'gamer-arena': {
-      name: 'Arène gamer',
-      tagline: 'Large espace jeux + streaming et travail',
-      description:
-        'Consacre la moitié gauche aux jeux et lanceurs ; en haut à droite le chat et les médias, en bas à droite le travail et les fichiers.',
-      zones: {
-        'arena-games': { title: 'ARÈNE DE JEUX', subtitle: 'Jeux et lanceurs' },
-        'stream-comm': { title: 'CHAT & MÉDIAS', subtitle: 'Discord, navigateurs, musique, streaming' },
-        'workspace-sys': { title: 'TRAVAIL & FICHIERS', subtitle: 'Développement, dossiers et système' },
-      },
-    },
-    'six-deck': {
-      name: 'Grille à 6 zones',
-      tagline: 'Une zone dédiée par catégorie',
-      description:
-        'Six panneaux étiquetés : Développement, Navigateurs/Chat, Jeux, Dossiers, Documents/Médias et Système.',
-      zones: {
-        'z-dev': { title: 'DÉVELOPPEMENT', subtitle: 'IDE et outils de développement' },
-        'z-web': { title: 'NAVIGATEURS & CHAT', subtitle: 'Web, messagerie et bureautique' },
-        'z-games': { title: 'JEUX', subtitle: 'Jeux et lanceurs' },
-        'z-folders': { title: 'DOSSIERS', subtitle: 'Dossiers du Bureau' },
-        'z-media': { title: 'DOCS & MÉDIAS', subtitle: 'PDF, images, vidéo, design' },
-        'z-sys': { title: 'SYSTÈME & OUTILS', subtitle: 'Icônes système et utilitaires' },
-      },
-    },
-  },
-
   junkCategories: {
     'user-temp': {
       title: 'Fichiers temporaires utilisateur',

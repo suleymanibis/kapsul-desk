@@ -88,68 +88,6 @@ export const DE_LOCALE: LocaleBundle = {
     },
   },
 
-  zonePatterns: {
-    'command-quad': {
-      name: 'Kommando-Raster',
-      tagline: '4 ausgewogene Zonen, klare Titel',
-      description:
-        'Erstellt vier klar beschriftete Bereiche für Entwicklung, Spiele, Browser/Chat und Ordner/System.',
-      zones: {
-        dev: { title: 'ENTWICKLUNG & IDE', subtitle: 'Code-Editoren, Terminals und Dev-Tools' },
-        games: { title: 'SPIELE', subtitle: 'Steam, Epic, Riot und Spielverknüpfungen' },
-        'web-comm': { title: 'BROWSER & CHAT', subtitle: 'Web, Messenger, Medien und Büro' },
-        'files-sys': { title: 'ORDNER & SYSTEM', subtitle: 'Ordner, Dokumente, System und Sonstiges' },
-      },
-    },
-    'dev-workbench': {
-      name: 'Entwickler-Werkbank',
-      tagline: 'Breite IDE-Spalte links + Projekte & System',
-      description:
-        'Reserviert die breite linke Spalte für IDEs und Dev-Tools, die Mitte für Ordner/Dokumente und die rechte Seite für Browser & System.',
-      zones: {
-        'dev-main': { title: 'IDE & ENTWICKLUNG', subtitle: 'VS Code, IntelliJ, Git, Terminal' },
-        projects: { title: 'ORDNER & PROJEKTE', subtitle: 'Arbeitsordner und Repositories' },
-        'docs-media': { title: 'DOKUMENTE & SPIELE', subtitle: 'Dateien, Medien und Spiele' },
-        'tools-dock': { title: 'BROWSER & SYSTEM', subtitle: 'Web, Chat und Systemsymbole' },
-      },
-    },
-    'edge-minimal': {
-      name: 'Minimalistische Randleisten',
-      tagline: 'Mitte komplett frei für das Hintergrundbild',
-      description:
-        'Hält die Mitte des Hintergrundbilds komplett frei; Apps auf der linken Leiste, Spiele und Ordner rechts.',
-      zones: {
-        'left-rail': { title: 'APPS & CODE', subtitle: 'IDEs, Browser und tägliche Tools' },
-        'right-rail': { title: 'SPIELE & ORDNER', subtitle: 'Spiele, Ordner und System' },
-      },
-    },
-    'gamer-arena': {
-      name: 'Gamer-Arena',
-      tagline: 'Große Spiele-Bühne + Streaming & Arbeit',
-      description:
-        'Widmet die linke Hälfte Spielen und Launchern; oben rechts Chat/Medien, unten rechts Arbeit und Dateien.',
-      zones: {
-        'arena-games': { title: 'SPIELE-ARENA', subtitle: 'Spiele und Launcher' },
-        'stream-comm': { title: 'CHAT & MEDIEN', subtitle: 'Discord, Browser, Musik, Streaming' },
-        'workspace-sys': { title: 'ARBEIT & DATEIEN', subtitle: 'Dev-Tools, Ordner und System' },
-      },
-    },
-    'six-deck': {
-      name: '6-Zonen-Aufteilung',
-      tagline: 'Eigener Bereich pro Kategorie',
-      description:
-        'Sechs beschriftete Felder für Entwicklung, Browser/Chat, Spiele, Ordner, Dokumente/Medien und System.',
-      zones: {
-        'z-dev': { title: 'ENTWICKLUNG', subtitle: 'IDEs und Entwicklertools' },
-        'z-web': { title: 'BROWSER & CHAT', subtitle: 'Web, Messenger und Büro' },
-        'z-games': { title: 'SPIELE', subtitle: 'Spiele und Launcher' },
-        'z-folders': { title: 'ORDNER', subtitle: 'Desktop-Ordner' },
-        'z-media': { title: 'DOKUMENTE & MEDIEN', subtitle: 'PDF, Bilder, Video, Design' },
-        'z-sys': { title: 'SYSTEM & TOOLS', subtitle: 'Systemsymbole und Werkzeuge' },
-      },
-    },
-  },
-
   junkCategories: {
     'user-temp': {
       title: 'Temporäre Benutzerdateien',

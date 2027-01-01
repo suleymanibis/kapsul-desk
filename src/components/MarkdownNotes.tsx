@@ -28,9 +28,9 @@ function isSafeHttpUrl(raw: string): boolean {
 
 export function parseInlineMarkdown(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
-  // Matches: `code` | [label](url with optional balanced parens) | **bold** | ~~strike~~ | *italic*
+  // Matches: `code` | [label](url with optional balanced parens, linear-time) | **bold** | ~~strike~~ | *italic*
   const pattern =
-    /(`[^`\n]+`)|(\[([^\]\n]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\))|(\*\*([^*\n]+?)\*\*)|(~~([^~\n]+?)~~)|(\*([^*\n]+?)\*)/g;
+    /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\))|(\*\*([^*\n]+?)\*\*)|(~~([^~\n]+?)~~)|(\*([^*\n]+?)\*)/g;
 
   let lastIdx = 0;
   let match: RegExpExecArray | null;
@@ -45,7 +45,9 @@ export function parseInlineMarkdown(text: string): InlineToken[] {
     } else if (match[2]) {
       const label = match[3];
       const url = match[4];
-      if (isSafeHttpUrl(url)) {
+      if (!url) {
+        tokens.push({ type: 'text', value: match[2] });
+      } else if (isSafeHttpUrl(url)) {
         tokens.push({ type: 'link', label, url });
       } else {
         tokens.push({ type: 'text', value: label });

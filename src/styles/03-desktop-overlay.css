@@ -1,0 +1,830 @@
+/* ==========================================================================
+   Floating Desktop Group Windows Overlay (#overlay — Single Electron Layer)
+   Always transparent backdrop regardless of main window Light/Dark theme
+   ========================================================================== */
+html.kapsul-overlay-mode,
+body.kapsul-overlay-mode,
+body.kapsul-overlay-mode #root {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  background: transparent !important;
+  overflow: hidden !important;
+  user-select: none;
+}
+
+.kapsul-overlay-stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+}
+
+.kapsul-overlay-stage.grid-active {
+  background-image: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.24) 1px,
+    transparent 1px
+  );
+  background-size: var(--dg-grid-size, 24px) var(--dg-grid-size, 24px);
+  background-position: var(--dg-grid-origin, 8px) var(--dg-grid-origin, 8px);
+}
+
+@keyframes dgWindowEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.93) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes dgItemPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.78) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes dgMenuIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes dgSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dg-window {
+  position: absolute;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  will-change: transform, left, top, height, opacity;
+  animation: dgWindowEnter 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition:
+    left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    top 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.dg-window:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.dg-window.dragging {
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.dg-window.drop-active {
+  transform: scale(1.008);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.dg-window.closing {
+  opacity: 0 !important;
+  transform: scale(0.92) translateY(5px) !important;
+  pointer-events: none;
+}
+
+.dg-chevron {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: rotate(0deg);
+}
+
+.dg-chevron.expanded {
+  transform: rotate(180deg);
+}
+
+.dg-header {
+  position: relative;
+  height: 36px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 0 11px;
+  border-bottom: 1px solid var(--dg-header-border, rgba(255, 255, 255, 0.08));
+  background: var(--dg-header-bg, rgba(255, 255, 255, 0.03));
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.dg-header::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--dg-accent, #94a3b8);
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.dg-window.color-neutral .dg-header::before {
+  opacity: 0.25;
+}
+
+.dg-window.collapsed .dg-header {
+  border-bottom-color: transparent;
+}
+
+.dg-accent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.dg-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #f4f4f5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dg-title-edit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dg-title-input {
+  flex: 1;
+  min-width: 0;
+  height: 23px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(7, 7, 8, 0.92);
+  color: #ffffff;
+  font-size: 12px;
+  font-family: var(--font-display);
+  outline: none;
+}
+
+.dg-title-input:focus {
+  border-color: rgba(255, 255, 255, 0.52);
+}
+
+.dg-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: rgba(244, 244, 245, 0.78);
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--dg-count-bg, rgba(255, 255, 255, 0.07));
+  flex-shrink: 0;
+}
+
+.dg-vault-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #d4d4d8;
+  flex-shrink: 0;
+}
+
+.dg-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0.3;
+  transition: opacity 0.16s ease;
+}
+
+.dg-window:hover .dg-actions,
+.dg-window.collapsed .dg-actions,
+.dg-window.has-drawer .dg-actions {
+  opacity: 1;
+}
+
+.dg-icon-btn {
+  width: 23px;
+  height: 23px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(244, 244, 245, 0.72);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
+}
+
+.dg-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.dg-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.dg-icon-btn.active {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.dg-style-bar {
+  padding: 9px 10px;
+  background: rgba(8, 8, 10, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: dgSlideDown 0.15s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dg-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dg-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.dg-swatch:hover {
+  transform: scale(1.12);
+}
+
+.dg-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+  transform: scale(1.14);
+}
+
+.dg-custom-color-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.dg-color-picker-btn {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+  cursor: pointer;
+  flex-shrink: 0;
+  background: conic-gradient(#c49a5c, #5f9a82, #6b8cae, #8b7cb8, #b56b78, #c49a5c);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dg-color-picker-btn input[type='color'] {
+  position: absolute;
+  inset: -4px;
+  width: 28px;
+  height: 28px;
+  opacity: 0;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+}
+
+.dg-hex-input {
+  width: 66px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 18, 21, 0.95);
+  color: #e4e4e7;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  outline: none;
+}
+
+.dg-hex-input:focus {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.dg-opacity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(244, 244, 245, 0.7);
+}
+
+.dg-opacity-row input[type='range'] {
+  flex: 1;
+  accent-color: #e4e4e7;
+}
+
+.dg-delete-btn {
+  width: 23px;
+  height: 23px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #d4d4d8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.dg-delete-btn:hover {
+  background: rgba(220, 68, 68, 0.22);
+  border-color: rgba(220, 68, 68, 0.4);
+  color: #fecaca;
+}
+
+.dg-pwd-drawer {
+  padding: 9px 10px;
+  background: rgba(8, 8, 10, 0.94);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  animation: dgSlideDown 0.15s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dg-pwd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dg-pwd-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 16, 19, 0.96);
+  color: #ffffff;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.dg-pwd-input:focus {
+  border-color: rgba(255, 255, 255, 0.48);
+}
+
+.dg-pwd-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #f4f4f5;
+  color: #070708;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dg-pwd-btn:hover {
+  background: #ffffff;
+}
+
+.dg-pwd-btn.ghost {
+  background: transparent;
+  color: #d4d4d8;
+}
+
+.dg-pwd-btn.ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.dg-pwd-error {
+  font-size: 10.5px;
+  color: #fca5a5;
+}
+
+.dg-locked-vault {
+  height: 100%;
+  min-height: 110px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 12px 14px;
+  text-align: center;
+}
+
+.dg-locked-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4e4e7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dg-locked-meta {
+  font-size: 11.5px;
+  color: rgba(244, 244, 245, 0.65);
+}
+
+.dg-locked-form {
+  width: 100%;
+  max-width: 230px;
+  display: flex;
+  gap: 6px;
+}
+
+.dg-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 9px 9px 12px;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dg-body.collapsed {
+  opacity: 0;
+  transform: translateY(-5px);
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.dg-drop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  margin-bottom: 8px;
+  border-radius: 99px;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  background: rgba(12, 12, 14, 0.85);
+  color: #e4e4e7;
+  animation: dgSlideDown 0.14s ease both;
+}
+
+.dg-body::-webkit-scrollbar {
+  width: 4px;
+}
+
+.dg-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 99px;
+}
+
+.dg-empty {
+  height: 100%;
+  min-height: 78px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  color: rgba(228, 228, 231, 0.62);
+  font-size: 11px;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.dg-empty.drop-ready {
+  border-color: rgba(255, 255, 255, 0.65);
+  border-width: 1.5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.dg-drop-ghost-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 66px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+  animation: dgItemPopIn 0.14s ease both;
+}
+
+.dg-grid.view-list .dg-drop-ghost-slot {
+  flex-direction: row;
+  min-height: 30px;
+  padding: 4px 10px;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.dg-window.theme-light .dg-drop-ghost-slot {
+  border-color: rgba(9, 9, 11, 0.55);
+  background: rgba(9, 9, 11, 0.08);
+  color: #09090b;
+}
+
+.dg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px 5px;
+  align-content: start;
+}
+
+.dg-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 4px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #f4f4f5;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  animation: dgItemPopIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.14s ease;
+}
+
+.dg-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+  transform: translateY(-1px);
+}
+
+.dg-item:active {
+  transform: scale(0.96);
+}
+
+.dg-item.dragging-item {
+  opacity: 0.4;
+  transform: scale(0.94);
+}
+
+.dg-item.drop-before::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 99px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+}
+
+.dg-item.drop-after::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 99px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.65);
+}
+
+.dg-window.theme-light .dg-item.drop-before::before,
+.dg-window.theme-light .dg-item.drop-after::after {
+  background: #09090b;
+  box-shadow: 0 0 6px rgba(9, 9, 11, 0.35);
+}
+
+.dg-item.removing {
+  opacity: 0 !important;
+  transform: scale(0.75) !important;
+  pointer-events: none;
+}
+
+.dg-drag-ghost {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 6px 10px 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(14, 14, 18, 0.92);
+  color: #f4f4f5;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  user-select: none;
+}
+
+.dg-drag-ghost-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dg-drag-ghost-icon img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.dg-drag-ghost-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.dg-drag-ghost-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #f4f4f5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dg-drag-ghost-badge {
+  font-size: 10px;
+  color: #a1a1aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dg-item-glyph {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dg-item-glyph img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.dg-item-label {
+  width: 100%;
+  font-size: 11px;
+  line-height: 1.24;
+  text-align: center;
+  color: #f4f4f5;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.dg-resize-handle {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  opacity: 0.25;
+  background: linear-gradient(
+    135deg,
+    transparent 48%,
+    rgba(255, 255, 255, 0.48) 48%,
+    rgba(255, 255, 255, 0.48) 56%,
+    transparent 56%,
+    transparent 72%,
+    rgba(255, 255, 255, 0.48) 72%,
+    rgba(255, 255, 255, 0.48) 80%,
+    transparent 80%
+  );
+  transition: opacity 0.14s ease;
+}
+
+.dg-window:hover .dg-resize-handle {
+  opacity: 0.7;
+}
+
+.dg-ctx-menu {
+  position: fixed;
+  width: 212px;
+  padding: 5px;
+  border-radius: 10px;
+  background: rgba(12, 12, 14, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 9999;
+  animation: dgMenuIn 0.13s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dg-ctx-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #e4e4e7;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dg-ctx-menu button:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.dg-ctx-menu button.danger {
+  color: #fca5a5;
+}
+
+.dg-ctx-menu button.danger:hover {
+  background: rgba(220, 68, 68, 0.18);
+}
+

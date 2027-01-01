@@ -27,7 +27,6 @@ import {
   snapSizeToGrid,
 } from '../shared/groupLayoutEngine';
 import { hasHealthSuggestions, isSystemComponentApp, matchAppToUsage } from '../shared/appHelpers';
-import { ZONE_PATTERNS } from '../shared/zonePatterns';
 import { DE_LOCALE } from '../src/i18n/locales/de';
 import { ES_LOCALE } from '../src/i18n/locales/es';
 import { FR_LOCALE } from '../src/i18n/locales/fr';
@@ -260,6 +259,12 @@ describe('Shared & Frontend Core Regression Suite', () => {
     ]);
 
     expect(parseInlineMarkdown('[XSS](javascript:alert(1))')).toEqual([{ type: 'text', value: 'XSS' }]);
+
+    // ReDoS regression guard: unclosed markdown link with thousands of chars must complete in linear time
+    const startedAt = performance.now();
+    const evil = `[link](${'a'.repeat(5000)} `;
+    expect(parseInlineMarkdown(evil)).toEqual([{ type: 'text', value: evil }]);
+    expect(performance.now() - startedAt).toBeLessThan(250);
   });
 
   it('separates Windows system utilities, drivers, SDKs, and system UWP packages from everyday apps', () => {
@@ -473,13 +478,12 @@ describe('Shared & Frontend Core Regression Suite', () => {
     expect(sortDesktopGroupItems(sampleItems, 'recent', 'en-US').map((i) => i.id)).toEqual(['3', '2', '1']);
   });
 
-  it('keeps all 6 locale bundles and 5 zone patterns complete and aligned', () => {
+  it('keeps all 6 locale bundles complete and aligned', () => {
     expect(SUPPORTED_LANGUAGES).toEqual(['tr', 'en', 'de', 'es', 'fr', 'pt']);
     for (const lang of SUPPORTED_LANGUAGES) {
       expect(isSupportedLanguage(lang)).toBe(true);
     }
     expect(isSupportedLanguage('xx')).toBe(false);
-    expect(ZONE_PATTERNS.length).toBe(5);
 
     const bundles = [DE_LOCALE, ES_LOCALE, FR_LOCALE, PT_LOCALE];
     const baseKeys = Object.keys(DE_LOCALE.strings).sort();
@@ -491,15 +495,14 @@ describe('Shared & Frontend Core Regression Suite', () => {
       }
       expect(Object.keys(bundle.categories).length).toBe(9);
       expect(Object.keys(bundle.junkCategories).length).toBe(14);
-      expect(Object.keys(bundle.zonePatterns).length).toBe(5);
       // Microsoft Store Policy 10.2.5: Store update description must never advertise GitHub Releases
       expect(bundle.strings.secUpdatesDescStore.toLowerCase()).not.toContain('github');
     }
   });
 
-  it('verifies hybrid DIB+PNG build/icon.ico and Tauri v2 / CI packaging metadata', async () => {
+  it('verifies hybrid DIB+PNG src-tauri/icons/icon.ico and Tauri v2 / CI packaging metadata', async () => {
     const repoRoot = path.resolve(__dirname, '..');
-    const icoBuf = await fs.readFile(path.join(repoRoot, 'build', 'icon.ico'));
+    const icoBuf = await fs.readFile(path.join(repoRoot, 'src-tauri', 'icons', 'icon.ico'));
     const count = icoBuf.readUInt16LE(4);
     expect(count).toBeGreaterThanOrEqual(7);
     for (let i = 0; i < count; i++) {
@@ -594,5 +597,14 @@ describe('Shared & Frontend Core Regression Suite', () => {
       surfaceTheme: 'tinted',
     });
     expect(brightYellowTinted.useLightForegroundTheme).toBe(true);
+  });
+
+  it('derives strictly monotonic 4-part APPX versions for stable and prerelease builds', async () => {
+    const { deriveAppx4PartVersion } = await import('../scripts/store-publish.mjs');
+    expect(deriveAppx4PartVersion('2.1.2')).toBe('2.1.2.0');
+    expect(deriveAppx4PartVersion('v2.1.2-alpha.1')).toBe('2.1.1.9001');
+    expect(deriveAppx4PartVersion('2.1.0-beta.2')).toBe('2.0.999.9102');
+    expect(deriveAppx4PartVersion('2.1.2-rc.1')).toBe('2.1.1.9201');
+    expect(deriveAppx4PartVersion('2.1.2.0')).toBe('2.1.2.0');
   });
 });

@@ -857,9 +857,9 @@ export interface BackupImportResult {
 
 export interface RuntimeAboutInfo {
   appVersion: string;
-  electronVersion: string;
-  nodeVersion: string;
-  chromeVersion: string;
+  runtimeEngine: string;
+  backendEngine: string;
+  webviewEngine: string;
   dataDir: string;
 }
 

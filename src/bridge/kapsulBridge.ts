@@ -232,10 +232,6 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
       setInteractiveMode: (full) => fireAndForget(tauri, 'groups_set_interactive_mode', { full }),
       setFocusable: (focusable) => fireAndForget(tauri, 'groups_set_focusable', { focusable }),
       sendToBottom: () => fireAndForget(tauri, 'groups_send_to_bottom'),
-      getPathForFile: (file) => {
-        const withPath = file as File & { path?: string };
-        return typeof withPath.path === 'string' ? withPath.path : '';
-      },
       onNativeFileDrop: (cb) => {
         // Primary path: Tauri v2 WebviewWindow.onDragDropEvent automatically subscribes with
         // `{ target: { kind: 'WebviewWindow', label } }`, which is required because Tauri emits
@@ -404,6 +400,7 @@ export function createTauriKapsulApi(tauri: TauriGlobalApi): KapsulApi {
     palette: {
       getPinnedApps: () => invoke('palette_get_pinned_apps'),
       savePinnedApps: (appIds) => invoke('palette_save_pinned_apps', { appIds }),
+      takePendingOpen: () => invoke('palette_take_pending_open'),
       onOpen: (cb) => listenTauriVoidEvent(tauri, 'palette:open', cb),
     },
     settings: {

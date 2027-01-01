@@ -426,9 +426,9 @@ export function UsageView({
           .slice(0, 60)
           .map((i) => ({ id: i.key, iconPath: i.iconPath! }));
         if (targets.length > 0) {
-          for (const tgt of targets) fetchedIconKeysRef.current.add(tgt.id);
           const loaded = await window.kapsul.apps.getIcons(targets);
           if (reqId !== snapshotReqRef.current) return;
+          for (const tgt of targets) fetchedIconKeysRef.current.add(tgt.id);
           if (Object.keys(loaded).length > 0) {
             setIcons((prev) => ({ ...prev, ...loaded }));
           }

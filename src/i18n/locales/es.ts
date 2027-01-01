@@ -88,63 +88,6 @@ export const ES_LOCALE: LocaleBundle = {
     },
   },
 
-  zonePatterns: {
-    'command-quad': {
-      name: 'Cuadrante de comando',
-      tagline: '4 zonas equilibradas, encabezados nítidos',
-      description: 'Crea cuatro zonas etiquetadas para Desarrollo, Juegos, Navegadores/chat y Carpetas/sistema.',
-      zones: {
-        dev: { title: 'DESARROLLO E IDE', subtitle: 'Editores, terminales y herramientas de desarrollo' },
-        games: { title: 'JUEGOS', subtitle: 'Accesos directos de Steam, Epic, Riot y juegos' },
-        'web-comm': { title: 'NAVEGADORES Y CHAT', subtitle: 'Web, mensajería, multimedia y oficina' },
-        'files-sys': { title: 'CARPETAS Y SISTEMA', subtitle: 'Carpetas, documentos, sistema y varios' },
-      },
-    },
-    'dev-workbench': {
-      name: 'Estación de desarrollo',
-      tagline: 'Columna izquierda amplia para IDE, proyectos y sistema',
-      description: 'Dedica una columna izquierda amplia a IDE y desarrollo, el centro a carpetas y documentos, y la derecha a navegadores y sistema.',
-      zones: {
-        'dev-main': { title: 'IDE Y DESARROLLO', subtitle: 'VS Code, IntelliJ, Git, Terminal' },
-        projects: { title: 'CARPETAS Y PROYECTOS', subtitle: 'Carpetas de trabajo y repositorios' },
-        'docs-media': { title: 'DOCUMENTOS Y JUEGOS', subtitle: 'Archivos, multimedia y juegos' },
-        'tools-dock': { title: 'NAVEGADORES Y SISTEMA', subtitle: 'Web, chat e iconos del sistema' },
-      },
-    },
-    'edge-minimal': {
-      name: 'Franjas laterales minimalistas',
-      tagline: 'Centro totalmente despejado para el fondo',
-      description: 'Mantiene el centro de tu fondo de pantalla completamente libre; aplicaciones a la izquierda, juegos y carpetas a la derecha.',
-      zones: {
-        'left-rail': { title: 'APPS Y CÓDIGO', subtitle: 'IDE, navegadores y herramientas diarias' },
-        'right-rail': { title: 'JUEGOS Y CARPETAS', subtitle: 'Juegos, carpetas y sistema' },
-      },
-    },
-    'gamer-arena': {
-      name: 'Arena gamer',
-      tagline: 'Amplia vitrina de juegos, streaming y trabajo',
-      description: 'Asigna la mitad izquierda a juegos y lanzadores; la parte superior derecha a chat y multimedia, y la inferior derecha a trabajo y archivos.',
-      zones: {
-        'arena-games': { title: 'ARENA DE JUEGOS', subtitle: 'Juegos y lanzadores' },
-        'stream-comm': { title: 'CHAT Y MULTIMEDIA', subtitle: 'Discord, navegadores, música y streaming' },
-        'workspace-sys': { title: 'TRABAJO Y ARCHIVOS', subtitle: 'Desarrollo, carpetas y sistema' },
-      },
-    },
-    'six-deck': {
-      name: 'División completa en 6 zonas',
-      tagline: 'Bloque dedicado por categoría',
-      description: 'Seis paneles etiquetados para Desarrollo, Navegadores/chat, Juegos, Carpetas, Documentos/multimedia y Sistema.',
-      zones: {
-        'z-dev': { title: 'DESARROLLO', subtitle: 'IDE y herramientas de desarrollo' },
-        'z-web': { title: 'NAVEGADORES Y CHAT', subtitle: 'Web, mensajería y oficina' },
-        'z-games': { title: 'JUEGOS', subtitle: 'Juegos y lanzadores' },
-        'z-folders': { title: 'CARPETAS', subtitle: 'Carpetas del escritorio' },
-        'z-media': { title: 'DOCS Y MULTIMEDIA', subtitle: 'PDF, imágenes, video y diseño' },
-        'z-sys': { title: 'SISTEMA Y HERRAMIENTAS', subtitle: 'Iconos del sistema y utilidades' },
-      },
-    },
-  },
-
   junkCategories: {
     'user-temp': {
       title: 'Archivos temporales de usuario',

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -502,9 +502,11 @@ export function WeatherWidgetBody({
   const [cityQuery, setCityQuery] = useState('');
   const [cityResults, setCityResults] = useState<WeatherCityMatch[]>([]);
   const [searching, setSearching] = useState(false);
+  const weatherReqRef = useRef(0);
 
   const loadWeather = useCallback(
     async (force = false) => {
+      const reqId = ++weatherReqRef.current;
       if (!hasConfiguredLocation) {
         setData(null);
         setError(null);
@@ -515,11 +517,15 @@ export function WeatherWidgetBody({
       setError(null);
       try {
         const res = await window.kapsul.groups.weatherFetch(cfg, force);
+        if (reqId !== weatherReqRef.current) return;
         setData(res);
       } catch (err) {
+        if (reqId !== weatherReqRef.current) return;
         setError(err instanceof Error ? err.message : ui.weatherLoadError);
       } finally {
-        setLoading(false);
+        if (reqId === weatherReqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [hasConfiguredLocation, cfg.mode, cfg.autoLocationConsent, cfg.city, cfg.latitude, cfg.longitude, ui.weatherLoadError]

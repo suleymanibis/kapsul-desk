@@ -16,13 +16,48 @@ export function detectSystemIconId(
   if (pathUpper.includes('59031A47-3F72-44A7-89C5-5595FE6B30EE')) return 'user-files';
   if (pathUpper.includes('F02C1A0D-BE21-4350-88B0-7367FC96EF3C')) return 'network';
 
-  const low = (name || '').toLocaleLowerCase('tr-TR');
-  if (low.includes('bu bilgisayar') || low.includes('this pc') || low.includes('bilgisayarım')) {
+  const low = (name || '').toLocaleLowerCase('tr-TR').trim();
+  if (
+    low.includes('bu bilgisayar') ||
+    low.includes('this pc') ||
+    low.includes('bilgisayarım') ||
+    low.includes('dieser pc') ||
+    low.includes('este equipo') ||
+    low === 'ce pc' ||
+    low.includes('este computador')
+  ) {
     return 'this-pc';
   }
-  if (low.includes('geri dönüşüm') || low.includes('recycle bin')) return 'recycle-bin';
-  if (low.includes('denetim masası') || low.includes('control panel')) return 'control-panel';
-  if (low === 'ağ' || low === 'network') return 'network';
+  if (
+    low.includes('geri dönüşüm') ||
+    low.includes('recycle bin') ||
+    low.includes('papierkorb') ||
+    low.includes('papelera') ||
+    low === 'corbeille' ||
+    low === 'lixeira'
+  ) {
+    return 'recycle-bin';
+  }
+  if (
+    low.includes('denetim masası') ||
+    low.includes('control panel') ||
+    low.includes('systemsteuerung') ||
+    low.includes('panel de control') ||
+    low.includes('panneau de configuration') ||
+    low.includes('painel de controle')
+  ) {
+    return 'control-panel';
+  }
+  if (
+    low === 'ağ' ||
+    low === 'network' ||
+    low === 'netzwerk' ||
+    low === 'red' ||
+    low === 'réseau' ||
+    low === 'rede'
+  ) {
+    return 'network';
+  }
   return null;
 }
 
